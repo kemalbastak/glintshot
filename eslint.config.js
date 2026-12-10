@@ -1,0 +1,76 @@
+import js from '@eslint/js';
+import tseslint from 'typescript-eslint';
+import pluginVue from 'eslint-plugin-vue';
+import vueParser from 'vue-eslint-parser';
+import prettier from 'eslint-config-prettier';
+import globals from 'globals';
+
+const caseCallOnNonLiteral = (name) => ({
+  selector: `CallExpression[callee.property.name='${name}']:not([callee.object.type='Literal']):not([callee.object.type='TemplateLiteral'])`,
+  message: `${name}() on a non-literal is locale-sensitive in intent; use an explicit locale-independent helper.`,
+});
+
+export default tseslint.config(
+  {
+    ignores: [
+      'dist/**',
+      'target/**',
+      'node_modules/**',
+      'coverage/**',
+      '.agent-docs/**',
+      'src-tauri/gen/**',
+      'src-tauri/icons/**',
+    ],
+  },
+  js.configs.recommended,
+  ...tseslint.configs.recommended,
+  ...pluginVue.configs['flat/recommended'],
+  {
+    files: ['**/*.vue'],
+    languageOptions: {
+      parser: vueParser,
+      parserOptions: { parser: tseslint.parser, sourceType: 'module' },
+    },
+  },
+  {
+    files: ['src/**/*.{ts,vue}', 'tests/**/*.ts', '*.ts'],
+    languageOptions: { globals: { ...globals.browser } },
+  },
+  {
+    files: ['scripts/**/*.mjs', '*.js', '*.ts', 'tests/config/**/*.ts'],
+    languageOptions: { globals: { ...globals.node } },
+  },
+  {
+    rules: {
+      'vue/no-v-html': 'error',
+      'no-restricted-syntax': [
+        'error',
+        caseCallOnNonLiteral('toLowerCase'),
+        caseCallOnNonLiteral('toUpperCase'),
+      ],
+    },
+  },
+  {
+    files: ['src/annotation/**'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            { group: ['vue', 'vue/*'], message: 'The annotation engine is framework-free.' },
+            { group: ['pinia', 'pinia/*'], message: 'The annotation engine is framework-free.' },
+            {
+              group: ['vue-i18n', 'vue-i18n/*'],
+              message: 'The annotation engine is framework-free.',
+            },
+            {
+              group: ['@tauri-apps/*'],
+              message: 'The annotation engine must not depend on Tauri.',
+            },
+          ],
+        },
+      ],
+    },
+  },
+  prettier,
+);

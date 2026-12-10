@@ -1,0 +1,15 @@
+[package]
+name = "glintshot-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "Glintshot core logic without OS or Tauri dependencies"
+
+[features]
+mock = []
+
+[dependencies]
+
+[lints]
+workspace = true

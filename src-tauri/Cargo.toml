@@ -1,0 +1,24 @@
+[package]
+name = "glintshot-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "Glintshot desktop app"
+
+[lib]
+name = "glintshot_app"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[features]
+test-harness = ["tauri/test"]
+
+[build-dependencies]
+tauri-build = "2.8.0"
+
+[dependencies]
+anyhow = "1.0.105"
+tauri = { version = "2.13.0", features = ["tray-icon", "image-png"] }
+
+[lints]
+workspace = true
