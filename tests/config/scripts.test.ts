@@ -29,14 +29,21 @@ function run(script: string): number {
   return result.status ?? -1;
 }
 
-const pinFiles: Record<string, string> = {
-  'rust-toolchain.toml':
-    '[toolchain]\nchannel = "1.100.1"\ncomponents = ["rustfmt", "clippy"]\nprofile = "minimal"\n',
-  'package.json': JSON.stringify({
+const toolchain =
+  '[toolchain]\nchannel = "1.100.1"\ncomponents = ["rustfmt", "clippy"]\nprofile = "minimal"\n';
+
+function packageJson(overrides: Record<string, unknown> = {}): string {
+  return JSON.stringify({
     packageManager: 'pnpm@10.6.2',
     engines: { node: '>=22.12' },
     devDependencies: { typescript: '~6.0.3' },
-  }),
+    ...overrides,
+  });
+}
+
+const pinFiles: Record<string, string> = {
+  'rust-toolchain.toml': toolchain,
+  'package.json': packageJson(),
   '.node-version': '24\n',
   'src-tauri/tauri.conf.json': JSON.stringify({
     bundle: { macOS: { minimumSystemVersion: '13.0' } },
@@ -59,7 +66,32 @@ describe('check-toolchain-pins', () => {
   });
 
   it('fails when the rust channel pin changes', () => {
-    putPins({ 'rust-toolchain.toml': '[toolchain]\nchannel = "stable"\n' });
+    putPins({ 'rust-toolchain.toml': toolchain.replace('1.100.1', '1.99.0') });
+    expect(run('check-toolchain-pins.mjs')).not.toBe(0);
+  });
+
+  it('fails when the rust profile pin changes', () => {
+    putPins({ 'rust-toolchain.toml': toolchain.replace('minimal', 'default') });
+    expect(run('check-toolchain-pins.mjs')).not.toBe(0);
+  });
+
+  it('fails when a rust component is missing', () => {
+    putPins({ 'rust-toolchain.toml': toolchain.replace('"rustfmt", ', '') });
+    expect(run('check-toolchain-pins.mjs')).not.toBe(0);
+  });
+
+  it('fails when the packageManager pin changes', () => {
+    putPins({ 'package.json': packageJson({ packageManager: 'pnpm@10.0.0' }) });
+    expect(run('check-toolchain-pins.mjs')).not.toBe(0);
+  });
+
+  it('fails when the engines.node pin changes', () => {
+    putPins({ 'package.json': packageJson({ engines: { node: '>=20' } }) });
+    expect(run('check-toolchain-pins.mjs')).not.toBe(0);
+  });
+
+  it('fails when the node-version pin changes', () => {
+    putPins({ '.node-version': '22\n' });
     expect(run('check-toolchain-pins.mjs')).not.toBe(0);
   });
 
@@ -69,13 +101,7 @@ describe('check-toolchain-pins', () => {
   });
 
   it('fails when typescript is not pinned to ~6.0.3', () => {
-    putPins({
-      'package.json': JSON.stringify({
-        packageManager: 'pnpm@10.6.2',
-        engines: { node: '>=22.12' },
-        devDependencies: { typescript: '^7.0.0' },
-      }),
-    });
+    putPins({ 'package.json': packageJson({ devDependencies: { typescript: '^7.0.0' } }) });
     expect(run('check-toolchain-pins.mjs')).not.toBe(0);
   });
 
@@ -109,6 +135,11 @@ describe('check-platform-cfg', () => {
     );
     put('crates/glintshot-platform/src/lib.rs', '#[cfg(target_os = "macos")]\nmod m;\n');
     put('crates/glintshot-core/src/capture/mock.rs', '#[cfg(target_os = "macos")]\nfn a() {}\n');
+    put('crates/glintshot-core/src/capture/macos.rs', '#[cfg(target_os = "macos")]\nfn a() {}\n');
+    put(
+      'crates/glintshot-core/src/capture/windows.rs',
+      '#[cfg(target_os = "windows")]\nfn a() {}\n',
+    );
     put('src-tauri/src/platform/mod.rs', '#[cfg(target_os = "macos")]\nmod m;\n');
     expect(run('check-platform-cfg.mjs')).toBe(0);
   });
@@ -124,6 +155,14 @@ describe('check-silent', () => {
     put('crates/glintshot-core/src/lib.rs', 'pub fn a() -> Result<(), ()> { Ok(()) }\n');
     put('crates/glintshot-core/tests/t.rs', 'fn t() { let _ = 1; }\n');
     put('src/a.ts', 'try { f(); } catch (e) { g(e); }\n');
+    expect(run('check-silent.mjs')).toBe(0);
+  });
+
+  it('ignores let _ = after the #[cfg(test)] module marker', () => {
+    put(
+      'crates/glintshot-core/src/lib.rs',
+      'pub fn a() {}\n#[cfg(test)]\nmod tests { fn t() { let _ = 1; } }\n',
+    );
     expect(run('check-silent.mjs')).toBe(0);
   });
 
