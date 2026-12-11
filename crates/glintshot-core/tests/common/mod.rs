@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::fmt::Debug;
 use std::io::{self, Write};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, Once, PoisonError};
 
 use tracing::Subscriber;
 use tracing::field::{Field, Visit};
@@ -87,7 +87,20 @@ impl Trace {
     }
 }
 
+static UNTRACED_THREADS_SINK: Once = Once::new();
+
+fn route_untraced_threads_to_a_discarding_registry() {
+    UNTRACED_THREADS_SINK.call_once(|| {
+        let installed = tracing::subscriber::set_global_default(tracing_subscriber::registry());
+        assert!(
+            installed.is_ok(),
+            "a global tracing subscriber was already installed"
+        );
+    });
+}
+
 pub fn capture_trace<R>(run: impl FnOnce() -> R) -> (R, Trace) {
+    route_untraced_threads_to_a_discarding_registry();
     let buffer = Buffer::default();
     let spans = SpanLog::default();
     let subscriber = tracing_subscriber::registry()

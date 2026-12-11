@@ -1108,6 +1108,45 @@ mod tests {
         assert_eq!(rig.driver.app_info.reactivated(), [412, 412]);
     }
 
+    struct RefusingAppInfo;
+
+    impl AppInfoProvider for RefusingAppInfo {
+        fn frontmost_app(&self) -> Result<Option<AppIdentity>, PlatformError> {
+            Ok(None)
+        }
+
+        fn reactivate(&self, _app: &AppIdentity) -> Result<(), PlatformError> {
+            Err(PlatformError::Unavailable {
+                operation: "reactivate",
+            })
+        }
+
+        fn own_pid(&self) -> i32 {
+            77
+        }
+    }
+
+    #[test]
+    fn reactivate_failure_warns_without_toast() {
+        let rig = rig();
+        let service = PostCaptureService::new(PostCaptureDeps {
+            app_info: Arc::new(RefusingAppInfo),
+            ..rig.post.deps()
+        });
+        let shot = rig.shot();
+        assert!(service.run(&shot, FinishAction::Done, None).card_shown);
+        let (copied, trace) = crate::spans::trace_capture::capture_trace(|| {
+            service.card_action(shot.id, CardAction::Copy)
+        });
+        assert_eq!(copied.unwrap().map(|v| v.status), Some(CardStatus::Copied));
+        assert_eq!(rig.toast_keys(), []);
+        let warning = trace
+            .lines()
+            .find(|line| line.contains("reactivate_failed"))
+            .unwrap_or_else(|| panic!("no reactivate warning in {trace}"));
+        assert!(warning.contains("WARN"), "{warning}");
+    }
+
     #[test]
     fn card_close_hides_and_frees_without_reactivating() {
         let rig = rig();
@@ -1203,7 +1242,7 @@ mod tests {
         let shot = rig.shown_card();
         rig.service.card_action(shot.id, CardAction::Close).unwrap();
         assert_eq!(rig.driver.shots.len(), 0);
-        rig.driver.ui.set_cursor_monitor(Some(MonitorId(1)));
+        rig.driver.ui.set_cursor_monitor(Some(MonitorId(2)));
 
         let view = rig.service.open_recent(shot.id).unwrap();
         assert_eq!(
@@ -1219,7 +1258,7 @@ mod tests {
             rig.driver.ui.calls().last(),
             Some(&UiCall::ShowQuickCard {
                 view,
-                monitor: MonitorId(1)
+                monitor: MonitorId(2)
             })
         );
         let reopened = rig.driver.shots.get(shot.id).unwrap();
