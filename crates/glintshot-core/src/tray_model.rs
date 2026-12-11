@@ -548,6 +548,23 @@ mod tests {
     }
 
     #[test]
+    fn recent_rows_capped_at_three() {
+        let s = TrayState {
+            recents: (1..=4).map(|id| recent(id, NOW)).collect(),
+            ..state(Platform::MacOs)
+        };
+        let menu = build_menu(&s, &en(), &shortcuts(), NOW);
+        let rows: Vec<_> = ids(&menu)
+            .into_iter()
+            .filter(|id| matches!(id, Some(MenuItemId::Recent(_))))
+            .collect();
+        assert_eq!(
+            rows,
+            [1, 2, 3].map(|id| Some(MenuItemId::Recent(ShotId(id))))
+        );
+    }
+
+    #[test]
     fn menu_action_map() {
         use MenuItemId::*;
         let table = [

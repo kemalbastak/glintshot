@@ -267,6 +267,16 @@ mod tests {
     }
 
     #[test]
+    fn re_adding_indexed_id_with_missing_file_keeps_one_entry() {
+        let fs = Arc::new(MockFs::new());
+        let store = open(&fs);
+        store.add(&shot(1)).unwrap();
+        fs.remove_file(&png_path(1)).unwrap();
+        assert_eq!(store.add(&shot(1)), Ok(None));
+        assert_eq!(ids(&store), [1]);
+    }
+
+    #[test]
     fn duplicate_add_is_rejected() {
         let fs = Arc::new(MockFs::new());
         let store = open(&fs);
