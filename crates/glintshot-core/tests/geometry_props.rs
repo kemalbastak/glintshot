@@ -220,6 +220,10 @@ fn topology_diff_add() {
         topology_diff(&layout("a"), &layout("b")),
         diff(&[2], &[], &[])
     );
+    assert_eq!(
+        topology_diff(&layout("c"), &layout("b")),
+        diff(&[2], &[3], &[])
+    );
 }
 
 #[test]
@@ -231,6 +235,10 @@ fn topology_diff_remove() {
     assert_eq!(
         topology_diff(&layout("e"), &layout("b")),
         diff(&[], &[3], &[1, 2])
+    );
+    assert_eq!(
+        topology_diff(&layout("b"), &layout("c")),
+        diff(&[3], &[2], &[])
     );
 }
 
@@ -246,6 +254,15 @@ fn topology_diff_scale_change() {
     let result = topology_diff(&before, &after);
     assert_eq!(result, diff(&[], &[], &[2]));
     assert!(!result.is_empty());
+}
+
+#[test]
+fn topology_diff_origin_move() {
+    let before = layout("b");
+    let mut monitors: Vec<MonitorInfo> = before.monitors().to_vec();
+    monitors[1].logical.y = -200.0;
+    let after = MonitorLayout::new(monitors).unwrap();
+    assert_eq!(topology_diff(&before, &after), diff(&[], &[], &[2]));
 }
 
 #[test]

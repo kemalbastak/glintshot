@@ -246,6 +246,7 @@ mod tests {
         assert_eq!(names(&fs, DEFAULT), ["x.png"]);
         assert!(!fs.is_dir(Path::new("/Users/me/Gone")));
         assert_eq!(fs.count(FsOp::EnsureDir), 1);
+        assert_eq!(fs.is_private(Path::new(DEFAULT)), Some(false));
     }
 
     #[test]

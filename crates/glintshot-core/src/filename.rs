@@ -157,7 +157,10 @@ pub fn file_name(stem: &str, suffix: u32, ext: &str) -> String {
 }
 
 pub fn is_reserved(stem: &str) -> bool {
-    let base = stem.split_once('.').map_or(stem, |(base, _)| base);
+    let base = stem
+        .split_once('.')
+        .map_or(stem, |(base, _)| base)
+        .trim_end_matches(' ');
     match base.to_ascii_uppercase().as_bytes() {
         b"CON" | b"PRN" | b"AUX" | b"NUL" => true,
         [b'C', b'O', b'M', digit] | [b'L', b'P', b'T', digit] => (b'1'..=b'9').contains(digit),
@@ -218,6 +221,8 @@ mod tests {
             "Con.txt",
             "nul.tar.gz",
             "LPT5.png",
+            "CON .png",
+            "nul  .tar.gz",
         ] {
             assert!(is_reserved(name), "{name}");
         }
@@ -229,6 +234,7 @@ mod tests {
         assert_eq!(sanitize_stem("con", 0), "con_");
         assert_eq!(sanitize_stem("Aux.report", 0), "Aux_.report");
         assert_eq!(sanitize_stem("COM7...", 0), "COM7_");
+        assert_eq!(sanitize_stem("CON .png", 0), "CON _.png");
     }
 
     #[test]
@@ -326,7 +332,7 @@ mod tests {
     }
 
     fn reserved_like() -> impl Strategy<Value = String> {
-        "(con|CON|Aux|nul|com[1-9]|LPT[1-9])(\\.[a-z]{0,3})?[ .]{0,3}"
+        "(con|CON|Aux|nul|com[1-9]|LPT[1-9]) {0,2}(\\.[a-z]{0,3})?[ .]{0,3}"
     }
 
     proptest! {

@@ -199,6 +199,18 @@ mod tests {
         flat.logical.height = 100.0;
         flat.physical.width = 0;
         assert_eq!(
+            MonitorLayout::new(vec![flat.clone()]),
+            Err(GeometryError::ZeroSize { id: 4 })
+        );
+        flat.physical.width = 100;
+        flat.physical.height = 0;
+        assert_eq!(
+            MonitorLayout::new(vec![flat.clone()]),
+            Err(GeometryError::ZeroSize { id: 4 })
+        );
+        flat.physical.height = 100;
+        flat.logical.width = 0.0;
+        assert_eq!(
             MonitorLayout::new(vec![flat]),
             Err(GeometryError::ZeroSize { id: 4 })
         );

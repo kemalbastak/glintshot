@@ -121,6 +121,13 @@ mod tests {
         }
         let via_format = encode(&rgba, WIDTH, HEIGHT, ImageFormat::Png).unwrap();
         assert_eq!(&via_format[..8], b"\x89PNG\r\n\x1a\n");
+        let fast = encode_png(&rgba, WIDTH, HEIGHT, PngSpeed::Fast).unwrap();
+        assert!(
+            fast.len() > via_format.len(),
+            "{} {}",
+            fast.len(),
+            via_format.len()
+        );
     }
 
     #[test]
