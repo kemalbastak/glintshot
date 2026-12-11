@@ -8,3 +8,4 @@ PRD.md
 .agent-docs/
 src-tauri/gen/
 src-tauri/icons/
+crates/glintshot-core/tests/fixtures/settings/truncated.json

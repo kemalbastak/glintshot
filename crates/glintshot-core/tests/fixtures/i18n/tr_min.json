@@ -1,0 +1,29 @@
+{
+  "tray": {
+    "header": "Glintshot {version}",
+    "captureArea": "Alan yakala",
+    "captureWindow": "Pencere yakala",
+    "captureFull": "Tam ekran yakala",
+    "recaptureLast": "Son alanı yeniden yakala",
+    "clipboardHistory": "Pano geçmişi",
+    "recentCaptures": "Son yakalamalar",
+    "recentItem": "Ekran görüntüsü · {time}",
+    "showAll": "Tümünü göster",
+    "settings": "Ayarlar…",
+    "quit": "Glintshot'tan çık",
+    "warn": {
+      "shortcuts": "Bazı kısayollar kaydedilemedi",
+      "permission": "Ekran Kaydı izni gerekli"
+    }
+  },
+  "time": {
+    "justNow": "az önce",
+    "minutesAgo": "{n} dk önce",
+    "hoursAgo": "{n} sa önce",
+    "daysAgo": "{n} gün önce"
+  },
+  "window": {
+    "settings": "Ayarlar",
+    "onboarding": "Glintshot'a hoş geldiniz"
+  }
+}

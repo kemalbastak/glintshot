@@ -1,0 +1,29 @@
+{
+  "tray": {
+    "header": "Glintshot {version}",
+    "captureArea": "Capture area",
+    "captureWindow": "Capture window",
+    "captureFull": "Capture full screen",
+    "recaptureLast": "Recapture last area",
+    "clipboardHistory": "Clipboard history",
+    "recentCaptures": "Recent captures",
+    "recentItem": "Screenshot · {time}",
+    "showAll": "Show all",
+    "settings": "Settings…",
+    "quit": "Quit Glintshot",
+    "warn": {
+      "shortcuts": "Some shortcuts couldn't be registered",
+      "permission": "Screen Recording permission needed"
+    }
+  },
+  "time": {
+    "justNow": "just now",
+    "minutesAgo": "{n} min ago | {n} min ago",
+    "hoursAgo": "{n} hour ago | {n} hours ago",
+    "daysAgo": "{n} day ago | {n} days ago"
+  },
+  "window": {
+    "settings": "Settings",
+    "onboarding": "Welcome to Glintshot"
+  }
+}

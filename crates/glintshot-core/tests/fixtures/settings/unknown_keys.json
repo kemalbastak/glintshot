@@ -1,0 +1,82 @@
+{
+  "version": 1,
+  "x_future": { "nested": [1, "two", null], "flag": true },
+  "general": {
+    "language": "en",
+    "launchAtLogin": true,
+    "x_general": "kept",
+    "afterCapture": {
+      "copyToClipboard": false,
+      "showQuickCard": true,
+      "playSound": true,
+      "x_after": 7
+    },
+    "save": {
+      "folder": "/Users/test/Pictures/Glintshot",
+      "format": "webp",
+      "filenamePattern": "Shot {date}",
+      "x_save": { "deep": { "deeper": "yes" } }
+    }
+  },
+  "shortcuts": {
+    "captureArea": { "mac": "Cmd+Shift+D", "win": "Ctrl+Shift+D", "linux": "Super+Shift+D" },
+    "captureWindow": { "mac": "Alt+Shift+2", "win": null },
+    "captureFull": { "mac": "Alt+Shift+3", "win": null },
+    "recaptureLast": { "mac": "Alt+Shift+4", "win": null },
+    "captureText": { "mac": "Alt+Shift+5", "win": null },
+    "clipboardHistory": { "mac": "Cmd+Shift+V", "win": "Ctrl+Shift+V" },
+    "openRecent": { "mac": null, "win": null },
+    "pasteNextQueued": { "mac": "Alt+Cmd+V", "win": null },
+    "x_shortcut": { "mac": "Cmd+Shift+X", "win": null },
+    "tools": {
+      "arrow": "A",
+      "rect": "R",
+      "ellipse": "E",
+      "line": "L",
+      "pen": "P",
+      "text": "T",
+      "mosaic": "M",
+      "highlight": "H",
+      "step": "N",
+      "crop": "C",
+      "select": "V",
+      "image": "I",
+      "blur": "B"
+    }
+  },
+  "editor": {
+    "defaultColor": "#112233",
+    "strokeWidth": "thick",
+    "fontSizePt": 32,
+    "arrowStyle": "double",
+    "mosaic": { "mode": "blur", "intensity": 3, "x_mosaic": [] },
+    "rememberLastTool": false,
+    "closeAfterSave": true,
+    "saveRetina2x": false,
+    "x_editor": null
+  },
+  "clipboard": {
+    "enabled": true,
+    "retentionDays": null,
+    "shelf": {
+      "position": "left",
+      "horizontalHeight": 300,
+      "verticalWidth": 500,
+      "x_shelf": 1.5
+    },
+    "types": {
+      "text": true,
+      "image": false,
+      "link": true,
+      "file": true,
+      "color": true,
+      "x_rich": true
+    },
+    "ocrImages": true,
+    "maskSensitive": true,
+    "skipPasswordManagers": true,
+    "excludedApps": [{ "id": "com.example.vault", "name": "Vault", "x_app": "kept" }],
+    "x_clipboard": "kept"
+  },
+  "updates": { "autoDownload": false, "channel": "beta" }
+}

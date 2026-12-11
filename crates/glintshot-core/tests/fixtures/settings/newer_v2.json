@@ -1,0 +1,11 @@
+{
+  "version": 2,
+  "general": {
+    "language": "tr",
+    "launchAtLogin": true,
+    "theme": "dark",
+    "save": { "folder": "/Users/test/Pictures/Glintshot", "format": "jpg" }
+  },
+  "editor": { "fontSizePt": 20, "snapToGrid": true },
+  "x_v2": { "added": "in v2" }
+}

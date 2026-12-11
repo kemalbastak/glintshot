@@ -1,0 +1,8 @@
+{
+  "general": {
+    "language": "tr",
+    "launchAtLogin": false,
+    "save": { "folder": "/Users/test/Shots", "format": "PNG" }
+  },
+  "editor": { "fontSizePt": 24 }
+}

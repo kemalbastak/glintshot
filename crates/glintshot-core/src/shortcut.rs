@@ -1,0 +1,391 @@
+use crate::settings::{Platform, Shortcuts};
+
+#[cfg(any(test, feature = "mock"))]
+pub mod mock;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub struct Modifiers {
+    pub cmd: bool,
+    pub ctrl: bool,
+    pub alt: bool,
+    pub shift: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum KeyCode {
+    Letter(char),
+    Digit(u8),
+    Function(u8),
+    Comma,
+    Space,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Accelerator {
+    pub modifiers: Modifiers,
+    pub key: KeyCode,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ShortcutId {
+    CaptureArea,
+    CaptureWindow,
+    CaptureFull,
+    RecaptureLast,
+    CaptureText,
+    ClipboardHistory,
+    OpenRecent,
+    PasteNextQueued,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum ShortcutError {
+    #[error("shortcut is empty")]
+    Empty,
+    #[error("shortcut has an unknown token")]
+    UnknownToken,
+    #[error("shortcut has no key")]
+    NoKey,
+    #[error("shortcut has no modifier")]
+    NoModifier,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnavailableReason {
+    RegistrationFailed,
+    DuplicateInApp,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum HotkeyError {
+    #[error("shortcut {shortcut} is unavailable ({reason:?})")]
+    Unavailable {
+        shortcut: String,
+        reason: UnavailableReason,
+    },
+    #[error("invalid shortcut: {0}")]
+    Invalid(#[from] ShortcutError),
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HotkeyReport {
+    pub registered: Vec<ShortcutId>,
+    pub failed: Vec<(ShortcutId, HotkeyError)>,
+}
+
+impl HotkeyReport {
+    pub fn any_failed(&self) -> bool {
+        !self.failed.is_empty()
+    }
+}
+
+const MAX_FUNCTION_KEY: u8 = 24;
+
+fn key_code(token: &str) -> Option<KeyCode> {
+    let mut chars = token.chars();
+    if let (Some(c), None) = (chars.next(), chars.next()) {
+        return match c {
+            'a'..='z' | 'A'..='Z' => Some(KeyCode::Letter(c.to_ascii_uppercase())),
+            '0'..='9' => Some(KeyCode::Digit(c as u8 - b'0')),
+            ',' => Some(KeyCode::Comma),
+            _ => None,
+        };
+    }
+    let lower = token.to_ascii_lowercase();
+    match lower.as_str() {
+        "comma" => Some(KeyCode::Comma),
+        "space" => Some(KeyCode::Space),
+        _ => lower
+            .strip_prefix('f')
+            .and_then(|n| n.parse::<u8>().ok())
+            .filter(|n| (1..=MAX_FUNCTION_KEY).contains(n))
+            .map(KeyCode::Function),
+    }
+}
+
+pub fn parse(s: &str) -> Result<Accelerator, ShortcutError> {
+    let s = s.trim();
+    if s.is_empty() {
+        return Err(ShortcutError::Empty);
+    }
+    let mut modifiers = Modifiers::default();
+    let mut key = None;
+    for token in s.split('+').map(str::trim) {
+        match token.to_ascii_lowercase().as_str() {
+            "cmd" | "command" | "super" | "meta" | "cmdorctrl" | "commandorcontrol" => {
+                modifiers.cmd = true;
+            }
+            "ctrl" | "control" => modifiers.ctrl = true,
+            "alt" | "option" | "opt" => modifiers.alt = true,
+            "shift" => modifiers.shift = true,
+            _ => match (key, key_code(token)) {
+                (None, Some(code)) => key = Some(code),
+                _ => return Err(ShortcutError::UnknownToken),
+            },
+        }
+    }
+    let key = key.ok_or(ShortcutError::NoKey)?;
+    if modifiers == Modifiers::default() {
+        return Err(ShortcutError::NoModifier);
+    }
+    Ok(Accelerator { modifiers, key })
+}
+
+fn key_text(key: KeyCode) -> String {
+    match key {
+        KeyCode::Letter(c) => c.to_string(),
+        KeyCode::Digit(d) => d.to_string(),
+        KeyCode::Function(n) => format!("F{n}"),
+        KeyCode::Comma => ",".to_owned(),
+        KeyCode::Space => "Space".to_owned(),
+    }
+}
+
+fn joined(parts: [(bool, &str); 4], key: String, sep: &str) -> String {
+    let mut out: Vec<String> = parts
+        .iter()
+        .filter(|(on, _)| *on)
+        .map(|(_, name)| (*name).to_owned())
+        .collect();
+    out.push(key);
+    out.join(sep)
+}
+
+pub fn plugin_string(a: &Accelerator) -> String {
+    let m = a.modifiers;
+    let key = match a.key {
+        KeyCode::Letter(c) => format!("Key{c}"),
+        KeyCode::Digit(d) => format!("Digit{d}"),
+        KeyCode::Function(n) => format!("F{n}"),
+        KeyCode::Comma => "Comma".to_owned(),
+        KeyCode::Space => "Space".to_owned(),
+    };
+    joined(
+        [
+            (m.cmd, "super"),
+            (m.ctrl, "ctrl"),
+            (m.alt, "alt"),
+            (m.shift, "shift"),
+        ],
+        key,
+        "+",
+    )
+}
+
+pub fn menu_accelerator(a: &Accelerator) -> String {
+    let m = a.modifiers;
+    joined(
+        [
+            (m.cmd, "CmdOrCtrl"),
+            (m.ctrl, "Ctrl"),
+            (m.alt, "Alt"),
+            (m.shift, "Shift"),
+        ],
+        key_text(a.key),
+        "+",
+    )
+}
+
+pub fn display_label(a: &Accelerator, platform: Platform) -> String {
+    let m = a.modifiers;
+    match platform {
+        Platform::MacOs => joined(
+            [(m.ctrl, "⌃"), (m.alt, "⌥"), (m.cmd, "⌘"), (m.shift, "⇧")],
+            key_text(a.key),
+            "",
+        ),
+        Platform::Windows => joined(
+            [
+                (m.ctrl, "Ctrl"),
+                (m.cmd, "Win"),
+                (m.alt, "Alt"),
+                (m.shift, "Shift"),
+            ],
+            key_text(a.key),
+            "+",
+        ),
+    }
+}
+
+pub trait ShortcutRegistrar: Send + Sync {
+    fn register(&self, id: ShortcutId, accel: &Accelerator) -> Result<(), HotkeyError>;
+    fn unregister_all(&self) -> Result<(), HotkeyError>;
+}
+
+pub fn register_m1(reg: &dyn ShortcutRegistrar, s: &Shortcuts, platform: Platform) -> HotkeyReport {
+    let mut report = HotkeyReport::default();
+    let id = ShortcutId::CaptureArea;
+    let Some(raw) = s.capture_area.for_platform(platform) else {
+        return report;
+    };
+    let outcome = parse(raw)
+        .map_err(HotkeyError::from)
+        .and_then(|accel| reg.register(id, &accel));
+    match outcome {
+        Ok(()) => report.registered.push(id),
+        Err(error) => report.failed.push((id, error)),
+    }
+    report
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::mock::MockRegistrar;
+    use super::*;
+    use crate::settings::Settings;
+
+    fn shortcuts() -> Shortcuts {
+        Settings::defaults(Platform::MacOs, Path::new("/Users/t/Pictures")).shortcuts
+    }
+
+    #[test]
+    fn parse_display_roundtrip() {
+        let table = [
+            (
+                "Cmd+Shift+D",
+                "super+shift+KeyD",
+                "CmdOrCtrl+Shift+D",
+                "⌘⇧D",
+                "Win+Shift+D",
+            ),
+            (
+                "Ctrl+Shift+D",
+                "ctrl+shift+KeyD",
+                "Ctrl+Shift+D",
+                "⌃⇧D",
+                "Ctrl+Shift+D",
+            ),
+            (
+                "Alt+Shift+2",
+                "alt+shift+Digit2",
+                "Alt+Shift+2",
+                "⌥⇧2",
+                "Alt+Shift+2",
+            ),
+            (
+                "Alt+Cmd+V",
+                "super+alt+KeyV",
+                "CmdOrCtrl+Alt+V",
+                "⌥⌘V",
+                "Win+Alt+V",
+            ),
+            ("Cmd+,", "super+Comma", "CmdOrCtrl+,", "⌘,", "Win+,"),
+            ("Ctrl+F12", "ctrl+F12", "Ctrl+F12", "⌃F12", "Ctrl+F12"),
+            (
+                "Ctrl+Space",
+                "ctrl+Space",
+                "Ctrl+Space",
+                "⌃Space",
+                "Ctrl+Space",
+            ),
+            (
+                "cmd + shift + d",
+                "super+shift+KeyD",
+                "CmdOrCtrl+Shift+D",
+                "⌘⇧D",
+                "Win+Shift+D",
+            ),
+        ];
+        for (input, plugin, menu, mac, win) in table {
+            let accel = parse(input).unwrap_or_else(|e| panic!("{input}: {e}"));
+            assert_eq!(plugin_string(&accel), plugin, "{input}");
+            assert_eq!(menu_accelerator(&accel), menu, "{input}");
+            assert_eq!(display_label(&accel, Platform::MacOs), mac, "{input}");
+            assert_eq!(display_label(&accel, Platform::Windows), win, "{input}");
+            assert_eq!(parse(&menu_accelerator(&accel)), Ok(accel), "{input}");
+        }
+    }
+
+    #[test]
+    fn parse_rejects_malformed() {
+        let table = [
+            ("", ShortcutError::Empty),
+            ("   ", ShortcutError::Empty),
+            ("Cmd+Shift", ShortcutError::NoKey),
+            ("D", ShortcutError::NoModifier),
+            ("Cmd+Hyper+D", ShortcutError::UnknownToken),
+            ("Cmd+D+E", ShortcutError::UnknownToken),
+            ("Cmd+F25", ShortcutError::UnknownToken),
+            ("Cmd+F0", ShortcutError::UnknownToken),
+            ("Cmd++", ShortcutError::UnknownToken),
+            ("Cmd+é", ShortcutError::UnknownToken),
+        ];
+        for (input, expected) in table {
+            assert_eq!(parse(input), Err(expected), "{input:?}");
+        }
+    }
+
+    #[test]
+    fn register_m1_only_capture_area() {
+        for (platform, expected) in [
+            (Platform::MacOs, "Cmd+Shift+D"),
+            (Platform::Windows, "Ctrl+Shift+D"),
+        ] {
+            let reg = MockRegistrar::new();
+            let report = register_m1(&reg, &shortcuts(), platform);
+            assert_eq!(report.registered, vec![ShortcutId::CaptureArea]);
+            assert!(report.failed.is_empty());
+            assert!(!report.any_failed());
+            assert_eq!(
+                reg.registered(),
+                vec![(ShortcutId::CaptureArea, parse(expected).unwrap())]
+            );
+        }
+    }
+
+    #[test]
+    fn failing_registrar_sets_failed() {
+        let reg = MockRegistrar::failing(UnavailableReason::RegistrationFailed);
+        let report = register_m1(&reg, &shortcuts(), Platform::MacOs);
+        assert!(report.any_failed());
+        assert!(report.registered.is_empty());
+        assert_eq!(
+            report.failed,
+            vec![(
+                ShortcutId::CaptureArea,
+                HotkeyError::Unavailable {
+                    shortcut: "super+shift+KeyD".to_owned(),
+                    reason: UnavailableReason::RegistrationFailed,
+                }
+            )]
+        );
+        assert!(reg.registered().is_empty());
+    }
+
+    #[test]
+    fn invalid_capture_area_reports_typed_error() {
+        let mut s = shortcuts();
+        s.capture_area.mac = Some("Cmd+Shift".to_owned());
+        let reg = MockRegistrar::new();
+        let report = register_m1(&reg, &s, Platform::MacOs);
+        assert_eq!(
+            report.failed,
+            vec![(
+                ShortcutId::CaptureArea,
+                HotkeyError::Invalid(ShortcutError::NoKey)
+            )]
+        );
+        assert!(reg.registered().is_empty());
+    }
+
+    #[test]
+    fn unassigned_capture_area_registers_nothing() {
+        let mut s = shortcuts();
+        s.capture_area.win = None;
+        let reg = MockRegistrar::new();
+        let report = register_m1(&reg, &s, Platform::Windows);
+        assert_eq!(report, HotkeyReport::default());
+        assert!(reg.registered().is_empty());
+    }
+
+    #[test]
+    fn mock_unregister_all_clears() {
+        let reg = MockRegistrar::new();
+        register_m1(&reg, &shortcuts(), Platform::MacOs);
+        assert_eq!(reg.unregister_all(), Ok(()));
+        assert!(reg.registered().is_empty());
+        assert_eq!(reg.unregister_calls(), 1);
+    }
+}

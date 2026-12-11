@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "general": {
+    "language": "system",
+    "launchAtLogin": true,
+    "afterCapture": { "copyToClipboard": true, "showQuickCard": tr

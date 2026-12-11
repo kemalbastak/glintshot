@@ -1,1 +1,67 @@
+use crate::fs_port::FsError;
 
+mod decode;
+mod encode;
+mod migrate;
+mod patch;
+mod schema;
+mod store;
+
+pub use decode::decode;
+pub(crate) use decode::{Obj, Reader, color, named, number};
+pub use encode::encode;
+pub use migrate::migrate;
+pub use patch::SettingsPatch;
+pub(crate) use schema::named_enum;
+pub use schema::{
+    AfterCapture, ArrowStyle, ClipboardSettings, ClipboardTypes, Editor, ExcludedApp, Extras,
+    General, HexColor, LanguagePref, MosaicMode, SaveSettings, Settings, ShelfPosition,
+    ShortcutPair, Shortcuts, StrokeWidth, ToolKeys, Updates,
+};
+pub use store::SettingsStore;
+pub(crate) use store::{RawFile, backup_corrupt, read_raw};
+
+pub const SETTINGS_VERSION: u32 = 1;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Platform {
+    MacOs,
+    Windows,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum SettingsError {
+    #[error("settings file is corrupt")]
+    Corrupt,
+    #[error("settings io failed: {0}")]
+    Io(#[from] FsError),
+    #[error("invalid {field}: {reason}")]
+    Invalid {
+        field: &'static str,
+        reason: &'static str,
+    },
+    #[error("cannot migrate settings from version {from}")]
+    Migration { from: u32 },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WarningReason {
+    WrongType,
+    OutOfRange,
+    UnknownVariant,
+    DroppedEntry,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SettingsWarning {
+    pub path: String,
+    pub reason: WarningReason,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LoadReport {
+    pub warnings: Vec<SettingsWarning>,
+    pub migrated_from: Option<u32>,
+    pub recovered_corrupt: bool,
+    pub created_default: bool,
+}

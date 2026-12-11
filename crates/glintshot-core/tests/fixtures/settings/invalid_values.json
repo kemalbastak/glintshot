@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "general": {
+    "language": "not a tag!",
+    "launchAtLogin": "yes",
+    "afterCapture": { "copyToClipboard": false },
+    "save": { "folder": "relative/dir", "format": "bmp", "filenamePattern": "" }
+  },
+  "shortcuts": {
+    "captureWindow": { "mac": "Hyper+2", "win": 5 },
+    "tools": { "arrow": "AB", "rect": "r", "pen": "Q" }
+  },
+  "editor": {
+    "defaultColor": "red",
+    "strokeWidth": "huge",
+    "fontSizePt": 200,
+    "mosaic": { "mode": "blur", "intensity": 0 }
+  },
+  "clipboard": {
+    "retentionDays": 0,
+    "shelf": 3,
+    "types": { "image": "no" },
+    "excludedApps": [
+      { "id": "com.example.ok", "name": "Ok" },
+      { "id": "", "name": "Empty id" },
+      5,
+      { "id": "com.example.noname" }
+    ]
+  },
+  "updates": []
+}

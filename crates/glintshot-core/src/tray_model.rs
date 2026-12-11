@@ -1,0 +1,627 @@
+use crate::app_state::RecentEntry;
+use crate::i18n::Translator;
+use crate::recents::MAX_RECENTS;
+use crate::settings::{Platform, ShortcutPair, Shortcuts};
+use crate::shortcut::{self, menu_accelerator};
+use crate::shots::ShotId;
+use crate::system::PermissionState;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum MenuItemId {
+    Header,
+    WarnShortcuts,
+    WarnPermission,
+    CaptureArea,
+    CaptureWindow,
+    CaptureFull,
+    RecaptureLast,
+    ClipboardHistory,
+    RecentHeader,
+    Recent(ShotId),
+    ShowAll,
+    Settings,
+    Quit,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MenuEntry {
+    Item {
+        id: MenuItemId,
+        label: String,
+        enabled: bool,
+        accelerator: Option<String>,
+    },
+    Separator,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrayState {
+    pub version: String,
+    pub platform: Platform,
+    pub hotkey_failed: bool,
+    pub screen_recording: PermissionState,
+    pub recents: Vec<RecentEntry>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MenuAction {
+    Trigger,
+    OpenSettings,
+    OpenOnboarding,
+    OpenRecent(ShotId),
+    Exit,
+    None,
+}
+
+const SETTINGS_ACCELERATOR: &str = "CmdOrCtrl+,";
+const QUIT_ACCELERATOR: &str = "CmdOrCtrl+Q";
+const RECENT_PREFIX: &str = "recent-";
+const MINUTE_MS: u64 = 60_000;
+const HOUR_MS: u64 = 60 * MINUTE_MS;
+const DAY_MS: u64 = 24 * HOUR_MS;
+
+fn item(id: MenuItemId, label: String, enabled: bool, accelerator: Option<String>) -> MenuEntry {
+    MenuEntry::Item {
+        id,
+        label,
+        enabled,
+        accelerator,
+    }
+}
+
+pub fn build_menu(
+    state: &TrayState,
+    t: &Translator,
+    shortcuts: &Shortcuts,
+    now_unix_ms: u64,
+) -> Vec<MenuEntry> {
+    let accel = |pair: &ShortcutPair| {
+        pair.for_platform(state.platform)
+            .and_then(|raw| shortcut::parse(raw).ok())
+            .map(|a| menu_accelerator(&a))
+    };
+    let mut menu = vec![item(
+        MenuItemId::Header,
+        t.t_with("tray.header", &[("version", &state.version)]),
+        false,
+        None,
+    )];
+    if state.hotkey_failed {
+        menu.push(item(
+            MenuItemId::WarnShortcuts,
+            t.t("tray.warn.shortcuts"),
+            true,
+            None,
+        ));
+    }
+    if state.screen_recording == PermissionState::NotGranted {
+        menu.push(item(
+            MenuItemId::WarnPermission,
+            t.t("tray.warn.permission"),
+            true,
+            None,
+        ));
+    }
+    let capture_rows = [
+        (
+            MenuItemId::CaptureArea,
+            "tray.captureArea",
+            true,
+            &shortcuts.capture_area,
+        ),
+        (
+            MenuItemId::CaptureWindow,
+            "tray.captureWindow",
+            false,
+            &shortcuts.capture_window,
+        ),
+        (
+            MenuItemId::CaptureFull,
+            "tray.captureFull",
+            false,
+            &shortcuts.capture_full,
+        ),
+        (
+            MenuItemId::RecaptureLast,
+            "tray.recaptureLast",
+            false,
+            &shortcuts.recapture_last,
+        ),
+        (
+            MenuItemId::ClipboardHistory,
+            "tray.clipboardHistory",
+            false,
+            &shortcuts.clipboard_history,
+        ),
+    ];
+    for (id, key, enabled, pair) in capture_rows {
+        menu.push(item(id, t.t(key), enabled, accel(pair)));
+    }
+    menu.push(MenuEntry::Separator);
+    if !state.recents.is_empty() {
+        menu.push(item(
+            MenuItemId::RecentHeader,
+            t.t("tray.recentCaptures"),
+            false,
+            None,
+        ));
+        for entry in state.recents.iter().take(MAX_RECENTS) {
+            let time = relative_time(t, entry.created_unix_ms, now_unix_ms);
+            menu.push(item(
+                MenuItemId::Recent(entry.id),
+                t.t_with("tray.recentItem", &[("time", &time)]),
+                true,
+                None,
+            ));
+        }
+        menu.push(item(MenuItemId::ShowAll, t.t("tray.showAll"), false, None));
+        menu.push(MenuEntry::Separator);
+    }
+    menu.push(item(
+        MenuItemId::Settings,
+        t.t("tray.settings"),
+        true,
+        Some(SETTINGS_ACCELERATOR.to_owned()),
+    ));
+    menu.push(item(
+        MenuItemId::Quit,
+        t.t("tray.quit"),
+        true,
+        Some(QUIT_ACCELERATOR.to_owned()),
+    ));
+    menu
+}
+
+pub fn menu_action(id: &MenuItemId) -> MenuAction {
+    match id {
+        MenuItemId::CaptureArea => MenuAction::Trigger,
+        MenuItemId::WarnShortcuts | MenuItemId::Settings => MenuAction::OpenSettings,
+        MenuItemId::WarnPermission => MenuAction::OpenOnboarding,
+        MenuItemId::Recent(shot) => MenuAction::OpenRecent(*shot),
+        MenuItemId::Quit => MenuAction::Exit,
+        MenuItemId::Header
+        | MenuItemId::CaptureWindow
+        | MenuItemId::CaptureFull
+        | MenuItemId::RecaptureLast
+        | MenuItemId::ClipboardHistory
+        | MenuItemId::RecentHeader
+        | MenuItemId::ShowAll => MenuAction::None,
+    }
+}
+
+pub fn relative_time(t: &Translator, created_unix_ms: u64, now_unix_ms: u64) -> String {
+    let elapsed = now_unix_ms.saturating_sub(created_unix_ms);
+    if elapsed < MINUTE_MS {
+        t.t("time.justNow")
+    } else if elapsed < HOUR_MS {
+        t.tn("time.minutesAgo", elapsed / MINUTE_MS)
+    } else if elapsed < DAY_MS {
+        t.tn("time.hoursAgo", elapsed / HOUR_MS)
+    } else {
+        t.tn("time.daysAgo", elapsed / DAY_MS)
+    }
+}
+
+pub fn menu_id_string(id: &MenuItemId) -> String {
+    let fixed = match id {
+        MenuItemId::Recent(shot) => return format!("{RECENT_PREFIX}{}", shot.0),
+        MenuItemId::Header => "header",
+        MenuItemId::WarnShortcuts => "warn-shortcuts",
+        MenuItemId::WarnPermission => "warn-permission",
+        MenuItemId::CaptureArea => "capture-area",
+        MenuItemId::CaptureWindow => "capture-window",
+        MenuItemId::CaptureFull => "capture-full",
+        MenuItemId::RecaptureLast => "recapture-last",
+        MenuItemId::ClipboardHistory => "clipboard-history",
+        MenuItemId::RecentHeader => "recent-header",
+        MenuItemId::ShowAll => "show-all",
+        MenuItemId::Settings => "settings",
+        MenuItemId::Quit => "quit",
+    };
+    fixed.to_owned()
+}
+
+pub fn parse_menu_id(s: &str) -> Option<MenuItemId> {
+    let id = match s {
+        "header" => MenuItemId::Header,
+        "warn-shortcuts" => MenuItemId::WarnShortcuts,
+        "warn-permission" => MenuItemId::WarnPermission,
+        "capture-area" => MenuItemId::CaptureArea,
+        "capture-window" => MenuItemId::CaptureWindow,
+        "capture-full" => MenuItemId::CaptureFull,
+        "recapture-last" => MenuItemId::RecaptureLast,
+        "clipboard-history" => MenuItemId::ClipboardHistory,
+        "recent-header" => MenuItemId::RecentHeader,
+        "show-all" => MenuItemId::ShowAll,
+        "settings" => MenuItemId::Settings,
+        "quit" => MenuItemId::Quit,
+        other => {
+            let digits = other.strip_prefix(RECENT_PREFIX)?;
+            if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            MenuItemId::Recent(ShotId(digits.parse().ok()?))
+        }
+    };
+    Some(id)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::*;
+    use crate::i18n::{Catalog, Locale, resolve};
+    use crate::settings::{LanguagePref, Settings};
+
+    const EN: &str = include_str!("../tests/fixtures/i18n/en_min.json");
+    const TR: &str = include_str!("../tests/fixtures/i18n/tr_min.json");
+    const NOW: u64 = 1_800_000_000_000;
+    const MINUTE: u64 = 60_000;
+    const HOUR: u64 = 60 * MINUTE;
+    const DAY: u64 = 24 * HOUR;
+    const RUST_KEYS: [&str; 19] = [
+        "tray.header",
+        "tray.captureArea",
+        "tray.captureWindow",
+        "tray.captureFull",
+        "tray.recaptureLast",
+        "tray.clipboardHistory",
+        "tray.recentCaptures",
+        "tray.recentItem",
+        "tray.showAll",
+        "tray.settings",
+        "tray.quit",
+        "tray.warn.shortcuts",
+        "tray.warn.permission",
+        "time.justNow",
+        "time.minutesAgo",
+        "time.hoursAgo",
+        "time.daysAgo",
+        "window.settings",
+        "window.onboarding",
+    ];
+
+    fn translator(language: &LanguagePref) -> Translator {
+        let en = Catalog::from_json(EN).unwrap();
+        let locale = resolve(language, Some("en-US"));
+        let active = match locale {
+            Locale::En => en.clone(),
+            Locale::Tr => Catalog::from_json(TR).unwrap(),
+        };
+        Translator::new(en, active, locale)
+    }
+
+    fn en() -> Translator {
+        translator(&LanguagePref::Tag("en".to_owned()))
+    }
+
+    fn shortcuts() -> Shortcuts {
+        Settings::defaults(Platform::MacOs, Path::new("/p")).shortcuts
+    }
+
+    fn recent(id: u64, created: u64) -> RecentEntry {
+        RecentEntry {
+            id: ShotId(id),
+            created_unix_ms: created,
+            width: 10,
+            height: 10,
+        }
+    }
+
+    fn state(platform: Platform) -> TrayState {
+        TrayState {
+            version: "0.1.0".to_owned(),
+            platform,
+            hotkey_failed: false,
+            screen_recording: PermissionState::Granted,
+            recents: vec![recent(2, NOW - 10_000), recent(1, NOW - 5 * MINUTE)],
+        }
+    }
+
+    fn item(id: MenuItemId, label: &str, enabled: bool, accel: Option<&str>) -> MenuEntry {
+        MenuEntry::Item {
+            id,
+            label: label.to_owned(),
+            enabled,
+            accelerator: accel.map(str::to_owned),
+        }
+    }
+
+    fn ids(menu: &[MenuEntry]) -> Vec<Option<MenuItemId>> {
+        menu.iter()
+            .map(|e| match e {
+                MenuEntry::Item { id, .. } => Some(*id),
+                MenuEntry::Separator => None,
+            })
+            .collect()
+    }
+
+    fn labels(menu: &[MenuEntry]) -> Vec<String> {
+        menu.iter()
+            .filter_map(|e| match e {
+                MenuEntry::Item { label, .. } => Some(label.clone()),
+                MenuEntry::Separator => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn order_ids_enabled_accelerators() {
+        use MenuItemId::*;
+        let menu = build_menu(&state(Platform::MacOs), &en(), &shortcuts(), NOW);
+        assert_eq!(
+            menu,
+            vec![
+                item(Header, "Glintshot 0.1.0", false, None),
+                item(CaptureArea, "Capture area", true, Some("CmdOrCtrl+Shift+D")),
+                item(CaptureWindow, "Capture window", false, Some("Alt+Shift+2")),
+                item(
+                    CaptureFull,
+                    "Capture full screen",
+                    false,
+                    Some("Alt+Shift+3")
+                ),
+                item(
+                    RecaptureLast,
+                    "Recapture last area",
+                    false,
+                    Some("Alt+Shift+4")
+                ),
+                item(
+                    ClipboardHistory,
+                    "Clipboard history",
+                    false,
+                    Some("CmdOrCtrl+Shift+V")
+                ),
+                MenuEntry::Separator,
+                item(RecentHeader, "Recent captures", false, None),
+                item(Recent(ShotId(2)), "Screenshot · just now", true, None),
+                item(Recent(ShotId(1)), "Screenshot · 5 min ago", true, None),
+                item(ShowAll, "Show all", false, None),
+                MenuEntry::Separator,
+                item(Settings, "Settings…", true, Some("CmdOrCtrl+,")),
+                item(Quit, "Quit Glintshot", true, Some("CmdOrCtrl+Q")),
+            ]
+        );
+    }
+
+    #[test]
+    fn windows_accelerators_use_win_shortcuts() {
+        let menu = build_menu(&state(Platform::Windows), &en(), &shortcuts(), NOW);
+        let accel = |want: MenuItemId| {
+            menu.iter().find_map(|e| match e {
+                MenuEntry::Item {
+                    id, accelerator, ..
+                } if *id == want => Some(accelerator.clone()),
+                _ => None,
+            })
+        };
+        assert_eq!(
+            accel(MenuItemId::CaptureArea),
+            Some(Some("Ctrl+Shift+D".to_owned()))
+        );
+        assert_eq!(accel(MenuItemId::CaptureWindow), Some(None));
+        assert_eq!(
+            accel(MenuItemId::ClipboardHistory),
+            Some(Some("Ctrl+Shift+V".to_owned()))
+        );
+    }
+
+    #[test]
+    fn warning_rows_states() {
+        let warn_rows = |hotkey_failed, screen_recording| {
+            let s = TrayState {
+                hotkey_failed,
+                screen_recording,
+                ..state(Platform::MacOs)
+            };
+            let menu = build_menu(&s, &en(), &shortcuts(), NOW);
+            assert_eq!(ids(&menu)[0], Some(MenuItemId::Header));
+            menu.into_iter()
+                .skip(1)
+                .take_while(|e| {
+                    !matches!(
+                        e,
+                        MenuEntry::Item {
+                            id: MenuItemId::CaptureArea,
+                            ..
+                        }
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        let shortcuts_row = item(
+            MenuItemId::WarnShortcuts,
+            "Some shortcuts couldn't be registered",
+            true,
+            None,
+        );
+        let permission_row = item(
+            MenuItemId::WarnPermission,
+            "Screen Recording permission needed",
+            true,
+            None,
+        );
+        assert_eq!(
+            warn_rows(true, PermissionState::Granted),
+            std::slice::from_ref(&shortcuts_row)
+        );
+        assert_eq!(
+            warn_rows(false, PermissionState::NotGranted),
+            std::slice::from_ref(&permission_row)
+        );
+        assert_eq!(
+            warn_rows(true, PermissionState::NotGranted),
+            [shortcuts_row, permission_row]
+        );
+        assert_eq!(warn_rows(false, PermissionState::Granted), []);
+    }
+
+    #[test]
+    fn labels_resolve_en_tr() {
+        let en_catalog = Catalog::from_json(EN).unwrap();
+        let tr_catalog = Catalog::from_json(TR).unwrap();
+        for key in RUST_KEYS {
+            assert!(en_catalog.get(key).is_some(), "en lacks {key}");
+            assert!(tr_catalog.get(key).is_some(), "tr lacks {key}");
+        }
+        let everything = TrayState {
+            hotkey_failed: true,
+            screen_recording: PermissionState::NotGranted,
+            recents: vec![
+                recent(3, NOW - 2 * DAY),
+                recent(2, NOW - 3 * HOUR),
+                recent(1, NOW - 5 * MINUTE),
+            ],
+            ..state(Platform::MacOs)
+        };
+        for language in ["en", "tr"] {
+            let t = translator(&LanguagePref::Tag(language.to_owned()));
+            let all = labels(&build_menu(&everything, &t, &shortcuts(), NOW));
+            assert_eq!(all.len(), 15, "{language}");
+            for label in all {
+                assert!(!label.is_empty());
+                assert!(
+                    !RUST_KEYS.iter().any(|k| label.contains(k)),
+                    "{language}: raw key in {label:?}"
+                );
+                assert!(!label.contains('{'), "{language}: placeholder in {label:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn language_switch_tr_labels_same_order() {
+        let s = TrayState {
+            hotkey_failed: true,
+            ..state(Platform::MacOs)
+        };
+        let en_menu = build_menu(&s, &en(), &shortcuts(), NOW);
+        let tr = translator(&LanguagePref::Tag("tr".to_owned()));
+        assert_eq!(tr.locale(), Locale::Tr);
+        let tr_menu = build_menu(&s, &tr, &shortcuts(), NOW);
+
+        assert_eq!(ids(&tr_menu), ids(&en_menu));
+        assert_eq!(
+            labels(&tr_menu),
+            [
+                "Glintshot 0.1.0",
+                "Bazı kısayollar kaydedilemedi",
+                "Alan yakala",
+                "Pencere yakala",
+                "Tam ekran yakala",
+                "Son alanı yeniden yakala",
+                "Pano geçmişi",
+                "Son yakalamalar",
+                "Ekran görüntüsü · az önce",
+                "Ekran görüntüsü · 5 dk önce",
+                "Tümünü göster",
+                "Ayarlar…",
+                "Glintshot'tan çık",
+            ]
+        );
+    }
+
+    #[test]
+    fn empty_recents_hides_whole_section() {
+        let s = TrayState {
+            recents: Vec::new(),
+            ..state(Platform::MacOs)
+        };
+        let menu = build_menu(&s, &en(), &shortcuts(), NOW);
+        use MenuItemId::*;
+        assert_eq!(
+            ids(&menu),
+            [
+                Some(Header),
+                Some(CaptureArea),
+                Some(CaptureWindow),
+                Some(CaptureFull),
+                Some(RecaptureLast),
+                Some(ClipboardHistory),
+                None,
+                Some(Settings),
+                Some(Quit),
+            ]
+        );
+    }
+
+    #[test]
+    fn menu_action_map() {
+        use MenuItemId::*;
+        let table = [
+            (Header, MenuAction::None),
+            (WarnShortcuts, MenuAction::OpenSettings),
+            (WarnPermission, MenuAction::OpenOnboarding),
+            (CaptureArea, MenuAction::Trigger),
+            (CaptureWindow, MenuAction::None),
+            (CaptureFull, MenuAction::None),
+            (RecaptureLast, MenuAction::None),
+            (ClipboardHistory, MenuAction::None),
+            (RecentHeader, MenuAction::None),
+            (Recent(ShotId(7)), MenuAction::OpenRecent(ShotId(7))),
+            (ShowAll, MenuAction::None),
+            (Settings, MenuAction::OpenSettings),
+            (Quit, MenuAction::Exit),
+        ];
+        for (id, action) in table {
+            assert_eq!(menu_action(&id), action, "{id:?}");
+        }
+    }
+
+    #[test]
+    fn menu_ids_round_trip() {
+        use MenuItemId::*;
+        let table = [
+            (Header, "header"),
+            (WarnShortcuts, "warn-shortcuts"),
+            (WarnPermission, "warn-permission"),
+            (CaptureArea, "capture-area"),
+            (CaptureWindow, "capture-window"),
+            (CaptureFull, "capture-full"),
+            (RecaptureLast, "recapture-last"),
+            (ClipboardHistory, "clipboard-history"),
+            (RecentHeader, "recent-header"),
+            (Recent(ShotId(42)), "recent-42"),
+            (Recent(ShotId(u64::MAX)), "recent-18446744073709551615"),
+            (ShowAll, "show-all"),
+            (Settings, "settings"),
+            (Quit, "quit"),
+        ];
+        for (id, text) in table {
+            assert_eq!(menu_id_string(&id), text);
+            assert_eq!(parse_menu_id(text), Some(id), "{text}");
+        }
+        for bad in [
+            "",
+            "nope",
+            "recent-",
+            "recent-x",
+            "recent-+5",
+            "recent--1",
+            "Quit",
+        ] {
+            assert_eq!(parse_menu_id(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn relative_time_thresholds() {
+        let t = en();
+        let table = [
+            (NOW, "just now"),
+            (NOW + MINUTE, "just now"),
+            (NOW - (MINUTE - 1), "just now"),
+            (NOW - MINUTE, "1 min ago"),
+            (NOW - (HOUR - 1), "59 min ago"),
+            (NOW - HOUR, "1 hour ago"),
+            (NOW - (DAY - 1), "23 hours ago"),
+            (NOW - DAY, "1 day ago"),
+            (NOW - 30 * DAY, "30 days ago"),
+        ];
+        for (created, text) in table {
+            assert_eq!(relative_time(&t, created, NOW), text, "{created}");
+        }
+    }
+}
