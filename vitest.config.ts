@@ -12,6 +12,7 @@ export default defineConfig({
     coverage: {
       provider: 'v8',
       include: ['src/annotation/**'],
+      thresholds: { lines: 80 },
     },
     projects: [
       {
@@ -31,11 +32,13 @@ export default defineConfig({
         test: {
           name: 'canvas',
           include: ['tests/canvas/**/*.test.ts'],
+          setupFiles: ['tests/setup/canvas.ts'],
           passWithNoTests: true,
+          testTimeout: 60_000,
           browser: {
             enabled: true,
             headless: true,
-            provider: playwright(),
+            provider: playwright({ contextOptions: { deviceScaleFactor: 2 } }),
             instances: [{ browser: 'webkit' }],
           },
         },

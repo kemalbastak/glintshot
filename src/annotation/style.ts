@@ -1,0 +1,60 @@
+import type { StrokeLevel } from './types';
+
+export const PALETTE: Readonly<{
+  gold: '#F2B544';
+  red: '#FF5A5F';
+  blue: '#4C9AFF';
+  green: '#3DD68C';
+  black: '#111214';
+}> = Object.freeze({
+  gold: '#F2B544',
+  red: '#FF5A5F',
+  blue: '#4C9AFF',
+  green: '#3DD68C',
+  black: '#111214',
+} as const);
+
+export const STROKE_PX: Readonly<Record<StrokeLevel, number>> = Object.freeze({
+  thin: 2,
+  medium: 4,
+  thick: 7,
+});
+
+export const HIGHLIGHTER: Readonly<{ alpha: 0.45; widthFactor: 4; blend: 'multiply' }> =
+  Object.freeze({ alpha: 0.45, widthFactor: 4, blend: 'multiply' } as const);
+
+export const STEP_TEXT_COLOR = '#FFFFFF';
+export const MOSAIC_PREVIEW_COLOR = '#FFFFFF';
+export const ANNOTATION_FONT_FAMILY = 'Inter, system-ui, sans-serif';
+export const TEXT_LINE_HEIGHT = 1.25;
+export const MAX_TEXT_LENGTH = 2000;
+export const MOSAIC_INTENSITY_RANGE: Readonly<{ min: number; max: number }> = Object.freeze({
+  min: 1,
+  max: 10,
+});
+
+const hexColor = /^#[0-9a-fA-F]{6}$/;
+
+export function arrowHeadSize(strokeWidth: number): number {
+  return 4 * strokeWidth + 6;
+}
+
+export function stepRadius(scale: number): number {
+  return 14 * scale;
+}
+
+export function textFontPx(fontSizePt: number, scale: number): number {
+  return fontSizePt * scale;
+}
+
+export function mosaicBlock(intensity: number, scale: number): number {
+  const level = Math.min(
+    MOSAIC_INTENSITY_RANGE.max,
+    Math.max(MOSAIC_INTENSITY_RANGE.min, Math.round(intensity)),
+  );
+  return Math.round(Math.max(4, level * 3) * scale);
+}
+
+export function isHexColor(v: string): boolean {
+  return hexColor.test(v);
+}

@@ -1,0 +1,57 @@
+export type ToolId =
+  'rect' | 'ellipse' | 'line' | 'arrow' | 'pen' | 'highlighter' | 'mosaic' | 'text' | 'step';
+export type StrokeLevel = 'thin' | 'medium' | 'thick';
+export interface Pt {
+  x: number;
+  y: number;
+}
+export interface Box {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+export interface Modifiers {
+  shift: boolean;
+  alt: boolean;
+  meta: boolean;
+  ctrl: boolean;
+}
+export type ShapeId = number;
+export type Shape =
+  | { id: ShapeId; kind: 'rect'; box: Box; color: string; strokeWidth: number }
+  | { id: ShapeId; kind: 'ellipse'; box: Box; color: string; strokeWidth: number }
+  | { id: ShapeId; kind: 'line'; a: Pt; b: Pt; color: string; strokeWidth: number }
+  | {
+      id: ShapeId;
+      kind: 'arrow';
+      a: Pt;
+      b: Pt;
+      color: string;
+      strokeWidth: number;
+      headSize: number;
+    }
+  | { id: ShapeId; kind: 'pen'; points: readonly number[]; color: string; strokeWidth: number }
+  | {
+      id: ShapeId;
+      kind: 'highlighter';
+      points: readonly number[];
+      color: string;
+      strokeWidth: number;
+    }
+  | { id: ShapeId; kind: 'mosaic'; box: Box; block: number }
+  | { id: ShapeId; kind: 'text'; at: Pt; text: string; color: string; fontPx: number }
+  | { id: ShapeId; kind: 'step'; center: Pt; color: string; radius: number };
+export type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
+export type ShapeDraft = DistributiveOmit<Shape, 'id'>;
+export interface ToolStyle {
+  color: string;
+  stroke: StrokeLevel;
+  fontSizePt: number;
+  mosaicIntensity: number;
+}
+export interface FramePixels {
+  data: Uint8ClampedArray;
+  width: number;
+  height: number;
+}

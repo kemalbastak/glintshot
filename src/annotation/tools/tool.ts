@@ -1,0 +1,46 @@
+import type { Box, Modifiers, Pt, ShapeDraft, ToolId, ToolStyle } from '../types';
+import { ArrowTool } from './arrow';
+import { EllipseTool } from './ellipse';
+import { HighlighterTool } from './highlighter';
+import { LineTool } from './line';
+import { MosaicTool } from './mosaic';
+import { PenTool } from './pen';
+import { RectTool } from './rect';
+import { StepTool } from './step';
+import { TextTool } from './text';
+
+export interface ToolContext {
+  style: ToolStyle;
+  scale: number;
+  bounds: Box;
+}
+
+export type ToolOutcome =
+  | { kind: 'none' }
+  | { kind: 'preview'; draft: ShapeDraft }
+  | { kind: 'commit'; draft: ShapeDraft }
+  | { kind: 'edit-text'; at: Pt };
+
+export interface ToolController {
+  readonly id: ToolId;
+  down(p: Pt, m: Modifiers, ctx: ToolContext): ToolOutcome;
+  move(p: Pt, m: Modifiers, ctx: ToolContext): ToolOutcome;
+  up(p: Pt, m: Modifiers, ctx: ToolContext): ToolOutcome;
+  cancel(): void;
+}
+
+const factories: Readonly<Record<ToolId, () => ToolController>> = {
+  rect: () => new RectTool(),
+  ellipse: () => new EllipseTool(),
+  line: () => new LineTool(),
+  arrow: () => new ArrowTool(),
+  pen: () => new PenTool(),
+  highlighter: () => new HighlighterTool(),
+  mosaic: () => new MosaicTool(),
+  text: () => new TextTool(),
+  step: () => new StepTool(),
+};
+
+export function createTool(id: ToolId): ToolController {
+  return factories[id]();
+}

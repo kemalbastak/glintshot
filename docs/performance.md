@@ -86,3 +86,21 @@ remaining 25 ms are for xcap's capture and copies, which S1 still has to measure
 | `clipboard_write_readback_dims`   | pass (37 × 23 PNG read back from `NSPasteboard` as 37 × 23)                      |
 | `monitor_frame_sizes_match_scale` | `PermissionDenied`                                                               |
 | `display_color_space_recorded`    | colour spaces and synthetic conversion recorded; capture loop `PermissionDenied` |
+
+## Spike S6: 5K canvas export in WebKit
+
+Status: **pass (canvas test)**; the manual check in the real WKWebView overlay follows with task 11.
+Decision rule (technical design, Spikes): failure → tile export rows (TD change). No failure, so
+`exportSelection` keeps the single-stage path.
+
+Method: `tests/canvas/large-export.test.ts` (`pnpm test:canvas`), Vitest browser mode with
+Playwright WebKit (UA `Version/27.2 Safari/605.1.15`), `deviceScaleFactor: 2` so Konva runs at
+`pixelRatio` 2 as in the Retina overlay. Frame 5120 × 2880 RGBA noise; document with a mosaic
+(1200 × 700, block 36), a rect, a highlighter, an arrow, a text and a step badge; selection = the whole
+frame. The export layer canvas is set to `pixelRatio` 1, so no 2× backing store (10240 × 5760) is
+allocated.
+
+| Date       | Output                             | Result                                      | Time (3 runs, ms) |
+| ---------- | ---------------------------------- | ------------------------------------------- | ----------------- |
+| 2026-12-11 | 5120 × 2880 (2×)                   | exact size, frame pixel, mosaic block, rect | 89, 93, 88        |
+| 2026-12-11 | 2560 × 1440 (`saveRetina2x=false`) | exact size after high-quality downscale     | 105, 87, 87       |
