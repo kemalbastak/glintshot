@@ -27,7 +27,9 @@ describe('invokeCommand', () => {
       return permission;
     });
     await expect(invokeCommand('permission_status', {})).resolves.toEqual(permission);
-    await invokeCommand('quick_card_hover', { shotId: 3, hovering: true }).catch(() => undefined);
+    await expect(
+      invokeCommand('quick_card_hover', { shotId: 3, hovering: true }),
+    ).rejects.toMatchObject({ code: 'internal' });
     expect(calls).toEqual([
       ['permission_status', {}],
       ['quick_card_hover', { shotId: 3, hovering: true }],
