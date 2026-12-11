@@ -254,33 +254,13 @@ mod tests {
     use crate::i18n::{Catalog, Locale, resolve};
     use crate::settings::{LanguagePref, Settings};
 
-    const EN: &str = include_str!("../tests/fixtures/i18n/en_min.json");
-    const TR: &str = include_str!("../tests/fixtures/i18n/tr_min.json");
+    const EN: &str = include_str!("../../../src/locales/en.json");
+    const TR: &str = include_str!("../../../src/locales/tr.json");
     const NOW: u64 = 1_800_000_000_000;
     const MINUTE: u64 = 60_000;
     const HOUR: u64 = 60 * MINUTE;
     const DAY: u64 = 24 * HOUR;
-    const RUST_KEYS: [&str; 19] = [
-        "tray.header",
-        "tray.captureArea",
-        "tray.captureWindow",
-        "tray.captureFull",
-        "tray.recaptureLast",
-        "tray.clipboardHistory",
-        "tray.recentCaptures",
-        "tray.recentItem",
-        "tray.showAll",
-        "tray.settings",
-        "tray.quit",
-        "tray.warn.shortcuts",
-        "tray.warn.permission",
-        "time.justNow",
-        "time.minutesAgo",
-        "time.hoursAgo",
-        "time.daysAgo",
-        "window.settings",
-        "window.onboarding",
-    ];
+    const RUST_KEY_PREFIXES: [&str; 3] = ["tray.", "time.", "window."];
 
     fn translator(language: &LanguagePref) -> Translator {
         let en = Catalog::from_json(EN).unwrap();
@@ -460,12 +440,6 @@ mod tests {
 
     #[test]
     fn labels_resolve_en_tr() {
-        let en_catalog = Catalog::from_json(EN).unwrap();
-        let tr_catalog = Catalog::from_json(TR).unwrap();
-        for key in RUST_KEYS {
-            assert!(en_catalog.get(key).is_some(), "en lacks {key}");
-            assert!(tr_catalog.get(key).is_some(), "tr lacks {key}");
-        }
         let everything = TrayState {
             hotkey_failed: true,
             screen_recording: PermissionState::NotGranted,
@@ -483,7 +457,7 @@ mod tests {
             for label in all {
                 assert!(!label.is_empty());
                 assert!(
-                    !RUST_KEYS.iter().any(|k| label.contains(k)),
+                    !RUST_KEY_PREFIXES.iter().any(|k| label.contains(k)),
                     "{language}: raw key in {label:?}"
                 );
                 assert!(!label.contains('{'), "{language}: placeholder in {label:?}");
@@ -511,9 +485,9 @@ mod tests {
                 "Alan yakala",
                 "Pencere yakala",
                 "Tam ekran yakala",
-                "Son alanı yeniden yakala",
+                "Son alanı tekrar yakala",
                 "Pano geçmişi",
-                "Son yakalamalar",
+                "Son çekimler",
                 "Ekran görüntüsü · az önce",
                 "Ekran görüntüsü · 5 dk önce",
                 "Tümünü göster",

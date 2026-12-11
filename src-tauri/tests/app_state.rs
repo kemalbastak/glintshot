@@ -1,0 +1,118 @@
+#![cfg(feature = "test-harness")]
+
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+
+use glintshot_app::app_state::{AppState, StateParts, assemble_state};
+use glintshot_app::paths::AppPaths;
+use glintshot_app::setup::show_settings_reset;
+use glintshot_app::{TestDeps, build_app};
+use glintshot_core::capture::controller::ToastKey;
+use glintshot_core::capture::mock::{MockCapturer, layout_of, monitor};
+use glintshot_core::clipboard::mock::MockClipboard;
+use glintshot_core::clock::{LocalDateTime, MockClock};
+use glintshot_core::i18n::Locale;
+use glintshot_core::settings::Platform;
+use glintshot_core::shortcut::mock::MockRegistrar;
+use glintshot_core::system::PermissionState;
+use glintshot_core::system::mock::{
+    MockAppInfo, MockAutostart, MockPermissions, MockSound, MockSystemEvents,
+};
+use glintshot_core::ui_port::mock::{MockScheduler, MockUi, UiCall};
+use glintshot_platform::fs::StdFs;
+use glintshot_platform::{MainThreadRunner, PlatformServices, QueuedRunner};
+use tauri::Manager;
+use tauri::test::{mock_builder, mock_context, noop_assets};
+
+const LOCAL: LocalDateTime = LocalDateTime {
+    year: 2026,
+    month: 12,
+    day: 11,
+    hour: 9,
+    minute: 30,
+    second: 0,
+};
+
+fn inline_runner() -> Arc<dyn MainThreadRunner> {
+    Arc::new(QueuedRunner::new(
+        Arc::new(|job| {
+            job();
+            Ok(())
+        }),
+        Arc::new(|| true),
+    ))
+}
+
+fn parts(dir: &Path, ui: Arc<MockUi>, system_locale: Option<&str>) -> StateParts {
+    let layout = layout_of(vec![monitor(1, 0.0, 1728.0, 1117.0, 2.0)]);
+    StateParts {
+        services: PlatformServices {
+            capturer: Arc::new(MockCapturer::new(layout)),
+            clipboard: Arc::new(MockClipboard::default()),
+            permissions: Arc::new(MockPermissions::new(PermissionState::Granted)),
+            app_info: Arc::new(MockAppInfo::new(1)),
+            system_events: Arc::new(MockSystemEvents::default()),
+            sound: Arc::new(MockSound::default()),
+            clock: Arc::new(MockClock::new(0, 1_800_000_000_000, LOCAL)),
+            fs: Arc::new(StdFs),
+        },
+        runner: inline_runner(),
+        ui,
+        scheduler: Arc::new(MockScheduler::new()),
+        registrar: Arc::new(MockRegistrar::new()),
+        autostart: Arc::new(MockAutostart::default()),
+        enrich_layout: Arc::new(|_| {}),
+        paths: AppPaths::in_dirs(&dir.join("data"), &dir.join("pictures")),
+        platform: Platform::MacOs,
+        system_locale: system_locale.map(str::to_owned),
+    }
+}
+
+#[test]
+fn build_app_under_mock_builder_manages_state_without_panic() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = assemble_state(parts(dir.path(), Arc::new(MockUi::new()), None)).unwrap();
+    let app = build_app(mock_builder(), Some(TestDeps { state }))
+        .build(mock_context(noop_assets()))
+        .unwrap();
+    let managed = app.try_state::<AppState>();
+    assert!(managed.is_some());
+    assert!(app.handle().menu().is_none());
+}
+
+#[test]
+fn assemble_state_resolves_translator_from_system_locale() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = assemble_state(parts(dir.path(), Arc::new(MockUi::new()), Some("tr-TR"))).unwrap();
+    let translator = state.translator.read().unwrap();
+    assert_eq!(translator.locale(), Locale::Tr);
+    assert_eq!(translator.t("tray.captureArea"), "Alan yakala");
+    assert!(!state.flags.settings_reset_pending.load(Ordering::SeqCst));
+    assert!(state.paths.settings.exists());
+}
+
+#[test]
+fn corrupt_settings_flag_one_time_reset_toast() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = AppPaths::in_dirs(&dir.path().join("data"), &dir.path().join("pictures"));
+    std::fs::create_dir_all(&paths.data).unwrap();
+    std::fs::write(&paths.settings, b"[not an object").unwrap();
+    let ui = Arc::new(MockUi::new());
+    let state = assemble_state(parts(dir.path(), Arc::clone(&ui), None)).unwrap();
+    assert!(state.flags.settings_reset_pending.load(Ordering::SeqCst));
+
+    show_settings_reset(&state);
+    show_settings_reset(&state);
+
+    let toasts: Vec<ToastKey> = ui
+        .calls()
+        .into_iter()
+        .filter_map(|call| match call {
+            UiCall::Toast { spec, .. } => Some(spec.key),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(toasts, [ToastKey::SettingsReset]);
+    assert!(!state.flags.settings_reset_pending.load(Ordering::SeqCst));
+}

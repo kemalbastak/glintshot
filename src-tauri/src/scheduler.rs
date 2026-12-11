@@ -1,0 +1,123 @@
+use std::time::Duration;
+
+use glintshot_core::capture::controller::ControllerEvent;
+use glintshot_core::shots::ShotId;
+use glintshot_core::ui_port::{ScheduledEvent, Scheduler, ToastId};
+use tauri::{AppHandle, Runtime};
+
+use crate::app_state::AppState;
+use crate::managed_state;
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum ScheduledTarget {
+    Driver(ControllerEvent),
+    CardTick { shot: ShotId, generation: u64 },
+    ToastExpire(ToastId),
+}
+
+pub fn route(ev: ScheduledEvent) -> ScheduledTarget {
+    match ev {
+        ScheduledEvent::PaintTimeout { capture } => {
+            ScheduledTarget::Driver(ControllerEvent::PaintTimeout { capture })
+        }
+        ScheduledEvent::StageTimeout { capture } => {
+            ScheduledTarget::Driver(ControllerEvent::StageTimeout { capture })
+        }
+        ScheduledEvent::CardTick { shot, generation } => {
+            ScheduledTarget::CardTick { shot, generation }
+        }
+        ScheduledEvent::ToastExpire { id } => ScheduledTarget::ToastExpire(id),
+    }
+}
+
+pub fn deliver(state: &AppState, ev: ScheduledEvent) {
+    match route(ev) {
+        ScheduledTarget::Driver(event) => {
+            if let Err(error) = state.driver.dispatch(event) {
+                tracing::warn!(code = "scheduled_dispatch_failed", error = %error);
+            }
+        }
+        ScheduledTarget::CardTick { shot, generation } => {
+            let now = state.platform.clock.monotonic_ms();
+            if state.post.card_tick(shot, generation, now) {
+                tracing::debug!(shot = shot.0, "card_dismissed");
+            }
+        }
+        ScheduledTarget::ToastExpire(id) => state.post.toast_expired(id),
+    }
+}
+
+pub fn run_blocking(op: &'static str, job: impl FnOnce() + Send + 'static) {
+    tauri::async_runtime::spawn(async move {
+        if let Err(error) = tauri::async_runtime::spawn_blocking(job).await {
+            tracing::error!(code = "blocking_job_failed", op, error = %error);
+        }
+    });
+}
+
+pub struct TauriScheduler<R: Runtime> {
+    app: AppHandle<R>,
+}
+
+impl<R: Runtime> TauriScheduler<R> {
+    pub fn new(app: AppHandle<R>) -> Self {
+        Self { app }
+    }
+}
+
+impl<R: Runtime> Scheduler for TauriScheduler<R> {
+    fn schedule(&self, after_ms: u64, ev: ScheduledEvent) {
+        let app = self.app.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(after_ms)).await;
+            run_blocking("scheduled_event", move || {
+                if let Some(state) = managed_state(&app) {
+                    deliver(&state, ev);
+                }
+            });
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use glintshot_core::capture::CaptureId;
+
+    use super::*;
+
+    #[test]
+    fn tokio_time_enabled_on_tauri_runtime() {
+        let started = std::time::Instant::now();
+        tauri::async_runtime::block_on(async {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        });
+        assert!(started.elapsed() >= Duration::from_millis(1));
+    }
+
+    #[test]
+    fn scheduled_events_map_to_controller_events() {
+        let capture = CaptureId(4);
+        assert_eq!(
+            route(ScheduledEvent::PaintTimeout { capture }),
+            ScheduledTarget::Driver(ControllerEvent::PaintTimeout { capture })
+        );
+        assert_eq!(
+            route(ScheduledEvent::StageTimeout { capture }),
+            ScheduledTarget::Driver(ControllerEvent::StageTimeout { capture })
+        );
+        assert_eq!(
+            route(ScheduledEvent::CardTick {
+                shot: ShotId(2),
+                generation: 3
+            }),
+            ScheduledTarget::CardTick {
+                shot: ShotId(2),
+                generation: 3
+            }
+        );
+        assert_eq!(
+            route(ScheduledEvent::ToastExpire { id: ToastId(5) }),
+            ScheduledTarget::ToastExpire(ToastId(5))
+        );
+    }
+}

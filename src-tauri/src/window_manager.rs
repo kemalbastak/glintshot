@@ -1,0 +1,612 @@
+use std::path::Path;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use glintshot_core::capture::CaptureId;
+use glintshot_core::capture::controller::CloseReason;
+use glintshot_core::capture::frame_cache::FrameMeta;
+use glintshot_core::errors::PlatformError;
+use glintshot_core::geometry::{
+    LogicalPoint, LogicalRect, LogicalSize, MonitorId, MonitorInfo, MonitorLayout, TopologyDiff,
+    overlay_window_frame, place_quick_card,
+};
+use glintshot_core::quick_card::{CARD_MARGIN, CARD_SIZE, QuickCardView};
+use glintshot_core::settings::Settings;
+use glintshot_core::shots::ShotId;
+use glintshot_core::ui_port::{ToastId, ToastSpec, UiError, UiPort};
+use glintshot_platform::{current_platform, on_main};
+use tauri::{
+    AppHandle, Manager, Runtime, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
+};
+
+use crate::dto::{
+    CaptureBeginEvent, CaptureEndEvent, FrameMetaView, MonitorView, QuickCardHideEvent,
+    ToastHideEvent, ToastView, ToolDefaultsView, close_reason_name, platform_name,
+};
+use crate::events::{EventName, emit_to};
+use crate::main_thread::TauriMainThread;
+use crate::{managed_state, platform, tray};
+
+pub const QUICK_CARD_LABEL: &str = "quick-card";
+pub const SETTINGS_LABEL: &str = "settings";
+pub const ONBOARDING_LABEL: &str = "onboarding";
+const OVERLAY_PREFIX: &str = "overlay-";
+const DOCK_WINDOWS: [&str; 2] = [SETTINGS_LABEL, ONBOARDING_LABEL];
+const WINDOW_TITLE: &str = "Glintshot";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OverlayShowStrategy {
+    AlphaFade,
+    ShowAfterPaint,
+}
+
+pub const OVERLAY_SHOW_STRATEGY: OverlayShowStrategy = OverlayShowStrategy::AlphaFade;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CardWindowConfig {
+    pub focusable: bool,
+    pub focused: bool,
+    pub accept_first_mouse: bool,
+    pub visible: bool,
+    pub always_on_top: bool,
+    pub content_protected: bool,
+    pub decorations: bool,
+    pub skip_taskbar: bool,
+}
+
+pub fn card_window_config() -> CardWindowConfig {
+    CardWindowConfig {
+        focusable: false,
+        focused: false,
+        accept_first_mouse: true,
+        visible: false,
+        always_on_top: true,
+        content_protected: true,
+        decorations: false,
+        skip_taskbar: true,
+    }
+}
+
+pub fn overlay_label(id: MonitorId) -> String {
+    format!("{OVERLAY_PREFIX}{}", id.0)
+}
+
+pub fn logical_cursor(x: f64, y: f64, scale: f64) -> LogicalPoint {
+    LogicalPoint {
+        x: x / scale,
+        y: y / scale,
+    }
+}
+
+struct DockWindow {
+    label: &'static str,
+    url: &'static str,
+    title_key: &'static str,
+    size: LogicalSize,
+}
+
+const SETTINGS_WINDOW: DockWindow = DockWindow {
+    label: SETTINGS_LABEL,
+    url: "windows/settings/index.html",
+    title_key: "window.settings",
+    size: LogicalSize {
+        width: 720.0,
+        height: 560.0,
+    },
+};
+
+const ONBOARDING_WINDOW: DockWindow = DockWindow {
+    label: ONBOARDING_LABEL,
+    url: "windows/onboarding/index.html",
+    title_key: "window.onboarding",
+    size: LogicalSize {
+        width: 560.0,
+        height: 620.0,
+    },
+};
+
+#[derive(Debug, Default)]
+struct CardPlacement {
+    shot: Option<ShotId>,
+    area: Option<LogicalRect>,
+}
+
+pub struct WindowManager<R: Runtime> {
+    app: AppHandle<R>,
+    runner: TauriMainThread,
+    card: Mutex<CardPlacement>,
+}
+
+fn tauri_failed(operation: &'static str) -> impl FnOnce(tauri::Error) -> UiError {
+    move |error| {
+        tracing::warn!(code = "window_failed", operation, error = %error);
+        UiError::Tauri { operation }
+    }
+}
+
+fn main_failed(operation: &'static str) -> impl FnOnce(PlatformError) -> UiError {
+    move |error| {
+        tracing::warn!(code = "main_thread_failed", operation, error = %error);
+        UiError::Tauri { operation }
+    }
+}
+
+fn missing(label: String) -> UiError {
+    UiError::WindowMissing { label }
+}
+
+fn primary_area(layout: &MonitorLayout) -> Option<LogicalRect> {
+    let monitors = layout.monitors();
+    monitors
+        .iter()
+        .find(|m| m.is_primary)
+        .or_else(|| monitors.first())
+        .map(|m| m.work_area.unwrap_or(m.logical))
+}
+
+impl<R: Runtime> WindowManager<R> {
+    pub fn new(app: AppHandle<R>) -> Self {
+        let runner = TauriMainThread::new(app.clone());
+        Self {
+            app,
+            runner,
+            card: Mutex::new(CardPlacement::default()),
+        }
+    }
+
+    fn card(&self) -> MutexGuard<'_, CardPlacement> {
+        self.card.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn on_main(
+        &self,
+        op: &'static str,
+        f: impl FnOnce() -> Result<(), UiError> + Send + 'static,
+    ) -> Result<(), UiError> {
+        on_main(&self.runner, op, f).map_err(main_failed(op))?
+    }
+
+    fn window(&self, label: &str) -> Option<WebviewWindow<R>> {
+        self.app.get_webview_window(label)
+    }
+
+    fn translate(&self, key: &str) -> String {
+        managed_state(&self.app).map_or_else(
+            || key.to_owned(),
+            |state| {
+                state
+                    .translator
+                    .read()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .t(key)
+            },
+        )
+    }
+
+    fn tool_defaults(&self) -> ToolDefaultsView {
+        match managed_state(&self.app) {
+            Some(state) => {
+                let last = state.app_state.snapshot().last_tool;
+                ToolDefaultsView::new(&state.settings.get(), last.as_ref())
+            }
+            None => {
+                ToolDefaultsView::new(&Settings::defaults(current_platform(), Path::new("")), None)
+            }
+        }
+    }
+
+    fn create_overlay(&self, monitor: &MonitorInfo) -> Result<WebviewWindow<R>, UiError> {
+        let rect = overlay_window_frame(monitor);
+        let window = WebviewWindowBuilder::new(
+            &self.app,
+            overlay_label(monitor.id),
+            WebviewUrl::App("windows/overlay/index.html".into()),
+        )
+        .title(WINDOW_TITLE)
+        .position(rect.x, rect.y)
+        .inner_size(rect.width, rect.height)
+        .decorations(false)
+        .transparent(true)
+        .resizable(false)
+        .shadow(false)
+        .visible(false)
+        .focused(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .visible_on_all_workspaces(true)
+        .content_protected(true)
+        .build()
+        .map_err(tauri_failed("create_overlay"))?;
+        let target = window.clone();
+        self.on_main("overlay_policy", move || {
+            platform::apply_overlay_policy(&target)
+        })?;
+        Ok(window)
+    }
+
+    fn overlay(&self, monitor: &MonitorInfo) -> Result<WebviewWindow<R>, UiError> {
+        match self.window(&overlay_label(monitor.id)) {
+            Some(window) => Ok(window),
+            None => self.create_overlay(monitor),
+        }
+    }
+
+    fn overlays(&self) -> Vec<WebviewWindow<R>> {
+        self.app
+            .webview_windows()
+            .into_iter()
+            .filter(|(label, _)| label.starts_with(OVERLAY_PREFIX))
+            .map(|(_, window)| window)
+            .collect()
+    }
+
+    pub fn ensure_overlays(&self, layout: &MonitorLayout) -> Result<(), UiError> {
+        for monitor in layout.monitors() {
+            self.overlay(monitor)?;
+        }
+        Ok(())
+    }
+
+    fn quick_card(&self) -> Result<WebviewWindow<R>, UiError> {
+        if let Some(window) = self.window(QUICK_CARD_LABEL) {
+            return Ok(window);
+        }
+        let config = card_window_config();
+        let window = WebviewWindowBuilder::new(
+            &self.app,
+            QUICK_CARD_LABEL,
+            WebviewUrl::App("windows/quick-card/index.html".into()),
+        )
+        .title(WINDOW_TITLE)
+        .inner_size(CARD_SIZE.width, CARD_SIZE.height)
+        .resizable(false)
+        .transparent(true)
+        .shadow(false)
+        .focusable(config.focusable)
+        .focused(config.focused)
+        .accept_first_mouse(config.accept_first_mouse)
+        .visible(config.visible)
+        .always_on_top(config.always_on_top)
+        .content_protected(config.content_protected)
+        .decorations(config.decorations)
+        .skip_taskbar(config.skip_taskbar)
+        .build()
+        .map_err(tauri_failed("create_quick_card"))?;
+        let target = window.clone();
+        self.on_main("card_policy", move || platform::apply_card_policy(&target))?;
+        Ok(window)
+    }
+
+    pub fn ensure_quick_card(&self) -> Result<(), UiError> {
+        self.quick_card().map(|_| ())
+    }
+
+    fn open_dock_window(&self, spec: &DockWindow) -> Result<(), UiError> {
+        let window = match self.window(spec.label) {
+            Some(window) => window,
+            None => {
+                let window = WebviewWindowBuilder::new(
+                    &self.app,
+                    spec.label,
+                    WebviewUrl::App(spec.url.into()),
+                )
+                .title(self.translate(spec.title_key))
+                .inner_size(spec.size.width, spec.size.height)
+                .center()
+                .content_protected(true)
+                .visible(false)
+                .build()
+                .map_err(tauri_failed("create_window"))?;
+                let app = self.app.clone();
+                let label = spec.label;
+                window.on_window_event(move |event| {
+                    if let WindowEvent::Destroyed = event {
+                        sync_dock(&app, label);
+                    }
+                });
+                window
+            }
+        };
+        platform::set_dock_visible(&self.app, true);
+        window.show().map_err(tauri_failed("show_window"))?;
+        window.set_focus().map_err(tauri_failed("focus_window"))
+    }
+
+    pub fn open_settings(&self) -> Result<(), UiError> {
+        self.open_dock_window(&SETTINGS_WINDOW)
+    }
+
+    pub fn close_onboarding(&self) -> Result<(), UiError> {
+        match self.window(ONBOARDING_LABEL) {
+            Some(window) => window.close().map_err(tauri_failed("close_onboarding")),
+            None => Ok(()),
+        }
+    }
+
+    fn card_area(&self) -> Option<LogicalRect> {
+        let stored = self.card().area;
+        stored.or_else(|| managed_state(&self.app).and_then(|s| primary_area(&s.driver.layout())))
+    }
+
+    fn frame_card(&self, rect: LogicalRect, order_front: bool) -> Result<(), UiError> {
+        let window = self.quick_card()?;
+        self.on_main("frame_quick_card", move || {
+            platform::set_frame_exact(&window, rect)?;
+            if order_front {
+                platform::order_front_regardless(&window)?;
+            }
+            Ok(())
+        })
+    }
+
+    pub fn resize_quick_card(&self, size: LogicalSize) -> Result<(), UiError> {
+        let area = self
+            .card_area()
+            .ok_or_else(|| missing(QUICK_CARD_LABEL.to_owned()))?;
+        self.frame_card(place_quick_card(area, size, CARD_MARGIN), true)
+    }
+
+    fn remember_card_monitor(&self, monitor: &MonitorInfo) -> LogicalRect {
+        let area = monitor.work_area.unwrap_or(monitor.logical);
+        self.card().area = Some(area);
+        area
+    }
+}
+
+fn sync_dock<R: Runtime>(app: &AppHandle<R>, closing: &str) {
+    let visible = DOCK_WINDOWS
+        .iter()
+        .filter(|label| **label != closing)
+        .any(|label| app.get_webview_window(label).is_some());
+    platform::set_dock_visible(app, visible);
+}
+
+pub fn open_settings_from<R: Runtime>(app: &AppHandle<R>) {
+    let opened = match app.try_state::<Arc<WindowManager<R>>>() {
+        Some(manager) => manager.open_settings(),
+        None => WindowManager::new(app.clone()).open_settings(),
+    };
+    if let Err(error) = opened {
+        tracing::warn!(code = "open_settings_failed", error = %error);
+    }
+}
+
+impl<R: Runtime> UiPort for WindowManager<R> {
+    fn quick_card_visible(&self) -> bool {
+        self.window(QUICK_CARD_LABEL).is_some_and(|window| {
+            window.is_visible().unwrap_or_else(|error| {
+                tracing::warn!(code = "card_visibility_failed", error = %error);
+                false
+            })
+        })
+    }
+
+    fn hide_quick_card(&self) -> Result<(), UiError> {
+        let Some(window) = self.window(QUICK_CARD_LABEL) else {
+            return Ok(());
+        };
+        self.on_main("hide_quick_card", move || {
+            window.hide().map_err(tauri_failed("hide_quick_card"))
+        })
+    }
+
+    fn present_overlays(
+        &self,
+        capture: CaptureId,
+        frames: &[FrameMeta],
+        layout: &MonitorLayout,
+    ) -> Result<(), UiError> {
+        let cursor = self.cursor_monitor(layout);
+        let tools = self.tool_defaults();
+        let platform_label = platform_name(current_platform());
+        for meta in frames {
+            let monitor = layout
+                .get(meta.monitor)
+                .ok_or_else(|| missing(overlay_label(meta.monitor)))?;
+            let window = self.overlay(monitor)?;
+            let rect = overlay_window_frame(monitor);
+            let target = window.clone();
+            self.on_main("present_overlay", move || {
+                platform::set_frame_exact(&target, rect)?;
+                match OVERLAY_SHOW_STRATEGY {
+                    OverlayShowStrategy::AlphaFade => {
+                        platform::set_alpha(&target, 0.0)?;
+                        platform::order_front_regardless(&target)
+                    }
+                    OverlayShowStrategy::ShowAfterPaint => Ok(()),
+                }
+            })?;
+            let event = CaptureBeginEvent {
+                capture_id: capture.0,
+                monitor: MonitorView::from(monitor),
+                frame: FrameMetaView::from(meta),
+                tools: tools.clone(),
+                platform: platform_label,
+                cursor_here: cursor == Some(monitor.id),
+            };
+            emit_to(&self.app, window.label(), EventName::CaptureBegin, &event)?;
+        }
+        Ok(())
+    }
+
+    fn reveal_overlay(&self, monitor: MonitorId, focus: bool) -> Result<(), UiError> {
+        let label = overlay_label(monitor);
+        let window = self.window(&label).ok_or_else(|| missing(label))?;
+        self.on_main("reveal_overlay", move || {
+            if OVERLAY_SHOW_STRATEGY == OverlayShowStrategy::ShowAfterPaint {
+                platform::order_front_regardless(&window)?;
+            }
+            platform::set_alpha(&window, 1.0)?;
+            if focus {
+                window.set_focus().map_err(tauri_failed("focus_overlay"))?;
+            }
+            Ok(())
+        })
+    }
+
+    fn close_overlays(&self, capture: CaptureId, reason: &CloseReason) -> Result<(), UiError> {
+        let overlays = self.overlays();
+        let labels: Vec<String> = overlays.iter().map(|w| w.label().to_owned()).collect();
+        self.on_main("close_overlays", move || {
+            for window in &overlays {
+                platform::set_alpha(window, 0.0)?;
+                window.hide().map_err(tauri_failed("hide_overlay"))?;
+            }
+            Ok(())
+        })?;
+        let end = CaptureEndEvent {
+            capture_id: capture.0,
+            reason: close_reason_name(reason),
+        };
+        for label in &labels {
+            emit_to(&self.app, label, EventName::CaptureEnd, &end)?;
+        }
+        Ok(())
+    }
+
+    fn rebuild_overlays(&self, layout: &MonitorLayout, diff: &TopologyDiff) -> Result<(), UiError> {
+        for id in &diff.removed {
+            if let Some(window) = self.window(&overlay_label(*id)) {
+                window.destroy().map_err(tauri_failed("destroy_overlay"))?;
+            }
+        }
+        for id in diff.changed.iter().chain(&diff.added) {
+            let Some(monitor) = layout.get(*id) else {
+                continue;
+            };
+            let window = self.overlay(monitor)?;
+            let rect = overlay_window_frame(monitor);
+            self.on_main("reframe_overlay", move || {
+                platform::set_frame_exact(&window, rect)
+            })?;
+        }
+        Ok(())
+    }
+
+    fn cursor_monitor(&self, layout: &MonitorLayout) -> Option<MonitorId> {
+        let cursor = match self.app.cursor_position() {
+            Ok(cursor) => cursor,
+            Err(error) => {
+                tracing::warn!(code = "cursor_position_failed", error = %error);
+                return None;
+            }
+        };
+        let scale = match self.app.monitor_from_point(cursor.x, cursor.y) {
+            Ok(Some(monitor)) => monitor.scale_factor(),
+            Ok(None) => return None,
+            Err(error) => {
+                tracing::warn!(code = "monitor_from_point_failed", error = %error);
+                return None;
+            }
+        };
+        layout.monitor_at(logical_cursor(cursor.x, cursor.y, scale))
+    }
+
+    fn open_onboarding(&self) -> Result<(), UiError> {
+        self.open_dock_window(&ONBOARDING_WINDOW)
+    }
+
+    fn show_quick_card(&self, view: &QuickCardView, monitor: &MonitorInfo) -> Result<(), UiError> {
+        let area = self.remember_card_monitor(monitor);
+        self.card().shot = Some(view.shot_id);
+        self.frame_card(place_quick_card(area, CARD_SIZE, CARD_MARGIN), false)?;
+        emit_to(&self.app, QUICK_CARD_LABEL, EventName::QuickCardShow, view)
+    }
+
+    fn hide_quick_card_view(&self) -> Result<(), UiError> {
+        let shot = self.card().shot.take();
+        let Some(window) = self.window(QUICK_CARD_LABEL) else {
+            return Ok(());
+        };
+        if let Some(shot) = shot {
+            emit_to(
+                &self.app,
+                QUICK_CARD_LABEL,
+                EventName::QuickCardHide,
+                &QuickCardHideEvent { shot_id: shot.0 },
+            )?;
+        }
+        self.on_main("hide_quick_card_view", move || {
+            window.hide().map_err(tauri_failed("hide_quick_card"))
+        })
+    }
+
+    fn toast(&self, spec: &ToastSpec, monitor: Option<&MonitorInfo>) -> Result<(), UiError> {
+        self.ensure_quick_card()?;
+        if let Some(monitor) = monitor
+            && !self.quick_card_visible()
+        {
+            self.remember_card_monitor(monitor);
+        }
+        emit_to(
+            &self.app,
+            QUICK_CARD_LABEL,
+            EventName::ToastShow,
+            &ToastView::from(spec),
+        )
+    }
+
+    fn close_toast(&self, id: ToastId) -> Result<(), UiError> {
+        if self.window(QUICK_CARD_LABEL).is_none() {
+            return Ok(());
+        }
+        emit_to(
+            &self.app,
+            QUICK_CARD_LABEL,
+            EventName::ToastHide,
+            &ToastHideEvent { id: id.0 },
+        )
+    }
+
+    fn refresh_tray(&self) -> Result<(), UiError> {
+        tray::rebuild(&self.app)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use glintshot_core::capture::mock::{layout_of, monitor};
+
+    use super::*;
+
+    #[test]
+    fn overlay_labels_carry_the_monitor_id() {
+        assert_eq!(overlay_label(MonitorId(3)), "overlay-3");
+        assert_eq!(overlay_label(MonitorId(0)), "overlay-0");
+    }
+
+    #[test]
+    fn overlay_show_strategy_defaults_to_alpha_fade() {
+        assert_eq!(OVERLAY_SHOW_STRATEGY, OverlayShowStrategy::AlphaFade);
+    }
+
+    #[test]
+    fn physical_cursor_maps_to_the_logical_monitor() {
+        let layout = layout_of(vec![
+            monitor(1, 0.0, 1728.0, 1117.0, 2.0),
+            monitor(2, 1728.0, 1920.0, 1080.0, 1.0),
+        ]);
+        assert_eq!(
+            layout.monitor_at(logical_cursor(200.0, 100.0, 2.0)),
+            Some(MonitorId(1))
+        );
+        assert_eq!(
+            layout.monitor_at(logical_cursor(1800.0, 10.0, 1.0)),
+            Some(MonitorId(2))
+        );
+    }
+
+    #[test]
+    fn primary_work_area_backs_the_card_placement() {
+        let mut primary = monitor(1, 0.0, 1728.0, 1117.0, 2.0);
+        primary.is_primary = true;
+        let work = LogicalRect {
+            x: 0.0,
+            y: 37.0,
+            width: 1728.0,
+            height: 1080.0,
+        };
+        primary.work_area = Some(work);
+        let layout = layout_of(vec![monitor(2, 1728.0, 800.0, 600.0, 1.0), primary]);
+        assert_eq!(primary_area(&layout), Some(work));
+    }
+}
