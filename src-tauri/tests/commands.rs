@@ -2,6 +2,7 @@
 #![allow(clippy::unwrap_used, clippy::panic)]
 
 use std::collections::BTreeMap;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
@@ -9,6 +10,7 @@ use std::sync::{Arc, Mutex};
 use glintshot_app::app_state::{AppState, StateParts, assemble_state};
 use glintshot_app::commands::COMMANDS;
 use glintshot_app::paths::AppPaths;
+use glintshot_app::protocol::serve;
 use glintshot_app::window_manager::WindowShell;
 use glintshot_app::{TestDeps, build_app};
 use glintshot_core::capture::controller::{ControllerEvent, ToastKey};
@@ -30,13 +32,16 @@ use glintshot_core::ui_port::{ToastAction, UiError};
 use glintshot_platform::fs::StdFs;
 use glintshot_platform::{MainThreadRunner, PlatformServices, QueuedRunner};
 use serde_json::{Value, json};
-use tauri::http::{HeaderMap, HeaderName, HeaderValue};
+use tauri::http::{HeaderMap, HeaderName, HeaderValue, Method, Request, StatusCode};
 use tauri::ipc::{CallbackFn, InvokeBody};
 use tauri::test::{
-    INVOKE_KEY, MockRuntime, get_ipc_response, mock_builder, mock_context, noop_assets,
+    INVOKE_KEY, MockRuntime, get_ipc_response, mock_app, mock_builder, mock_context, noop_assets,
 };
 use tauri::webview::InvokeRequest;
-use tauri::{App, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::{App, Listener, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tracing::field::{Field, Visit};
+use tracing::span::{Attributes, Id};
+use tracing_subscriber::layer::{Context, Layer, SubscriberExt};
 
 const LOCAL: LocalDateTime = LocalDateTime {
     year: 2026,
@@ -132,7 +137,17 @@ fn harness(permission: PermissionState) -> Harness {
 }
 
 fn harness_in(permission: PermissionState, context: tauri::Context<MockRuntime>) -> Harness {
+    harness_seeded(permission, context, |_| {})
+}
+
+fn harness_seeded(
+    permission: PermissionState,
+    context: tauri::Context<MockRuntime>,
+    seed: impl FnOnce(&AppPaths),
+) -> Harness {
     let dir = tempfile::tempdir().unwrap();
+    let paths = AppPaths::in_dirs(&dir.path().join("data"), &dir.path().join("pictures"));
+    seed(&paths);
     let layout = layout_of(vec![
         monitor(1, 0.0, 200.0, 100.0, 2.0),
         monitor(2, 200.0, 300.0, 200.0, 1.0),
@@ -158,7 +173,7 @@ fn harness_in(permission: PermissionState, context: tauri::Context<MockRuntime>)
         registrar: Arc::new(MockRegistrar::new()),
         autostart: autostart.clone(),
         enrich_layout: Arc::new(|_| {}),
-        paths: AppPaths::in_dirs(&dir.path().join("data"), &dir.path().join("pictures")),
+        paths,
         platform: Platform::MacOs,
         system_locale: Some("en-US".to_owned()),
     })
@@ -241,6 +256,16 @@ impl Harness {
             );
         }
         self.request(label, "overlay_finish", InvokeBody::Raw(body), headers)
+    }
+
+    fn events(&self, name: &str) -> Arc<Mutex<Vec<Value>>> {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&seen);
+        self.app.listen_any(name, move |event| {
+            let payload = serde_json::from_str(event.payload()).unwrap();
+            sink.lock().unwrap().push(payload);
+        });
+        seen
     }
 
     fn start_capture(&self) -> u64 {
@@ -584,6 +609,12 @@ fn invalid_inputs_table_per_command() {
             "invalid-input",
         ),
         (
+            "settings",
+            "quick_card_hover",
+            json!({"shotId": shot, "hovering": true}),
+            "invalid-input",
+        ),
+        (
             "quick-card",
             "quick_card_layout",
             json!({"width": 0, "height": 0}),
@@ -738,6 +769,12 @@ fn invalid_inputs_table_per_command() {
             json!({"code": "internal", "where": "tray"}),
             "invalid-input",
         ),
+        (
+            "rogue",
+            "report_frontend_error",
+            json!({"code": "internal", "where": "settings"}),
+            "invalid-input",
+        ),
     ];
     for (label, cmd, args, expected) in cases {
         assert_eq!(
@@ -814,6 +851,15 @@ fn invalid_inputs_table_per_command() {
             "{label} {meta:?}"
         );
     }
+    let valid_meta = HeaderMap::from_iter([(
+        HeaderName::from_static("x-glintshot-meta"),
+        HeaderValue::from_str(&meta(capture, 1, 1, 1).to_string()).unwrap(),
+    )]);
+    let json_pixels = InvokeBody::Json(json!([0, 0, 0, 0]));
+    assert_eq!(
+        code(h.request("overlay-1", "overlay_finish", json_pixels, valid_meta)),
+        "invalid-input"
+    );
 
     assert_eq!(
         h.state().driver.active_capture().map(|c| c.0),
@@ -885,6 +931,7 @@ fn overlay_commands_drive_the_capture() {
         ),
         Ok(Value::Null)
     );
+    let claims = h.events("overlay:selection-claimed");
     assert_eq!(
         h.invoke(
             "overlay-1",
@@ -892,6 +939,10 @@ fn overlay_commands_drive_the_capture() {
             json!({"captureId": capture, "monitorId": 1})
         ),
         Ok(Value::Null)
+    );
+    assert_eq!(
+        *claims.lock().unwrap(),
+        [json!({"captureId": capture, "monitorId": 1})]
     );
     assert_eq!(
         h.invoke(
@@ -947,22 +998,125 @@ fn overlay_finish_runs_post_capture_once_and_accepts_export_ms() {
     );
 }
 
-#[test]
-fn overlay_finish_ignores_out_of_range_export_ms() {
-    let h = harness(PermissionState::Granted);
-    let capture = h.start_capture();
-    let outcome = h.finish(
-        "overlay-1",
-        Some(meta(capture, 1, 1, 1)),
-        vec![1; 4],
-        Some("60001"),
-    );
-    assert!(outcome.unwrap()["shotId"].is_u64());
+#[derive(Clone, Default)]
+struct ExportTimes(Arc<Mutex<Vec<u64>>>);
+
+impl Visit for ExportTimes {
+    fn record_u64(&mut self, field: &Field, value: u64) {
+        if field.name() == "export_ms" {
+            self.0.lock().unwrap().push(value);
+        }
+    }
+
+    fn record_debug(&mut self, _: &Field, _: &dyn std::fmt::Debug) {}
+}
+
+impl<S: tracing::Subscriber> Layer<S> for ExportTimes {
+    fn on_new_span(&self, attrs: &Attributes<'_>, _: &Id, _: Context<'_, S>) {
+        attrs.record(&mut self.clone());
+    }
 }
 
 #[test]
-fn remember_tool_state_writes_only_changes_when_remembered() {
+fn overlay_finish_records_only_an_in_range_export_time() {
+    let times = ExportTimes::default();
+    tracing::subscriber::set_global_default(tracing_subscriber::registry().with(times.clone()))
+        .unwrap();
+    for export_ms in ["4321", "60001"] {
+        let h = harness(PermissionState::Granted);
+        let capture = h.start_capture();
+        let outcome = h.finish(
+            "overlay-1",
+            Some(meta(capture, 1, 1, 1)),
+            vec![1; 4],
+            Some(export_ms),
+        );
+        assert!(outcome.unwrap()["shotId"].is_u64());
+    }
+    let seen = times.0.lock().unwrap().clone();
+    assert_eq!(seen.iter().filter(|ms| **ms == 4321).count(), 1);
+    assert!(!seen.contains(&60_001));
+}
+
+#[test]
+fn scheme_handler_reads_method_query_and_origin_from_the_request() {
     let h = harness(PermissionState::Granted);
+    h.insert_shot(5);
+    let request = |method: Method, uri: &str| {
+        Request::builder()
+            .method(method)
+            .uri(uri)
+            .header("origin", "tauri://localhost")
+            .body(Vec::new())
+            .unwrap()
+    };
+    let app = h.app.handle();
+    let served = serve(app, &request(Method::GET, "glintshot://localhost/shot/5"));
+    assert_eq!(served.status(), StatusCode::OK);
+    assert_eq!(served.body(), &[9; 3]);
+    assert_eq!(
+        served.headers()["access-control-allow-origin"],
+        "tauri://localhost"
+    );
+    for (method, uri, expected) in [
+        (
+            Method::GET,
+            "glintshot://localhost/shot/5?x=1",
+            StatusCode::NOT_FOUND,
+        ),
+        (
+            Method::GET,
+            "glintshot://localhost/shot/5?",
+            StatusCode::NOT_FOUND,
+        ),
+        (
+            Method::POST,
+            "glintshot://localhost/shot/5",
+            StatusCode::METHOD_NOT_ALLOWED,
+        ),
+    ] {
+        assert_eq!(
+            serve(app, &request(method, uri)).status(),
+            expected,
+            "{uri}"
+        );
+    }
+
+    let unmanaged = mock_app();
+    let response = serve(
+        unmanaged.handle(),
+        &request(Method::GET, "glintshot://localhost/shot/5"),
+    );
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(response.headers()["cache-control"], "no-store");
+    assert_eq!(response.headers()["x-content-type-options"], "nosniff");
+}
+
+#[test]
+fn remember_tool_state_is_skipped_when_not_remembered() {
+    let h = harness_seeded(
+        PermissionState::Granted,
+        mock_context(noop_assets()),
+        |paths| {
+            std::fs::create_dir_all(&paths.data).unwrap();
+            let settings = json!({"version": 1, "editor": {"rememberLastTool": false}});
+            std::fs::write(&paths.settings, settings.to_string()).unwrap();
+        },
+    );
+    let before = h.files();
+    let args = json!({"toolState": {"tool": "arrow", "color": "#112233", "stroke": "thick"}});
+    assert_eq!(
+        h.invoke("overlay-1", "remember_tool_state", args),
+        Ok(Value::Null)
+    );
+    assert_eq!(h.state().app_state.snapshot().last_tool, None);
+    assert_eq!(h.files(), before);
+}
+
+#[test]
+fn remember_tool_state_writes_only_changes() {
+    let h = harness(PermissionState::Granted);
+    let state_file = h.dir.path().join("data/state.json");
     let args = json!({"toolState": {"tool": "arrow", "color": "#112233", "stroke": "thick"}});
     assert_eq!(
         h.invoke("overlay-1", "remember_tool_state", args.clone()),
@@ -970,12 +1124,12 @@ fn remember_tool_state_writes_only_changes_when_remembered() {
     );
     let last = h.state().app_state.snapshot().last_tool.unwrap();
     assert_eq!(last.color.as_str(), "#112233");
-    let before = h.files();
+    let written = std::fs::metadata(&state_file).unwrap().ino();
     assert_eq!(
         h.invoke("overlay-1", "remember_tool_state", args),
         Ok(Value::Null)
     );
-    assert_eq!(h.files(), before);
+    assert_eq!(std::fs::metadata(&state_file).unwrap().ino(), written);
 }
 
 #[test]
@@ -1179,6 +1333,7 @@ fn autostart_failure_reverts() {
 #[test]
 fn set_language_swaps_translator_retitles_and_rebuilds_tray() {
     let h = harness(PermissionState::Granted);
+    let changes = h.events("settings:changed");
     let view = h
         .invoke(
             "settings",
@@ -1189,6 +1344,7 @@ fn set_language_swaps_translator_retitles_and_rebuilds_tray() {
     assert_eq!(view["resolvedLocale"], json!("tr"));
     assert_eq!(view["settings"]["general"]["language"], json!("tr"));
     assert_eq!(h.state().translator.read().unwrap().locale(), Locale::Tr);
+    assert_eq!(*changes.lock().unwrap(), [view]);
     assert_eq!(h.shell.calls(), ["retitle"]);
     assert_eq!(h.ui.count(UiMethod::RefreshTray), 1);
     let info = h.invoke("overlay-1", "app_info", json!({})).unwrap();
@@ -1223,6 +1379,7 @@ fn first_grant_closes_onboarding_creates_overlays_and_rebuilds_tray() {
     assert_eq!(h.permissions.requests(), 1);
     assert!(h.shell.calls().is_empty());
 
+    let changes = h.events("permission:changed");
     h.permissions.set_screen_recording(PermissionState::Granted);
     let granted = h
         .invoke("settings", "permission_status", json!({}))
@@ -1236,6 +1393,7 @@ fn first_grant_closes_onboarding_creates_overlays_and_rebuilds_tray() {
     h.invoke("onboarding", "permission_status", json!({}))
         .unwrap();
     assert_eq!(h.shell.calls().len(), 2);
+    assert_eq!(*changes.lock().unwrap(), [granted]);
     assert_eq!(h.ui.count(UiMethod::RefreshTray), rebuilds);
     assert!(rebuilds >= 2);
 
