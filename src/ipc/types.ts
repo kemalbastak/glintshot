@@ -1,0 +1,257 @@
+export type Platform = 'macos' | 'windows';
+export type ToolId =
+  'rect' | 'ellipse' | 'line' | 'arrow' | 'pen' | 'highlighter' | 'mosaic' | 'text' | 'step';
+export type StrokeLevel = 'thin' | 'medium' | 'thick';
+
+export type ErrorCode =
+  | 'invalid-input'
+  | 'not-found'
+  | 'capture-inactive'
+  | 'permission-denied'
+  | 'capture-failed'
+  | 'too-large'
+  | 'display-changed'
+  | 'clipboard-failed'
+  | 'save-failed'
+  | 'save-folder-invalid'
+  | 'settings-invalid'
+  | 'autostart-failed'
+  | 'dialog-cancelled'
+  | 'unsupported'
+  | 'internal';
+export interface CommandErrorView {
+  code: ErrorCode;
+  messageKey: string;
+  params: Record<string, string>;
+}
+export interface LogicalRectView {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+export interface MonitorView {
+  id: number;
+  logical: LogicalRectView;
+  physicalWidth: number;
+  physicalHeight: number;
+  scale: number;
+}
+export interface FrameMetaView {
+  width: number;
+  height: number;
+  encoding: 'rgba8' | 'png';
+}
+export interface ToolDefaultsView {
+  tool: ToolId | null;
+  color: string;
+  stroke: StrokeLevel;
+  fontSizePt: number;
+  mosaicIntensity: number;
+  toolKeys: Record<ToolId, string>;
+  rememberLastTool: boolean;
+  saveRetina2x: boolean;
+}
+export interface CaptureBeginEvent {
+  captureId: number;
+  monitor: MonitorView;
+  frame: FrameMetaView;
+  tools: ToolDefaultsView;
+  platform: Platform;
+  cursorHere: boolean;
+}
+export type CloseReasonView =
+  'finished' | 'cancelled' | 'displayChanged' | 'failed' | 'paintTimeout';
+export interface CaptureEndEvent {
+  captureId: number;
+  reason: CloseReasonView;
+}
+export interface SelectionClaimedEvent {
+  captureId: number;
+  monitorId: number;
+}
+export type FinishAction = 'done' | 'copy' | 'save';
+export interface FinishMetaView {
+  capture: number;
+  monitor: number;
+  width: number;
+  height: number;
+  action: FinishAction;
+}
+export interface FinishOutcomeView {
+  shotId: number;
+}
+export interface ToolStateView {
+  tool: ToolId | null;
+  color: string;
+  stroke: StrokeLevel;
+}
+export type CardStatusView =
+  { kind: 'copied' } | { kind: 'saved'; fileName: string } | { kind: 'plain' };
+export interface QuickCardView {
+  shotId: number;
+  width: number;
+  height: number;
+  status: CardStatusView;
+}
+export type ToastKey =
+  | 'toast.captureFailed'
+  | 'toast.displayChanged'
+  | 'toast.tooLarge'
+  | 'toast.clipboardFailed'
+  | 'toast.saveFailed'
+  | 'toast.saveFolderFallback'
+  | 'toast.settingsReset';
+export interface ToastActionView {
+  id: 'chooseFolder';
+  labelKey: 'toast.action.chooseFolder';
+}
+export interface ToastView {
+  id: number;
+  key: ToastKey;
+  params: Record<string, string>;
+  action: null | ToastActionView;
+}
+export type ToastResultView = { kind: 'saved'; fileName: string } | { kind: 'cancelled' };
+export interface PermissionView {
+  screenRecording: 'granted' | 'notGranted';
+  requestedThisSession: boolean;
+}
+export interface SettingsView {
+  settings: SettingsJsonV1;
+  resolvedLocale: 'en' | 'tr';
+  systemLanguageName: string;
+  saveFolderName: string;
+  permission: PermissionView;
+  launchError: CommandErrorView | null;
+}
+export type SaveFormat = 'png' | 'jpg' | 'webp';
+export type LanguageChoice = 'system' | 'en' | 'tr';
+export type SettingsPatchView =
+  | { op: 'setCopyToClipboard'; value: boolean }
+  | { op: 'setShowQuickCard'; value: boolean }
+  | { op: 'setPlaySound'; value: boolean }
+  | { op: 'setFormat'; value: SaveFormat }
+  | { op: 'setFilenamePattern'; value: string }
+  | { op: 'setLanguage'; value: LanguageChoice }
+  | { op: 'setLaunchAtLogin'; value: boolean };
+export interface AppInfoView {
+  version: string;
+  platform: Platform;
+  locale: 'en' | 'tr';
+  windowLabel: string;
+}
+export type FrontendContext = 'overlay' | 'quick-card' | 'settings' | 'onboarding';
+export interface QuickCardHideEvent {
+  shotId: number;
+}
+
+export interface ShortcutPairJson {
+  mac: string | null;
+  win: string | null;
+}
+export type ShortcutName =
+  | 'captureArea'
+  | 'captureWindow'
+  | 'captureFull'
+  | 'recaptureLast'
+  | 'captureText'
+  | 'clipboardHistory'
+  | 'openRecent'
+  | 'pasteNextQueued';
+export type ToolShortcutName =
+  | 'arrow'
+  | 'rect'
+  | 'ellipse'
+  | 'line'
+  | 'pen'
+  | 'text'
+  | 'mosaic'
+  | 'highlight'
+  | 'step'
+  | 'crop'
+  | 'select'
+  | 'image';
+export type ArrowStyle = 'straight' | 'curved' | 'double';
+export type MosaicMode = 'pixelate' | 'blur' | 'solid';
+export type ShelfPosition = 'bottom' | 'top' | 'left' | 'right';
+export interface ExcludedAppJson {
+  id: string;
+  name: string;
+}
+export interface SettingsJsonV1 {
+  version: number;
+  general: {
+    language: string;
+    launchAtLogin: boolean;
+    afterCapture: { copyToClipboard: boolean; showQuickCard: boolean; playSound: boolean };
+    save: { folder: string; format: SaveFormat; filenamePattern: string };
+  };
+  shortcuts: Record<ShortcutName, ShortcutPairJson> & { tools: Record<ToolShortcutName, string> };
+  editor: {
+    defaultColor: string;
+    strokeWidth: StrokeLevel;
+    fontSizePt: number;
+    arrowStyle: ArrowStyle;
+    mosaic: { mode: MosaicMode; intensity: number };
+    rememberLastTool: boolean;
+    closeAfterSave: boolean;
+    saveRetina2x: boolean;
+  };
+  clipboard: {
+    enabled: boolean;
+    retentionDays: number | null;
+    shelf: { position: ShelfPosition; horizontalHeight: number; verticalWidth: number };
+    types: { text: boolean; image: boolean; link: boolean; file: boolean; color: boolean };
+    ocrImages: boolean;
+    maskSensitive: boolean;
+    skipPasswordManagers: boolean;
+    excludedApps: ExcludedAppJson[];
+  };
+  updates: { autoDownload: boolean };
+}
+
+type NoArgs = Record<string, never>;
+
+export interface CommandSpec {
+  overlay_ready: { args: { monitorId: number }; result: null };
+  overlay_painted: { args: { captureId: number; monitorId: number }; result: null };
+  overlay_cancel: { args: { captureId: number }; result: null };
+  overlay_claim_selection: { args: { captureId: number; monitorId: number }; result: null };
+  overlay_finish: { args: never; result: FinishOutcomeView };
+  remember_tool_state: { args: { toolState: ToolStateView }; result: null };
+  quick_card_action: {
+    args: { shotId: number; action: 'save' | 'copy' | 'close' };
+    result: QuickCardView | null;
+  };
+  quick_card_hover: { args: { shotId: number; hovering: boolean }; result: null };
+  quick_card_layout: { args: { width: number; height: number }; result: null };
+  toast_action: { args: { toastId: number; action: 'chooseFolder' }; result: ToastResultView };
+  toast_dismiss: { args: { toastId: number }; result: null };
+  settings_get: { args: NoArgs; result: SettingsView };
+  settings_update: { args: { patch: SettingsPatchView }; result: SettingsView };
+  pick_save_folder: { args: NoArgs; result: SettingsView };
+  permission_status: { args: NoArgs; result: PermissionView };
+  request_screen_recording: { args: NoArgs; result: PermissionView };
+  open_screen_recording_settings: { args: NoArgs; result: null };
+  onboarding_close: { args: NoArgs; result: null };
+  onboarding_restart: { args: NoArgs; result: null };
+  app_info: { args: NoArgs; result: AppInfoView };
+  report_frontend_error: { args: { code: string; where: FrontendContext }; result: null };
+}
+export type CommandName = keyof CommandSpec;
+export type CommandArgs = { [K in CommandName]: CommandSpec[K]['args'] };
+export type CommandResult = { [K in CommandName]: CommandSpec[K]['result'] };
+
+export interface EventSpec {
+  'capture:begin': CaptureBeginEvent;
+  'capture:end': CaptureEndEvent;
+  'overlay:selection-claimed': SelectionClaimedEvent;
+  'quick-card:show': QuickCardView;
+  'quick-card:hide': QuickCardHideEvent;
+  'toast:show': ToastView;
+  'settings:changed': SettingsView;
+  'permission:changed': PermissionView;
+}
+export type EventName = keyof EventSpec;
+export type EventPayload = EventSpec;

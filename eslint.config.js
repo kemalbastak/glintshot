@@ -20,6 +20,7 @@ export default tseslint.config(
       '.agent-docs/**',
       'src-tauri/gen/**',
       'src-tauri/icons/**',
+      'tests/config/fixtures/**',
     ],
   },
   js.configs.recommended,
@@ -47,6 +48,15 @@ export default tseslint.config(
         'error',
         caseCallOnNonLiteral('toLowerCase'),
         caseCallOnNonLiteral('toUpperCase'),
+      ],
+    },
+  },
+  {
+    files: ['src/components/**/*.vue'],
+    rules: {
+      'vue/multi-word-component-names': [
+        'error',
+        { ignores: ['Button', 'Icon', 'Select', 'Toast', 'Toggle'] },
       ],
     },
   },

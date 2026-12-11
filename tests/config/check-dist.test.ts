@@ -1,0 +1,76 @@
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+
+const script = resolve(import.meta.dirname, '..', '..', 'scripts', 'check-dist.mjs');
+
+let root: string;
+
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), 'glintshot-dist-'));
+});
+
+afterEach(() => {
+  rmSync(root, { recursive: true, force: true });
+});
+
+function put(relative: string, content: string | Uint8Array): void {
+  const target = join(root, relative);
+  mkdirSync(dirname(target), { recursive: true });
+  writeFileSync(target, content);
+}
+
+function cleanDist(): void {
+  put('dist/src/windows/settings/index.html', '<script src="../../../assets/a.js"></script>');
+  put('dist/assets/a.js', 'const u="http://glintshot.localhost/frame/1/2";');
+  put('dist/assets/a.css', '@font-face{src:url(./InterVariable-Ab12_x.woff2)}');
+  put('dist/assets/InterVariable-Ab12_x.woff2', new Uint8Array([0x77, 0x4f, 0x46, 0x32]));
+  put('dist/assets/JetBrainsMono-Regular-Cd34.woff2', new Uint8Array([0x77, 0x4f, 0x46, 0x32]));
+}
+
+function run(): { status: number; out: string } {
+  const result = spawnSync(process.execPath, [script, '--root', root], { encoding: 'utf8' });
+  return { status: result.status ?? -1, out: `${result.stdout}${result.stderr}` };
+}
+
+describe('check-dist', () => {
+  it('passes on a local-only build with both fonts', () => {
+    cleanDist();
+    expect(run().status).toBe(0);
+  });
+
+  it.each([
+    ['dist/src/windows/settings/index.html', '<link href="https://fonts.googleapis.com/css2">'],
+    ['dist/assets/b.css', '@import url(//fonts.gstatic.com/s/inter.woff2);'],
+    ['dist/assets/b.js', 'fetch("https://example.com")'],
+  ])('fails when %s references a remote url', (file, content) => {
+    cleanDist();
+    put(file, content);
+    const result = run();
+    expect(result.status).toBe(1);
+    expect(result.out).toContain(file.replace('dist/', ''));
+  });
+
+  it('scans binary assets for font cdn hosts', () => {
+    cleanDist();
+    put('dist/assets/x.png', new TextEncoder().encode('\u0000fonts.gstatic.com\u0000'));
+    expect(run().status).toBe(1);
+  });
+
+  it.each([
+    ['InterVariable', 'InterVariable-Ab12_x.woff2'],
+    ['JetBrainsMono-Regular', 'JetBrainsMono-Regular-Cd34.woff2'],
+  ])('fails when %s is missing', (font, file) => {
+    cleanDist();
+    rmSync(join(root, 'dist', 'assets', file));
+    const result = run();
+    expect(result.status).toBe(1);
+    expect(result.out).toContain(font);
+  });
+
+  it('fails without a dist directory', () => {
+    expect(run().status).toBe(1);
+  });
+});

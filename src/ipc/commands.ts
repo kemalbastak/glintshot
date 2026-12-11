@@ -1,0 +1,53 @@
+import { invoke, type InvokeArgs, type InvokeOptions } from '@tauri-apps/api/core';
+import { GlintError, internalError, toGlintError } from './errors';
+import { commandResultGuards, isFinishMetaView, isFinishOutcomeView, type Guard } from './guards';
+import type {
+  CommandArgs,
+  CommandName,
+  CommandResult,
+  FinishMetaView,
+  FinishOutcomeView,
+} from './types';
+
+async function call<T>(
+  guard: Guard<T>,
+  name: CommandName,
+  args: InvokeArgs,
+  options?: InvokeOptions,
+): Promise<T> {
+  let result: unknown;
+  try {
+    result = await invoke<unknown>(name, args, options);
+  } catch (e) {
+    throw toGlintError(e);
+  }
+  if (!guard(result)) throw internalError();
+  return result;
+}
+
+export function invokeCommand<K extends CommandName>(
+  name: K,
+  args: CommandArgs[K],
+): Promise<CommandResult[K]> {
+  const guard: Guard<CommandResult[K]> = commandResultGuards[name];
+  return call(guard, name, args as InvokeArgs);
+}
+
+export async function finishCapture(
+  meta: FinishMetaView,
+  rgba: Uint8Array,
+): Promise<FinishOutcomeView> {
+  if (!isFinishMetaView(meta) || rgba.length !== meta.width * meta.height * 4) {
+    throw new GlintError('invalid-input', 'error.invalid-input', {});
+  }
+  const header = JSON.stringify({
+    capture: meta.capture,
+    monitor: meta.monitor,
+    width: meta.width,
+    height: meta.height,
+    action: meta.action,
+  });
+  return call(isFinishOutcomeView, 'overlay_finish', rgba, {
+    headers: { 'x-glintshot-meta': header },
+  });
+}

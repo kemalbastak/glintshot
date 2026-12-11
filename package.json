@@ -19,7 +19,9 @@
     "test:canvas": "vitest run --project canvas",
     "test:coverage": "vitest run --project unit --coverage",
     "check:arch": "node scripts/check-platform-cfg.mjs && node scripts/check-silent.mjs && node scripts/check-core-deps.mjs",
-    "check:pins": "node scripts/check-toolchain-pins.mjs"
+    "check:pins": "node scripts/check-toolchain-pins.mjs",
+    "check:dist": "node scripts/check-dist.mjs",
+    "i18n:check": "node scripts/i18n-check.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "2.13.0",

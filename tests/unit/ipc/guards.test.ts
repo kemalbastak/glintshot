@@ -1,0 +1,310 @@
+import { describe, expect, it } from 'vitest';
+import {
+  commandResultGuards,
+  eventGuards,
+  isAppInfoView,
+  isCommandErrorView,
+  isFinishMetaView,
+  isFinishOutcomeView,
+  isPermissionView,
+  isQuickCardView,
+  isSettingsJsonV1,
+  isSettingsView,
+  isToastResultView,
+  isToastView,
+} from '../../../src/ipc/guards';
+import type { CommandName, EventName } from '../../../src/ipc/types';
+
+const monitor = {
+  id: 1,
+  logical: { x: -1512, y: 0, width: 1512, height: 982 },
+  physicalWidth: 3024,
+  physicalHeight: 1964,
+  scale: 2,
+};
+const toolKeys = {
+  rect: 'R',
+  ellipse: 'E',
+  line: 'L',
+  arrow: 'A',
+  pen: 'P',
+  highlighter: 'H',
+  mosaic: 'M',
+  text: 'T',
+  step: 'N',
+};
+const captureBegin = {
+  captureId: 4,
+  monitor,
+  frame: { width: 3024, height: 1964, encoding: 'rgba8' },
+  tools: {
+    tool: null,
+    color: '#F2B544',
+    stroke: 'medium',
+    fontSizePt: 18,
+    mosaicIntensity: 6,
+    toolKeys,
+    rememberLastTool: true,
+    saveRetina2x: true,
+  },
+  platform: 'macos',
+  cursorHere: true,
+};
+const pair = (mac: string | null, win: string | null = null) => ({ mac, win });
+const settingsJson = {
+  version: 1,
+  general: {
+    language: 'system',
+    launchAtLogin: true,
+    afterCapture: { copyToClipboard: true, showQuickCard: true, playSound: false },
+    save: {
+      folder: '/Users/test/Pictures/Glintshot',
+      format: 'png',
+      filenamePattern: 'Glintshot {date} {time}',
+    },
+  },
+  shortcuts: {
+    captureArea: pair('Cmd+Shift+D', 'Ctrl+Shift+D'),
+    captureWindow: pair('Alt+Shift+2'),
+    captureFull: pair('Alt+Shift+3'),
+    recaptureLast: pair('Alt+Shift+4'),
+    captureText: pair('Alt+Shift+5'),
+    clipboardHistory: pair('Cmd+Shift+V', 'Ctrl+Shift+V'),
+    openRecent: pair(null),
+    pasteNextQueued: pair('Alt+Cmd+V'),
+    tools: {
+      arrow: 'A',
+      rect: 'R',
+      ellipse: 'E',
+      line: 'L',
+      pen: 'P',
+      text: 'T',
+      mosaic: 'M',
+      highlight: 'H',
+      step: 'N',
+      crop: 'C',
+      select: 'V',
+      image: 'I',
+    },
+  },
+  editor: {
+    defaultColor: '#F2B544',
+    strokeWidth: 'medium',
+    fontSizePt: 18,
+    arrowStyle: 'curved',
+    mosaic: { mode: 'pixelate', intensity: 6 },
+    rememberLastTool: true,
+    closeAfterSave: true,
+    saveRetina2x: true,
+  },
+  clipboard: {
+    enabled: true,
+    retentionDays: 30,
+    shelf: { position: 'bottom', horizontalHeight: 300, verticalWidth: 380 },
+    types: { text: true, image: true, link: true, file: true, color: true },
+    ocrImages: true,
+    maskSensitive: true,
+    skipPasswordManagers: true,
+    excludedApps: [{ id: 'com.example', name: 'Example' }],
+  },
+  updates: { autoDownload: true },
+};
+const permission = { screenRecording: 'granted', requestedThisSession: false };
+const settingsView = {
+  settings: settingsJson,
+  resolvedLocale: 'tr',
+  systemLanguageName: 'Türkçe',
+  saveFolderName: 'Glintshot',
+  permission,
+  launchError: null,
+};
+const quickCard = {
+  shotId: 3,
+  width: 1120,
+  height: 680,
+  status: { kind: 'saved', fileName: 'a.png' },
+};
+const toast = {
+  id: 9,
+  key: 'toast.saveFailed',
+  params: { folder: 'Glintshot' },
+  action: { id: 'chooseFolder', labelKey: 'toast.action.chooseFolder' },
+};
+
+const validEvents: Record<EventName, unknown> = {
+  'capture:begin': captureBegin,
+  'capture:end': { captureId: 4, reason: 'paintTimeout' },
+  'overlay:selection-claimed': { captureId: 4, monitorId: 1 },
+  'quick-card:show': quickCard,
+  'quick-card:hide': { shotId: 3 },
+  'toast:show': toast,
+  'settings:changed': settingsView,
+  'permission:changed': permission,
+};
+
+const validResults: Record<CommandName, unknown> = {
+  overlay_ready: null,
+  overlay_painted: null,
+  overlay_cancel: null,
+  overlay_claim_selection: null,
+  overlay_finish: { shotId: 3 },
+  remember_tool_state: null,
+  quick_card_action: null,
+  quick_card_hover: null,
+  quick_card_layout: null,
+  toast_action: { kind: 'saved', fileName: 'a.png' },
+  toast_dismiss: null,
+  settings_get: settingsView,
+  settings_update: settingsView,
+  pick_save_folder: settingsView,
+  permission_status: permission,
+  request_screen_recording: permission,
+  open_screen_recording_settings: null,
+  onboarding_close: null,
+  onboarding_restart: null,
+  app_info: { version: '0.1.0', platform: 'macos', locale: 'en', windowLabel: 'settings' },
+  report_frontend_error: null,
+};
+
+function without(value: Record<string, unknown>, key: string): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(value).filter(([k]) => k !== key));
+}
+
+describe('event guards', () => {
+  it.each(Object.entries(validEvents))('%s accepts its wire payload', (name, payload) => {
+    expect(eventGuards[name as EventName](payload)).toBe(true);
+  });
+
+  it.each(Object.entries(validEvents))(
+    '%s rejects non-objects and extra fields',
+    (name, payload) => {
+      const guard = eventGuards[name as EventName];
+      expect(guard(null)).toBe(false);
+      expect(guard('x')).toBe(false);
+      expect(guard({ ...(payload as object), extra: 1 })).toBe(false);
+    },
+  );
+
+  it('capture:begin rejects nested drift', () => {
+    const guard = eventGuards['capture:begin'];
+    expect(guard({ ...captureBegin, platform: 'linux' })).toBe(false);
+    expect(guard({ ...captureBegin, captureId: -1 })).toBe(false);
+    expect(guard({ ...captureBegin, frame: { width: 1, height: 1, encoding: 'jpeg' } })).toBe(
+      false,
+    );
+    expect(guard({ ...captureBegin, tools: { ...captureBegin.tools, color: 'gold' } })).toBe(false);
+    expect(guard({ ...captureBegin, tools: { ...captureBegin.tools, tool: 'crop' } })).toBe(false);
+    expect(
+      guard({
+        ...captureBegin,
+        tools: { ...captureBegin.tools, toolKeys: without(toolKeys, 'step') },
+      }),
+    ).toBe(false);
+    expect(guard({ ...captureBegin, monitor: { ...monitor, scale: 0 } })).toBe(false);
+    expect(guard({ ...captureBegin, monitor: without(monitor, 'logical') })).toBe(false);
+  });
+});
+
+describe('command result guards', () => {
+  it.each(Object.entries(validResults))('%s accepts its wire result', (name, result) => {
+    expect(commandResultGuards[name as CommandName](result)).toBe(true);
+  });
+
+  it('unit results accept only null', () => {
+    expect(commandResultGuards.overlay_ready(undefined)).toBe(false);
+    expect(commandResultGuards.overlay_ready({})).toBe(false);
+  });
+
+  it('quick_card_action accepts a card or null', () => {
+    expect(commandResultGuards.quick_card_action(quickCard)).toBe(true);
+  });
+});
+
+describe('dto guards', () => {
+  it('QuickCardView matches the Rust wire shape exactly', () => {
+    expect(isQuickCardView({ ...quickCard, status: { kind: 'copied' } })).toBe(true);
+    expect(isQuickCardView({ ...quickCard, status: { kind: 'plain' } })).toBe(true);
+    expect(isQuickCardView({ ...quickCard, status: { kind: 'saved' } })).toBe(false);
+    expect(isQuickCardView({ ...quickCard, status: { kind: 'copied', fileName: 'a' } })).toBe(
+      false,
+    );
+    expect(isQuickCardView({ ...quickCard, status: { kind: 'Saved', fileName: 'a' } })).toBe(false);
+    expect(isQuickCardView(without(quickCard, 'shotId'))).toBe(false);
+    expect(isQuickCardView({ ...quickCard, shotId: '3' })).toBe(false);
+    expect(isQuickCardView({ ...quickCard, width: 1.5 })).toBe(false);
+  });
+
+  it('FinishMetaView matches the strict Rust header shape', () => {
+    const meta = { capture: 4, monitor: 1, width: 1120, height: 680, action: 'copy' };
+    expect(isFinishMetaView(meta)).toBe(true);
+    expect(isFinishMetaView({ ...meta, action: 'delete' })).toBe(false);
+    expect(isFinishMetaView({ ...meta, path: '../../etc/passwd' })).toBe(false);
+    expect(isFinishMetaView({ ...meta, width: 0 })).toBe(false);
+    expect(isFinishMetaView({ ...meta, height: 16385 })).toBe(false);
+    expect(isFinishMetaView({ ...meta, monitor: 1.5 })).toBe(false);
+    expect(isFinishMetaView(without(meta, 'action'))).toBe(false);
+  });
+
+  it('CommandErrorView requires a known code and string params', () => {
+    const error = { code: 'save-failed', messageKey: 'error.save-failed', params: { folder: 'x' } };
+    expect(isCommandErrorView(error)).toBe(true);
+    expect(isCommandErrorView({ ...error, code: 'boom' })).toBe(false);
+    expect(isCommandErrorView({ ...error, params: { n: 1 } })).toBe(false);
+    expect(isCommandErrorView(without(error, 'params'))).toBe(false);
+  });
+
+  it('ToastView and ToastResultView follow their unions', () => {
+    expect(isToastView({ ...toast, action: null })).toBe(true);
+    expect(isToastView({ ...toast, key: 'toast.unknown' })).toBe(false);
+    expect(isToastView({ ...toast, action: { id: 'chooseFolder' } })).toBe(false);
+    expect(isToastResultView({ kind: 'cancelled' })).toBe(true);
+    expect(isToastResultView({ kind: 'cancelled', fileName: 'a' })).toBe(false);
+  });
+
+  it('SettingsJsonV1 validates known fields and keeps unknown keys', () => {
+    expect(isSettingsJsonV1({ ...settingsJson, future: { x: 1 } })).toBe(true);
+    expect(isSettingsJsonV1({ ...settingsJson, version: -1 })).toBe(false);
+    expect(
+      isSettingsJsonV1({
+        ...settingsJson,
+        general: { ...settingsJson.general, launchAtLogin: 'yes' },
+      }),
+    ).toBe(false);
+    expect(
+      isSettingsJsonV1({
+        ...settingsJson,
+        clipboard: { ...settingsJson.clipboard, retentionDays: null },
+      }),
+    ).toBe(true);
+    expect(
+      isSettingsJsonV1({
+        ...settingsJson,
+        editor: { ...settingsJson.editor, fontSizePt: 97 },
+      }),
+    ).toBe(false);
+    expect(
+      isSettingsJsonV1({
+        ...settingsJson,
+        shortcuts: { ...settingsJson.shortcuts, captureArea: { mac: 1, win: null } },
+      }),
+    ).toBe(false);
+    expect(isSettingsJsonV1(without(settingsJson, 'editor'))).toBe(false);
+  });
+
+  it('SettingsView, PermissionView, AppInfoView and FinishOutcomeView are exact', () => {
+    expect(
+      isSettingsView({
+        ...settingsView,
+        launchError: {
+          code: 'autostart-failed',
+          messageKey: 'settings.general.launchError',
+          params: {},
+        },
+      }),
+    ).toBe(true);
+    expect(isSettingsView({ ...settingsView, resolvedLocale: 'de' })).toBe(false);
+    expect(isPermissionView({ ...permission, screenRecording: 'denied' })).toBe(false);
+    expect(isAppInfoView({ ...(validResults.app_info as object), platform: 'linux' })).toBe(false);
+    expect(isFinishOutcomeView({ shotId: -3 })).toBe(false);
+  });
+});

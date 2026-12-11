@@ -1,1 +1,1 @@
-export {};
+import '../../styles/base.css';

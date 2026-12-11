@@ -1,0 +1,242 @@
+import { describe, expect, it, vi } from 'vitest';
+import en from '../../../src/locales/en.json';
+import tr from '../../../src/locales/tr.json';
+import { createAppI18n } from '../../../src/i18n';
+
+const errorCodes = [
+  'invalid-input',
+  'not-found',
+  'capture-inactive',
+  'permission-denied',
+  'capture-failed',
+  'too-large',
+  'display-changed',
+  'clipboard-failed',
+  'save-failed',
+  'save-folder-invalid',
+  'settings-invalid',
+  'autostart-failed',
+  'dialog-cancelled',
+  'unsupported',
+  'internal',
+];
+
+const rustKeys = [
+  'tray.header',
+  'tray.captureArea',
+  'tray.captureWindow',
+  'tray.captureFull',
+  'tray.recaptureLast',
+  'tray.clipboardHistory',
+  'tray.recentCaptures',
+  'tray.recentItem',
+  'tray.showAll',
+  'tray.settings',
+  'tray.quit',
+  'tray.warn.shortcuts',
+  'tray.warn.permission',
+  'time.justNow',
+  'time.minutesAgo',
+  'time.hoursAgo',
+  'time.daysAgo',
+  'window.settings',
+  'window.onboarding',
+];
+
+const settingsGeneral = [
+  'afterCapture',
+  'copyToClipboard',
+  'showQuickCard',
+  'playSound',
+  'saving',
+  'location',
+  'format',
+  'pattern',
+  'patternHelp',
+  'patternInvalid',
+  'language',
+  'appLanguage',
+  'languageSystem',
+  'languageHelp',
+  'system',
+  'launchAtLogin',
+  'launchError',
+  'screenRecording',
+  'granted',
+  'notGranted',
+  'openSystemSettings',
+  'folderInvalid',
+].map((k) => `settings.general.${k}`);
+
+const inventory = [
+  ...rustKeys,
+  'overlay.toolbar',
+  'overlay.cancel',
+  'overlay.colorStroke',
+  ...['rect', 'ellipse', 'line', 'arrow', 'pen', 'highlighter', 'mosaic', 'text', 'step'].map(
+    (t) => `tool.${t}`,
+  ),
+  ...['undo', 'redo', 'save', 'copy', 'done', 'pin'].map((a) => `action.${a}`),
+  'capture.sizeLabel',
+  'capture.loupeCoords',
+  'popover.colors',
+  'popover.stroke',
+  'popover.customHex',
+  'popover.hexInvalid',
+  ...['gold', 'red', 'blue', 'green', 'black'].map((c) => `color.${c}`),
+  ...['thin', 'medium', 'thick'].map((s) => `stroke.${s}`),
+  ...['selectArea', 'keepRatio', 'cancel', 'done', 'undo', 'copyClose'].map((h) => `hint.${h}`),
+  ...['drag', 'shift', 'esc', 'enter', 'mod.macos', 'mod.windows'].map((k) => `key.${k}`),
+  ...['copied', 'saved', 'dimensions', 'edit', 'unavailable'].map((q) => `quickCard.${q}`),
+  'common.close',
+  'common.change',
+  ...[
+    'captureFailed',
+    'displayChanged',
+    'tooLarge',
+    'clipboardFailed',
+    'saveFailed',
+    'saveFolderFallback',
+    'settingsReset',
+    'action.chooseFolder',
+    'dismiss',
+  ].map((t) => `toast.${t}`),
+  'settings.title',
+  'settings.nav',
+  'settings.general',
+  ...settingsGeneral,
+  'format.png',
+  'format.jpg',
+  'format.webp',
+  'language.en',
+  'language.tr',
+  ...[
+    'title',
+    'body',
+    'step1',
+    'step2',
+    'step3',
+    'openSettings',
+    'request',
+    'restart',
+    'restartNote',
+    'statusGranted',
+    'statusNotGranted',
+  ].map((o) => `onboarding.${o}`),
+  ...errorCodes.map((c) => `error.${c}`),
+  'error.generic',
+];
+
+const sampleParams: Record<string, string> = {
+  version: '0.1.0',
+  time: '14:21',
+  n: '3',
+  w: '1120',
+  h: '680',
+  x: '12',
+  y: '34',
+  name: 'Glintshot 2026-12-11 14.21.00.png',
+  folder: 'Glintshot',
+};
+
+describe('locale catalogs', () => {
+  it('tr-keys-equal-en-keys', () => {
+    expect(Object.keys(tr).sort()).toEqual(Object.keys(en).sort());
+  });
+
+  it('en.json holds exactly the M1 key inventory', () => {
+    expect(Object.keys(en).sort()).toEqual([...new Set(inventory)].sort());
+  });
+
+  it('every value is a non-empty string', () => {
+    for (const catalog of [en, tr]) {
+      for (const [key, value] of Object.entries(catalog)) {
+        expect(typeof value === 'string' && value.trim().length > 0, key).toBe(true);
+      }
+    }
+  });
+
+  it('every message renders in both locales without warnings or raw keys', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    for (const locale of ['en', 'tr'] as const) {
+      const { t } = createAppI18n(locale).global;
+      for (const key of Object.keys(en)) {
+        const text = t(key, sampleParams);
+        expect(text.length, `${locale}:${key}`).toBeGreaterThan(0);
+        expect(text, `${locale}:${key}`).not.toBe(key);
+        if (key !== 'settings.general.patternHelp') {
+          expect(text, `${locale}:${key}`).not.toMatch(/\{\w+\}/);
+        }
+      }
+    }
+    expect(warn).not.toHaveBeenCalled();
+    expect(error).not.toHaveBeenCalled();
+    warn.mockRestore();
+    error.mockRestore();
+  });
+
+  it('uses the mandated English tray copy', () => {
+    const { t } = createAppI18n('en').global;
+    expect(t('tray.header', { version: '0.1.0' })).toBe('Glintshot 0.1.0');
+    expect(t('tray.recentItem', { time: '14:21' })).toBe('Screenshot · 14:21');
+    expect(
+      [
+        'tray.captureArea',
+        'tray.captureWindow',
+        'tray.captureFull',
+        'tray.recaptureLast',
+        'tray.clipboardHistory',
+        'tray.recentCaptures',
+        'tray.showAll',
+        'tray.settings',
+        'tray.quit',
+        'tray.warn.shortcuts',
+      ].map((k) => t(k)),
+    ).toEqual([
+      'Capture area',
+      'Capture window',
+      'Capture full screen',
+      'Recapture last area',
+      'Clipboard history',
+      'Recent captures',
+      'Show all',
+      'Settings…',
+      'Quit Glintshot',
+      "Some shortcuts couldn't be registered",
+    ]);
+    expect(t('tray.warn.permission')).toContain('Screen Recording');
+  });
+
+  it('composes the FR-M1-26 hint pill copy verbatim', () => {
+    const { t } = createAppI18n('en').global;
+    const segment = (key: string, hint: string): string => `${t(key)}: ${t(hint)}`;
+    expect(
+      [
+        segment('key.drag', 'hint.selectArea'),
+        segment('key.shift', 'hint.keepRatio'),
+        segment('key.esc', 'hint.cancel'),
+      ].join(' · '),
+    ).toBe('Drag: select area · Shift: keep ratio · Esc: cancel');
+    expect(
+      [
+        segment('key.enter', 'hint.done'),
+        `${t('key.mod.macos')}Z: ${t('hint.undo')}`,
+        `${t('key.mod.macos')}C: ${t('hint.copyClose')}`,
+        segment('key.esc', 'hint.cancel'),
+      ].join(' · '),
+    ).toBe('Enter: done · ⌘Z: undo · ⌘C: copy & close · Esc: cancel');
+    expect(t('key.mod.windows')).toBe('Ctrl');
+  });
+
+  it('pluralises the relative time keys and keeps literal pattern tokens', () => {
+    const { t } = createAppI18n('en').global;
+    expect(t('time.hoursAgo', 1)).toBe('1 hour ago');
+    expect(t('time.hoursAgo', 5)).toBe('5 hours ago');
+    expect(t('settings.general.patternHelp')).toContain('{date}');
+    expect(t('settings.general.languageSystem', { name: 'Türkçe' })).toBe(
+      'System language (Türkçe)',
+    );
+    expect(createAppI18n('tr').global.t('language.tr')).toBe('Türkçe');
+  });
+});

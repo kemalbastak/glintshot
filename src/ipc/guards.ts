@@ -1,0 +1,382 @@
+import type {
+  AppInfoView,
+  CaptureBeginEvent,
+  CaptureEndEvent,
+  CardStatusView,
+  CommandErrorView,
+  CommandName,
+  CommandResult,
+  ErrorCode,
+  EventName,
+  EventPayload,
+  ExcludedAppJson,
+  FinishMetaView,
+  FinishOutcomeView,
+  FrameMetaView,
+  LogicalRectView,
+  MonitorView,
+  PermissionView,
+  QuickCardHideEvent,
+  QuickCardView,
+  SelectionClaimedEvent,
+  SettingsJsonV1,
+  SettingsView,
+  ShortcutPairJson,
+  ToastActionView,
+  ToastKey,
+  ToastResultView,
+  ToastView,
+  ToolDefaultsView,
+  ToolId,
+  ToolStateView,
+} from './types';
+
+export type Guard<T> = (value: unknown) => value is T;
+type Shape<T> = { [K in keyof T]-?: Guard<T[K]> };
+
+const MAX_EXPORT_DIM = 16_384;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function fields<T>(shape: Shape<T>, value: Record<string, unknown>): boolean {
+  return Object.entries(shape).every(([key, guard]) =>
+    (guard as Guard<unknown>)(Object.hasOwn(value, key) ? value[key] : undefined),
+  );
+}
+
+function exact<T>(shape: Shape<T>): Guard<T> {
+  const keys = Object.keys(shape);
+  return (value): value is T =>
+    isRecord(value) &&
+    Object.keys(value).length === keys.length &&
+    Object.keys(value).every((key) => Object.hasOwn(shape, key)) &&
+    fields(shape, value);
+}
+
+function open<T>(shape: Shape<T>): Guard<T> {
+  return (value): value is T => isRecord(value) && fields(shape, value);
+}
+
+function literal<const T extends string>(...allowed: readonly T[]): Guard<T> {
+  return (value): value is T =>
+    typeof value === 'string' && (allowed as readonly string[]).includes(value);
+}
+
+function nullable<T>(guard: Guard<T>): Guard<T | null> {
+  return (value): value is T | null => value === null || guard(value);
+}
+
+function oneOf<T>(...guards: ReadonlyArray<Guard<T>>): Guard<T> {
+  return (value): value is T => guards.some((guard) => guard(value));
+}
+
+function arrayOf<T>(guard: Guard<T>, max: number): Guard<T[]> {
+  return (value): value is T[] => Array.isArray(value) && value.length <= max && value.every(guard);
+}
+
+function intIn(min: number, max: number): Guard<number> {
+  return (value): value is number =>
+    Number.isSafeInteger(value) && (value as number) >= min && (value as number) <= max;
+}
+
+function matching(pattern: RegExp): Guard<string> {
+  return (value): value is string => typeof value === 'string' && pattern.test(value);
+}
+
+const isString: Guard<string> = (value): value is string => typeof value === 'string';
+const isBool: Guard<boolean> = (value): value is boolean => typeof value === 'boolean';
+const isNull: Guard<null> = (value): value is null => value === null;
+const isFiniteNumber: Guard<number> = (value): value is number => Number.isFinite(value);
+const isPositive: Guard<number> = (value): value is number =>
+  Number.isFinite(value) && (value as number) > 0;
+const isUint = intIn(0, Number.MAX_SAFE_INTEGER);
+const isHexColor = matching(/^#[0-9A-Fa-f]{6}$/);
+const isToolKey = matching(/^[A-Z]$/);
+
+const isStringMap: Guard<Record<string, string>> = (value): value is Record<string, string> =>
+  isRecord(value) && Object.values(value).every(isString);
+
+export const isErrorCode = literal<ErrorCode>(
+  'invalid-input',
+  'not-found',
+  'capture-inactive',
+  'permission-denied',
+  'capture-failed',
+  'too-large',
+  'display-changed',
+  'clipboard-failed',
+  'save-failed',
+  'save-folder-invalid',
+  'settings-invalid',
+  'autostart-failed',
+  'dialog-cancelled',
+  'unsupported',
+  'internal',
+);
+const isToolId = literal<ToolId>(
+  'rect',
+  'ellipse',
+  'line',
+  'arrow',
+  'pen',
+  'highlighter',
+  'mosaic',
+  'text',
+  'step',
+);
+const isStroke = literal('thin', 'medium', 'thick');
+const isPlatform = literal('macos', 'windows');
+const isLocale = literal('en', 'tr');
+
+export const isCommandErrorView = exact<CommandErrorView>({
+  code: isErrorCode,
+  messageKey: isString,
+  params: isStringMap,
+});
+
+const isLogicalRect = exact<LogicalRectView>({
+  x: isFiniteNumber,
+  y: isFiniteNumber,
+  width: isFiniteNumber,
+  height: isFiniteNumber,
+});
+const isMonitorView = exact<MonitorView>({
+  id: isUint,
+  logical: isLogicalRect,
+  physicalWidth: isUint,
+  physicalHeight: isUint,
+  scale: isPositive,
+});
+const isFrameMeta = exact<FrameMetaView>({
+  width: isUint,
+  height: isUint,
+  encoding: literal('rgba8', 'png'),
+});
+const isToolKeys = exact<Record<ToolId, string>>({
+  rect: isToolKey,
+  ellipse: isToolKey,
+  line: isToolKey,
+  arrow: isToolKey,
+  pen: isToolKey,
+  highlighter: isToolKey,
+  mosaic: isToolKey,
+  text: isToolKey,
+  step: isToolKey,
+});
+const isToolDefaults = exact<ToolDefaultsView>({
+  tool: nullable(isToolId),
+  color: isHexColor,
+  stroke: isStroke,
+  fontSizePt: intIn(8, 96),
+  mosaicIntensity: intIn(1, 10),
+  toolKeys: isToolKeys,
+  rememberLastTool: isBool,
+  saveRetina2x: isBool,
+});
+
+export const isCaptureBeginEvent = exact<CaptureBeginEvent>({
+  captureId: isUint,
+  monitor: isMonitorView,
+  frame: isFrameMeta,
+  tools: isToolDefaults,
+  platform: isPlatform,
+  cursorHere: isBool,
+});
+export const isCaptureEndEvent = exact<CaptureEndEvent>({
+  captureId: isUint,
+  reason: literal('finished', 'cancelled', 'displayChanged', 'failed', 'paintTimeout'),
+});
+export const isSelectionClaimedEvent = exact<SelectionClaimedEvent>({
+  captureId: isUint,
+  monitorId: isUint,
+});
+export const isFinishMetaView = exact<FinishMetaView>({
+  capture: isUint,
+  monitor: isUint,
+  width: intIn(1, MAX_EXPORT_DIM),
+  height: intIn(1, MAX_EXPORT_DIM),
+  action: literal('done', 'copy', 'save'),
+});
+export const isFinishOutcomeView = exact<FinishOutcomeView>({ shotId: isUint });
+export const isToolStateView = exact<ToolStateView>({
+  tool: nullable(isToolId),
+  color: isHexColor,
+  stroke: isStroke,
+});
+
+const isCardStatus = oneOf<CardStatusView>(
+  exact<{ kind: 'copied' }>({ kind: literal('copied') }),
+  exact<{ kind: 'saved'; fileName: string }>({ kind: literal('saved'), fileName: isString }),
+  exact<{ kind: 'plain' }>({ kind: literal('plain') }),
+);
+export const isQuickCardView = exact<QuickCardView>({
+  shotId: isUint,
+  width: isUint,
+  height: isUint,
+  status: isCardStatus,
+});
+export const isQuickCardHideEvent = exact<QuickCardHideEvent>({ shotId: isUint });
+
+const isToastKey = literal<ToastKey>(
+  'toast.captureFailed',
+  'toast.displayChanged',
+  'toast.tooLarge',
+  'toast.clipboardFailed',
+  'toast.saveFailed',
+  'toast.saveFolderFallback',
+  'toast.settingsReset',
+);
+export const isToastView = exact<ToastView>({
+  id: isUint,
+  key: isToastKey,
+  params: isStringMap,
+  action: nullable(
+    exact<ToastActionView>({
+      id: literal('chooseFolder'),
+      labelKey: literal('toast.action.chooseFolder'),
+    }),
+  ),
+});
+export const isToastResultView = oneOf<ToastResultView>(
+  exact<{ kind: 'saved'; fileName: string }>({ kind: literal('saved'), fileName: isString }),
+  exact<{ kind: 'cancelled' }>({ kind: literal('cancelled') }),
+);
+export const isPermissionView = exact<PermissionView>({
+  screenRecording: literal('granted', 'notGranted'),
+  requestedThisSession: isBool,
+});
+
+const isShortcutPair = open<ShortcutPairJson>({
+  mac: nullable(isString),
+  win: nullable(isString),
+});
+const isExcludedApp = exact<ExcludedAppJson>({ id: isString, name: isString });
+type Settings = SettingsJsonV1;
+
+export const isSettingsJsonV1 = open<Settings>({
+  version: isUint,
+  general: open<Settings['general']>({
+    language: isString,
+    launchAtLogin: isBool,
+    afterCapture: open<Settings['general']['afterCapture']>({
+      copyToClipboard: isBool,
+      showQuickCard: isBool,
+      playSound: isBool,
+    }),
+    save: open<Settings['general']['save']>({
+      folder: isString,
+      format: literal('png', 'jpg', 'webp'),
+      filenamePattern: isString,
+    }),
+  }),
+  shortcuts: open<Settings['shortcuts']>({
+    captureArea: isShortcutPair,
+    captureWindow: isShortcutPair,
+    captureFull: isShortcutPair,
+    recaptureLast: isShortcutPair,
+    captureText: isShortcutPair,
+    clipboardHistory: isShortcutPair,
+    openRecent: isShortcutPair,
+    pasteNextQueued: isShortcutPair,
+    tools: open<Settings['shortcuts']['tools']>({
+      arrow: isToolKey,
+      rect: isToolKey,
+      ellipse: isToolKey,
+      line: isToolKey,
+      pen: isToolKey,
+      text: isToolKey,
+      mosaic: isToolKey,
+      highlight: isToolKey,
+      step: isToolKey,
+      crop: isToolKey,
+      select: isToolKey,
+      image: isToolKey,
+    }),
+  }),
+  editor: open<Settings['editor']>({
+    defaultColor: isHexColor,
+    strokeWidth: isStroke,
+    fontSizePt: intIn(8, 96),
+    arrowStyle: literal('straight', 'curved', 'double'),
+    mosaic: open<Settings['editor']['mosaic']>({
+      mode: literal('pixelate', 'blur', 'solid'),
+      intensity: intIn(1, 10),
+    }),
+    rememberLastTool: isBool,
+    closeAfterSave: isBool,
+    saveRetina2x: isBool,
+  }),
+  clipboard: open<Settings['clipboard']>({
+    enabled: isBool,
+    retentionDays: nullable(intIn(1, 3650)),
+    shelf: open<Settings['clipboard']['shelf']>({
+      position: literal('bottom', 'top', 'left', 'right'),
+      horizontalHeight: intIn(120, 2000),
+      verticalWidth: intIn(240, 2000),
+    }),
+    types: open<Settings['clipboard']['types']>({
+      text: isBool,
+      image: isBool,
+      link: isBool,
+      file: isBool,
+      color: isBool,
+    }),
+    ocrImages: isBool,
+    maskSensitive: isBool,
+    skipPasswordManagers: isBool,
+    excludedApps: arrayOf(isExcludedApp, 500),
+  }),
+  updates: open<Settings['updates']>({ autoDownload: isBool }),
+});
+
+export const isSettingsView = exact<SettingsView>({
+  settings: isSettingsJsonV1,
+  resolvedLocale: isLocale,
+  systemLanguageName: isString,
+  saveFolderName: isString,
+  permission: isPermissionView,
+  launchError: nullable(isCommandErrorView),
+});
+export const isAppInfoView = exact<AppInfoView>({
+  version: isString,
+  platform: isPlatform,
+  locale: isLocale,
+  windowLabel: isString,
+});
+
+export const eventGuards: { [E in EventName]: Guard<EventPayload[E]> } = {
+  'capture:begin': isCaptureBeginEvent,
+  'capture:end': isCaptureEndEvent,
+  'overlay:selection-claimed': isSelectionClaimedEvent,
+  'quick-card:show': isQuickCardView,
+  'quick-card:hide': isQuickCardHideEvent,
+  'toast:show': isToastView,
+  'settings:changed': isSettingsView,
+  'permission:changed': isPermissionView,
+};
+
+export const commandResultGuards: { [K in CommandName]: Guard<CommandResult[K]> } = {
+  overlay_ready: isNull,
+  overlay_painted: isNull,
+  overlay_cancel: isNull,
+  overlay_claim_selection: isNull,
+  overlay_finish: isFinishOutcomeView,
+  remember_tool_state: isNull,
+  quick_card_action: nullable(isQuickCardView),
+  quick_card_hover: isNull,
+  quick_card_layout: isNull,
+  toast_action: isToastResultView,
+  toast_dismiss: isNull,
+  settings_get: isSettingsView,
+  settings_update: isSettingsView,
+  pick_save_folder: isSettingsView,
+  permission_status: isPermissionView,
+  request_screen_recording: isPermissionView,
+  open_screen_recording_settings: isNull,
+  onboarding_close: isNull,
+  onboarding_restart: isNull,
+  app_info: isAppInfoView,
+  report_frontend_error: isNull,
+};
