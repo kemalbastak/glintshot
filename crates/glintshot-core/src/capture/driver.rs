@@ -12,7 +12,7 @@ use super::{CaptureError, CaptureId, Capturer, check_capture_budget};
 use crate::clock::Clock;
 use crate::geometry::{MonitorLayout, TopologyDiff, topology_diff};
 use crate::shortcut::HotkeyReport;
-use crate::spans::SPAN_CAPTURE;
+use crate::spans::{SPAN_CAPTURE, SPAN_OVERLAY_SHOW};
 use crate::system::{
     AppIdentity, AppInfoProvider, PermissionProbe, PermissionState, SessionState, SystemEvents,
 };
@@ -202,7 +202,9 @@ impl CaptureDriver {
             Effect::CaptureAll { capture } => queue.push(self.capture_all(capture)),
             Effect::PresentOverlays { capture, frames } => {
                 let layout = self.layout();
-                if let Err(error) = ui.present_overlays(capture, &frames, &layout) {
+                let span = tracing::info_span!(SPAN_OVERLAY_SHOW, monitors = frames.len());
+                let presented = span.in_scope(|| ui.present_overlays(capture, &frames, &layout));
+                if let Err(error) = presented {
                     tracing::error!(code = "present_overlays_failed", error = %error);
                     queue.push(ControllerEvent::EffectFailed {
                         capture,

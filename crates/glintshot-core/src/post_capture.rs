@@ -1,0 +1,1326 @@
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::Cursor;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use image::codecs::png::PngDecoder;
+use image::{DynamicImage, ImageDecoder, ImageError};
+
+use crate::app_state::AppStateStore;
+use crate::capture::controller::{FinishAction, ToastKey};
+use crate::capture::export::FinishMeta;
+use crate::clipboard::{
+    ClipboardBackend, ClipboardError, ClipboardFormat, ClipboardWrite, PrivacyMarkers,
+};
+use crate::clock::{Clock, LocalDateTime};
+use crate::errors::PlatformError;
+use crate::filename::FilenameContext;
+use crate::fs_port::FsPort;
+use crate::geometry::{MonitorId, MonitorInfo, MonitorLayout};
+use crate::image_ops::{ImageOpsError, PngSpeed, check_pixel_budget, encode_png, encode_tiff};
+use crate::quick_card::{AUTO_DISMISS_MS, DismissTimer};
+use crate::recents::{RecentsError, RecentsStore};
+use crate::save::{SaveError, SaveOutcome, SaveRequest, save_image};
+use crate::settings::{Settings, SettingsStore};
+use crate::shots::{Shot, ShotHolder, ShotId, ShotStore};
+use crate::spans::{SPAN_CLIPBOARD_WRITE, record_export};
+use crate::system::{AppIdentity, AppInfoProvider, SoundPlayer};
+use crate::toasts::{ACTION_TOAST_TTL_MS, ToastRegistry};
+use crate::ui_port::{ScheduledEvent, Scheduler, ToastAction, ToastId, UiError, UiPort};
+
+pub use crate::quick_card::{CardStatus, QuickCardView};
+pub use crate::settings::AfterCapture;
+
+#[cfg(any(test, feature = "mock"))]
+pub mod mock;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PostStep {
+    CopyToClipboard,
+    SaveToDisk,
+    PlaySound,
+    ShowQuickCard,
+    RecordRecent,
+    RefreshTray,
+}
+
+pub fn plan(action: FinishAction, after: &AfterCapture) -> Vec<PostStep> {
+    let optional = |on: bool, step: PostStep| on.then_some(step);
+    let mut steps: Vec<PostStep> = match action {
+        FinishAction::Done => [
+            optional(after.copy_to_clipboard, PostStep::CopyToClipboard),
+            optional(after.play_sound, PostStep::PlaySound),
+            optional(after.show_quick_card, PostStep::ShowQuickCard),
+        ]
+        .into_iter()
+        .flatten()
+        .collect(),
+        FinishAction::Copy => vec![PostStep::CopyToClipboard],
+        FinishAction::Save => [
+            Some(PostStep::SaveToDisk),
+            optional(after.show_quick_card, PostStep::ShowQuickCard),
+        ]
+        .into_iter()
+        .flatten()
+        .collect(),
+    };
+    steps.extend([PostStep::RecordRecent, PostStep::RefreshTray]);
+    steps
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CardAction {
+    Save,
+    Copy,
+    Close,
+}
+
+#[derive(Debug, Default)]
+pub struct PostCaptureReport {
+    pub copied: bool,
+    pub saved: Option<SaveOutcome>,
+    pub card_shown: bool,
+    pub errors: Vec<PostCaptureError>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum PostCaptureError {
+    #[error("clipboard write failed: {0}")]
+    Clipboard(ClipboardError),
+    #[error("save failed: {0}")]
+    Save(SaveError),
+    #[error("shutter sound failed: {0}")]
+    Sound(PlatformError),
+    #[error("recents update failed: {0}")]
+    Recents(RecentsError),
+    #[error("ui call failed: {0}")]
+    Ui(UiError),
+    #[error("capture {id} is unknown")]
+    UnknownShot { id: u64 },
+    #[error("image processing failed: {0}")]
+    Encode(ImageOpsError),
+}
+
+pub type LayoutSource = Arc<dyn Fn() -> MonitorLayout + Send + Sync>;
+
+#[derive(Clone)]
+pub struct PostCaptureDeps {
+    pub clipboard: Arc<dyn ClipboardBackend>,
+    pub sound: Arc<dyn SoundPlayer>,
+    pub ui: Arc<dyn UiPort>,
+    pub fs: Arc<dyn FsPort>,
+    pub clock: Arc<dyn Clock>,
+    pub scheduler: Arc<dyn Scheduler>,
+    pub app_info: Arc<dyn AppInfoProvider>,
+    pub toasts: Arc<ToastRegistry>,
+    pub shots: Arc<ShotStore>,
+    pub recents: Arc<RecentsStore>,
+    pub state: Arc<AppStateStore>,
+    pub settings: Arc<SettingsStore>,
+    pub layout: LayoutSource,
+    pub default_folder: PathBuf,
+}
+
+pub struct PostCaptureService {
+    deps: PostCaptureDeps,
+    card: Mutex<Option<(ShotId, DismissTimer)>>,
+    fallback_notified: Mutex<BTreeSet<PathBuf>>,
+    last_shot_id: Mutex<u64>,
+}
+
+fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl PostCaptureService {
+    pub fn new(deps: PostCaptureDeps) -> Self {
+        Self {
+            deps,
+            card: Mutex::new(None),
+            fallback_notified: Mutex::new(BTreeSet::new()),
+            last_shot_id: Mutex::new(0),
+        }
+    }
+
+    pub fn build_shot(
+        &self,
+        meta: &FinishMeta,
+        rgba: Vec<u8>,
+        source_app: Option<AppIdentity>,
+    ) -> Result<Arc<Shot>, ImageOpsError> {
+        let png = encode_png(&rgba, meta.width, meta.height, PngSpeed::Fast)?;
+        let mut shot = Shot::new(
+            self.next_shot_id(),
+            meta.width,
+            meta.height,
+            meta.monitor,
+            self.deps.clock.unix_ms(),
+            rgba,
+            png,
+        );
+        shot.source_app = source_app;
+        Ok(self.store(shot, ShotHolder::Pipeline))
+    }
+
+    pub fn run(
+        &self,
+        shot: &Arc<Shot>,
+        action: FinishAction,
+        export_ms: Option<u32>,
+    ) -> PostCaptureReport {
+        if let Some(ms) = export_ms {
+            record_export(ms);
+        }
+        let settings = self.deps.settings.get();
+        let mut report = PostCaptureReport::default();
+        for step in plan(action, &settings.general.after_capture) {
+            let outcome = match step {
+                PostStep::CopyToClipboard => self.copy(shot).map(|()| report.copied = true),
+                PostStep::SaveToDisk => self
+                    .save(shot, &settings)
+                    .map(|outcome| report.saved = Some(outcome)),
+                PostStep::PlaySound => self
+                    .deps
+                    .sound
+                    .play_shutter()
+                    .map_err(PostCaptureError::Sound),
+                PostStep::ShowQuickCard => {
+                    let status = card_status(&report);
+                    self.show_card(shot, status)
+                        .map(|_| report.card_shown = true)
+                }
+                PostStep::RecordRecent => self
+                    .deps
+                    .recents
+                    .add(shot)
+                    .map(|_evicted| ())
+                    .map_err(PostCaptureError::Recents),
+                PostStep::RefreshTray => self.deps.ui.refresh_tray().map_err(PostCaptureError::Ui),
+            };
+            if let Err(error) = outcome {
+                self.surface(shot, &settings.general.save.folder, &error);
+                report.errors.push(error);
+            }
+        }
+        self.deps.shots.release(shot.id, ShotHolder::Pipeline);
+        report
+    }
+
+    pub fn toast_expired(&self, id: ToastId) {
+        if self.deps.toasts.close(id).is_some() {
+            tracing::debug!(toast = id.0, "toast_closed");
+        }
+    }
+
+    pub fn card_action(
+        &self,
+        shot: ShotId,
+        action: CardAction,
+    ) -> Result<Option<QuickCardView>, PostCaptureError> {
+        let shot = self.stored(shot)?;
+        let settings = self.deps.settings.get();
+        let status = match action {
+            CardAction::Close => {
+                return self.dismiss_card(shot.id).map(|()| None);
+            }
+            CardAction::Copy => self.copy(&shot).map(|()| CardStatus::Copied),
+            CardAction::Save => self
+                .save(&shot, &settings)
+                .map(|outcome| CardStatus::Saved {
+                    file_name: outcome.file_name,
+                }),
+        };
+        if let Err(error) = &status {
+            self.surface(&shot, &settings.general.save.folder, error);
+        }
+        self.reactivate_source(&shot);
+        Ok(Some(QuickCardView {
+            shot_id: shot.id,
+            width: shot.width,
+            height: shot.height,
+            status: status?,
+        }))
+    }
+
+    pub fn card_hover(&self, shot: ShotId, hovering: bool, now_ms: u64) -> Option<u64> {
+        let (remaining, generation) = {
+            let mut card = locked(&self.card);
+            let (_, timer) = card.as_mut().filter(|(id, _)| *id == shot)?;
+            if hovering {
+                timer.pause(now_ms);
+                return None;
+            }
+            (timer.resume(now_ms), timer.generation())
+        };
+        self.deps
+            .scheduler
+            .schedule(remaining, ScheduledEvent::CardTick { shot, generation });
+        Some(now_ms.saturating_add(remaining))
+    }
+
+    pub fn card_tick(&self, shot: ShotId, generation: u64, now_ms: u64) -> bool {
+        let due = self.take_card(|id, timer| {
+            id == shot && timer.generation() == generation && timer.is_due(now_ms)
+        });
+        if due && let Err(error) = self.hide_card_and_release(shot) {
+            self.surface_card_error(shot, &error);
+        }
+        due
+    }
+
+    pub fn save_after_folder_change(
+        &self,
+        shot: ShotId,
+        folder: &Path,
+    ) -> Result<SaveOutcome, PostCaptureError> {
+        let shot = self.stored(shot)?;
+        let settings = self.deps.settings.get();
+        self.save_into(&shot, &settings, folder)
+    }
+
+    pub fn open_recent(&self, id: ShotId) -> Result<QuickCardView, PostCaptureError> {
+        let png = self
+            .deps
+            .recents
+            .read_png(id)
+            .map_err(PostCaptureError::Recents)?;
+        let (rgba, width, height) = decode_png(&png).map_err(PostCaptureError::Encode)?;
+        let monitor = self.card_monitor(None).map_err(PostCaptureError::Ui)?;
+        let created_unix_ms = self
+            .deps
+            .recents
+            .list()
+            .iter()
+            .find(|entry| entry.id == id)
+            .map_or_else(|| self.deps.clock.unix_ms(), |entry| entry.created_unix_ms);
+        let shot = Shot::new(id, width, height, monitor.id, created_unix_ms, rgba, png);
+        let shot = self.store(shot, ShotHolder::Card);
+        self.present_card(&shot, CardStatus::Plain, &monitor)
+            .inspect_err(|_| {
+                self.deps.shots.release(id, ShotHolder::Card);
+                self.toast(
+                    ToastKey::CaptureFailed,
+                    BTreeMap::new(),
+                    None,
+                    Some(monitor.id),
+                );
+            })
+    }
+
+    fn stored(&self, id: ShotId) -> Result<Arc<Shot>, PostCaptureError> {
+        self.deps
+            .shots
+            .get(id)
+            .ok_or(PostCaptureError::UnknownShot { id: id.0 })
+    }
+
+    fn take_card(&self, matches: impl FnOnce(ShotId, &DismissTimer) -> bool) -> bool {
+        let mut card = locked(&self.card);
+        let taken = card.as_ref().is_some_and(|(id, timer)| matches(*id, timer));
+        if taken {
+            *card = None;
+        }
+        taken
+    }
+
+    fn dismiss_card(&self, shot: ShotId) -> Result<(), PostCaptureError> {
+        if !self.take_card(|id, _| id == shot) {
+            return Ok(());
+        }
+        self.hide_card_and_release(shot)
+            .inspect_err(|error| self.surface_card_error(shot, error))
+    }
+
+    fn hide_card_and_release(&self, shot: ShotId) -> Result<(), PostCaptureError> {
+        let hidden = self
+            .deps
+            .ui
+            .hide_quick_card_view()
+            .map_err(PostCaptureError::Ui);
+        self.deps.shots.release(shot, ShotHolder::Card);
+        hidden
+    }
+
+    fn surface_card_error(&self, shot: ShotId, error: &PostCaptureError) {
+        tracing::error!(code = "hide_card_view_failed", error = %error);
+        let monitor = self.deps.shots.get(shot).map(|s| s.monitor);
+        self.toast(ToastKey::CaptureFailed, BTreeMap::new(), None, monitor);
+    }
+
+    fn reactivate_source(&self, shot: &Shot) {
+        if let Some(app) = &shot.source_app
+            && let Err(error) = self.deps.app_info.reactivate(app)
+        {
+            tracing::warn!(code = "reactivate_failed", error = %error);
+        }
+    }
+
+    fn next_shot_id(&self) -> ShotId {
+        let mut last = locked(&self.last_shot_id);
+        let floor = last.saturating_add(1);
+        let allocated = self.deps.state.update(|s| {
+            let id = s.next_shot_id.max(floor);
+            s.next_shot_id = id.saturating_add(1);
+            id
+        });
+        let id = allocated.unwrap_or_else(|error| {
+            tracing::warn!(code = "shot_id_persist_failed", error = %error);
+            self.deps.state.snapshot().next_shot_id.max(floor)
+        });
+        *last = id;
+        ShotId(id)
+    }
+
+    fn store(&self, shot: Shot, holder: ShotHolder) -> Arc<Shot> {
+        let (shot, evicted) = self.deps.shots.insert(shot, holder);
+        if let Some(evicted) = evicted
+            && let Some(toast) = self.deps.toasts.clear_action_for_shot(evicted)
+        {
+            tracing::debug!(toast = toast.0, shot = evicted.0, "toast_action_cleared");
+        }
+        shot
+    }
+
+    fn copy(&self, shot: &Shot) -> Result<(), PostCaptureError> {
+        let span = tracing::info_span!(SPAN_CLIPBOARD_WRITE, bytes = shot.png().len());
+        let _entered = span.enter();
+        let tiff =
+            encode_tiff(shot.rgba(), shot.width, shot.height).map_err(PostCaptureError::Encode)?;
+        let write = ClipboardWrite {
+            entries: vec![
+                (ClipboardFormat::Png, shot.png()),
+                (ClipboardFormat::Tiff, &tiff),
+            ],
+            markers: PrivacyMarkers::default(),
+        };
+        self.deps
+            .clipboard
+            .write(&write)
+            .map(|_token| ())
+            .map_err(PostCaptureError::Clipboard)
+    }
+
+    fn save(&self, shot: &Shot, settings: &Settings) -> Result<SaveOutcome, PostCaptureError> {
+        self.save_into(shot, settings, &settings.general.save.folder)
+    }
+
+    fn save_into(
+        &self,
+        shot: &Shot,
+        settings: &Settings,
+        configured: &Path,
+    ) -> Result<SaveOutcome, PostCaptureError> {
+        let save = &settings.general.save;
+        let request = SaveRequest {
+            rgba: shot.rgba(),
+            width: shot.width,
+            height: shot.height,
+            format: save.format,
+            configured,
+            default_folder: &self.deps.default_folder,
+            pattern: &save.filename_pattern,
+            ctx: FilenameContext {
+                now: self.local_now(),
+                counter: self.next_save_counter(),
+                app: shot.source_app.as_ref().map(|app| app.name.as_str()),
+            },
+        };
+        let outcome =
+            save_image(self.deps.fs.as_ref(), &request).map_err(PostCaptureError::Save)?;
+        if outcome.used_fallback && locked(&self.fallback_notified).insert(configured.to_owned()) {
+            let params = BTreeMap::from([(FOLDER_PARAM, outcome.folder_display.clone())]);
+            self.toast(
+                ToastKey::SaveFolderFallback,
+                params,
+                None,
+                Some(shot.monitor),
+            );
+        }
+        Ok(outcome)
+    }
+
+    fn surface(&self, shot: &Shot, folder: &Path, error: &PostCaptureError) {
+        let monitor = Some(shot.monitor);
+        match error {
+            PostCaptureError::Clipboard(_) => {
+                self.toast(ToastKey::ClipboardFailed, BTreeMap::new(), None, monitor);
+            }
+            PostCaptureError::Save(_) => self.save_failed_toast(shot, folder),
+            PostCaptureError::Sound(error) => {
+                tracing::warn!(code = "sound_failed", error = %error);
+            }
+            PostCaptureError::Recents(error) => {
+                tracing::warn!(code = "recents_failed", error = %error);
+            }
+            PostCaptureError::Ui(_)
+            | PostCaptureError::Encode(_)
+            | PostCaptureError::UnknownShot { .. } => {
+                self.toast(ToastKey::CaptureFailed, BTreeMap::new(), None, monitor);
+            }
+        }
+    }
+
+    fn save_failed_toast(&self, shot: &Shot, folder: &Path) {
+        self.deps.shots.hold(shot.id, ShotHolder::Toast);
+        let action = ToastAction::ChooseFolder { shot: shot.id };
+        let params = BTreeMap::from([(FOLDER_PARAM, folder_display(folder))]);
+        let monitor = Some(shot.monitor);
+        if let Some(id) = self.toast(ToastKey::SaveFailed, params, Some(action), monitor) {
+            self.deps
+                .scheduler
+                .schedule(ACTION_TOAST_TTL_MS, ScheduledEvent::ToastExpire { id });
+        }
+    }
+
+    fn toast(
+        &self,
+        key: ToastKey,
+        params: BTreeMap<&'static str, String>,
+        action: Option<ToastAction>,
+        monitor: Option<MonitorId>,
+    ) -> Option<ToastId> {
+        let (spec, _evicted) = self.deps.toasts.open(key, params, action);
+        let layout = (self.deps.layout)();
+        match self
+            .deps
+            .ui
+            .toast(&spec, monitor.and_then(|id| layout.get(id)))
+        {
+            Ok(()) => Some(spec.id),
+            Err(error) => {
+                tracing::error!(code = "toast_failed", error = %error);
+                self.deps.toasts.close(spec.id);
+                None
+            }
+        }
+    }
+
+    fn local_now(&self) -> LocalDateTime {
+        self.deps.clock.local_now().unwrap_or_else(|error| {
+            tracing::warn!(code = "local_time_failed", error = %error);
+            EPOCH
+        })
+    }
+
+    fn next_save_counter(&self) -> u64 {
+        self.deps
+            .state
+            .update(|s| {
+                s.save_counter = s.save_counter.saturating_add(1);
+                s.save_counter
+            })
+            .unwrap_or_else(|error| {
+                tracing::warn!(code = "save_counter_persist_failed", error = %error);
+                self.deps.state.snapshot().save_counter.saturating_add(1)
+            })
+    }
+
+    fn card_monitor(&self, preferred: Option<MonitorId>) -> Result<MonitorInfo, UiError> {
+        let layout = (self.deps.layout)();
+        preferred
+            .and_then(|id| layout.get(id))
+            .or_else(|| {
+                self.deps
+                    .ui
+                    .cursor_monitor(&layout)
+                    .and_then(|id| layout.get(id))
+            })
+            .or_else(|| layout.monitors().first())
+            .cloned()
+            .ok_or_else(|| UiError::WindowMissing {
+                label: QUICK_CARD_LABEL.to_owned(),
+            })
+    }
+
+    fn show_card(
+        &self,
+        shot: &Shot,
+        status: CardStatus,
+    ) -> Result<QuickCardView, PostCaptureError> {
+        let monitor = self
+            .card_monitor(Some(shot.monitor))
+            .map_err(PostCaptureError::Ui)?;
+        self.present_card(shot, status, &monitor)
+    }
+
+    fn present_card(
+        &self,
+        shot: &Shot,
+        status: CardStatus,
+        monitor: &MonitorInfo,
+    ) -> Result<QuickCardView, PostCaptureError> {
+        let view = QuickCardView {
+            shot_id: shot.id,
+            width: shot.width,
+            height: shot.height,
+            status,
+        };
+        self.deps
+            .ui
+            .show_quick_card(&view, monitor)
+            .map_err(PostCaptureError::Ui)?;
+        self.deps.shots.hold(shot.id, ShotHolder::Card);
+        let timer = DismissTimer::start(self.deps.clock.monotonic_ms());
+        let replaced = locked(&self.card).replace((shot.id, timer));
+        if let Some((previous, _)) = replaced.filter(|(previous, _)| *previous != shot.id) {
+            self.deps.shots.release(previous, ShotHolder::Card);
+        }
+        self.deps.scheduler.schedule(
+            AUTO_DISMISS_MS,
+            ScheduledEvent::CardTick {
+                shot: shot.id,
+                generation: timer.generation(),
+            },
+        );
+        Ok(view)
+    }
+}
+
+const QUICK_CARD_LABEL: &str = "quick-card";
+const FOLDER_PARAM: &str = "folder";
+
+fn folder_display(folder: &Path) -> String {
+    folder
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+const EPOCH: LocalDateTime = LocalDateTime {
+    year: 1970,
+    month: 1,
+    day: 1,
+    hour: 0,
+    minute: 0,
+    second: 0,
+};
+
+fn decode_png(png: &[u8]) -> Result<(Vec<u8>, u32, u32), ImageOpsError> {
+    let decode_failed = |error: ImageError| {
+        tracing::warn!(code = "decode_failed", format = "png", error = %error);
+        ImageOpsError::Encode { format: "png" }
+    };
+    let decoder = PngDecoder::new(Cursor::new(png)).map_err(decode_failed)?;
+    let (width, height) = decoder.dimensions();
+    check_pixel_budget(u64::from(width) * u64::from(height))?;
+    let rgba = DynamicImage::from_decoder(decoder)
+        .map_err(decode_failed)?
+        .into_rgba8()
+        .into_raw();
+    Ok((rgba, width, height))
+}
+
+fn card_status(report: &PostCaptureReport) -> CardStatus {
+    match &report.saved {
+        Some(outcome) => CardStatus::Saved {
+            file_name: outcome.file_name.clone(),
+        },
+        None if report.copied => CardStatus::Copied,
+        None => CardStatus::Plain,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use super::mock::PostCaptureMocks;
+    use super::*;
+    use crate::capture::CaptureId;
+    use crate::capture::controller::ToastKey;
+    use crate::capture::mock::{DriverMocks, layout_of, monitor};
+    use crate::clipboard::ClipboardFormat;
+    use crate::geometry::MonitorId;
+    use crate::shots::ShotHolder;
+    use crate::ui_port::mock::{UiCall, UiMethod};
+    use crate::ui_port::{ScheduledEvent, ToastAction};
+
+    const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n'];
+
+    struct Rig {
+        driver: DriverMocks,
+        post: PostCaptureMocks,
+        service: PostCaptureService,
+    }
+
+    fn rig() -> Rig {
+        let layout = layout_of(vec![
+            monitor(1, 0.0, 4.0, 3.0, 2.0),
+            monitor(2, 4.0, 5.0, 3.0, 1.0),
+        ]);
+        let driver = DriverMocks::new(layout.clone(), 77);
+        let post = PostCaptureMocks::new(&driver, layout);
+        let service = post.service();
+        Rig {
+            driver,
+            post,
+            service,
+        }
+    }
+
+    fn finder() -> AppIdentity {
+        AppIdentity {
+            pid: 412,
+            name: "Finder".to_owned(),
+            bundle_id: Some("com.apple.finder".to_owned()),
+        }
+    }
+
+    fn meta(monitor: u32, action: FinishAction) -> FinishMeta {
+        FinishMeta {
+            capture: CaptureId(1),
+            monitor: MonitorId(monitor),
+            width: 2,
+            height: 1,
+            action,
+        }
+    }
+
+    impl Rig {
+        fn shot_on(&self, monitor: u32) -> Arc<Shot> {
+            self.service
+                .build_shot(
+                    &meta(monitor, FinishAction::Done),
+                    vec![10; 8],
+                    Some(finder()),
+                )
+                .unwrap()
+        }
+
+        fn shot(&self) -> Arc<Shot> {
+            self.shot_on(2)
+        }
+
+        fn toast_specs(&self) -> Vec<crate::ui_port::ToastSpec> {
+            self.driver
+                .ui
+                .calls()
+                .into_iter()
+                .filter_map(|call| match call {
+                    UiCall::Toast { spec, .. } => Some(spec),
+                    _ => None,
+                })
+                .collect()
+        }
+
+        fn toast_keys(&self) -> Vec<ToastKey> {
+            self.toast_specs().into_iter().map(|s| s.key).collect()
+        }
+    }
+
+    #[test]
+    fn build_shot_encodes_png_and_holds_pipeline() {
+        let rig = rig();
+        let shot = rig.shot();
+        assert_eq!(shot.id, ShotId(1));
+        assert_eq!((shot.width, shot.height), (2, 1));
+        assert_eq!(shot.monitor, MonitorId(2));
+        assert_eq!(shot.created_unix_ms, 1_800_000_000_000);
+        assert_eq!(shot.source_app, Some(finder()));
+        assert_eq!(shot.rgba(), [10; 8]);
+        assert_eq!(shot.png()[..8], PNG_SIGNATURE);
+        assert_eq!(rig.post.state.snapshot().next_shot_id, 2);
+        assert_eq!(rig.shot().id, ShotId(2));
+        assert!(rig.driver.shots.release(ShotId(1), ShotHolder::Pipeline));
+    }
+
+    #[test]
+    fn build_shot_rejects_a_bad_buffer_without_storing() {
+        let rig = rig();
+        let built = rig
+            .service
+            .build_shot(&meta(1, FinishAction::Done), vec![10; 7], None);
+        assert_eq!(
+            built.err(),
+            Some(ImageOpsError::BadBuffer {
+                expected: 8,
+                actual: 7
+            })
+        );
+        assert_eq!(rig.driver.shots.len(), 0);
+    }
+
+    #[test]
+    fn build_shot_eviction_clears_the_evicted_toast_action() {
+        let rig = rig();
+        let first = rig.shot();
+        let second = rig.shot();
+        let mut toast_ids = Vec::new();
+        for shot in [&first, &second] {
+            rig.driver.shots.hold(shot.id, ShotHolder::Toast);
+            let (spec, _) = rig.driver.toasts.open(
+                ToastKey::SaveFailed,
+                BTreeMap::new(),
+                Some(ToastAction::ChooseFolder { shot: shot.id }),
+            );
+            toast_ids.push(spec.id);
+        }
+        rig.shot();
+        assert_eq!(rig.driver.toasts.action(toast_ids[0]), None);
+        assert_eq!(
+            rig.driver.toasts.action(toast_ids[1]),
+            Some(ToastAction::ChooseFolder { shot: second.id })
+        );
+    }
+
+    #[test]
+    fn done_copies_shows_card_records_recent_and_releases_pipeline() {
+        let rig = rig();
+        let shot = rig.shot();
+        let report = rig.service.run(&shot, FinishAction::Done, None);
+        assert!(report.copied);
+        assert!(report.card_shown);
+        assert!(report.saved.is_none());
+        assert_eq!(report.errors, []);
+
+        let writes = rig.post.clipboard.writes();
+        assert_eq!(writes.len(), 1);
+        let formats: Vec<ClipboardFormat> =
+            writes[0].entries.iter().map(|(f, _)| f.clone()).collect();
+        assert_eq!(formats, [ClipboardFormat::Png, ClipboardFormat::Tiff]);
+        assert_eq!(writes[0].entries[0].1, shot.png());
+        assert_eq!(rig.post.sound.plays(), 0);
+
+        assert_eq!(
+            rig.driver.ui.calls(),
+            [
+                UiCall::ShowQuickCard {
+                    view: QuickCardView {
+                        shot_id: shot.id,
+                        width: 2,
+                        height: 1,
+                        status: CardStatus::Copied
+                    },
+                    monitor: MonitorId(2)
+                },
+                UiCall::RefreshTray
+            ]
+        );
+        assert_eq!(
+            rig.driver.scheduler.scheduled(),
+            [(
+                6_000,
+                ScheduledEvent::CardTick {
+                    shot: shot.id,
+                    generation: 0
+                }
+            )]
+        );
+        assert_eq!(
+            rig.post
+                .recents
+                .list()
+                .iter()
+                .map(|e| e.id)
+                .collect::<Vec<_>>(),
+            [shot.id]
+        );
+        assert!(!rig.driver.shots.release(shot.id, ShotHolder::Pipeline));
+        assert!(rig.driver.shots.release(shot.id, ShotHolder::Card));
+    }
+
+    #[test]
+    fn done_without_card_frees_the_shot_at_the_end() {
+        let rig = rig();
+        rig.post.set_after(after(false, false, true));
+        let shot = rig.shot();
+        let report = rig.service.run(&shot, FinishAction::Done, None);
+        assert!(!report.copied);
+        assert!(!report.card_shown);
+        assert_eq!(rig.post.clipboard.writes().len(), 0);
+        assert_eq!(rig.post.sound.plays(), 1);
+        assert_eq!(rig.driver.ui.methods(), [UiMethod::RefreshTray]);
+        assert_eq!(rig.driver.shots.len(), 0);
+        assert_eq!(rig.toast_keys(), []);
+    }
+
+    #[test]
+    fn newer_card_replaces_and_releases_the_older_card() {
+        let rig = rig();
+        let older = rig.shot();
+        rig.service.run(&older, FinishAction::Done, None);
+        let newer = rig.shot();
+        rig.service.run(&newer, FinishAction::Done, None);
+        assert!(rig.driver.shots.get(older.id).is_none());
+        assert!(rig.driver.shots.get(newer.id).is_some());
+    }
+
+    fn card_statuses(rig: &Rig) -> Vec<CardStatus> {
+        rig.driver
+            .ui
+            .calls()
+            .into_iter()
+            .filter_map(|call| match call {
+                UiCall::ShowQuickCard { view, .. } => Some(view.status),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn ui_error_toasts_capture_failed() {
+        let rig = rig();
+        rig.driver.ui.set_fail(UiMethod::ShowQuickCard, true);
+        let shot = rig.shot();
+        let report = rig.service.run(&shot, FinishAction::Done, None);
+        assert!(!report.card_shown);
+        assert_eq!(
+            report.errors,
+            [PostCaptureError::Ui(UiError::Tauri {
+                operation: "show_quick_card"
+            })]
+        );
+        assert_eq!(rig.toast_keys(), [ToastKey::CaptureFailed]);
+        assert_eq!(
+            rig.driver.ui.calls().last(),
+            Some(&UiCall::RefreshTray),
+            "remaining steps still run"
+        );
+        assert_eq!(rig.post.recents.list().len(), 1);
+        assert_eq!(rig.driver.shots.len(), 0);
+        assert_eq!(rig.driver.scheduler.scheduled(), []);
+
+        rig.driver.ui.set_fail(UiMethod::ShowQuickCard, false);
+        rig.driver.ui.set_fail(UiMethod::RefreshTray, true);
+        rig.driver.ui.set_fail(UiMethod::Toast, true);
+        let shot = rig.shot();
+        let (report, trace) = crate::spans::trace_capture::capture_trace(|| {
+            rig.service.run(&shot, FinishAction::Done, None)
+        });
+        assert_eq!(
+            report.errors,
+            [PostCaptureError::Ui(UiError::Tauri {
+                operation: "refresh_tray"
+            })]
+        );
+        let failed_toast = rig.toast_specs().pop().unwrap();
+        assert_eq!(failed_toast.key, ToastKey::CaptureFailed);
+        assert_eq!(rig.driver.toasts.close(failed_toast.id), None);
+        assert!(trace.contains("toast_failed"), "{trace}");
+    }
+
+    #[test]
+    fn recents_error_warns_no_toast() {
+        let rig = rig();
+        rig.post
+            .fs
+            .set_writable(std::path::Path::new(mock::RECENTS_DIR), false);
+        let shot = rig.shot();
+        let (report, trace) = crate::spans::trace_capture::capture_trace(|| {
+            rig.service.run(&shot, FinishAction::Done, None)
+        });
+        assert!(matches!(
+            report.errors.as_slice(),
+            [PostCaptureError::Recents(_)]
+        ));
+        assert_eq!(rig.toast_keys(), []);
+        assert!(report.copied && report.card_shown);
+        assert_eq!(rig.driver.ui.methods().last(), Some(&UiMethod::RefreshTray));
+        let warning = trace
+            .lines()
+            .find(|line| line.contains("recents_failed"))
+            .unwrap_or_else(|| panic!("no recents warning in {trace}"));
+        assert!(warning.contains("WARN"), "{warning}");
+    }
+
+    #[test]
+    fn sound_error_warns_no_toast() {
+        let rig = rig();
+        rig.post.set_after(after(true, true, true));
+        rig.post.sound.set_fail(true);
+        let shot = rig.shot();
+        let (report, trace) = crate::spans::trace_capture::capture_trace(|| {
+            rig.service.run(&shot, FinishAction::Done, None)
+        });
+        assert_eq!(
+            report.errors,
+            [PostCaptureError::Sound(PlatformError::Unavailable {
+                operation: "play_shutter"
+            })]
+        );
+        assert!(report.card_shown);
+        assert_eq!(rig.toast_keys(), []);
+        assert!(trace.contains("sound_failed"), "{trace}");
+    }
+
+    #[test]
+    fn clipboard_error_toasts_and_card_is_plain() {
+        let rig = rig();
+        rig.post
+            .clipboard
+            .set_fail(Some(ClipboardError::Unavailable));
+        let shot = rig.shot();
+        let report = rig.service.run(&shot, FinishAction::Done, None);
+        assert!(!report.copied);
+        assert_eq!(
+            report.errors,
+            [PostCaptureError::Clipboard(ClipboardError::Unavailable)]
+        );
+        assert_eq!(rig.toast_keys(), [ToastKey::ClipboardFailed]);
+        assert_eq!(card_statuses(&rig), [CardStatus::Plain]);
+    }
+
+    #[test]
+    fn save_failed_toast_holds_shot() {
+        let rig = rig();
+        let default = std::path::Path::new(mock::DEFAULT_FOLDER);
+        rig.post.fs.add_dir(default);
+        rig.post.fs.set_writable(default, false);
+        let shot = rig.shot();
+        let report = rig.service.run(&shot, FinishAction::Save, None);
+        assert_eq!(
+            report.errors,
+            [PostCaptureError::Save(SaveError::FolderUnavailable)]
+        );
+        let spec = rig.toast_specs().pop().unwrap();
+        assert_eq!(spec.key, ToastKey::SaveFailed);
+        assert_eq!(
+            spec.params,
+            BTreeMap::from([("folder", "Glintshot".to_owned())])
+        );
+        assert_eq!(
+            spec.action,
+            Some(ToastAction::ChooseFolder { shot: shot.id })
+        );
+        assert_eq!(
+            rig.driver.ui.calls().iter().find_map(|call| match call {
+                UiCall::Toast { monitor, .. } => Some(*monitor),
+                _ => None,
+            }),
+            Some(Some(MonitorId(2)))
+        );
+        assert_eq!(rig.driver.toasts.action(spec.id), spec.action);
+        assert!(
+            rig.driver
+                .scheduler
+                .scheduled()
+                .contains(&(15_000, ScheduledEvent::ToastExpire { id: spec.id }))
+        );
+        assert_eq!(card_statuses(&rig), [CardStatus::Plain]);
+
+        assert!(!rig.driver.shots.release(shot.id, ShotHolder::Card));
+        assert!(rig.driver.shots.get(shot.id).is_some());
+        rig.service.toast_expired(spec.id);
+        assert!(rig.driver.shots.get(shot.id).is_none());
+        assert_eq!(rig.driver.toasts.action(spec.id), None);
+        rig.service.toast_expired(spec.id);
+    }
+
+    #[test]
+    fn save_writes_the_file_and_card_shows_its_name() {
+        let rig = rig();
+        let shot = rig.shot();
+        let report = rig.service.run(&shot, FinishAction::Save, None);
+        assert_eq!(report.errors, []);
+        let saved = report.saved.unwrap();
+        assert!(!saved.used_fallback);
+        assert_eq!(saved.folder_display, "Glintshot");
+        assert_eq!(
+            rig.post.fs.file(saved.path()).map(|b| b[..8].to_vec()),
+            Some(PNG_SIGNATURE.to_vec())
+        );
+        assert_eq!(
+            card_statuses(&rig),
+            [CardStatus::Saved {
+                file_name: saved.file_name.clone()
+            }]
+        );
+        assert_eq!(rig.post.clipboard.writes().len(), 0);
+        assert_eq!(rig.toast_keys(), []);
+        assert_eq!(rig.post.state.snapshot().save_counter, 1);
+    }
+
+    #[test]
+    fn fallback_toast_once_per_session_per_path() {
+        let rig = rig();
+        rig.post
+            .settings
+            .set_save_folder(PathBuf::from("/Users/me/Gone"))
+            .unwrap();
+        for _ in 0..2 {
+            let shot = rig.shot();
+            let report = rig.service.run(&shot, FinishAction::Save, None);
+            assert!(report.saved.unwrap().used_fallback);
+        }
+        let specs = rig.toast_specs();
+        assert_eq!(specs.len(), 1);
+        assert_eq!(specs[0].key, ToastKey::SaveFolderFallback);
+        assert_eq!(
+            specs[0].params,
+            BTreeMap::from([("folder", "Glintshot".to_owned())])
+        );
+
+        rig.post
+            .settings
+            .set_save_folder(PathBuf::from("/Users/me/AlsoGone"))
+            .unwrap();
+        let shot = rig.shot();
+        rig.service.run(&shot, FinishAction::Save, None);
+        assert_eq!(
+            rig.toast_keys(),
+            [ToastKey::SaveFolderFallback, ToastKey::SaveFolderFallback]
+        );
+    }
+
+    impl Rig {
+        fn shown_card(&self) -> Arc<Shot> {
+            let shot = self.shot();
+            assert!(self.service.run(&shot, FinishAction::Done, None).card_shown);
+            shot
+        }
+    }
+
+    #[test]
+    fn card_click_reactivates_source_app() {
+        let rig = rig();
+        let shot = rig.shown_card();
+        let copied = rig.service.card_action(shot.id, CardAction::Copy).unwrap();
+        assert_eq!(copied.map(|v| v.status), Some(CardStatus::Copied));
+        assert_eq!(rig.post.clipboard.writes().len(), 2);
+        assert_eq!(rig.driver.app_info.reactivated(), [412]);
+
+        let saved = rig
+            .service
+            .card_action(shot.id, CardAction::Save)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            saved,
+            QuickCardView {
+                shot_id: shot.id,
+                width: 2,
+                height: 1,
+                status: CardStatus::Saved {
+                    file_name: "Glintshot 2026-12-11 12.00.00.png".to_owned()
+                }
+            }
+        );
+        assert_eq!(rig.driver.app_info.reactivated(), [412, 412]);
+
+        let anonymous = rig
+            .service
+            .build_shot(&meta(1, FinishAction::Done), vec![3; 8], None)
+            .unwrap();
+        rig.service.run(&anonymous, FinishAction::Done, None);
+        rig.service
+            .card_action(anonymous.id, CardAction::Copy)
+            .unwrap();
+        assert_eq!(rig.driver.app_info.reactivated(), [412, 412]);
+    }
+
+    #[test]
+    fn card_close_hides_and_frees_without_reactivating() {
+        let rig = rig();
+        let shot = rig.shown_card();
+        assert_eq!(
+            rig.service.card_action(shot.id, CardAction::Close),
+            Ok(None)
+        );
+        assert_eq!(
+            rig.driver.ui.methods().last(),
+            Some(&UiMethod::HideQuickCardView)
+        );
+        assert_eq!(rig.driver.shots.len(), 0);
+        assert!(rig.driver.app_info.reactivated().is_empty());
+        assert_eq!(
+            rig.service.card_action(shot.id, CardAction::Copy),
+            Err(PostCaptureError::UnknownShot { id: shot.id.0 })
+        );
+    }
+
+    #[test]
+    fn card_save_failure_toasts_choose_folder_and_still_reactivates() {
+        let rig = rig();
+        let shot = rig.shown_card();
+        let default = std::path::Path::new(mock::DEFAULT_FOLDER);
+        rig.post.fs.add_dir(default);
+        rig.post.fs.set_writable(default, false);
+        assert_eq!(
+            rig.service.card_action(shot.id, CardAction::Save),
+            Err(PostCaptureError::Save(SaveError::FolderUnavailable))
+        );
+        let spec = rig.toast_specs().pop().unwrap();
+        assert_eq!(
+            spec.action,
+            Some(ToastAction::ChooseFolder { shot: shot.id })
+        );
+        assert_eq!(rig.driver.app_info.reactivated(), [412]);
+        assert!(!rig.driver.shots.release(shot.id, ShotHolder::Card));
+    }
+
+    #[test]
+    fn card_tick_dismisses_only_when_due_and_current() {
+        let rig = rig();
+        let shot = rig.shown_card();
+        assert!(!rig.service.card_tick(shot.id, 0, 15_999));
+        assert!(!rig.service.card_tick(shot.id, 1, 16_000));
+        assert!(!rig.service.card_tick(ShotId(99), 0, 16_000));
+        assert_eq!(rig.driver.shots.len(), 1);
+        assert!(rig.service.card_tick(shot.id, 0, 16_000));
+        assert_eq!(
+            rig.driver.ui.methods().last(),
+            Some(&UiMethod::HideQuickCardView)
+        );
+        assert_eq!(rig.driver.shots.len(), 0);
+        assert!(!rig.service.card_tick(shot.id, 0, 16_000));
+    }
+
+    #[test]
+    fn card_tick_hide_failure_toasts_and_still_frees() {
+        let rig = rig();
+        let shot = rig.shown_card();
+        rig.driver.ui.set_fail(UiMethod::HideQuickCardView, true);
+        assert!(rig.service.card_tick(shot.id, 0, 16_000));
+        assert_eq!(rig.toast_keys(), [ToastKey::CaptureFailed]);
+        assert_eq!(rig.driver.shots.len(), 0);
+    }
+
+    #[test]
+    fn card_hover_pauses_and_leave_reschedules_the_remaining_time() {
+        let rig = rig();
+        let shot = rig.shown_card();
+        assert_eq!(rig.service.card_hover(shot.id, true, 15_000), None);
+        assert!(!rig.service.card_tick(shot.id, 0, 17_000));
+        assert_eq!(rig.service.card_hover(ShotId(99), false, 19_000), None);
+        assert_eq!(rig.service.card_hover(shot.id, false, 19_000), Some(20_000));
+        assert_eq!(
+            rig.driver.scheduler.scheduled().last(),
+            Some(&(
+                1_000,
+                ScheduledEvent::CardTick {
+                    shot: shot.id,
+                    generation: 2
+                }
+            ))
+        );
+        assert!(!rig.service.card_tick(shot.id, 2, 19_999));
+        assert!(rig.service.card_tick(shot.id, 2, 20_000));
+    }
+
+    #[test]
+    fn open_recent_decodes_and_shows_a_plain_card_on_the_cursor_monitor() {
+        let rig = rig();
+        let shot = rig.shown_card();
+        rig.service.card_action(shot.id, CardAction::Close).unwrap();
+        assert_eq!(rig.driver.shots.len(), 0);
+        rig.driver.ui.set_cursor_monitor(Some(MonitorId(1)));
+
+        let view = rig.service.open_recent(shot.id).unwrap();
+        assert_eq!(
+            view,
+            QuickCardView {
+                shot_id: shot.id,
+                width: 2,
+                height: 1,
+                status: CardStatus::Plain
+            }
+        );
+        assert_eq!(
+            rig.driver.ui.calls().last(),
+            Some(&UiCall::ShowQuickCard {
+                view,
+                monitor: MonitorId(1)
+            })
+        );
+        let reopened = rig.driver.shots.get(shot.id).unwrap();
+        assert_eq!(reopened.rgba(), [10; 8]);
+        assert_eq!(reopened.created_unix_ms, shot.created_unix_ms);
+        assert!(rig.driver.shots.release(shot.id, ShotHolder::Card));
+    }
+
+    #[test]
+    fn open_recent_rejects_unknown_and_corrupt_files() {
+        let rig = rig();
+        assert_eq!(
+            rig.service.open_recent(ShotId(5)),
+            Err(PostCaptureError::Recents(RecentsError::Unknown { id: 5 }))
+        );
+        let shot = rig.shown_card();
+        rig.service.card_action(shot.id, CardAction::Close).unwrap();
+        let file = std::path::Path::new(mock::RECENTS_DIR).join("1.png");
+        rig.post.fs.add_file(&file, b"not a png");
+        assert!(matches!(
+            rig.service.open_recent(shot.id),
+            Err(PostCaptureError::Encode(_))
+        ));
+        assert_eq!(rig.driver.shots.len(), 0);
+    }
+
+    #[test]
+    fn open_recent_show_failure_toasts_and_frees() {
+        let rig = rig();
+        let shot = rig.shown_card();
+        rig.service.card_action(shot.id, CardAction::Close).unwrap();
+        rig.driver.ui.set_fail(UiMethod::ShowQuickCard, true);
+        assert_eq!(
+            rig.service.open_recent(shot.id),
+            Err(PostCaptureError::Ui(UiError::Tauri {
+                operation: "show_quick_card"
+            }))
+        );
+        assert_eq!(rig.toast_keys(), [ToastKey::CaptureFailed]);
+        assert_eq!(rig.driver.shots.len(), 0);
+    }
+
+    #[test]
+    fn save_after_folder_change_writes_into_the_chosen_folder() {
+        let rig = rig();
+        let shot = rig.shown_card();
+        let chosen = std::path::Path::new("/Users/me/Chosen");
+        rig.post.fs.add_dir(chosen);
+        let outcome = rig
+            .service
+            .save_after_folder_change(shot.id, chosen)
+            .unwrap();
+        assert!(!outcome.used_fallback);
+        assert_eq!(outcome.folder_to_persist(), Some(chosen));
+        assert_eq!(rig.post.fs.files_in(chosen).len(), 1);
+        assert_eq!(
+            rig.post.settings.get().general.save.folder,
+            PathBuf::from(mock::DEFAULT_FOLDER)
+        );
+        assert!(matches!(
+            rig.service.save_after_folder_change(ShotId(99), chosen),
+            Err(PostCaptureError::UnknownShot { id: 99 })
+        ));
+    }
+
+    fn after(copy: bool, card: bool, sound: bool) -> AfterCapture {
+        AfterCapture {
+            copy_to_clipboard: copy,
+            show_quick_card: card,
+            play_sound: sound,
+        }
+    }
+
+    #[test]
+    fn plan_orders_steps_per_action() {
+        use PostStep::*;
+        assert_eq!(
+            plan(FinishAction::Done, &after(true, true, true)),
+            [
+                CopyToClipboard,
+                PlaySound,
+                ShowQuickCard,
+                RecordRecent,
+                RefreshTray
+            ]
+        );
+        assert_eq!(
+            plan(FinishAction::Done, &after(false, false, false)),
+            [RecordRecent, RefreshTray]
+        );
+        assert_eq!(
+            plan(FinishAction::Copy, &after(false, true, true)),
+            [CopyToClipboard, RecordRecent, RefreshTray]
+        );
+        assert_eq!(
+            plan(FinishAction::Save, &after(true, true, true)),
+            [SaveToDisk, ShowQuickCard, RecordRecent, RefreshTray]
+        );
+        assert_eq!(
+            plan(FinishAction::Save, &after(true, false, true)),
+            [SaveToDisk, RecordRecent, RefreshTray]
+        );
+    }
+}

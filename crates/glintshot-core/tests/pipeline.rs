@@ -1,5 +1,7 @@
 #![cfg(feature = "mock")]
 
+mod common;
+
 use std::collections::BTreeMap;
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
@@ -9,15 +11,31 @@ use glintshot_core::capture::controller::{
     CloseReason, ControllerConfig, ControllerEvent, FinishAction, ToastKey,
 };
 use glintshot_core::capture::driver::{CaptureDriver, DriverError, LayoutEnricher};
+use glintshot_core::capture::export::FinishMeta;
 use glintshot_core::capture::mock::{CaptureScript, DriverMocks, FrameFill, layout_of, monitor};
 use glintshot_core::capture::{CaptureError, CaptureId};
+use glintshot_core::clipboard::PasteInjector;
+use glintshot_core::clipboard::PasteMode;
+use glintshot_core::clipboard::mock::MockPasteInjector;
+use glintshot_core::clock::Clock;
+use glintshot_core::fs_port::mock::FsOp;
 use glintshot_core::geometry::{
     LogicalRect, MonitorId, MonitorLayout, TopologyDiff, apply_work_areas,
 };
+use glintshot_core::ocr::mock::MockOcr;
+use glintshot_core::ocr::{OcrEngine, OcrOutput, OcrRequest};
+use glintshot_core::post_capture::mock::PostCaptureMocks;
+use glintshot_core::post_capture::{
+    AfterCapture, CardAction, CardStatus, PostCaptureReport, PostCaptureService, QuickCardView,
+};
 use glintshot_core::shortcut::{HotkeyError, HotkeyReport, ShortcutId, UnavailableReason};
 use glintshot_core::shots::{Shot, ShotHolder, ShotId};
-use glintshot_core::system::{AppIdentity, PermissionState, SessionState};
-use glintshot_core::ui_port::mock::{UiCall, UiMethod};
+use glintshot_core::spans::{
+    MAIN_THREAD_BUDGET_MS, SPAN_CAPTURE, SPAN_CLIPBOARD_WRITE, SPAN_EXPORT, SPAN_MAIN_THREAD,
+    SPAN_OVERLAY_SHOW, SPAN_SAVE,
+};
+use glintshot_core::system::{AppIdentity, PermissionProbe, PermissionState, SessionState};
+use glintshot_core::ui_port::mock::{UiCall, UiHook, UiMethod};
 use glintshot_core::ui_port::{ScheduledEvent, ToastAction};
 
 const OWN_PID: i32 = 77;
@@ -750,4 +768,274 @@ fn driver_toast_evicting_choose_folder_releases_hold() {
     assert_eq!(rig.toast_keys(), [ToastKey::CaptureFailed; 3]);
     assert_eq!(rig.mocks.toasts.action(held.id), None);
     assert_eq!(rig.mocks.toasts.close(held.id), None);
+}
+
+struct Pipeline {
+    rig: Rig,
+    post: PostCaptureMocks,
+    service: PostCaptureService,
+}
+
+#[allow(clippy::unwrap_used)]
+impl Pipeline {
+    fn with_after(copy: bool, card: bool, sound: bool) -> Self {
+        let rig = Rig::new();
+        let post = PostCaptureMocks::new(&rig.mocks, enriched(two_monitors()));
+        post.set_after(AfterCapture {
+            copy_to_clipboard: copy,
+            show_quick_card: card,
+            play_sound: sound,
+        });
+        let service = post.service();
+        rig.driver.remember_previous_app(Some(finder()));
+        Self { rig, post, service }
+    }
+
+    fn finish(
+        &self,
+        action: FinishAction,
+        export_ms: Option<u32>,
+    ) -> (Arc<Shot>, PostCaptureReport) {
+        self.rig.open_overlay();
+        self.rig
+            .driver
+            .dispatch(ControllerEvent::Finish {
+                capture: FIRST,
+                action,
+            })
+            .unwrap();
+        let meta = FinishMeta {
+            capture: FIRST,
+            monitor: MonitorId(1),
+            width: 2,
+            height: 2,
+            action,
+        };
+        let shot = self
+            .service
+            .build_shot(&meta, vec![200; 16], self.rig.driver.previous_app())
+            .unwrap();
+        let report = self.service.run(&shot, action, export_ms);
+        (shot, report)
+    }
+
+    fn cancel(&self) {
+        self.rig.open_overlay();
+        self.rig
+            .driver
+            .dispatch(ControllerEvent::Cancel { capture: FIRST })
+            .unwrap();
+    }
+
+    fn probe(&self, log: &Arc<Mutex<Vec<String>>>, label: &'static str) -> UiHook {
+        let log = Arc::clone(log);
+        let clipboard = Arc::clone(&self.post.clipboard);
+        let sound = Arc::clone(&self.post.sound);
+        let frames = Arc::clone(&self.rig.mocks.frames);
+        let app_info = Arc::clone(&self.rig.mocks.app_info);
+        let recents = Arc::clone(&self.post.recents);
+        Arc::new(move || {
+            log.lock().unwrap().push(format!(
+                "{label} clip={} sound={} frames={} reactivated={} recents={}",
+                clipboard.writes().len(),
+                sound.plays(),
+                frames.len(),
+                app_info.reactivated().len(),
+                recents.list().len()
+            ));
+        })
+    }
+
+    fn assert_no_post_effects(&self) {
+        assert_eq!(self.post.clipboard.writes().len(), 0);
+        assert_eq!(self.rig.count(UiMethod::ShowQuickCard), 0);
+        assert_eq!(self.post.sound.plays(), 0);
+        assert_eq!(self.post.fs.count(FsOp::WriteNew), 0);
+        assert!(self.post.recents.list().is_empty());
+        assert_eq!(self.rig.mocks.shots.len(), 0);
+        assert_eq!(self.rig.toast_keys(), []);
+        assert_eq!(self.rig.count(UiMethod::CloseOverlays), 1);
+        assert_eq!(self.rig.mocks.frames.len(), 0);
+    }
+}
+
+#[test]
+fn full_done_pipeline_effect_order() {
+    let pipeline = Pipeline::with_after(true, true, true);
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let ui = &pipeline.rig.mocks.ui;
+    ui.set_hook(UiMethod::CloseOverlays, pipeline.probe(&log, "close"));
+    ui.set_hook(UiMethod::ShowQuickCard, pipeline.probe(&log, "card"));
+    ui.set_hook(UiMethod::RefreshTray, pipeline.probe(&log, "tray"));
+
+    let (shot, report) = pipeline.finish(FinishAction::Done, Some(12));
+
+    assert_eq!(report.errors, []);
+    assert_eq!(
+        *log.lock().unwrap(),
+        [
+            "close clip=0 sound=0 frames=1 reactivated=0 recents=0",
+            "card clip=1 sound=1 frames=0 reactivated=1 recents=0",
+            "tray clip=1 sound=1 frames=0 reactivated=1 recents=1",
+        ]
+    );
+    let after_reveal: Vec<UiMethod> = ui
+        .methods()
+        .into_iter()
+        .skip_while(|m| *m != UiMethod::CloseOverlays)
+        .collect();
+    assert_eq!(
+        after_reveal,
+        [
+            UiMethod::CloseOverlays,
+            UiMethod::ShowQuickCard,
+            UiMethod::RefreshTray
+        ]
+    );
+    assert!(ui.calls().contains(&UiCall::ShowQuickCard {
+        view: QuickCardView {
+            shot_id: shot.id,
+            width: 2,
+            height: 2,
+            status: CardStatus::Copied
+        },
+        monitor: MonitorId(1)
+    }));
+    let shots = &pipeline.rig.mocks.shots;
+    assert!(!shots.release(shot.id, ShotHolder::Pipeline));
+    assert!(shots.release(shot.id, ShotHolder::Card));
+}
+
+#[test]
+fn post_capture_truth_table_8_rows() {
+    for row in 0..8u8 {
+        let (copy, card, sound) = (row & 1 != 0, row & 2 != 0, row & 4 != 0);
+        let ctx = format!("copy={copy} card={card} sound={sound}");
+        let pipeline = Pipeline::with_after(copy, card, sound);
+        let (_, report) = pipeline.finish(FinishAction::Done, None);
+        assert_eq!(report.errors, [], "{ctx}");
+        assert_eq!((report.copied, report.card_shown), (copy, card), "{ctx}");
+        assert_eq!(
+            pipeline.post.clipboard.writes().len(),
+            usize::from(copy),
+            "{ctx}"
+        );
+        assert_eq!(
+            pipeline.rig.count(UiMethod::ShowQuickCard),
+            usize::from(card),
+            "{ctx}"
+        );
+        assert_eq!(pipeline.post.sound.plays(), u32::from(sound), "{ctx}");
+        assert_eq!(pipeline.rig.count(UiMethod::CloseOverlays), 1, "{ctx}");
+        assert_eq!(pipeline.rig.mocks.frames.len(), 0, "{ctx}");
+        assert_eq!(pipeline.rig.mocks.shots.len(), usize::from(card), "{ctx}");
+    }
+    let cancelled = Pipeline::with_after(true, true, true);
+    cancelled.cancel();
+    cancelled.assert_no_post_effects();
+}
+
+#[test]
+fn cancel_has_zero_side_effects() {
+    let pipeline = Pipeline::with_after(true, true, true);
+    pipeline.cancel();
+    pipeline.assert_no_post_effects();
+    assert_eq!(pipeline.rig.driver.active_capture(), None);
+    assert!(
+        pipeline
+            .rig
+            .mocks
+            .scheduler
+            .scheduled()
+            .iter()
+            .all(|(_, ev)| !matches!(
+                ev,
+                ScheduledEvent::CardTick { .. } | ScheduledEvent::ToastExpire { .. }
+            ))
+    );
+}
+
+#[test]
+fn spans_present_in_trace() {
+    let pipeline = Pipeline::with_after(true, true, false);
+    let ((), trace) = common::capture_trace(|| {
+        let (shot, report) = pipeline.finish(FinishAction::Done, Some(12));
+        assert_eq!(report.errors, []);
+        pipeline
+            .service
+            .card_action(shot.id, CardAction::Save)
+            .unwrap();
+    });
+    let names: Vec<&str> = trace.spans.iter().map(|s| s.name).collect();
+    for name in [
+        SPAN_CAPTURE,
+        SPAN_OVERLAY_SHOW,
+        SPAN_EXPORT,
+        SPAN_CLIPBOARD_WRITE,
+        SPAN_SAVE,
+    ] {
+        assert!(trace.count(name) >= 1, "span {name} missing in {names:?}");
+    }
+    assert_eq!(
+        trace.named(SPAN_EXPORT)[0].fields.get("export_ms"),
+        Some(&"12".to_owned())
+    );
+}
+
+#[test]
+fn main_thread_ms_le_16() {
+    let pipeline = Pipeline::with_after(true, true, false);
+    let (_, trace) = common::capture_trace(|| pipeline.finish(FinishAction::Done, None));
+    let records = trace.named(SPAN_MAIN_THREAD);
+    assert!(records.len() >= 3, "{records:?}");
+    let ops: Vec<&str> = records.iter().map(|r| r.fields["op"].as_str()).collect();
+    for op in ["clipboard_write", "show_quick_card", "reactivate"] {
+        assert!(ops.contains(&op), "{op} missing in {ops:?}");
+    }
+    for record in records {
+        let ms: u64 = record.fields["main_thread_ms"].parse().unwrap();
+        assert!(ms <= MAIN_THREAD_BUDGET_MS, "{record:?}");
+    }
+    assert!(
+        !trace.text.contains("main_thread_over_budget"),
+        "{}",
+        trace.text
+    );
+}
+
+#[test]
+fn each_prd_trait_exercised_through_its_mock() {
+    let pipeline = Pipeline::with_after(true, true, false);
+    let (shot, _) = pipeline.finish(FinishAction::Done, None);
+    let mocks = &pipeline.rig.mocks;
+
+    assert_eq!(mocks.capturer.capture_calls(), 1);
+    assert_eq!(pipeline.post.clipboard.writes().len(), 1);
+    assert_eq!(mocks.app_info.reactivated(), [412]);
+    let clock: &dyn Clock = mocks.clock.as_ref();
+    assert_eq!(shot.created_unix_ms, clock.unix_ms());
+
+    let probe: &dyn PermissionProbe = mocks.permission.as_ref();
+    assert_eq!(
+        probe.request_screen_recording(),
+        Ok(PermissionState::Granted)
+    );
+    assert_eq!(mocks.permission.requests(), 1);
+
+    let languages = vec!["en-US".to_owned()];
+    let ocr = MockOcr::new(languages.clone(), Ok(OcrOutput::default()));
+    let engine: &dyn OcrEngine = &ocr;
+    let request = OcrRequest {
+        rgba: shot.rgba(),
+        width: shot.width,
+        height: shot.height,
+        languages: &languages,
+    };
+    assert_eq!(engine.recognize(&request), Ok(OcrOutput::default()));
+    assert_eq!(ocr.requests(), [(2, 2)]);
+
+    let paste = MockPasteInjector::new(true);
+    let injector: &dyn PasteInjector = &paste;
+    assert_eq!(injector.paste(&finder(), PasteMode::Normal), Ok(()));
+    assert_eq!(paste.pastes(), [(412, PasteMode::Normal)]);
 }
