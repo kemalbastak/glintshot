@@ -17,7 +17,7 @@ use crate::system::{
     AppIdentity, AppInfoProvider, PermissionProbe, PermissionState, SessionState, SystemEvents,
 };
 use crate::toasts::ToastRegistry;
-use crate::ui_port::{ScheduledEvent, Scheduler, UiPort, close_evicted_toast};
+use crate::ui_port::{ScheduledEvent, Scheduler, UiPort, close_toast_window};
 
 pub const MAX_FOLLOW_UPS: usize = 16;
 
@@ -345,7 +345,7 @@ impl CaptureDriver {
             self.deps.toasts.close(spec.id);
         }
         if let Some(entry) = evicted {
-            close_evicted_toast(self.deps.ui.as_ref(), entry.id);
+            close_toast_window(self.deps.ui.as_ref(), entry.id);
         }
     }
 }

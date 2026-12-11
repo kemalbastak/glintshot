@@ -8,7 +8,7 @@ use glintshot_core::capture::controller::{ControllerEvent, ToastKey};
 use glintshot_core::capture::driver::LayoutEnricher;
 use glintshot_core::geometry::{LogicalRect, MonitorLayout, apply_work_areas};
 use glintshot_core::system::{Autostart, PermissionState, SystemEvent};
-use glintshot_core::ui_port::{UiPort, close_evicted_toast};
+use glintshot_core::ui_port::{UiPort, close_toast_window};
 use glintshot_platform::{MainThreadRunner, current_platform};
 use tauri::{App, AppHandle, Manager, Runtime};
 use tokio::sync::mpsc;
@@ -242,7 +242,7 @@ pub fn show_settings_reset(state: &AppState) {
         state.toasts.close(spec.id);
     }
     if let Some(entry) = evicted {
-        close_evicted_toast(state.ui.as_ref(), entry.id);
+        close_toast_window(state.ui.as_ref(), entry.id);
     }
 }
 

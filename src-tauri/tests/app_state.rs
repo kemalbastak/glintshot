@@ -1,11 +1,13 @@
 #![cfg(feature = "test-harness")]
 
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use glintshot_app::app_state::{AppState, StateParts, assemble_state};
 use glintshot_app::paths::AppPaths;
+use glintshot_app::scheduler::deliver;
 use glintshot_app::setup::show_settings_reset;
 use glintshot_app::{TestDeps, build_app};
 use glintshot_core::capture::controller::ToastKey;
@@ -19,6 +21,7 @@ use glintshot_core::system::PermissionState;
 use glintshot_core::system::mock::{
     MockAppInfo, MockAutostart, MockPermissions, MockSound, MockSystemEvents,
 };
+use glintshot_core::ui_port::ScheduledEvent;
 use glintshot_core::ui_port::mock::{MockScheduler, MockUi, UiCall};
 use glintshot_platform::fs::StdFs;
 use glintshot_platform::{MainThreadRunner, PlatformServices, QueuedRunner};
@@ -115,4 +118,17 @@ fn corrupt_settings_flag_one_time_reset_toast() {
         .collect();
     assert_eq!(toasts, [ToastKey::SettingsReset]);
     assert!(!state.flags.settings_reset_pending.load(Ordering::SeqCst));
+}
+
+#[test]
+fn scheduled_toast_expiry_closes_the_toast_window() {
+    let dir = tempfile::tempdir().unwrap();
+    let ui = Arc::new(MockUi::new());
+    let state = assemble_state(parts(dir.path(), Arc::clone(&ui), None)).unwrap();
+    let (spec, _) = state
+        .toasts
+        .open(ToastKey::SaveFailed, BTreeMap::new(), None);
+    deliver(&state, ScheduledEvent::ToastExpire { id: spec.id });
+    assert_eq!(ui.calls(), [UiCall::CloseToast { id: spec.id }]);
+    assert_eq!(state.toasts.close(spec.id), None);
 }

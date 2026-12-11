@@ -27,7 +27,7 @@ use crate::spans::{SPAN_CLIPBOARD_WRITE, record_export};
 use crate::system::{AppIdentity, AppInfoProvider, SoundPlayer};
 use crate::toasts::{ACTION_TOAST_TTL_MS, ToastRegistry};
 use crate::ui_port::{
-    ScheduledEvent, Scheduler, ToastAction, ToastId, UiError, UiPort, close_evicted_toast,
+    ScheduledEvent, Scheduler, ToastAction, ToastId, UiError, UiPort, close_toast_window,
 };
 
 pub use crate::quick_card::{CardStatus, QuickCardView};
@@ -211,6 +211,7 @@ impl PostCaptureService {
     pub fn toast_expired(&self, id: ToastId) {
         if self.deps.toasts.close(id).is_some() {
             tracing::debug!(toast = id.0, "toast_closed");
+            close_toast_window(self.deps.ui.as_ref(), id);
         }
     }
 
@@ -496,7 +497,7 @@ impl PostCaptureService {
             }
         };
         if let Some(entry) = evicted {
-            close_evicted_toast(self.deps.ui.as_ref(), entry.id);
+            close_toast_window(self.deps.ui.as_ref(), entry.id);
         }
         shown
     }
@@ -995,6 +996,18 @@ mod tests {
             Some(toast_at + 1)
         );
         assert_eq!(rig.driver.ui.count(UiMethod::CloseToast), 1);
+    }
+
+    #[test]
+    fn toast_expiry_closes_the_toast_window_once() {
+        let rig = rig();
+        let (spec, _) = rig
+            .driver
+            .toasts
+            .open(ToastKey::SaveFailed, BTreeMap::new(), None);
+        rig.service.toast_expired(spec.id);
+        rig.service.toast_expired(spec.id);
+        assert_eq!(rig.driver.ui.calls(), [UiCall::CloseToast { id: spec.id }]);
     }
 
     #[test]

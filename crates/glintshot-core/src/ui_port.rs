@@ -55,7 +55,7 @@ pub trait UiPort: Send + Sync {
     fn refresh_tray(&self) -> Result<(), UiError>;
 }
 
-pub fn close_evicted_toast(ui: &dyn UiPort, id: ToastId) {
+pub fn close_toast_window(ui: &dyn UiPort, id: ToastId) {
     if let Err(error) = ui.close_toast(id) {
         tracing::warn!(code = "close_toast_failed", toast = id.0, error = %error);
     }
