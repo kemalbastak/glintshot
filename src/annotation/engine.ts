@@ -54,6 +54,13 @@ export class AnnotationEngine {
     if (!(width > 0 && height > 0)) throw new RangeError(`bounds ${width}x${height}`);
     assertColor(opts.style.color);
     assertStroke(opts.style.stroke);
+    const { fontSizePt, mosaicIntensity } = opts.style;
+    if (!(Number.isFinite(fontSizePt) && fontSizePt > 0)) {
+      throw new RangeError(`font size ${fontSizePt}`);
+    }
+    if (!Number.isFinite(mosaicIntensity)) {
+      throw new RangeError(`mosaic intensity ${mosaicIntensity}`);
+    }
     this.scale = opts.scale;
     this.bounds = { ...opts.bounds };
     this.style = { ...opts.style };

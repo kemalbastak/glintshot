@@ -173,6 +173,15 @@ describe('AnnotationEngine', () => {
     expect(
       () => new AnnotationEngine({ scale: 1, bounds, style: { ...style, color: 'x' }, tool: null }),
     ).toThrow(RangeError);
+    for (const bad of [
+      { fontSizePt: 0 },
+      { fontSizePt: Number.NaN },
+      { mosaicIntensity: Number.NaN },
+    ]) {
+      expect(
+        () => new AnnotationEngine({ scale: 1, bounds, style: { ...style, ...bad }, tool: null }),
+      ).toThrow(RangeError);
+    }
   });
 
   it('switching tools mid-drag cancels the drag', () => {

@@ -68,7 +68,9 @@ describe('style', () => {
 
   it('scales design sizes by the monitor scale', () => {
     expect(stepRadius(2)).toBe(28);
+    expect(stepRadius(1.5)).toBe(21);
     expect(textFontPx(18, 2)).toBe(36);
+    expect(textFontPx(18, 1.5)).toBe(27);
     expect(mosaicBlock(6, 2)).toBe(36);
     expect(mosaicBlock(1, 1)).toBe(4);
     expect(mosaicBlock(99, 1)).toBe(30);
