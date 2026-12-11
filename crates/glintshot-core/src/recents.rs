@@ -47,6 +47,9 @@ impl RecentsStore {
     }
 
     pub fn add(&self, shot: &Shot) -> Result<Option<ShotId>, RecentsError> {
+        if !self.list().iter().any(|e| e.id == shot.id) {
+            self.remove_quietly_missing(shot.id)?;
+        }
         self.fs
             .write_new(&self.file_path(shot.id), shot.png(), true)?;
         let entry = RecentEntry {
@@ -274,6 +277,16 @@ mod tests {
         fs.remove_file(&png_path(1)).unwrap();
         assert_eq!(store.add(&shot(1)), Ok(None));
         assert_eq!(ids(&store), [1]);
+    }
+
+    #[test]
+    fn orphan_file_left_by_state_reset_is_replaced() {
+        let fs = Arc::new(MockFs::new());
+        fs.add_file(&png_path(1), b"stale");
+        let store = open(&fs);
+        assert_eq!(store.add(&shot(1)), Ok(None));
+        assert_eq!(ids(&store), [1]);
+        assert_ne!(fs.file(&png_path(1)).as_deref(), Some(&b"stale"[..]));
     }
 
     #[test]
