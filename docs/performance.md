@@ -1,0 +1,88 @@
+# Performance
+
+## Spike S1: xcap pixel size, latency and colour space on the dev Mac
+
+Status: **pending (manual)**. The capture half of S1 needs the Screen Recording permission for the
+terminal that runs the contract tests. On 2026-12-11 the run returned `CaptureError::PermissionDenied`
+(`CGPreflightScreenCaptureAccess` is false for the test binary), so no capture timing or frame size
+exists yet. The colour-space half and the conversion cost need no permission and are recorded below.
+
+Defaults kept until S1 is complete (technical design): `XcapCapturer` (xcap `=0.9.11`) behind
+`Capturer`; colour rule sRGB → none, named Display P3 → LUT fast path, anything else (including a
+`NULL` name) → generic ColorSync conversion, CG failure on a wide-gamut display → P3 fast path.
+
+### How to finish S1
+
+1. System Settings › Privacy & Security › Screen Recording: enable the terminal app that runs cargo,
+   then restart that terminal.
+2. Run (release numbers are the representative ones; the app ships a release build):
+
+   ```sh
+   . "$HOME/.cargo/env" && export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer && cargo test --release -p glintshot-platform --features contract --test macos --locked -- --ignored --nocapture --test-threads=1
+   ```
+
+   The gate command from the plan (debug build) is the same without `--release`.
+
+3. Copy the `S1 layout`, `S1 size`, `S1 run` and `S1 timing` lines into the tables below and apply
+   the decision rule.
+
+Decision rule (technical design, Spikes): a frame size mismatch → stop, NEEDS-DECISION (default: pull
+the ScreenCaptureKit capturer forward). Target p95 ≤ 42 ms per capture of the dev display, including the
+colour conversion actually taken. If the generic ColorSync path pushes p95 over 42 ms, switch
+`Unknown { wide_gamut: true }` to the P3 fast path (one match arm in `capture/mod.rs::color_path`) only
+if the manual swatch check M-SWATCH still passes with it; otherwise keep ColorSync and record the
+overrun against NFR-M1-2.
+
+### Machine
+
+| Item                            | Value                                                          |
+| ------------------------------- | -------------------------------------------------------------- |
+| Date                            | 2026-12-11                                                     |
+| OS / HW                         | macOS 26.7.3, arm64                                            |
+| Displays at the time of the run | built-in Retina (id 1, primary) and an external display (id 5) |
+
+### Monitor layout (`XcapCapturer::monitors`, no permission needed)
+
+| Monitor | Primary | Logical (pt) | Origin      | Scale | Expected pixels |
+| ------- | ------- | ------------ | ----------- | ----- | --------------- |
+| 1       | yes     | 1728 × 1117  | 0, 0        | 2     | 3456 × 2234     |
+| 5       | no      | 2560 × 1440  | -2560, -215 | 1     | 2560 × 1440     |
+
+### Colour space per display (`display_color_space_recorded`)
+
+The ICC description comes from the `desc` tag of `CGColorSpaceCopyICCData` (carry-over N3;
+`CGColorSpaceCopyICCProfileDescription` does not exist).
+
+| Monitor | `CGColorSpaceCopyName` | ICC `desc` | ICC bytes | `CGColorSpaceIsWideGamutRGB` | `ColorProfile`                  | Path              |
+| ------- | ---------------------- | ---------- | --------- | ---------------------------- | ------------------------------- | ----------------- |
+| 1       | `NULL`                 | Display    | 4064      | true                         | `Unknown { wide_gamut: true }`  | generic ColorSync |
+| 5       | `NULL`                 | R27qe      | 512       | false                        | `Unknown { wide_gamut: false }` | generic ColorSync |
+
+### Colour conversion cost on a synthetic frame of the display's size (no permission needed)
+
+`convert_display_pixels` with each display's own colour space, 20 runs, Apple Silicon dev Mac.
+
+| Monitor | Pixels      | Path              | Build   | p95 ms | Median ms |
+| ------- | ----------- | ----------------- | ------- | ------ | --------- |
+| 1       | 3456 × 2234 | generic ColorSync | release | 17.4   | 16.3      |
+| 5       | 2560 × 1440 | generic ColorSync | release | 7.0    | 6.7       |
+| 1       | 3456 × 2234 | generic ColorSync | debug   | 132.5  | 128.0     |
+| 5       | 2560 × 1440 | generic ColorSync | debug   | 61.8   | 59.6      |
+
+The generic path alone uses about 41 % of the 42 ms budget on the dev display in release; the
+remaining 25 ms are for xcap's capture and copies, which S1 still has to measure.
+
+### Capture (pending)
+
+| Monitor | Frame pixels | Matches `round(logical × scale)` | Capture p95 ms | Convert p95 ms | Total p95 ms (50 runs) |
+| ------- | ------------ | -------------------------------- | -------------- | -------------- | ---------------------- |
+| 1       | pending      | pending                          | pending        | pending        | pending                |
+| 5       | pending      | pending                          | pending        | pending        | pending                |
+
+### Contract tests run on 2026-12-11
+
+| Test                              | Result                                                                           |
+| --------------------------------- | -------------------------------------------------------------------------------- |
+| `clipboard_write_readback_dims`   | pass (37 × 23 PNG read back from `NSPasteboard` as 37 × 23)                      |
+| `monitor_frame_sizes_match_scale` | `PermissionDenied`                                                               |
+| `display_color_space_recorded`    | colour spaces and synthetic conversion recorded; capture loop `PermissionDenied` |
