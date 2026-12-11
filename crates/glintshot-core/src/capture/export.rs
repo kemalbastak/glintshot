@@ -160,7 +160,15 @@ mod tests {
         let info = monitor(1, 0.0, 1728.0, 1117.0, 2.0);
         let huge = monitor(1, 0.0, 100_000.0, 100_000.0, 1.0);
         let active = Some(CaptureId(4));
+        let other = monitor(2, 0.0, 1728.0, 1117.0, 2.0);
         let cases = [
+            (
+                meta(10, 10),
+                active,
+                Some(&other),
+                400,
+                ExportError::UnknownMonitor,
+            ),
             (
                 meta(10, 10),
                 None,

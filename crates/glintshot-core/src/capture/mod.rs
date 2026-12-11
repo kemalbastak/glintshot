@@ -195,8 +195,18 @@ mod tests {
                 ..
             })
         ));
+        let long = Frame::new(MonitorId(1), 2, 2, ColorProfile::Srgb, vec![0; 20]);
+        assert!(matches!(long, Err(CaptureError::Backend { .. })));
         let empty = Frame::new(MonitorId(1), 0, 2, ColorProfile::Srgb, Vec::new());
         assert!(matches!(empty, Err(CaptureError::Backend { .. })));
+        let oversized = Frame::new(MonitorId(1), 20_000, 10_001, ColorProfile::Srgb, Vec::new());
+        assert_eq!(
+            oversized,
+            Err(CaptureError::TooLarge {
+                total_pixels: 200_020_000,
+                limit: MAX_TOTAL_PIXELS
+            })
+        );
         assert!(Frame::new(MonitorId(1), 2, 2, ColorProfile::DisplayP3, vec![0; 16]).is_ok());
     }
 
@@ -235,6 +245,14 @@ mod tests {
                 },
             })
         );
+        assert!(matches!(
+            validate_frames(&layout, &[frame(1, 8, 5), frame(2, 5, 3)]),
+            Err(CaptureError::SizeMismatch { monitor: 1, .. })
+        ));
+        assert!(matches!(
+            validate_frames(&layout, &[frame(1, 8, 6), frame(2, 4, 3)]),
+            Err(CaptureError::SizeMismatch { monitor: 2, .. })
+        ));
     }
 
     #[test]
