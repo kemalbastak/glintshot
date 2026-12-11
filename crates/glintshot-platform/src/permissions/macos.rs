@@ -63,10 +63,12 @@ mod tests {
     }
 
     #[test]
-    fn preflight_matches_the_core_graphics_answer() {
+    fn preflight_answer_maps_to_permission_state() {
+        assert_eq!(state(true), PermissionState::Granted);
+        assert_eq!(state(false), PermissionState::NotGranted);
         assert_eq!(
-            CgPermissionProbe.screen_recording(),
-            state(CGPreflightScreenCaptureAccess())
+            CgPermissionProbe.screen_recording() == PermissionState::Granted,
+            CGPreflightScreenCaptureAccess()
         );
     }
 }

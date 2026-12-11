@@ -75,7 +75,11 @@ fn convert_generic(
             len,
             Some(release_shared_pixels),
         )
-    }?;
+    };
+    let Some(provider) = provider else {
+        drop(unsafe { Arc::from_raw(witness) });
+        return None;
+    };
     let bitmap_info = CGBitmapInfo(CGImageAlphaInfo::NoneSkipLast.0);
     let image = unsafe {
         CGImage::new(
@@ -407,6 +411,14 @@ mod tests {
             .max()
             .unwrap();
         assert!(worst <= 2, "max channel difference {worst}");
+    }
+
+    #[test]
+    fn generic_conversion_releases_the_shared_pixels() {
+        let space = named(unsafe { kCGColorSpaceDisplayP3 });
+        let source = Arc::new(noise(16, 16));
+        assert!(convert_generic(&source, 16, 16, &space).is_some());
+        assert_eq!(Arc::strong_count(&source), 1);
     }
 
     #[test]
