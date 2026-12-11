@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-remember-tool-state"
+description = "Enables the remember_tool_state command without any pre-configured scope."
+commands.allow = ["remember_tool_state"]
+
+[[permission]]
+identifier = "deny-remember-tool-state"
+description = "Denies the remember_tool_state command without any pre-configured scope."
+commands.deny = ["remember_tool_state"]

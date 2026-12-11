@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-quick-card-action"
+description = "Enables the quick_card_action command without any pre-configured scope."
+commands.allow = ["quick_card_action"]
+
+[[permission]]
+identifier = "deny-quick-card-action"
+description = "Denies the quick_card_action command without any pre-configured scope."
+commands.deny = ["quick_card_action"]

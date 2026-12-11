@@ -1,0 +1,18 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "overlay",
+  "windows": ["overlay-*"],
+  "platforms": ["macOS", "windows"],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "allow-overlay-ready",
+    "allow-overlay-painted",
+    "allow-overlay-cancel",
+    "allow-overlay-claim-selection",
+    "allow-overlay-finish",
+    "allow-remember-tool-state",
+    "allow-app-info",
+    "allow-report-frontend-error"
+  ]
+}

@@ -1,0 +1,44 @@
+[
+  {
+    "captureId": 4,
+    "cursorHere": true,
+    "frame": {
+      "encoding": "rgba8",
+      "height": 2234,
+      "width": 3456
+    },
+    "monitor": {
+      "id": 1,
+      "logical": {
+        "height": 1117.0,
+        "width": 1728.0,
+        "x": 0.0,
+        "y": 0.0
+      },
+      "physicalHeight": 2234,
+      "physicalWidth": 3456,
+      "scale": 2.0
+    },
+    "platform": "macos",
+    "tools": {
+      "color": "#F2B544",
+      "fontSizePt": 18,
+      "mosaicIntensity": 6,
+      "rememberLastTool": true,
+      "saveRetina2x": true,
+      "stroke": "medium",
+      "tool": null,
+      "toolKeys": {
+        "arrow": "A",
+        "ellipse": "E",
+        "highlighter": "H",
+        "line": "L",
+        "mosaic": "M",
+        "pen": "P",
+        "rect": "R",
+        "step": "N",
+        "text": "T"
+      }
+    }
+  }
+]

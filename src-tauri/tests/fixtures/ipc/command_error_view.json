@@ -1,0 +1,89 @@
+[
+  {
+    "code": "invalid-input",
+    "messageKey": "error.invalid-input",
+    "params": {}
+  },
+  {
+    "code": "not-found",
+    "messageKey": "error.not-found",
+    "params": {}
+  },
+  {
+    "code": "capture-inactive",
+    "messageKey": "error.capture-inactive",
+    "params": {}
+  },
+  {
+    "code": "permission-denied",
+    "messageKey": "error.permission-denied",
+    "params": {}
+  },
+  {
+    "code": "capture-failed",
+    "messageKey": "error.capture-failed",
+    "params": {}
+  },
+  {
+    "code": "too-large",
+    "messageKey": "error.too-large",
+    "params": {}
+  },
+  {
+    "code": "display-changed",
+    "messageKey": "error.display-changed",
+    "params": {}
+  },
+  {
+    "code": "clipboard-failed",
+    "messageKey": "error.clipboard-failed",
+    "params": {}
+  },
+  {
+    "code": "save-failed",
+    "messageKey": "error.save-failed",
+    "params": {}
+  },
+  {
+    "code": "save-folder-invalid",
+    "messageKey": "error.save-folder-invalid",
+    "params": {}
+  },
+  {
+    "code": "settings-invalid",
+    "messageKey": "error.settings-invalid",
+    "params": {}
+  },
+  {
+    "code": "autostart-failed",
+    "messageKey": "error.autostart-failed",
+    "params": {}
+  },
+  {
+    "code": "dialog-cancelled",
+    "messageKey": "error.dialog-cancelled",
+    "params": {}
+  },
+  {
+    "code": "unsupported",
+    "messageKey": "error.unsupported",
+    "params": {}
+  },
+  {
+    "code": "internal",
+    "messageKey": "error.internal",
+    "params": {}
+  },
+  {
+    "code": "autostart-failed",
+    "messageKey": "settings.general.launchError",
+    "params": {}
+  },
+  {
+    "code": "save-failed",
+    "messageKey": "error.save-failed",
+    "params": {
+      "folder": "Glintshot"
+    }
+  }
+]

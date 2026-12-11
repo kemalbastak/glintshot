@@ -1,0 +1,10 @@
+[
+  {
+    "requestedThisSession": false,
+    "screenRecording": "granted"
+  },
+  {
+    "requestedThisSession": true,
+    "screenRecording": "notGranted"
+  }
+]

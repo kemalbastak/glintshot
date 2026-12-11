@@ -1,0 +1,30 @@
+[
+  {
+    "op": "setCopyToClipboard",
+    "value": false
+  },
+  {
+    "op": "setShowQuickCard",
+    "value": true
+  },
+  {
+    "op": "setPlaySound",
+    "value": true
+  },
+  {
+    "op": "setFormat",
+    "value": "webp"
+  },
+  {
+    "op": "setFilenamePattern",
+    "value": "Shot {date} {n}"
+  },
+  {
+    "op": "setLanguage",
+    "value": "tr"
+  },
+  {
+    "op": "setLaunchAtLogin",
+    "value": false
+  }
+]

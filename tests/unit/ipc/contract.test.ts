@@ -1,0 +1,104 @@
+import { readFileSync, readdirSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import {
+  isAppInfoView,
+  isCaptureBeginEvent,
+  isCaptureEndEvent,
+  isCommandErrorView,
+  isErrorCode,
+  isFinishMetaView,
+  isFinishOutcomeView,
+  isPermissionView,
+  isQuickCardHideEvent,
+  isQuickCardView,
+  isSelectionClaimedEvent,
+  isSettingsView,
+  isToastHideEvent,
+  isToastResultView,
+  isToastView,
+  isToolStateView,
+  type Guard,
+} from '../../../src/ipc/guards';
+import type { ErrorCode, SettingsPatchView } from '../../../src/ipc/types';
+
+const fixtureDir = resolve(import.meta.dirname, '..', '..', '..', 'src-tauri/tests/fixtures/ipc');
+
+const PATCH_OPS = [
+  'setCopyToClipboard',
+  'setShowQuickCard',
+  'setPlaySound',
+  'setFormat',
+  'setFilenamePattern',
+  'setLanguage',
+  'setLaunchAtLogin',
+] as const satisfies ReadonlyArray<SettingsPatchView['op']>;
+
+const isSettingsPatchView: Guard<SettingsPatchView> = (value): value is SettingsPatchView => {
+  if (typeof value !== 'object' || value === null) return false;
+  const record = value as Record<string, unknown>;
+  return (
+    Object.keys(record).length === 2 &&
+    (PATCH_OPS as readonly unknown[]).includes(record.op) &&
+    'value' in record
+  );
+};
+
+const guards: Record<string, Guard<unknown>> = {
+  app_info_view: isAppInfoView,
+  capture_begin_event: isCaptureBeginEvent,
+  capture_end_event: isCaptureEndEvent,
+  command_error_view: isCommandErrorView,
+  finish_meta_view: isFinishMetaView,
+  finish_outcome_view: isFinishOutcomeView,
+  permission_view: isPermissionView,
+  quick_card_hide_event: isQuickCardHideEvent,
+  quick_card_view: isQuickCardView,
+  selection_claimed_event: isSelectionClaimedEvent,
+  settings_patch_view: isSettingsPatchView,
+  settings_view: isSettingsView,
+  toast_hide_event: isToastHideEvent,
+  toast_result_view: isToastResultView,
+  toast_view: isToastView,
+  tool_state_view: isToolStateView,
+};
+
+function fixture(name: string): unknown[] {
+  const parsed: unknown = JSON.parse(readFileSync(join(fixtureDir, `${name}.json`), 'utf8'));
+  if (!Array.isArray(parsed)) throw new TypeError(`${name}.json is not an array`);
+  return parsed;
+}
+
+describe('Rust DTO contract fixtures', () => {
+  it('has a TS guard for every generated fixture file', () => {
+    const files = readdirSync(fixtureDir)
+      .filter((file) => file.endsWith('.json'))
+      .map((file) => file.slice(0, -'.json'.length))
+      .sort();
+    expect(files).toEqual(Object.keys(guards).sort());
+  });
+
+  it.each(Object.entries(guards))('%s parses with its TS guard', (name, guard) => {
+    const samples = fixture(name);
+    expect(samples.length).toBeGreaterThan(0);
+    for (const sample of samples) expect(guard(sample), JSON.stringify(sample)).toBe(true);
+  });
+
+  it('covers all 15 error codes in TS order', () => {
+    const codes = fixture('command_error_view')
+      .slice(0, 15)
+      .map((sample) => (sample as { code: ErrorCode }).code);
+    expect(codes.every(isErrorCode)).toBe(true);
+    expect(new Set(codes).size).toBe(15);
+  });
+
+  it('covers every settings patch op', () => {
+    const ops = fixture('settings_patch_view').map((sample) => (sample as { op: string }).op);
+    expect(ops).toEqual([...PATCH_OPS]);
+  });
+
+  it('rejects a fixture with an extra field', () => {
+    const [card] = fixture('quick_card_view');
+    expect(isQuickCardView({ ...(card as object), thumbUrl: 'x' })).toBe(false);
+  });
+});

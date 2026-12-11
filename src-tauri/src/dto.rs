@@ -3,10 +3,19 @@ use std::collections::BTreeMap;
 use glintshot_core::app_state::{ToolId, ToolState};
 use glintshot_core::capture::controller::CloseReason;
 use glintshot_core::capture::frame_cache::{FrameEncoding, FrameMeta};
+use glintshot_core::filename::validate_pattern;
 use glintshot_core::geometry::{LogicalRect, MonitorInfo};
-use glintshot_core::settings::{Platform, Settings};
+use glintshot_core::i18n::{Locale, native_name, resolve};
+use glintshot_core::image_ops::ImageFormat;
+use glintshot_core::post_capture::CardAction;
+use glintshot_core::settings::{
+    HexColor, LanguagePref, Platform, Settings, SettingsPatch, StrokeWidth, encode,
+};
+use glintshot_core::system::{AutostartError, PermissionState};
 use glintshot_core::ui_port::{ToastAction, ToastSpec};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+
+use crate::error::{CommandError, ErrorCode};
 
 pub use glintshot_core::quick_card::{CardStatus, QuickCardView};
 
@@ -192,6 +201,230 @@ impl From<&ToastSpec> for ToastView {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ToastHideEvent {
     pub id: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SelectionClaimedEvent {
+    pub capture_id: u64,
+    pub monitor_id: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum FinishActionView {
+    Done,
+    Copy,
+    Save,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FinishMetaView {
+    pub capture: u64,
+    pub monitor: u32,
+    pub width: u32,
+    pub height: u32,
+    pub action: FinishActionView,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FinishOutcomeView {
+    pub shot_id: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ToolStateView {
+    pub tool: Option<String>,
+    pub color: String,
+    pub stroke: String,
+}
+
+impl ToolStateView {
+    pub fn parse(&self) -> Result<ToolState, CommandError> {
+        let tool = match &self.tool {
+            Some(name) => Some(ToolId::from_name(name).ok_or_else(CommandError::invalid_input)?),
+            None => None,
+        };
+        Ok(ToolState {
+            tool,
+            color: HexColor::parse(&self.color).ok_or_else(CommandError::invalid_input)?,
+            stroke: StrokeWidth::from_name(&self.stroke).ok_or_else(CommandError::invalid_input)?,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CardActionView {
+    Save,
+    Copy,
+    Close,
+}
+
+impl From<CardActionView> for CardAction {
+    fn from(action: CardActionView) -> Self {
+        match action {
+            CardActionView::Save => Self::Save,
+            CardActionView::Copy => Self::Copy,
+            CardActionView::Close => Self::Close,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ToastActionId {
+    ChooseFolder,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum ToastResultView {
+    #[serde(rename_all = "camelCase")]
+    Saved {
+        file_name: String,
+    },
+    Cancelled,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PermissionView {
+    pub screen_recording: &'static str,
+    pub requested_this_session: bool,
+}
+
+impl PermissionView {
+    pub fn new(state: PermissionState, requested_this_session: bool) -> Self {
+        Self {
+            screen_recording: match state {
+                PermissionState::Granted => "granted",
+                PermissionState::NotGranted => "notGranted",
+            },
+            requested_this_session,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingsView {
+    pub settings: serde_json::Value,
+    pub resolved_locale: &'static str,
+    pub system_language_name: String,
+    pub save_folder_name: String,
+    pub permission: PermissionView,
+    pub launch_error: Option<CommandError>,
+}
+
+impl SettingsView {
+    pub fn new(
+        settings: &Settings,
+        locale: Locale,
+        system_locale: Option<&str>,
+        permission: PermissionView,
+        launch_error: Option<AutostartError>,
+    ) -> Result<Self, CommandError> {
+        let encoded = encode(settings)?;
+        let json = serde_json::from_slice(&encoded)
+            .map_err(|error| CommandError::internal("settings_view_failed", &error))?;
+        let system = resolve(&LanguagePref::System, system_locale);
+        Ok(Self {
+            settings: json,
+            resolved_locale: locale.tag(),
+            system_language_name: native_name(system).to_owned(),
+            save_folder_name: settings
+                .general
+                .save
+                .folder
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            permission,
+            launch_error: launch_error.map(CommandError::from),
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum FormatView {
+    Png,
+    Jpg,
+    Webp,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LanguageView {
+    System,
+    En,
+    Tr,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(
+    tag = "op",
+    content = "value",
+    rename_all = "camelCase",
+    deny_unknown_fields
+)]
+pub enum SettingsPatchView {
+    SetCopyToClipboard(bool),
+    SetShowQuickCard(bool),
+    SetPlaySound(bool),
+    SetFormat(FormatView),
+    SetFilenamePattern(String),
+    SetLanguage(LanguageView),
+    SetLaunchAtLogin(bool),
+}
+
+impl SettingsPatchView {
+    pub fn into_patch(self) -> Result<SettingsPatch, CommandError> {
+        Ok(match self {
+            Self::SetCopyToClipboard(on) => SettingsPatch::SetCopyToClipboard(on),
+            Self::SetShowQuickCard(on) => SettingsPatch::SetShowQuickCard(on),
+            Self::SetPlaySound(on) => SettingsPatch::SetPlaySound(on),
+            Self::SetFormat(format) => SettingsPatch::SetFormat(match format {
+                FormatView::Png => ImageFormat::Png,
+                FormatView::Jpg => ImageFormat::Jpg,
+                FormatView::Webp => ImageFormat::Webp,
+            }),
+            Self::SetFilenamePattern(pattern) => {
+                if validate_pattern(&pattern).is_err() {
+                    return Err(CommandError::new(ErrorCode::SettingsInvalid));
+                }
+                SettingsPatch::SetFilenamePattern(pattern)
+            }
+            Self::SetLanguage(language) => SettingsPatch::SetLanguage(match language {
+                LanguageView::System => LanguagePref::System,
+                LanguageView::En => LanguagePref::Tag("en".to_owned()),
+                LanguageView::Tr => LanguagePref::Tag("tr".to_owned()),
+            }),
+            Self::SetLaunchAtLogin(on) => SettingsPatch::SetLaunchAtLogin(on),
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppInfoView {
+    pub version: String,
+    pub platform: &'static str,
+    pub locale: &'static str,
+    pub window_label: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum FrontendContext {
+    Overlay,
+    QuickCard,
+    Settings,
+    Onboarding,
 }
 
 #[cfg(test)]

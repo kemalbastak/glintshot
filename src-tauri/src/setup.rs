@@ -19,7 +19,7 @@ use crate::autostart::PluginAutostart;
 use crate::hotkeys::{self, PluginRegistrar};
 use crate::main_thread::TauriMainThread;
 use crate::scheduler::{TauriScheduler, run_blocking};
-use crate::window_manager::WindowManager;
+use crate::window_manager::{WindowManager, WindowShell};
 use crate::{i18n, logging, managed_state, paths, platform, tray};
 
 pub const DISPLAY_DEBOUNCE: Duration = Duration::from_millis(300);
@@ -46,6 +46,7 @@ pub fn setup<R: Runtime>(app: &mut App<R>, started: Instant) -> anyhow::Result<(
 
     let windows = Arc::new(WindowManager::new(handle.clone()));
     app.manage(Arc::clone(&windows));
+    app.manage(Arc::clone(&windows) as Arc<dyn WindowShell>);
     let state = assemble_state(StateParts {
         services,
         runner,

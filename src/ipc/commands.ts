@@ -33,9 +33,12 @@ export function invokeCommand<K extends CommandName>(
   return call(guard, name, args as InvokeArgs);
 }
 
+const MAX_EXPORT_MS = 60_000;
+
 export async function finishCapture(
   meta: FinishMetaView,
   rgba: Uint8Array,
+  exportMs?: number,
 ): Promise<FinishOutcomeView> {
   if (!isFinishMetaView(meta) || rgba.length !== meta.width * meta.height * 4) {
     throw new GlintError('invalid-input', 'error.invalid-input', {});
@@ -47,7 +50,8 @@ export async function finishCapture(
     height: meta.height,
     action: meta.action,
   });
-  return call(isFinishOutcomeView, 'overlay_finish', rgba, {
-    headers: { 'x-glintshot-meta': header },
-  });
+  const headers: Record<string, string> = { 'x-glintshot-meta': header };
+  const ms = exportMs === undefined ? Number.NaN : Math.round(exportMs);
+  if (ms >= 0 && ms <= MAX_EXPORT_MS) headers['x-glintshot-export-ms'] = String(ms);
+  return call(isFinishOutcomeView, 'overlay_finish', rgba, { headers });
 }

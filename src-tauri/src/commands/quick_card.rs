@@ -1,0 +1,160 @@
+use std::path::Path;
+use std::sync::Arc;
+
+use glintshot_core::geometry::LogicalSize;
+use glintshot_core::shots::ShotId;
+use glintshot_core::ui_port::{ToastAction, ToastId};
+use tauri::{AppHandle, Manager, Runtime, WebviewWindow};
+
+use super::settings::{publish_settings, writable_folder};
+use super::{Arg, CommandResult, WindowKind, app_state, blocking, require, shell};
+use crate::app_state::AppState;
+use crate::dto::{CardActionView, QuickCardView, ToastActionId, ToastResultView};
+use crate::error::CommandError;
+
+pub const MAX_CARD_EXTENT: f64 = 800.0;
+
+fn existing_shot(state: &AppState, id: u64) -> CommandResult<ShotId> {
+    let shot = ShotId(id);
+    match state.shots.get(shot) {
+        Some(_) => Ok(shot),
+        None => Err(CommandError::not_found()),
+    }
+}
+
+fn card_extent(value: f64) -> CommandResult<f64> {
+    if value.is_finite() && (1.0..=MAX_CARD_EXTENT).contains(&value) {
+        Ok(value)
+    } else {
+        Err(CommandError::invalid_input())
+    }
+}
+
+#[tauri::command]
+pub async fn quick_card_action<R: Runtime>(
+    window: WebviewWindow<R>,
+    shot_id: Arg<u64>,
+    action: Arg<CardActionView>,
+) -> CommandResult<Option<QuickCardView>> {
+    require(&window, &[WindowKind::QuickCard])?;
+    let id = shot_id.get()?;
+    let action = action.get()?;
+    let state = app_state(window.app_handle())?;
+    let shot = existing_shot(&state, id)?;
+    let post = Arc::clone(&state.post);
+    blocking("quick_card_action", move || {
+        post.card_action(shot, action.into())
+    })
+    .await?
+    .map_err(CommandError::from)
+}
+
+#[tauri::command]
+pub async fn quick_card_hover<R: Runtime>(
+    window: WebviewWindow<R>,
+    shot_id: Arg<u64>,
+    hovering: Arg<bool>,
+) -> CommandResult<()> {
+    require(&window, &[WindowKind::QuickCard])?;
+    let id = shot_id.get()?;
+    let hovering = hovering.get()?;
+    let state = app_state(window.app_handle())?;
+    let shot = existing_shot(&state, id)?;
+    let post = Arc::clone(&state.post);
+    let clock = Arc::clone(&state.platform.clock);
+    blocking("quick_card_hover", move || {
+        post.card_hover(shot, hovering, clock.monotonic_ms());
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn quick_card_layout<R: Runtime>(
+    window: WebviewWindow<R>,
+    width: Arg<f64>,
+    height: Arg<f64>,
+) -> CommandResult<()> {
+    require(&window, &[WindowKind::QuickCard])?;
+    let size = LogicalSize {
+        width: card_extent(width.get()?)?,
+        height: card_extent(height.get()?)?,
+    };
+    let shell = shell(window.app_handle())?;
+    blocking("quick_card_layout", move || shell.resize_quick_card(size))
+        .await?
+        .map_err(CommandError::from)
+}
+
+fn save_into_chosen<R: Runtime>(
+    app: &AppHandle<R>,
+    toast: ToastId,
+    shot: ShotId,
+    folder: &Path,
+) -> CommandResult<ToastResultView> {
+    let state = app_state(app)?;
+    let folder = writable_folder(state.platform.fs.as_ref(), folder)?;
+    let outcome = state.post.save_after_folder_change(shot, &folder)?;
+    if let Some(persist) = outcome.folder_to_persist() {
+        state.settings.set_save_folder(persist.to_path_buf())?;
+        publish_settings(app, &state)?;
+    }
+    state.post.toast_expired(toast);
+    Ok(ToastResultView::Saved {
+        file_name: outcome.file_name,
+    })
+}
+
+#[tauri::command]
+pub async fn toast_action<R: Runtime>(
+    window: WebviewWindow<R>,
+    toast_id: Arg<u64>,
+    action: Arg<ToastActionId>,
+) -> CommandResult<ToastResultView> {
+    require(&window, &[WindowKind::QuickCard])?;
+    let toast = ToastId(toast_id.get()?);
+    let ToastActionId::ChooseFolder = action.get()?;
+    let app = window.app_handle().clone();
+    let shot = {
+        let state = app_state(&app)?;
+        let Some(ToastAction::ChooseFolder { shot }) = state.toasts.action(toast) else {
+            return Err(CommandError::not_found());
+        };
+        existing_shot(&state, shot.0)?
+    };
+    let shell = shell(&app)?;
+    blocking("toast_action", move || match shell.pick_folder()? {
+        None => Ok(ToastResultView::Cancelled),
+        Some(folder) => save_into_chosen(&app, toast, shot, &folder),
+    })
+    .await?
+}
+
+#[tauri::command]
+pub async fn toast_dismiss<R: Runtime>(
+    window: WebviewWindow<R>,
+    toast_id: Arg<u64>,
+) -> CommandResult<()> {
+    require(&window, &[WindowKind::QuickCard])?;
+    let toast = ToastId(toast_id.get()?);
+    let post = Arc::clone(&app_state(window.app_handle())?.post);
+    blocking("toast_dismiss", move || post.toast_expired(toast)).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn card_extent_is_finite_and_within_1_to_800() {
+        for ok in [1.0, 380.0, 800.0] {
+            assert_eq!(card_extent(ok), Ok(ok));
+        }
+        for bad in [0.0, 0.5, -1.0, 800.5, 100_000.0, f64::NAN, f64::INFINITY] {
+            assert_eq!(
+                card_extent(bad),
+                Err(CommandError::invalid_input()),
+                "{bad}"
+            );
+        }
+    }
+}

@@ -1,7 +1,9 @@
 pub mod app_menu;
 pub mod app_state;
 pub mod autostart;
+pub mod commands;
 pub mod dto;
+pub mod error;
 pub mod events;
 pub mod hotkeys;
 pub mod i18n;
@@ -9,6 +11,7 @@ pub mod logging;
 pub mod main_thread;
 pub mod paths;
 pub mod platform;
+pub mod protocol;
 pub mod scheduler;
 pub mod setup;
 pub mod tray;
@@ -20,6 +23,7 @@ use tauri::{Manager, RunEvent, Runtime};
 use tauri_plugin_autostart::MacosLauncher;
 
 use crate::app_state::AppState;
+use crate::commands::permissions::PermissionTracker;
 
 pub struct TestDeps {
     pub state: AppState,
@@ -43,7 +47,8 @@ pub fn build_app<R: Runtime>(b: tauri::Builder<R>, test: Option<TestDeps>) -> ta
             with_plugins(
                 b.plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
                     window_manager::open_settings_from(app);
-                })),
+                }))
+                .plugin(tauri_plugin_global_shortcut::Builder::new().build()),
             )
             .menu(app_menu::build)
             .setup(move |app| {
@@ -61,12 +66,15 @@ pub fn build_app<R: Runtime>(b: tauri::Builder<R>, test: Option<TestDeps>) -> ta
 }
 
 fn with_plugins<R: Runtime>(b: tauri::Builder<R>) -> tauri::Builder<R> {
-    b.plugin(tauri_plugin_global_shortcut::Builder::new().build())
+    let b = b
         .plugin(tauri_plugin_autostart::init(
             MacosLauncher::LaunchAgent,
             None,
         ))
-        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_dialog::init());
+    protocol::register(b)
+        .invoke_handler(commands::handler())
+        .manage(PermissionTracker::default())
 }
 
 pub(crate) fn managed_state<R: Runtime>(

@@ -1,0 +1,21 @@
+[
+  {
+    "action": {
+      "id": "chooseFolder",
+      "labelKey": "toast.action.chooseFolder"
+    },
+    "id": 3,
+    "key": "toast.saveFailed",
+    "params": {
+      "folder": "Glintshot"
+    }
+  },
+  {
+    "action": null,
+    "id": 3,
+    "key": "toast.saveFailed",
+    "params": {
+      "folder": "Glintshot"
+    }
+  }
+]

@@ -1,0 +1,17 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "settings",
+  "windows": ["settings"],
+  "platforms": ["macOS", "windows"],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "allow-settings-get",
+    "allow-settings-update",
+    "allow-pick-save-folder",
+    "allow-permission-status",
+    "allow-open-screen-recording-settings",
+    "allow-app-info",
+    "allow-report-frontend-error"
+  ]
+}

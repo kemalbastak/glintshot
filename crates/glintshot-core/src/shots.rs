@@ -1,6 +1,6 @@
 use std::collections::VecDeque;
 use std::fmt;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use crate::geometry::MonitorId;
 use crate::system::AppIdentity;
@@ -17,6 +17,7 @@ pub struct Shot {
     pub source_app: Option<AppIdentity>,
     rgba: Vec<u8>,
     png: Vec<u8>,
+    thumb: OnceLock<Vec<u8>>,
 }
 
 impl Shot {
@@ -38,7 +39,16 @@ impl Shot {
             source_app: None,
             rgba,
             png,
+            thumb: OnceLock::new(),
         }
+    }
+
+    pub fn thumbnail_png<E>(&self, make: impl FnOnce() -> Result<Vec<u8>, E>) -> Result<&[u8], E> {
+        if let Some(thumb) = self.thumb.get() {
+            return Ok(thumb);
+        }
+        let made = make()?;
+        Ok(self.thumb.get_or_init(|| made))
     }
 
     pub fn rgba(&self) -> &[u8] {
@@ -171,6 +181,25 @@ mod tests {
             vec![7; 8],
             vec![9; 3],
         )
+    }
+
+    #[test]
+    fn thumbnail_png_is_computed_once_per_shot() {
+        let first = shot(1);
+        let mut calls = 0;
+        let mut make = || {
+            calls += 1;
+            Ok::<_, ()>(vec![1, 2, 3])
+        };
+        assert_eq!(first.thumbnail_png(&mut make), Ok(&[1u8, 2, 3][..]));
+        assert_eq!(first.thumbnail_png(&mut make), Ok(&[1u8, 2, 3][..]));
+        assert_eq!(calls, 1);
+        let failing = shot(2);
+        assert_eq!(failing.thumbnail_png(|| Err::<Vec<u8>, _>("x")), Err("x"));
+        assert_eq!(
+            failing.thumbnail_png(|| Ok::<_, &str>(vec![4])),
+            Ok(&[4u8][..])
+        );
     }
 
     #[test]

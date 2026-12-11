@@ -1,0 +1,23 @@
+[
+  {
+    "action": "done",
+    "capture": 4,
+    "height": 680,
+    "monitor": 1,
+    "width": 1120
+  },
+  {
+    "action": "copy",
+    "capture": 4,
+    "height": 680,
+    "monitor": 1,
+    "width": 1120
+  },
+  {
+    "action": "save",
+    "capture": 4,
+    "height": 680,
+    "monitor": 1,
+    "width": 1120
+  }
+]

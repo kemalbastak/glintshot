@@ -104,3 +104,21 @@ allocated.
 | ---------- | ---------------------------------- | ------------------------------------------- | ----------------- |
 | 2026-12-11 | 5120 × 2880 (2×)                   | exact size, frame pixel, mosaic block, rect | 89, 93, 88        |
 | 2026-12-11 | 2560 × 1440 (`saveRetina2x=false`) | exact size after high-quality downscale     | 105, 87, 87       |
+
+## Spike S7: capability `windows` glob `overlay-*`
+
+Status: **pass (build part)**; the call from a real overlay webview follows with task 11.
+Decision rule (technical design, Spikes): glob rejected → drop `overlay.json` and add the overlay
+capability at runtime per label with `Manager::add_capability`. The glob is accepted, so
+`src-tauri/capabilities/overlay.json` keeps `"windows": ["overlay-*"]` and no fallback is applied.
+
+Method (2026-12-12, tauri 2.13.0, tauri-build 2.8.0): `build.rs` calls
+`tauri_build::try_build` with `AppManifest::new().commands(&COMMANDS)` for the 21 commands, and
+`tauri.conf.json` enables the four capability files through `app.security.capabilities`.
+
+| Check                                                                                                | Result                                                                                         |
+| ---------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `cargo build` with the four capability files                                                         | accepted; every listed permission resolves                                                     |
+| `src-tauri/gen/schemas/acl-manifests.json` › `__app-acl__`                                           | 42 identifiers: `allow-<command-with-dashes>` and `deny-<command-with-dashes>` per command     |
+| `src-tauri/gen/schemas/capabilities.json` › `overlay.windows`                                        | `["overlay-*"]`                                                                                |
+| Runtime authority from `generate_context!(test = true)` under the mock runtime (`tests/commands.rs`) | `overlay-1` and `overlay-2` reach exactly the overlay commands; an unlisted label reaches none |

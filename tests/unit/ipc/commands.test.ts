@@ -76,6 +76,30 @@ describe('finishCapture', () => {
   });
 
   it.each([
+    [125, '125'],
+    [0, '0'],
+    [12.6, '13'],
+    [60_000, '60000'],
+  ])('sends export time %d ms as the x-glintshot-export-ms header', async (ms, header) => {
+    mockIPC(() => ({ shotId: 11 }));
+    const spy = vi.spyOn(internals(), 'invoke');
+    await finishCapture(meta, new Uint8Array(8), ms);
+    const options = spy.mock.calls[0]?.[2] as { headers: Record<string, string> };
+    expect(options.headers['x-glintshot-export-ms']).toBe(header);
+  });
+
+  it.each([undefined, -1, 60_001, Number.NaN, Number.POSITIVE_INFINITY])(
+    'omits an export time of %s',
+    async (ms) => {
+      mockIPC(() => ({ shotId: 11 }));
+      const spy = vi.spyOn(internals(), 'invoke');
+      await finishCapture(meta, new Uint8Array(8), ms);
+      const options = spy.mock.calls[0]?.[2] as { headers: Record<string, string> };
+      expect(Object.keys(options.headers)).toEqual(['x-glintshot-meta']);
+    },
+  );
+
+  it.each([
     [{ ...meta, action: 'delete' }, 8],
     [{ ...meta, width: 0 }, 0],
     [{ ...meta, extra: 'x' }, 8],

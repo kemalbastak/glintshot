@@ -1,0 +1,371 @@
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use glintshot_app::dto::{
+    AppInfoView, CaptureBeginEvent, CaptureEndEvent, CardStatus, FinishActionView, FinishMetaView,
+    FinishOutcomeView, FrameMetaView, MonitorView, PermissionView, QuickCardHideEvent,
+    QuickCardView, SelectionClaimedEvent, SettingsPatchView, SettingsView, ToastHideEvent,
+    ToastResultView, ToastView, ToolDefaultsView, ToolStateView,
+};
+use glintshot_app::error::{CommandError, ErrorCode};
+use glintshot_core::capture::CaptureId;
+use glintshot_core::capture::controller::{FinishAction, ToastKey};
+use glintshot_core::capture::export::{MAX_FINISH_META_BYTES, parse_finish_meta};
+use glintshot_core::capture::frame_cache::{FrameEncoding, FrameMeta};
+use glintshot_core::capture::mock::monitor;
+use glintshot_core::geometry::MonitorId;
+use glintshot_core::i18n::Locale;
+use glintshot_core::settings::{Platform, Settings};
+use glintshot_core::shots::ShotId;
+use glintshot_core::system::{AutostartError, PermissionState};
+use glintshot_core::ui_port::{ToastAction, ToastId, ToastSpec};
+use serde::Serialize;
+use serde_json::{Value, json};
+
+const TS_ERROR_CODES: [&str; 15] = [
+    "invalid-input",
+    "not-found",
+    "capture-inactive",
+    "permission-denied",
+    "capture-failed",
+    "too-large",
+    "display-changed",
+    "clipboard-failed",
+    "save-failed",
+    "save-folder-invalid",
+    "settings-invalid",
+    "autostart-failed",
+    "dialog-cancelled",
+    "unsupported",
+    "internal",
+];
+
+fn fixture_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/ipc")
+}
+
+#[allow(clippy::unwrap_used)]
+fn samples<T: Serialize>(items: &[T]) -> Value {
+    Value::Array(
+        items
+            .iter()
+            .map(|item| serde_json::to_value(item).unwrap())
+            .collect(),
+    )
+}
+
+fn settings() -> Settings {
+    Settings::defaults(Platform::MacOs, Path::new("/Users/me/Pictures"))
+}
+
+fn finish_meta(action: FinishActionView) -> FinishMetaView {
+    FinishMetaView {
+        capture: 4,
+        monitor: 1,
+        width: 1120,
+        height: 680,
+        action,
+    }
+}
+
+fn quick_cards() -> Vec<QuickCardView> {
+    [
+        CardStatus::Copied,
+        CardStatus::Saved {
+            file_name: "Glintshot 2026-12-11 at 09.30.00.png".to_owned(),
+        },
+        CardStatus::Plain,
+    ]
+    .into_iter()
+    .map(|status| QuickCardView {
+        shot_id: ShotId(7),
+        width: 1120,
+        height: 680,
+        status,
+    })
+    .collect()
+}
+
+#[allow(clippy::unwrap_used)]
+fn fixtures() -> BTreeMap<&'static str, Value> {
+    let settings = settings();
+    let display = monitor(1, 0.0, 1728.0, 1117.0, 2.0);
+    let frame = FrameMeta {
+        capture: CaptureId(4),
+        monitor: MonitorId(1),
+        width: 3456,
+        height: 2234,
+        encoding: FrameEncoding::Rgba8,
+    };
+    let errors: Vec<CommandError> = ErrorCode::ALL
+        .into_iter()
+        .map(CommandError::new)
+        .chain([
+            CommandError::from(AutostartError::Failed {
+                operation: "enable",
+            }),
+            CommandError::new(ErrorCode::SaveFailed).with_param("folder", "Glintshot"),
+        ])
+        .collect();
+    let toast = |action| {
+        ToastView::from(&ToastSpec {
+            id: ToastId(3),
+            key: ToastKey::SaveFailed,
+            params: BTreeMap::from([("folder", "Glintshot".to_owned())]),
+            action,
+        })
+    };
+    let granted = PermissionView::new(PermissionState::Granted, false);
+    let not_granted = PermissionView::new(PermissionState::NotGranted, true);
+    BTreeMap::from([
+        ("command_error_view", samples(&errors)),
+        ("quick_card_view", samples(&quick_cards())),
+        (
+            "toast_view",
+            samples(&[
+                toast(Some(ToastAction::ChooseFolder { shot: ShotId(7) })),
+                toast(None),
+            ]),
+        ),
+        (
+            "toast_result_view",
+            samples(&[
+                ToastResultView::Saved {
+                    file_name: "a.png".to_owned(),
+                },
+                ToastResultView::Cancelled,
+            ]),
+        ),
+        (
+            "permission_view",
+            samples(&[granted.clone(), not_granted.clone()]),
+        ),
+        (
+            "settings_view",
+            samples(&[
+                SettingsView::new(&settings, Locale::En, Some("en-US"), granted, None).unwrap(),
+                SettingsView::new(
+                    &settings,
+                    Locale::Tr,
+                    Some("tr-TR"),
+                    not_granted,
+                    Some(AutostartError::Failed {
+                        operation: "enable",
+                    }),
+                )
+                .unwrap(),
+            ]),
+        ),
+        (
+            "app_info_view",
+            samples(&[AppInfoView {
+                version: "0.1.0".to_owned(),
+                platform: "macos",
+                locale: "tr",
+                window_label: "overlay-1".to_owned(),
+            }]),
+        ),
+        (
+            "finish_meta_view",
+            samples(&[
+                finish_meta(FinishActionView::Done),
+                finish_meta(FinishActionView::Copy),
+                finish_meta(FinishActionView::Save),
+            ]),
+        ),
+        (
+            "finish_outcome_view",
+            samples(&[FinishOutcomeView { shot_id: 7 }]),
+        ),
+        (
+            "capture_begin_event",
+            samples(&[CaptureBeginEvent {
+                capture_id: 4,
+                monitor: MonitorView::from(&display),
+                frame: FrameMetaView::from(&frame),
+                tools: ToolDefaultsView::new(&settings, None),
+                platform: "macos",
+                cursor_here: true,
+            }]),
+        ),
+        (
+            "capture_end_event",
+            samples(&[CaptureEndEvent {
+                capture_id: 4,
+                reason: "finished",
+            }]),
+        ),
+        (
+            "selection_claimed_event",
+            samples(&[SelectionClaimedEvent {
+                capture_id: 4,
+                monitor_id: 1,
+            }]),
+        ),
+        (
+            "quick_card_hide_event",
+            samples(&[QuickCardHideEvent { shot_id: 7 }]),
+        ),
+        ("toast_hide_event", samples(&[ToastHideEvent { id: 3 }])),
+        (
+            "tool_state_view",
+            samples(&[
+                ToolStateView {
+                    tool: Some("arrow".to_owned()),
+                    color: "#F2B544".to_owned(),
+                    stroke: "medium".to_owned(),
+                },
+                ToolStateView {
+                    tool: None,
+                    color: "#112233".to_owned(),
+                    stroke: "thick".to_owned(),
+                },
+            ]),
+        ),
+        (
+            "settings_patch_view",
+            json!([
+                {"op": "setCopyToClipboard", "value": false},
+                {"op": "setShowQuickCard", "value": true},
+                {"op": "setPlaySound", "value": true},
+                {"op": "setFormat", "value": "webp"},
+                {"op": "setFilenamePattern", "value": "Shot {date} {n}"},
+                {"op": "setLanguage", "value": "tr"},
+                {"op": "setLaunchAtLogin", "value": false}
+            ]),
+        ),
+    ])
+}
+
+#[test]
+fn committed_fixtures_match_the_rust_dtos() {
+    let dir = fixture_dir();
+    let update = std::env::var_os("GLINTSHOT_UPDATE_IPC_FIXTURES").is_some();
+    if update {
+        std::fs::create_dir_all(&dir).unwrap();
+    }
+    let expected = fixtures();
+    for (name, value) in &expected {
+        let path = dir.join(format!("{name}.json"));
+        let text = format!("{}\n", serde_json::to_string_pretty(value).unwrap());
+        if update {
+            std::fs::write(&path, &text).unwrap();
+        }
+        let committed = std::fs::read_to_string(&path).unwrap_or_else(|_| {
+            panic!("{name}.json missing; run with GLINTSHOT_UPDATE_IPC_FIXTURES=1")
+        });
+        assert_eq!(committed, text, "{name}.json is stale");
+    }
+    let mut on_disk: Vec<String> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    on_disk.sort();
+    let mut names: Vec<String> = expected.keys().map(|n| format!("{n}.json")).collect();
+    names.sort();
+    assert_eq!(on_disk, names);
+}
+
+#[test]
+fn quick_card_view_fields_match_ts() {
+    let values: Vec<Value> = quick_cards()
+        .iter()
+        .map(|view| serde_json::to_value(view).unwrap())
+        .collect();
+    for value in &values {
+        let mut keys: Vec<&str> = value
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        keys.sort_unstable();
+        assert_eq!(keys, ["height", "shotId", "status", "width"]);
+        assert_eq!(value["shotId"], json!(7));
+    }
+    assert_eq!(
+        values
+            .iter()
+            .map(|v| v["status"].clone())
+            .collect::<Vec<_>>(),
+        [
+            json!({"kind": "copied"}),
+            json!({"kind": "saved", "fileName": "Glintshot 2026-12-11 at 09.30.00.png"}),
+            json!({"kind": "plain"}),
+        ]
+    );
+}
+
+#[test]
+fn error_code_15_kebab() {
+    let codes: Vec<Value> = ErrorCode::ALL
+        .iter()
+        .map(|code| serde_json::to_value(code).unwrap())
+        .collect();
+    assert_eq!(codes, TS_ERROR_CODES.map(|c| json!(c)));
+    for code in ErrorCode::ALL {
+        let error = serde_json::to_value(CommandError::new(code)).unwrap();
+        let name = serde_json::to_value(code).unwrap();
+        assert_eq!(
+            error,
+            json!({"code": name, "messageKey": format!("error.{}", name.as_str().unwrap()), "params": {}})
+        );
+    }
+}
+
+#[test]
+fn finish_meta_view_is_the_core_export_header() {
+    for action in [
+        (FinishActionView::Done, FinishAction::Done),
+        (FinishActionView::Copy, FinishAction::Copy),
+        (FinishActionView::Save, FinishAction::Save),
+    ] {
+        let header = serde_json::to_string(&finish_meta(action.0)).unwrap();
+        assert!(header.len() <= MAX_FINISH_META_BYTES);
+        let meta = parse_finish_meta(&header).unwrap();
+        assert_eq!(
+            (
+                meta.capture,
+                meta.monitor,
+                meta.width,
+                meta.height,
+                meta.action
+            ),
+            (CaptureId(4), MonitorId(1), 1120, 680, action.1)
+        );
+    }
+    let strict: Result<FinishMetaView, _> = serde_json::from_value(
+        json!({"capture": 4, "monitor": 1, "width": 1, "height": 1, "action": "done", "extra": 1}),
+    );
+    assert!(strict.is_err());
+}
+
+#[test]
+fn settings_patch_fixture_parses_into_core_patches() {
+    let patches = fixtures().remove("settings_patch_view").unwrap();
+    for patch in patches.as_array().unwrap() {
+        let view: SettingsPatchView = serde_json::from_value(patch.clone()).unwrap();
+        view.into_patch().unwrap();
+    }
+}
+
+#[test]
+fn settings_view_reports_launch_error_as_autostart_failed() {
+    let view = SettingsView::new(
+        &settings(),
+        Locale::En,
+        Some("tr-TR"),
+        PermissionView::new(PermissionState::Granted, false),
+        Some(AutostartError::Unsupported),
+    )
+    .unwrap();
+    let value = serde_json::to_value(&view).unwrap();
+    assert_eq!(
+        value["launchError"],
+        json!({"code": "autostart-failed", "messageKey": "settings.general.launchError", "params": {}})
+    );
+    assert_eq!(value["systemLanguageName"], json!("Türkçe"));
+    assert_eq!(value["saveFolderName"], json!("Glintshot"));
+    assert_eq!(value["resolvedLocale"], json!("en"));
+    assert_eq!(value["settings"]["general"]["save"]["format"], json!("png"));
+}

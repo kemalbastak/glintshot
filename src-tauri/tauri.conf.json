@@ -12,6 +12,7 @@
     "windows": [],
     "withGlobalTauri": false,
     "security": {
+      "capabilities": ["overlay", "quick-card", "settings", "onboarding"],
       "freezePrototype": true,
       "csp": "default-src 'self'; img-src 'self' blob: data: glintshot: http://glintshot.localhost; connect-src 'self' ipc: http://ipc.localhost glintshot: http://glintshot.localhost; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
       "devCsp": "default-src 'self'; img-src 'self' blob: data: glintshot: http://glintshot.localhost; connect-src 'self' ipc: http://ipc.localhost glintshot: http://glintshot.localhost ws://localhost:1420; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self'"

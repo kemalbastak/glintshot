@@ -1,5 +1,7 @@
-use std::path::Path;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use glintshot_core::capture::CaptureId;
 use glintshot_core::capture::controller::CloseReason;
@@ -17,6 +19,7 @@ use glintshot_platform::{current_platform, on_main};
 use tauri::{
     AppHandle, Manager, Runtime, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
+use tauri_plugin_dialog::DialogExt;
 
 use crate::dto::{
     CaptureBeginEvent, CaptureEndEvent, FrameMetaView, MonitorView, QuickCardHideEvent,
@@ -40,6 +43,46 @@ pub enum OverlayShowStrategy {
 }
 
 pub const OVERLAY_SHOW_STRATEGY: OverlayShowStrategy = OverlayShowStrategy::AlphaFade;
+pub const OVERLAY_READY_TIMEOUT: Duration = Duration::from_secs(1);
+
+pub trait WindowShell: Send + Sync {
+    fn overlay_ready(&self, monitor: MonitorId);
+    fn resize_quick_card(&self, size: LogicalSize) -> Result<(), UiError>;
+    fn ensure_overlays(&self, layout: &MonitorLayout) -> Result<(), UiError>;
+    fn close_onboarding(&self) -> Result<(), UiError>;
+    fn retitle(&self) -> Result<(), UiError>;
+    fn pick_folder(&self) -> Result<Option<PathBuf>, UiError>;
+}
+
+#[derive(Debug, Default)]
+pub struct OverlayReadiness {
+    ready: Mutex<BTreeSet<MonitorId>>,
+    changed: Condvar,
+}
+
+impl OverlayReadiness {
+    fn ready(&self) -> MutexGuard<'_, BTreeSet<MonitorId>> {
+        self.ready.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn mark(&self, monitor: MonitorId) {
+        self.ready().insert(monitor);
+        self.changed.notify_all();
+    }
+
+    pub fn reset(&self, monitor: MonitorId) {
+        self.ready().remove(&monitor);
+    }
+
+    pub fn wait(&self, monitor: MonitorId, timeout: Duration) -> bool {
+        let guard = self.ready();
+        let (guard, _) = self
+            .changed
+            .wait_timeout_while(guard, timeout, |ready| !ready.contains(&monitor))
+            .unwrap_or_else(PoisonError::into_inner);
+        guard.contains(&monitor)
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CardWindowConfig {
@@ -114,6 +157,7 @@ pub struct WindowManager<R: Runtime> {
     app: AppHandle<R>,
     runner: TauriMainThread,
     card: Mutex<CardPlacement>,
+    readiness: OverlayReadiness,
 }
 
 fn tauri_failed(operation: &'static str) -> impl FnOnce(tauri::Error) -> UiError {
@@ -150,6 +194,7 @@ impl<R: Runtime> WindowManager<R> {
             app,
             runner,
             card: Mutex::new(CardPlacement::default()),
+            readiness: OverlayReadiness::default(),
         }
     }
 
@@ -195,6 +240,7 @@ impl<R: Runtime> WindowManager<R> {
     }
 
     fn create_overlay(&self, monitor: &MonitorInfo) -> Result<WebviewWindow<R>, UiError> {
+        self.readiness.reset(monitor.id);
         let rect = overlay_window_frame(monitor);
         let window = WebviewWindowBuilder::new(
             &self.app,
@@ -402,7 +448,11 @@ impl<R: Runtime> UiPort for WindowManager<R> {
             let monitor = layout
                 .get(meta.monitor)
                 .ok_or_else(|| missing(overlay_label(meta.monitor)))?;
+            let created = self.window(&overlay_label(monitor.id)).is_none();
             let window = self.overlay(monitor)?;
+            if created && !self.readiness.wait(monitor.id, OVERLAY_READY_TIMEOUT) {
+                tracing::warn!(code = "overlay_ready_timeout", monitor = monitor.id.0);
+            }
             let rect = overlay_window_frame(monitor);
             let target = window.clone();
             self.on_main("present_overlay", move || {
@@ -562,6 +612,48 @@ impl<R: Runtime> UiPort for WindowManager<R> {
     }
 }
 
+impl<R: Runtime> WindowShell for WindowManager<R> {
+    fn overlay_ready(&self, monitor: MonitorId) {
+        self.readiness.mark(monitor);
+    }
+
+    fn resize_quick_card(&self, size: LogicalSize) -> Result<(), UiError> {
+        WindowManager::resize_quick_card(self, size)
+    }
+
+    fn ensure_overlays(&self, layout: &MonitorLayout) -> Result<(), UiError> {
+        WindowManager::ensure_overlays(self, layout)
+    }
+
+    fn close_onboarding(&self) -> Result<(), UiError> {
+        WindowManager::close_onboarding(self)
+    }
+
+    fn retitle(&self) -> Result<(), UiError> {
+        for spec in [&SETTINGS_WINDOW, &ONBOARDING_WINDOW] {
+            if let Some(window) = self.window(spec.label) {
+                window
+                    .set_title(&self.translate(spec.title_key))
+                    .map_err(tauri_failed("set_title"))?;
+            }
+        }
+        Ok(())
+    }
+
+    fn pick_folder(&self) -> Result<Option<PathBuf>, UiError> {
+        platform::activate_app(&self.app)?;
+        match self.app.dialog().file().blocking_pick_folder() {
+            None => Ok(None),
+            Some(path) => path.into_path().map(Some).map_err(|error| {
+                tracing::warn!(code = "pick_folder_failed", error = %error);
+                UiError::Tauri {
+                    operation: "pick_folder",
+                }
+            }),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use glintshot_core::capture::mock::{layout_of, monitor};
@@ -572,6 +664,32 @@ mod tests {
     fn overlay_labels_carry_the_monitor_id() {
         assert_eq!(overlay_label(MonitorId(3)), "overlay-3");
         assert_eq!(overlay_label(MonitorId(0)), "overlay-0");
+    }
+
+    #[test]
+    fn overlay_ready_wakes_a_waiting_present() {
+        let readiness = Arc::new(OverlayReadiness::default());
+        let marker = Arc::clone(&readiness);
+        let started = std::time::Instant::now();
+        let handle = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(20));
+            marker.mark(MonitorId(2));
+        });
+        assert!(readiness.wait(MonitorId(2), OVERLAY_READY_TIMEOUT));
+        assert!(started.elapsed() < OVERLAY_READY_TIMEOUT);
+        handle.join().unwrap();
+        assert!(readiness.wait(MonitorId(2), Duration::ZERO));
+    }
+
+    #[test]
+    fn overlay_ready_wait_times_out_and_reset_clears() {
+        let readiness = OverlayReadiness::default();
+        readiness.mark(MonitorId(1));
+        readiness.reset(MonitorId(1));
+        let started = std::time::Instant::now();
+        assert!(!readiness.wait(MonitorId(1), Duration::from_millis(30)));
+        assert!(started.elapsed() >= Duration::from_millis(30));
+        assert_eq!(OVERLAY_READY_TIMEOUT, Duration::from_secs(1));
     }
 
     #[test]

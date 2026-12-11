@@ -1,0 +1,1270 @@
+#![cfg(feature = "test-harness")]
+#![allow(clippy::unwrap_used, clippy::panic)]
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex};
+
+use glintshot_app::app_state::{AppState, StateParts, assemble_state};
+use glintshot_app::commands::COMMANDS;
+use glintshot_app::paths::AppPaths;
+use glintshot_app::window_manager::WindowShell;
+use glintshot_app::{TestDeps, build_app};
+use glintshot_core::capture::controller::{ControllerEvent, ToastKey};
+use glintshot_core::capture::mock::{MockCapturer, layout_of, monitor};
+use glintshot_core::clipboard::ClipboardError;
+use glintshot_core::clipboard::mock::MockClipboard;
+use glintshot_core::clock::{LocalDateTime, MockClock};
+use glintshot_core::geometry::{LogicalSize, MonitorId, MonitorLayout};
+use glintshot_core::i18n::Locale;
+use glintshot_core::settings::Platform;
+use glintshot_core::shortcut::mock::MockRegistrar;
+use glintshot_core::shots::{Shot, ShotHolder, ShotId};
+use glintshot_core::system::mock::{
+    MockAppInfo, MockAutostart, MockPermissions, MockSound, MockSystemEvents,
+};
+use glintshot_core::system::{Autostart, AutostartError, PermissionState};
+use glintshot_core::ui_port::mock::{MockScheduler, MockUi, UiCall, UiMethod};
+use glintshot_core::ui_port::{ToastAction, UiError};
+use glintshot_platform::fs::StdFs;
+use glintshot_platform::{MainThreadRunner, PlatformServices, QueuedRunner};
+use serde_json::{Value, json};
+use tauri::http::{HeaderMap, HeaderName, HeaderValue};
+use tauri::ipc::{CallbackFn, InvokeBody};
+use tauri::test::{
+    INVOKE_KEY, MockRuntime, get_ipc_response, mock_builder, mock_context, noop_assets,
+};
+use tauri::webview::InvokeRequest;
+use tauri::{App, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+
+const LOCAL: LocalDateTime = LocalDateTime {
+    year: 2026,
+    month: 12,
+    day: 11,
+    hour: 9,
+    minute: 30,
+    second: 0,
+};
+const LABELS: [&str; 6] = [
+    "overlay-1",
+    "overlay-2",
+    "quick-card",
+    "settings",
+    "onboarding",
+    "rogue",
+];
+
+#[derive(Default)]
+struct MockShell {
+    calls: Mutex<Vec<String>>,
+    folder: Mutex<Option<PathBuf>>,
+}
+
+impl MockShell {
+    fn record(&self, call: String) {
+        self.calls.lock().unwrap().push(call);
+    }
+
+    fn calls(&self) -> Vec<String> {
+        self.calls.lock().unwrap().clone()
+    }
+
+    fn set_folder(&self, folder: Option<PathBuf>) {
+        *self.folder.lock().unwrap() = folder;
+    }
+}
+
+impl WindowShell for MockShell {
+    fn overlay_ready(&self, monitor: MonitorId) {
+        self.record(format!("overlay_ready:{}", monitor.0));
+    }
+
+    fn resize_quick_card(&self, size: LogicalSize) -> Result<(), UiError> {
+        self.record(format!("resize:{}x{}", size.width, size.height));
+        Ok(())
+    }
+
+    fn ensure_overlays(&self, layout: &MonitorLayout) -> Result<(), UiError> {
+        self.record(format!("ensure_overlays:{}", layout.monitors().len()));
+        Ok(())
+    }
+
+    fn close_onboarding(&self) -> Result<(), UiError> {
+        self.record("close_onboarding".to_owned());
+        Ok(())
+    }
+
+    fn retitle(&self) -> Result<(), UiError> {
+        self.record("retitle".to_owned());
+        Ok(())
+    }
+
+    fn pick_folder(&self) -> Result<Option<PathBuf>, UiError> {
+        self.record("pick_folder".to_owned());
+        Ok(self.folder.lock().unwrap().clone())
+    }
+}
+
+struct Harness {
+    app: App<MockRuntime>,
+    windows: BTreeMap<&'static str, WebviewWindow<MockRuntime>>,
+    ui: Arc<MockUi>,
+    shell: Arc<MockShell>,
+    permissions: Arc<MockPermissions>,
+    autostart: Arc<MockAutostart>,
+    clipboard: Arc<MockClipboard>,
+    dir: tempfile::TempDir,
+}
+
+fn inline_runner() -> Arc<dyn MainThreadRunner> {
+    Arc::new(QueuedRunner::new(
+        Arc::new(|job| {
+            job();
+            Ok(())
+        }),
+        Arc::new(|| true),
+    ))
+}
+
+fn harness(permission: PermissionState) -> Harness {
+    harness_in(permission, mock_context(noop_assets()))
+}
+
+fn harness_in(permission: PermissionState, context: tauri::Context<MockRuntime>) -> Harness {
+    let dir = tempfile::tempdir().unwrap();
+    let layout = layout_of(vec![
+        monitor(1, 0.0, 200.0, 100.0, 2.0),
+        monitor(2, 200.0, 300.0, 200.0, 1.0),
+    ]);
+    let ui = Arc::new(MockUi::new());
+    let permissions = Arc::new(MockPermissions::new(permission));
+    let autostart = Arc::new(MockAutostart::default());
+    let clipboard = Arc::new(MockClipboard::default());
+    let state = assemble_state(StateParts {
+        services: PlatformServices {
+            capturer: Arc::new(MockCapturer::new(layout)),
+            clipboard: clipboard.clone(),
+            permissions: permissions.clone(),
+            app_info: Arc::new(MockAppInfo::new(1)),
+            system_events: Arc::new(MockSystemEvents::default()),
+            sound: Arc::new(MockSound::default()),
+            clock: Arc::new(MockClock::new(0, 1_800_000_000_000, LOCAL)),
+            fs: Arc::new(StdFs),
+        },
+        runner: inline_runner(),
+        ui: ui.clone(),
+        scheduler: Arc::new(MockScheduler::new()),
+        registrar: Arc::new(MockRegistrar::new()),
+        autostart: autostart.clone(),
+        enrich_layout: Arc::new(|_| {}),
+        paths: AppPaths::in_dirs(&dir.path().join("data"), &dir.path().join("pictures")),
+        platform: Platform::MacOs,
+        system_locale: Some("en-US".to_owned()),
+    })
+    .unwrap();
+    let shell = Arc::new(MockShell::default());
+    let app = build_app(mock_builder(), Some(TestDeps { state }))
+        .manage(shell.clone() as Arc<dyn WindowShell>)
+        .build(context)
+        .unwrap();
+    let windows = LABELS
+        .into_iter()
+        .map(|label| {
+            let window = WebviewWindowBuilder::new(&app, label, WebviewUrl::default())
+                .build()
+                .unwrap();
+            (label, window)
+        })
+        .collect();
+    Harness {
+        app,
+        windows,
+        ui,
+        shell,
+        permissions,
+        autostart,
+        clipboard,
+        dir,
+    }
+}
+
+impl Harness {
+    fn state(&self) -> tauri::State<'_, AppState> {
+        self.app.state::<AppState>()
+    }
+
+    fn request(
+        &self,
+        label: &str,
+        cmd: &str,
+        body: InvokeBody,
+        headers: HeaderMap,
+    ) -> Result<Value, Value> {
+        get_ipc_response(
+            &self.windows[label],
+            InvokeRequest {
+                cmd: cmd.into(),
+                callback: CallbackFn(0),
+                error: CallbackFn(1),
+                url: "tauri://localhost".parse().unwrap(),
+                body,
+                headers,
+                invoke_key: INVOKE_KEY.to_string(),
+            },
+        )
+        .map(|body| body.deserialize::<Value>().unwrap())
+    }
+
+    fn invoke(&self, label: &str, cmd: &str, args: Value) -> Result<Value, Value> {
+        self.request(label, cmd, InvokeBody::Json(args), HeaderMap::new())
+    }
+
+    fn finish(
+        &self,
+        label: &str,
+        meta: Option<Value>,
+        body: Vec<u8>,
+        export_ms: Option<&str>,
+    ) -> Result<Value, Value> {
+        let mut headers = HeaderMap::new();
+        if let Some(meta) = meta {
+            headers.insert(
+                HeaderName::from_static("x-glintshot-meta"),
+                HeaderValue::from_str(&meta.to_string()).unwrap(),
+            );
+        }
+        if let Some(ms) = export_ms {
+            headers.insert(
+                HeaderName::from_static("x-glintshot-export-ms"),
+                HeaderValue::from_str(ms).unwrap(),
+            );
+        }
+        self.request(label, "overlay_finish", InvokeBody::Raw(body), headers)
+    }
+
+    fn start_capture(&self) -> u64 {
+        self.state()
+            .driver
+            .dispatch(ControllerEvent::Trigger)
+            .unwrap();
+        self.state().driver.active_capture().unwrap().0
+    }
+
+    fn insert_shot(&self, id: u64) -> ShotId {
+        let shot = Shot::new(
+            ShotId(id),
+            2,
+            1,
+            MonitorId(1),
+            1_000,
+            vec![7; 8],
+            vec![9; 3],
+        );
+        self.state().shots.insert(shot, ShotHolder::Card);
+        ShotId(id)
+    }
+
+    fn files(&self) -> BTreeMap<PathBuf, Vec<u8>> {
+        fn walk(dir: &Path, out: &mut BTreeMap<PathBuf, Vec<u8>>) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let entry = entry.unwrap();
+                let path = entry.path();
+                let kind = entry.file_type().unwrap();
+                if kind.is_dir() {
+                    walk(&path, out);
+                } else if kind.is_file() {
+                    out.insert(path.clone(), std::fs::read(&path).unwrap());
+                } else {
+                    out.insert(path.clone(), Vec::new());
+                }
+            }
+        }
+        let mut out = BTreeMap::new();
+        walk(self.dir.path(), &mut out);
+        out
+    }
+}
+
+fn code(result: Result<Value, Value>) -> String {
+    match result {
+        Ok(value) => panic!("expected an error, got {value}"),
+        Err(error) => {
+            assert!(error["messageKey"].is_string(), "untyped error {error}");
+            error["code"].as_str().unwrap().to_owned()
+        }
+    }
+}
+
+fn meta(capture: u64, monitor: u32, width: u32, height: u32) -> Value {
+    json!({"capture": capture, "monitor": monitor, "width": width, "height": height, "action": "copy"})
+}
+
+#[test]
+fn test_apps_build_repeatedly_in_one_process() {
+    for _ in 0..3 {
+        let h = harness(PermissionState::Granted);
+        assert!(h.app.try_state::<AppState>().is_some());
+    }
+}
+
+#[test]
+fn capability_acl_scopes_commands_per_window_label() {
+    let h = harness_in(
+        PermissionState::Granted,
+        tauri::generate_context!(test = true),
+    );
+    let shared = ["app_info", "report_frontend_error"];
+    let allowed: [(&str, &[&str]); 5] = [
+        (
+            "overlay-1",
+            &[
+                "overlay_ready",
+                "overlay_painted",
+                "overlay_cancel",
+                "overlay_claim_selection",
+                "overlay_finish",
+                "remember_tool_state",
+            ],
+        ),
+        (
+            "overlay-2",
+            &[
+                "overlay_ready",
+                "overlay_painted",
+                "overlay_cancel",
+                "overlay_claim_selection",
+                "overlay_finish",
+                "remember_tool_state",
+            ],
+        ),
+        (
+            "quick-card",
+            &[
+                "quick_card_action",
+                "quick_card_hover",
+                "quick_card_layout",
+                "toast_action",
+                "toast_dismiss",
+            ],
+        ),
+        (
+            "settings",
+            &[
+                "settings_get",
+                "settings_update",
+                "pick_save_folder",
+                "permission_status",
+                "open_screen_recording_settings",
+            ],
+        ),
+        (
+            "onboarding",
+            &[
+                "permission_status",
+                "request_screen_recording",
+                "open_screen_recording_settings",
+                "onboarding_close",
+                "onboarding_restart",
+            ],
+        ),
+    ];
+    for (label, own) in allowed {
+        for cmd in COMMANDS {
+            let permitted = own.contains(&cmd) || shared.contains(&cmd);
+            if permitted && cmd == "onboarding_restart" {
+                continue;
+            }
+            let result = h.invoke(label, cmd, json!({}));
+            let denied = matches!(&result, Err(Value::String(_)));
+            assert_eq!(denied, !permitted, "{label} {cmd} {result:?}");
+        }
+    }
+    for cmd in COMMANDS {
+        assert!(
+            matches!(h.invoke("rogue", cmd, json!({})), Err(Value::String(_))),
+            "rogue {cmd}"
+        );
+    }
+    for plugin_cmd in [
+        "plugin:dialog|open",
+        "plugin:autostart|enable",
+        "plugin:global-shortcut|register",
+        "plugin:window|close",
+    ] {
+        assert!(
+            matches!(
+                h.invoke("settings", plugin_cmd, json!({})),
+                Err(Value::String(_))
+            ),
+            "{plugin_cmd}"
+        );
+    }
+}
+
+#[test]
+fn every_design_command_is_registered() {
+    let h = harness(PermissionState::Granted);
+    assert_eq!(COMMANDS.len(), 21);
+    for cmd in COMMANDS {
+        let error = h.invoke("rogue", cmd, json!({})).unwrap_err();
+        assert_eq!(error["code"], json!("invalid-input"), "{cmd}: {error}");
+    }
+    let unknown = h.invoke("settings", "fs_read", json!({})).unwrap_err();
+    assert!(unknown.is_string());
+}
+
+#[test]
+fn invalid_inputs_table_per_command() {
+    let h = harness(PermissionState::Granted);
+    let capture = h.start_capture();
+    let shot = h.insert_shot(5).0;
+    let (toast, _) = h.state().toasts.open(
+        ToastKey::SaveFailed,
+        BTreeMap::new(),
+        Some(ToastAction::ChooseFolder { shot: ShotId(shot) }),
+    );
+    let before = h.files();
+    let cases: Vec<(&str, &str, Value, &str)> = vec![
+        (
+            "overlay-1",
+            "overlay_ready",
+            json!({"monitorId": 2}),
+            "invalid-input",
+        ),
+        (
+            "overlay-1",
+            "overlay_ready",
+            json!({"monitorId": -1}),
+            "invalid-input",
+        ),
+        (
+            "overlay-1",
+            "overlay_ready",
+            json!({"monitorId": "1"}),
+            "invalid-input",
+        ),
+        ("overlay-1", "overlay_ready", json!({}), "invalid-input"),
+        (
+            "quick-card",
+            "overlay_ready",
+            json!({"monitorId": 1}),
+            "invalid-input",
+        ),
+        (
+            "overlay-1",
+            "overlay_painted",
+            json!({"captureId": -1, "monitorId": 1}),
+            "invalid-input",
+        ),
+        (
+            "overlay-1",
+            "overlay_painted",
+            json!({"captureId": capture, "monitorId": 2}),
+            "invalid-input",
+        ),
+        (
+            "overlay-1",
+            "overlay_painted",
+            json!({"captureId": capture + 99, "monitorId": 1}),
+            "capture-inactive",
+        ),
+        (
+            "settings",
+            "overlay_painted",
+            json!({"captureId": capture, "monitorId": 1}),
+            "invalid-input",
+        ),
+        (
+            "overlay-1",
+            "overlay_cancel",
+            json!({"captureId": -1}),
+            "invalid-input",
+        ),
+        (
+            "overlay-1",
+            "overlay_cancel",
+            json!({"captureId": 1.5}),
+            "invalid-input",
+        ),
+        (
+            "quick-card",
+            "overlay_cancel",
+            json!({"captureId": capture}),
+            "invalid-input",
+        ),
+        (
+            "overlay-1",
+            "overlay_claim_selection",
+            json!({"captureId": capture, "monitorId": 2}),
+            "invalid-input",
+        ),
+        (
+            "overlay-1",
+            "overlay_claim_selection",
+            json!({"captureId": capture + 1, "monitorId": 1}),
+            "capture-inactive",
+        ),
+        (
+            "onboarding",
+            "overlay_claim_selection",
+            json!({"captureId": capture, "monitorId": 1}),
+            "invalid-input",
+        ),
+        (
+            "overlay-1",
+            "overlay_finish",
+            json!({"meta": meta(capture, 1, 1, 1)}),
+            "invalid-input",
+        ),
+        (
+            "overlay-1",
+            "remember_tool_state",
+            json!({"toolState": {"tool": "laser", "color": "#112233", "stroke": "thin"}}),
+            "invalid-input",
+        ),
+        (
+            "overlay-1",
+            "remember_tool_state",
+            json!({"toolState": {"tool": null, "color": "red", "stroke": "thin"}}),
+            "invalid-input",
+        ),
+        (
+            "overlay-1",
+            "remember_tool_state",
+            json!({"toolState": {"tool": null, "color": "#112233", "stroke": "huge"}}),
+            "invalid-input",
+        ),
+        (
+            "overlay-1",
+            "remember_tool_state",
+            json!({"toolState": {"tool": null, "color": "#112233", "stroke": "thin", "path": "../../etc/passwd"}}),
+            "invalid-input",
+        ),
+        (
+            "settings",
+            "remember_tool_state",
+            json!({"toolState": {"tool": null, "color": "#112233", "stroke": "thin"}}),
+            "invalid-input",
+        ),
+        (
+            "quick-card",
+            "quick_card_action",
+            json!({"shotId": -1, "action": "copy"}),
+            "invalid-input",
+        ),
+        (
+            "quick-card",
+            "quick_card_action",
+            json!({"shotId": 99, "action": "copy"}),
+            "not-found",
+        ),
+        (
+            "quick-card",
+            "quick_card_action",
+            json!({"shotId": shot, "action": "delete"}),
+            "invalid-input",
+        ),
+        (
+            "overlay-1",
+            "quick_card_action",
+            json!({"shotId": shot, "action": "copy"}),
+            "invalid-input",
+        ),
+        (
+            "quick-card",
+            "quick_card_hover",
+            json!({"shotId": 99, "hovering": true}),
+            "not-found",
+        ),
+        (
+            "quick-card",
+            "quick_card_hover",
+            json!({"shotId": shot, "hovering": "yes"}),
+            "invalid-input",
+        ),
+        (
+            "quick-card",
+            "quick_card_layout",
+            json!({"width": 0, "height": 0}),
+            "invalid-input",
+        ),
+        (
+            "quick-card",
+            "quick_card_layout",
+            json!({"width": 100_000, "height": 100_000}),
+            "invalid-input",
+        ),
+        (
+            "quick-card",
+            "quick_card_layout",
+            json!({"width": -1, "height": 200}),
+            "invalid-input",
+        ),
+        (
+            "quick-card",
+            "quick_card_layout",
+            json!({"width": null, "height": 200}),
+            "invalid-input",
+        ),
+        (
+            "quick-card",
+            "quick_card_layout",
+            json!({"width": 380, "height": 801}),
+            "invalid-input",
+        ),
+        (
+            "settings",
+            "quick_card_layout",
+            json!({"width": 380, "height": 200}),
+            "invalid-input",
+        ),
+        (
+            "quick-card",
+            "toast_action",
+            json!({"toastId": -1, "action": "chooseFolder"}),
+            "invalid-input",
+        ),
+        (
+            "quick-card",
+            "toast_action",
+            json!({"toastId": toast.id.0, "action": "deleteAll"}),
+            "invalid-input",
+        ),
+        (
+            "quick-card",
+            "toast_action",
+            json!({"toastId": toast.id.0 + 50, "action": "chooseFolder"}),
+            "not-found",
+        ),
+        (
+            "settings",
+            "toast_action",
+            json!({"toastId": toast.id.0, "action": "chooseFolder"}),
+            "invalid-input",
+        ),
+        (
+            "quick-card",
+            "toast_dismiss",
+            json!({"toastId": -1}),
+            "invalid-input",
+        ),
+        (
+            "overlay-1",
+            "toast_dismiss",
+            json!({"toastId": toast.id.0}),
+            "invalid-input",
+        ),
+        ("overlay-1", "settings_get", json!({}), "invalid-input"),
+        (
+            "settings",
+            "settings_update",
+            json!({"patch": {"op": "setFormat", "value": "gif"}}),
+            "invalid-input",
+        ),
+        (
+            "settings",
+            "settings_update",
+            json!({"patch": {"op": "rm", "value": "/"}}),
+            "invalid-input",
+        ),
+        (
+            "settings",
+            "settings_update",
+            json!({"patch": {"op": "setPlaySound", "value": true, "x": 1}}),
+            "invalid-input",
+        ),
+        (
+            "settings",
+            "settings_update",
+            json!({"patch": {"op": "setFilenamePattern", "value": ""}}),
+            "settings-invalid",
+        ),
+        (
+            "settings",
+            "settings_update",
+            json!({"patch": {"op": "setFilenamePattern", "value": "///"}}),
+            "settings-invalid",
+        ),
+        (
+            "settings",
+            "settings_update",
+            json!({"patch": {"op": "setFilenamePattern", "value": "a".repeat(201)}}),
+            "settings-invalid",
+        ),
+        (
+            "onboarding",
+            "settings_update",
+            json!({"patch": {"op": "setPlaySound", "value": true}}),
+            "invalid-input",
+        ),
+        ("quick-card", "pick_save_folder", json!({}), "invalid-input"),
+        (
+            "quick-card",
+            "permission_status",
+            json!({}),
+            "invalid-input",
+        ),
+        (
+            "settings",
+            "request_screen_recording",
+            json!({}),
+            "invalid-input",
+        ),
+        (
+            "overlay-1",
+            "open_screen_recording_settings",
+            json!({}),
+            "invalid-input",
+        ),
+        ("settings", "onboarding_close", json!({}), "invalid-input"),
+        ("settings", "onboarding_restart", json!({}), "invalid-input"),
+        ("rogue", "app_info", json!({}), "invalid-input"),
+        (
+            "settings",
+            "report_frontend_error",
+            json!({"code": "Bad Code", "where": "settings"}),
+            "invalid-input",
+        ),
+        (
+            "settings",
+            "report_frontend_error",
+            json!({"code": "a".repeat(65), "where": "settings"}),
+            "invalid-input",
+        ),
+        (
+            "settings",
+            "report_frontend_error",
+            json!({"code": "internal", "where": "tray"}),
+            "invalid-input",
+        ),
+    ];
+    for (label, cmd, args, expected) in cases {
+        assert_eq!(
+            code(h.invoke(label, cmd, args.clone())),
+            expected,
+            "{label} {cmd} {args}"
+        );
+    }
+
+    let rgba = |w: usize, h: usize| vec![0u8; w * h * 4];
+    let finish_cases: Vec<(&str, Option<Value>, Vec<u8>, &str)> = vec![
+        ("overlay-1", None, rgba(1, 1), "invalid-input"),
+        (
+            "overlay-1",
+            Some(meta(capture, 1, 0, 0)),
+            Vec::new(),
+            "invalid-input",
+        ),
+        (
+            "overlay-1",
+            Some(meta(capture, 1, 100_000, 100_000)),
+            rgba(1, 1),
+            "too-large",
+        ),
+        (
+            "overlay-1",
+            Some(meta(capture, 1, 401, 10)),
+            rgba(401, 10),
+            "too-large",
+        ),
+        (
+            "overlay-1",
+            Some(meta(capture, 1, 2, 2)),
+            rgba(2, 1),
+            "invalid-input",
+        ),
+        (
+            "overlay-1",
+            Some(meta(capture, 2, 2, 2)),
+            rgba(2, 2),
+            "invalid-input",
+        ),
+        (
+            "overlay-1",
+            Some(meta(capture + 7, 1, 2, 2)),
+            rgba(2, 2),
+            "capture-inactive",
+        ),
+        (
+            "overlay-1",
+            Some(json!({"capture": -1, "monitor": 1, "width": 1, "height": 1, "action": "copy"})),
+            rgba(1, 1),
+            "invalid-input",
+        ),
+        (
+            "overlay-1",
+            Some(
+                json!({"capture": capture, "monitor": 1, "width": 1, "height": 1, "action": "copy", "path": "../../etc/passwd"}),
+            ),
+            rgba(1, 1),
+            "invalid-input",
+        ),
+        (
+            "quick-card",
+            Some(meta(capture, 1, 2, 2)),
+            rgba(2, 2),
+            "invalid-input",
+        ),
+    ];
+    for (label, meta, body, expected) in finish_cases {
+        assert_eq!(
+            code(h.finish(label, meta.clone(), body, None)),
+            expected,
+            "{label} {meta:?}"
+        );
+    }
+
+    assert_eq!(
+        h.state().driver.active_capture().map(|c| c.0),
+        Some(capture)
+    );
+    assert_eq!(h.files(), before);
+    assert!(h.clipboard.writes().is_empty());
+    assert_eq!(h.ui.count(UiMethod::ShowQuickCard), 0);
+}
+
+#[test]
+fn pick_save_folder_rejects_unwritable_traversal_and_symlink_escape() {
+    let h = harness(PermissionState::Granted);
+    let link = h.dir.path().join("escape");
+    std::os::unix::fs::symlink("/etc", &link).unwrap();
+    let before = h.files();
+    let folder_before = h.state().settings.get().general.save.folder;
+    let cases: Vec<(Option<PathBuf>, &str)> = vec![
+        (None, "dialog-cancelled"),
+        (
+            Some(h.dir.path().join("../../etc/passwd")),
+            "save-folder-invalid",
+        ),
+        (Some(PathBuf::from("/etc")), "save-folder-invalid"),
+        (Some(link), "save-folder-invalid"),
+        (Some(h.dir.path().join("missing")), "save-folder-invalid"),
+    ];
+    for (folder, expected) in cases {
+        h.shell.set_folder(folder.clone());
+        assert_eq!(
+            code(h.invoke("settings", "pick_save_folder", json!({}))),
+            expected,
+            "{folder:?}"
+        );
+    }
+    assert_eq!(h.state().settings.get().general.save.folder, folder_before);
+    assert_eq!(h.files(), before);
+}
+
+#[test]
+fn pick_save_folder_persists_the_canonical_folder() {
+    let h = harness(PermissionState::Granted);
+    let chosen = h.dir.path().join("shots");
+    std::fs::create_dir_all(&chosen).unwrap();
+    h.shell.set_folder(Some(chosen.join("..").join("shots")));
+    let view = h.invoke("settings", "pick_save_folder", json!({})).unwrap();
+    assert_eq!(view["saveFolderName"], json!("shots"));
+    assert_eq!(
+        h.state().settings.get().general.save.folder,
+        std::fs::canonicalize(&chosen).unwrap()
+    );
+}
+
+#[test]
+fn overlay_commands_drive_the_capture() {
+    let h = harness(PermissionState::Granted);
+    assert_eq!(
+        h.invoke("overlay-2", "overlay_ready", json!({"monitorId": 2})),
+        Ok(Value::Null)
+    );
+    assert_eq!(h.shell.calls(), ["overlay_ready:2"]);
+
+    let capture = h.start_capture();
+    assert_eq!(
+        h.invoke(
+            "overlay-1",
+            "overlay_painted",
+            json!({"captureId": capture, "monitorId": 1})
+        ),
+        Ok(Value::Null)
+    );
+    assert_eq!(
+        h.invoke(
+            "overlay-1",
+            "overlay_claim_selection",
+            json!({"captureId": capture, "monitorId": 1})
+        ),
+        Ok(Value::Null)
+    );
+    assert_eq!(
+        h.invoke(
+            "overlay-1",
+            "overlay_cancel",
+            json!({"captureId": capture + 5})
+        ),
+        Ok(Value::Null)
+    );
+    assert_eq!(
+        h.state().driver.active_capture().map(|c| c.0),
+        Some(capture)
+    );
+    assert_eq!(
+        h.invoke("overlay-2", "overlay_cancel", json!({"captureId": capture})),
+        Ok(Value::Null)
+    );
+    assert_eq!(h.state().driver.active_capture(), None);
+    assert_eq!(h.state().frames.len(), 0);
+}
+
+#[test]
+fn overlay_finish_runs_post_capture_once_and_accepts_export_ms() {
+    let h = harness(PermissionState::Granted);
+    let capture = h.start_capture();
+    let outcome = h
+        .finish(
+            "overlay-1",
+            Some(meta(capture, 1, 4, 2)),
+            vec![200; 4 * 2 * 4],
+            Some("125"),
+        )
+        .unwrap();
+    let shot = outcome["shotId"].as_u64().unwrap();
+    assert_eq!(outcome, json!({"shotId": shot}));
+    assert_eq!(h.state().driver.active_capture(), None);
+    assert_eq!(h.clipboard.writes().len(), 1);
+    assert!(
+        h.state()
+            .recents
+            .list()
+            .iter()
+            .any(|r| r.id == ShotId(shot))
+    );
+    assert_eq!(
+        code(h.finish(
+            "overlay-1",
+            Some(meta(capture, 1, 4, 2)),
+            vec![200; 32],
+            Some("125")
+        )),
+        "capture-inactive"
+    );
+}
+
+#[test]
+fn overlay_finish_ignores_out_of_range_export_ms() {
+    let h = harness(PermissionState::Granted);
+    let capture = h.start_capture();
+    let outcome = h.finish(
+        "overlay-1",
+        Some(meta(capture, 1, 1, 1)),
+        vec![1; 4],
+        Some("60001"),
+    );
+    assert!(outcome.unwrap()["shotId"].is_u64());
+}
+
+#[test]
+fn remember_tool_state_writes_only_changes_when_remembered() {
+    let h = harness(PermissionState::Granted);
+    let args = json!({"toolState": {"tool": "arrow", "color": "#112233", "stroke": "thick"}});
+    assert_eq!(
+        h.invoke("overlay-1", "remember_tool_state", args.clone()),
+        Ok(Value::Null)
+    );
+    let last = h.state().app_state.snapshot().last_tool.unwrap();
+    assert_eq!(last.color.as_str(), "#112233");
+    let before = h.files();
+    assert_eq!(
+        h.invoke("overlay-1", "remember_tool_state", args),
+        Ok(Value::Null)
+    );
+    assert_eq!(h.files(), before);
+}
+
+#[test]
+fn quick_card_commands_validate_then_delegate() {
+    let h = harness(PermissionState::Granted);
+    let shot = h.insert_shot(5).0;
+    assert_eq!(
+        h.invoke(
+            "quick-card",
+            "quick_card_layout",
+            json!({"width": 380.0, "height": 236.5})
+        ),
+        Ok(Value::Null)
+    );
+    assert_eq!(h.shell.calls(), ["resize:380x236.5"]);
+    assert_eq!(
+        h.invoke(
+            "quick-card",
+            "quick_card_hover",
+            json!({"shotId": shot, "hovering": true})
+        ),
+        Ok(Value::Null)
+    );
+    let copied = h
+        .invoke(
+            "quick-card",
+            "quick_card_action",
+            json!({"shotId": shot, "action": "copy"}),
+        )
+        .unwrap();
+    assert_eq!(
+        copied,
+        json!({"shotId": shot, "width": 2, "height": 1, "status": {"kind": "copied"}})
+    );
+    assert_eq!(
+        h.invoke(
+            "quick-card",
+            "quick_card_action",
+            json!({"shotId": shot, "action": "close"})
+        ),
+        Ok(Value::Null)
+    );
+}
+
+#[test]
+fn quick_card_copy_failure_returns_err_and_toasts_once() {
+    let h = harness(PermissionState::Granted);
+    let shot = h.insert_shot(5).0;
+    h.clipboard.set_fail(Some(ClipboardError::Unavailable));
+    assert_eq!(
+        code(h.invoke(
+            "quick-card",
+            "quick_card_action",
+            json!({"shotId": shot, "action": "copy"})
+        )),
+        "clipboard-failed"
+    );
+    let toasts: Vec<ToastKey> =
+        h.ui.calls()
+            .into_iter()
+            .filter_map(|call| match call {
+                UiCall::Toast { spec, .. } => Some(spec.key),
+                _ => None,
+            })
+            .collect();
+    assert_eq!(toasts, [ToastKey::ClipboardFailed]);
+}
+
+#[test]
+fn toast_action_unknown_or_cleared_not_found() {
+    let h = harness(PermissionState::Granted);
+    let plain = h
+        .state()
+        .toasts
+        .open(ToastKey::SettingsReset, BTreeMap::new(), None)
+        .0;
+    let orphan = h
+        .state()
+        .toasts
+        .open(
+            ToastKey::SaveFailed,
+            BTreeMap::new(),
+            Some(ToastAction::ChooseFolder { shot: ShotId(77) }),
+        )
+        .0;
+    let shot = h.insert_shot(5);
+    let cleared = h
+        .state()
+        .toasts
+        .open(
+            ToastKey::SaveFailed,
+            BTreeMap::new(),
+            Some(ToastAction::ChooseFolder { shot }),
+        )
+        .0;
+    h.state().toasts.clear_action_for_shot(shot);
+    for id in [plain.id.0, orphan.id.0, cleared.id.0, 999] {
+        assert_eq!(
+            code(h.invoke(
+                "quick-card",
+                "toast_action",
+                json!({"toastId": id, "action": "chooseFolder"})
+            )),
+            "not-found",
+            "{id}"
+        );
+    }
+    assert!(h.shell.calls().is_empty());
+    assert_eq!(
+        h.invoke("quick-card", "toast_dismiss", json!({"toastId": 999})),
+        Ok(Value::Null)
+    );
+}
+
+#[test]
+fn toast_action_saves_into_the_chosen_folder_and_persists_it() {
+    let h = harness(PermissionState::Granted);
+    let shot = h.insert_shot(5);
+    h.state().shots.hold(shot, ShotHolder::Toast);
+    let toast = h
+        .state()
+        .toasts
+        .open(
+            ToastKey::SaveFailed,
+            BTreeMap::new(),
+            Some(ToastAction::ChooseFolder { shot }),
+        )
+        .0;
+    let args = json!({"toastId": toast.id.0, "action": "chooseFolder"});
+
+    h.shell.set_folder(None);
+    assert_eq!(
+        h.invoke("quick-card", "toast_action", args.clone()),
+        Ok(json!({"kind": "cancelled"}))
+    );
+    assert_eq!(
+        h.state().toasts.action(toast.id),
+        Some(ToastAction::ChooseFolder { shot })
+    );
+
+    h.shell.set_folder(Some(PathBuf::from("/etc")));
+    assert_eq!(
+        code(h.invoke("quick-card", "toast_action", args.clone())),
+        "save-folder-invalid"
+    );
+
+    let chosen = h.dir.path().join("chosen");
+    std::fs::create_dir_all(&chosen).unwrap();
+    h.shell.set_folder(Some(chosen.clone()));
+    let saved = h.invoke("quick-card", "toast_action", args).unwrap();
+    assert_eq!(saved["kind"], json!("saved"));
+    let name = saved["fileName"].as_str().unwrap();
+    let canonical = std::fs::canonicalize(&chosen).unwrap();
+    assert!(canonical.join(name).is_file());
+    assert_eq!(h.state().settings.get().general.save.folder, canonical);
+    assert_eq!(h.state().toasts.action(toast.id), None);
+    assert!(h.ui.calls().contains(&UiCall::CloseToast { id: toast.id }));
+    assert_eq!(h.ui.count(UiMethod::Toast), 0);
+}
+
+#[test]
+fn autostart_failure_reverts() {
+    let h = harness(PermissionState::Granted);
+    assert!(h.state().settings.get().general.launch_at_login);
+    h.autostart.set_fail(true);
+    let error = h
+        .invoke(
+            "settings",
+            "settings_update",
+            json!({"patch": {"op": "setLaunchAtLogin", "value": false}}),
+        )
+        .unwrap_err();
+    assert_eq!(
+        error,
+        json!({"code": "autostart-failed", "messageKey": "settings.general.launchError", "params": {}})
+    );
+    assert!(h.state().settings.get().general.launch_at_login);
+    assert_eq!(
+        *h.state().flags.launch_error.lock().unwrap(),
+        Some(AutostartError::Failed {
+            operation: "set_enabled"
+        })
+    );
+    let view = h.invoke("settings", "settings_get", json!({})).unwrap();
+    assert_eq!(view["launchError"]["code"], json!("autostart-failed"));
+
+    h.autostart.set_fail(false);
+    let view = h
+        .invoke(
+            "settings",
+            "settings_update",
+            json!({"patch": {"op": "setLaunchAtLogin", "value": false}}),
+        )
+        .unwrap();
+    assert_eq!(view["settings"]["general"]["launchAtLogin"], json!(false));
+    assert_eq!(view["launchError"], Value::Null);
+    assert!(!h.state().settings.get().general.launch_at_login);
+    assert_eq!(h.autostart.is_enabled(), Ok(false));
+}
+
+#[test]
+fn set_language_swaps_translator_retitles_and_rebuilds_tray() {
+    let h = harness(PermissionState::Granted);
+    let view = h
+        .invoke(
+            "settings",
+            "settings_update",
+            json!({"patch": {"op": "setLanguage", "value": "tr"}}),
+        )
+        .unwrap();
+    assert_eq!(view["resolvedLocale"], json!("tr"));
+    assert_eq!(view["settings"]["general"]["language"], json!("tr"));
+    assert_eq!(h.state().translator.read().unwrap().locale(), Locale::Tr);
+    assert_eq!(h.shell.calls(), ["retitle"]);
+    assert_eq!(h.ui.count(UiMethod::RefreshTray), 1);
+    let info = h.invoke("overlay-1", "app_info", json!({})).unwrap();
+    assert_eq!(info["locale"], json!("tr"));
+    assert_eq!(info["windowLabel"], json!("overlay-1"));
+    assert_eq!(info["platform"], json!("macos"));
+
+    h.invoke(
+        "settings",
+        "settings_update",
+        json!({"patch": {"op": "setPlaySound", "value": true}}),
+    )
+    .unwrap();
+    assert_eq!(h.shell.calls(), ["retitle"]);
+    assert!(h.state().settings.get().general.after_capture.play_sound);
+}
+
+#[test]
+fn first_grant_closes_onboarding_creates_overlays_and_rebuilds_tray() {
+    let h = harness(PermissionState::NotGranted);
+    let status = h
+        .invoke("onboarding", "permission_status", json!({}))
+        .unwrap();
+    assert_eq!(
+        status,
+        json!({"screenRecording": "notGranted", "requestedThisSession": false})
+    );
+    let requested = h
+        .invoke("onboarding", "request_screen_recording", json!({}))
+        .unwrap();
+    assert_eq!(requested["requestedThisSession"], json!(true));
+    assert_eq!(h.permissions.requests(), 1);
+    assert!(h.shell.calls().is_empty());
+
+    h.permissions.set_screen_recording(PermissionState::Granted);
+    let granted = h
+        .invoke("settings", "permission_status", json!({}))
+        .unwrap();
+    assert_eq!(
+        granted,
+        json!({"screenRecording": "granted", "requestedThisSession": true})
+    );
+    assert_eq!(h.shell.calls(), ["close_onboarding", "ensure_overlays:2"]);
+    let rebuilds = h.ui.count(UiMethod::RefreshTray);
+    h.invoke("onboarding", "permission_status", json!({}))
+        .unwrap();
+    assert_eq!(h.shell.calls().len(), 2);
+    assert_eq!(h.ui.count(UiMethod::RefreshTray), rebuilds);
+    assert!(rebuilds >= 2);
+
+    assert_eq!(
+        h.invoke("onboarding", "open_screen_recording_settings", json!({})),
+        Ok(Value::Null)
+    );
+    assert_eq!(h.permissions.settings_opened(), 1);
+    assert_eq!(
+        h.invoke("onboarding", "onboarding_close", json!({})),
+        Ok(Value::Null)
+    );
+    assert_eq!(
+        h.shell.calls().last().map(String::as_str),
+        Some("close_onboarding")
+    );
+}
+
+#[test]
+fn report_frontend_error_accepts_valid_codes() {
+    let h = harness(PermissionState::Granted);
+    assert_eq!(
+        h.invoke(
+            "quick-card",
+            "report_frontend_error",
+            json!({"code": "error.internal", "where": "quick-card"})
+        ),
+        Ok(Value::Null)
+    );
+    let flags = &h.state().flags;
+    assert!(!flags.hotkey_failed.load(Ordering::SeqCst));
+}

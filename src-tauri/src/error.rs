@@ -1,0 +1,300 @@
+use std::collections::BTreeMap;
+
+use glintshot_core::capture::CaptureError;
+use glintshot_core::capture::driver::DriverError;
+use glintshot_core::capture::export::ExportError;
+use glintshot_core::errors::PlatformError;
+use glintshot_core::fs_port::FsError;
+use glintshot_core::post_capture::PostCaptureError;
+use glintshot_core::settings::SettingsError;
+use glintshot_core::system::AutostartError;
+use glintshot_core::ui_port::UiError;
+use serde::Serialize;
+
+pub const LAUNCH_ERROR_KEY: &str = "settings.general.launchError";
+pub const FOLDER_INVALID_KEY: &str = "settings.general.folderInvalid";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ErrorCode {
+    InvalidInput,
+    NotFound,
+    CaptureInactive,
+    PermissionDenied,
+    CaptureFailed,
+    TooLarge,
+    DisplayChanged,
+    ClipboardFailed,
+    SaveFailed,
+    SaveFolderInvalid,
+    SettingsInvalid,
+    AutostartFailed,
+    DialogCancelled,
+    Unsupported,
+    Internal,
+}
+
+impl ErrorCode {
+    pub const ALL: [ErrorCode; 15] = [
+        Self::InvalidInput,
+        Self::NotFound,
+        Self::CaptureInactive,
+        Self::PermissionDenied,
+        Self::CaptureFailed,
+        Self::TooLarge,
+        Self::DisplayChanged,
+        Self::ClipboardFailed,
+        Self::SaveFailed,
+        Self::SaveFolderInvalid,
+        Self::SettingsInvalid,
+        Self::AutostartFailed,
+        Self::DialogCancelled,
+        Self::Unsupported,
+        Self::Internal,
+    ];
+
+    pub fn message_key(self) -> &'static str {
+        match self {
+            Self::InvalidInput => "error.invalid-input",
+            Self::NotFound => "error.not-found",
+            Self::CaptureInactive => "error.capture-inactive",
+            Self::PermissionDenied => "error.permission-denied",
+            Self::CaptureFailed => "error.capture-failed",
+            Self::TooLarge => "error.too-large",
+            Self::DisplayChanged => "error.display-changed",
+            Self::ClipboardFailed => "error.clipboard-failed",
+            Self::SaveFailed => "error.save-failed",
+            Self::SaveFolderInvalid => "error.save-folder-invalid",
+            Self::SettingsInvalid => "error.settings-invalid",
+            Self::AutostartFailed => "error.autostart-failed",
+            Self::DialogCancelled => "error.dialog-cancelled",
+            Self::Unsupported => "error.unsupported",
+            Self::Internal => "error.internal",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommandError {
+    pub code: ErrorCode,
+    pub message_key: &'static str,
+    pub params: BTreeMap<&'static str, String>,
+}
+
+impl CommandError {
+    pub fn new(code: ErrorCode) -> Self {
+        Self {
+            code,
+            message_key: code.message_key(),
+            params: BTreeMap::new(),
+        }
+    }
+
+    pub fn with_key(code: ErrorCode, message_key: &'static str) -> Self {
+        Self {
+            message_key,
+            ..Self::new(code)
+        }
+    }
+
+    pub fn with_param(mut self, name: &'static str, value: impl Into<String>) -> Self {
+        self.params.insert(name, value.into());
+        self
+    }
+
+    pub fn invalid_input() -> Self {
+        Self::new(ErrorCode::InvalidInput)
+    }
+
+    pub fn not_found() -> Self {
+        Self::new(ErrorCode::NotFound)
+    }
+
+    pub fn internal(code: &'static str, error: &dyn std::fmt::Display) -> Self {
+        tracing::warn!(code, error = %error);
+        Self::new(ErrorCode::Internal)
+    }
+}
+
+impl From<ExportError> for CommandError {
+    fn from(error: ExportError) -> Self {
+        Self::new(match error {
+            ExportError::CaptureNotActive => ErrorCode::CaptureInactive,
+            ExportError::DimensionsOutOfRange { width, height } if width > 0 && height > 0 => {
+                ErrorCode::TooLarge
+            }
+            ExportError::LargerThanMonitor => ErrorCode::TooLarge,
+            ExportError::InvalidMeta
+            | ExportError::UnknownMonitor
+            | ExportError::DimensionsOutOfRange { .. }
+            | ExportError::LengthMismatch { .. } => ErrorCode::InvalidInput,
+        })
+    }
+}
+
+impl From<SettingsError> for CommandError {
+    fn from(error: SettingsError) -> Self {
+        match error {
+            SettingsError::Invalid { .. } => Self::new(ErrorCode::SettingsInvalid),
+            other => Self::internal("settings_failed", &other),
+        }
+    }
+}
+
+impl From<PostCaptureError> for CommandError {
+    fn from(error: PostCaptureError) -> Self {
+        match error {
+            PostCaptureError::UnknownShot { .. } => Self::new(ErrorCode::NotFound),
+            PostCaptureError::Clipboard(_) => Self::new(ErrorCode::ClipboardFailed),
+            PostCaptureError::Save(_) => Self::new(ErrorCode::SaveFailed),
+            PostCaptureError::Encode(_) => Self::new(ErrorCode::CaptureFailed),
+            other @ (PostCaptureError::Sound(_)
+            | PostCaptureError::Recents(_)
+            | PostCaptureError::Ui(_)) => Self::internal("post_capture_failed", &other),
+        }
+    }
+}
+
+impl From<FsError> for CommandError {
+    fn from(error: FsError) -> Self {
+        tracing::warn!(code = "save_folder_invalid", error = %error);
+        Self::with_key(ErrorCode::SaveFolderInvalid, FOLDER_INVALID_KEY)
+    }
+}
+
+impl From<AutostartError> for CommandError {
+    fn from(_: AutostartError) -> Self {
+        Self::with_key(ErrorCode::AutostartFailed, LAUNCH_ERROR_KEY)
+    }
+}
+
+impl From<PlatformError> for CommandError {
+    fn from(error: PlatformError) -> Self {
+        match error {
+            PlatformError::Unsupported { .. } | PlatformError::NotImplemented { .. } => {
+                Self::new(ErrorCode::Unsupported)
+            }
+            other => Self::internal("platform_failed", &other),
+        }
+    }
+}
+
+impl From<UiError> for CommandError {
+    fn from(error: UiError) -> Self {
+        Self::internal("ui_failed", &error)
+    }
+}
+
+impl From<DriverError> for CommandError {
+    fn from(error: DriverError) -> Self {
+        match error {
+            DriverError::Capture(CaptureError::PermissionDenied) => {
+                Self::new(ErrorCode::PermissionDenied)
+            }
+            other => Self::internal("dispatch_failed", &other),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use glintshot_core::clipboard::ClipboardError;
+    use glintshot_core::save::SaveError;
+
+    use super::*;
+
+    #[test]
+    fn export_errors_map_to_the_design_codes() {
+        let cases = [
+            (ExportError::InvalidMeta, ErrorCode::InvalidInput),
+            (ExportError::CaptureNotActive, ErrorCode::CaptureInactive),
+            (ExportError::UnknownMonitor, ErrorCode::InvalidInput),
+            (
+                ExportError::DimensionsOutOfRange {
+                    width: 0,
+                    height: 0,
+                },
+                ErrorCode::InvalidInput,
+            ),
+            (
+                ExportError::DimensionsOutOfRange {
+                    width: 100_000,
+                    height: 100_000,
+                },
+                ErrorCode::TooLarge,
+            ),
+            (
+                ExportError::LengthMismatch {
+                    expected: 8,
+                    actual: 7,
+                },
+                ErrorCode::InvalidInput,
+            ),
+            (ExportError::LargerThanMonitor, ErrorCode::TooLarge),
+        ];
+        for (error, code) in cases {
+            assert_eq!(CommandError::from(error).code, code, "{error:?}");
+        }
+    }
+
+    #[test]
+    fn post_capture_errors_map_without_content() {
+        assert_eq!(
+            CommandError::from(PostCaptureError::UnknownShot { id: 9 }),
+            CommandError::new(ErrorCode::NotFound)
+        );
+        assert_eq!(
+            CommandError::from(PostCaptureError::Save(SaveError::FolderUnavailable)).code,
+            ErrorCode::SaveFailed
+        );
+        assert_eq!(
+            CommandError::from(PostCaptureError::Clipboard(ClipboardError::Unavailable)).code,
+            ErrorCode::ClipboardFailed
+        );
+        assert_eq!(
+            CommandError::from(PostCaptureError::Ui(UiError::Tauri { operation: "x" })).code,
+            ErrorCode::Internal
+        );
+    }
+
+    #[test]
+    fn settings_autostart_platform_and_fs_errors_map() {
+        assert_eq!(
+            CommandError::from(SettingsError::Invalid {
+                field: "f",
+                reason: "r"
+            })
+            .code,
+            ErrorCode::SettingsInvalid
+        );
+        assert_eq!(
+            CommandError::from(SettingsError::Corrupt).code,
+            ErrorCode::Internal
+        );
+        assert_eq!(
+            CommandError::from(AutostartError::Unsupported),
+            CommandError::with_key(ErrorCode::AutostartFailed, LAUNCH_ERROR_KEY)
+        );
+        assert_eq!(
+            CommandError::from(PlatformError::Unsupported { operation: "x" }).code,
+            ErrorCode::Unsupported
+        );
+        assert_eq!(
+            CommandError::from(PlatformError::Os {
+                operation: "x",
+                code: 1
+            })
+            .code,
+            ErrorCode::Internal
+        );
+        assert_eq!(
+            CommandError::from(FsError::PermissionDenied),
+            CommandError::with_key(ErrorCode::SaveFolderInvalid, FOLDER_INVALID_KEY)
+        );
+        assert_eq!(
+            CommandError::from(DriverError::Capture(CaptureError::PermissionDenied)).code,
+            ErrorCode::PermissionDenied
+        );
+    }
+}

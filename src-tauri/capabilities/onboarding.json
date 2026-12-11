@@ -1,0 +1,17 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "onboarding",
+  "windows": ["onboarding"],
+  "platforms": ["macOS", "windows"],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "allow-permission-status",
+    "allow-request-screen-recording",
+    "allow-open-screen-recording-settings",
+    "allow-onboarding-close",
+    "allow-onboarding-restart",
+    "allow-app-info",
+    "allow-report-frontend-error"
+  ]
+}
