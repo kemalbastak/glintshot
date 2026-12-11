@@ -23,6 +23,7 @@ import type {
   SettingsView,
   ShortcutPairJson,
   ToastActionView,
+  ToastHideEvent,
   ToastKey,
   ToastResultView,
   ToastView,
@@ -239,6 +240,7 @@ export const isToastView = exact<ToastView>({
     }),
   ),
 });
+export const isToastHideEvent = exact<ToastHideEvent>({ id: isUint });
 export const isToastResultView = oneOf<ToastResultView>(
   exact<{ kind: 'saved'; fileName: string }>({ kind: literal('saved'), fileName: isString }),
   exact<{ kind: 'cancelled' }>({ kind: literal('cancelled') }),
@@ -353,6 +355,7 @@ export const eventGuards: { [E in EventName]: Guard<EventPayload[E]> } = {
   'quick-card:show': isQuickCardView,
   'quick-card:hide': isQuickCardHideEvent,
   'toast:show': isToastView,
+  'toast:hide': isToastHideEvent,
   'settings:changed': isSettingsView,
   'permission:changed': isPermissionView,
 };

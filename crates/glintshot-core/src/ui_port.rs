@@ -51,7 +51,14 @@ pub trait UiPort: Send + Sync {
     fn show_quick_card(&self, view: &QuickCardView, monitor: &MonitorInfo) -> Result<(), UiError>;
     fn hide_quick_card_view(&self) -> Result<(), UiError>;
     fn toast(&self, spec: &ToastSpec, monitor: Option<&MonitorInfo>) -> Result<(), UiError>;
+    fn close_toast(&self, id: ToastId) -> Result<(), UiError>;
     fn refresh_tray(&self) -> Result<(), UiError>;
+}
+
+pub fn close_evicted_toast(ui: &dyn UiPort, id: ToastId) {
+    if let Err(error) = ui.close_toast(id) {
+        tracing::warn!(code = "close_toast_failed", toast = id.0, error = %error);
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

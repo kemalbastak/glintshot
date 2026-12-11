@@ -26,7 +26,9 @@ use crate::shots::{Shot, ShotHolder, ShotId, ShotStore};
 use crate::spans::{SPAN_CLIPBOARD_WRITE, record_export};
 use crate::system::{AppIdentity, AppInfoProvider, SoundPlayer};
 use crate::toasts::{ACTION_TOAST_TTL_MS, ToastRegistry};
-use crate::ui_port::{ScheduledEvent, Scheduler, ToastAction, ToastId, UiError, UiPort};
+use crate::ui_port::{
+    ScheduledEvent, Scheduler, ToastAction, ToastId, UiError, UiPort, close_evicted_toast,
+};
 
 pub use crate::quick_card::{CardStatus, QuickCardView};
 pub use crate::settings::AfterCapture;
@@ -479,9 +481,9 @@ impl PostCaptureService {
         action: Option<ToastAction>,
         monitor: Option<MonitorId>,
     ) -> Option<ToastId> {
-        let (spec, _evicted) = self.deps.toasts.open(key, params, action);
+        let (spec, evicted) = self.deps.toasts.open(key, params, action);
         let layout = (self.deps.layout)();
-        match self
+        let shown = match self
             .deps
             .ui
             .toast(&spec, monitor.and_then(|id| layout.get(id)))
@@ -492,7 +494,11 @@ impl PostCaptureService {
                 self.deps.toasts.close(spec.id);
                 None
             }
+        };
+        if let Some(entry) = evicted {
+            close_evicted_toast(self.deps.ui.as_ref(), entry.id);
         }
+        shown
     }
 
     fn local_now(&self) -> LocalDateTime {
@@ -958,6 +964,37 @@ mod tests {
         );
         assert_eq!(rig.toast_keys(), [ToastKey::ClipboardFailed]);
         assert_eq!(card_statuses(&rig), [CardStatus::Plain]);
+    }
+
+    #[test]
+    fn toast_eviction_closes_the_evicted_toast_window() {
+        let rig = rig();
+        let (oldest, _) = rig
+            .driver
+            .toasts
+            .open(ToastKey::CaptureFailed, BTreeMap::new(), None);
+        for _ in 0..2 {
+            rig.driver
+                .toasts
+                .open(ToastKey::CaptureFailed, BTreeMap::new(), None);
+        }
+        rig.post
+            .clipboard
+            .set_fail(Some(ClipboardError::Unavailable));
+        let shot = rig.shot();
+        rig.service.run(&shot, FinishAction::Done, None);
+        let calls = rig.driver.ui.calls();
+        let toast_at = calls
+            .iter()
+            .position(|c| c.method() == UiMethod::Toast)
+            .unwrap();
+        assert_eq!(
+            calls
+                .iter()
+                .position(|c| *c == UiCall::CloseToast { id: oldest.id }),
+            Some(toast_at + 1)
+        );
+        assert_eq!(rig.driver.ui.count(UiMethod::CloseToast), 1);
     }
 
     #[test]

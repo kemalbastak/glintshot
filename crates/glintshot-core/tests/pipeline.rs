@@ -36,7 +36,7 @@ use glintshot_core::spans::{
 };
 use glintshot_core::system::{AppIdentity, PermissionProbe, PermissionState, SessionState};
 use glintshot_core::ui_port::mock::{UiCall, UiHook, UiMethod};
-use glintshot_core::ui_port::{ScheduledEvent, ToastAction};
+use glintshot_core::ui_port::{ScheduledEvent, ToastAction, ToastId};
 
 const OWN_PID: i32 = 77;
 const FIRST: CaptureId = CaptureId(1);
@@ -768,6 +768,32 @@ fn driver_toast_evicting_choose_folder_releases_hold() {
     assert_eq!(rig.toast_keys(), [ToastKey::CaptureFailed; 3]);
     assert_eq!(rig.mocks.toasts.action(held.id), None);
     assert_eq!(rig.mocks.toasts.close(held.id), None);
+}
+
+#[test]
+fn driver_toast_eviction_closes_the_evicted_toast_window() {
+    let rig = Rig::new();
+    let opened: Vec<ToastId> = (0..3)
+        .map(|_| {
+            rig.mocks
+                .toasts
+                .open(ToastKey::CaptureFailed, BTreeMap::new(), None)
+                .0
+                .id
+        })
+        .collect();
+    rig.mocks
+        .capturer
+        .push_script(CaptureScript::Err(CaptureError::NoMonitors));
+    rig.trigger();
+    let closes: Vec<UiCall> = rig
+        .mocks
+        .ui
+        .calls()
+        .into_iter()
+        .filter(|c| c.method() == UiMethod::CloseToast)
+        .collect();
+    assert_eq!(closes, [UiCall::CloseToast { id: opened[0] }]);
 }
 
 struct Pipeline {

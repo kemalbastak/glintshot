@@ -138,6 +138,7 @@ const validEvents: Record<EventName, unknown> = {
   'quick-card:show': quickCard,
   'quick-card:hide': { shotId: 3 },
   'toast:show': toast,
+  'toast:hide': { id: 9 },
   'settings:changed': settingsView,
   'permission:changed': permission,
 };

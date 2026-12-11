@@ -17,7 +17,7 @@ use crate::system::{
     AppIdentity, AppInfoProvider, PermissionProbe, PermissionState, SessionState, SystemEvents,
 };
 use crate::toasts::ToastRegistry;
-use crate::ui_port::{ScheduledEvent, Scheduler, UiPort};
+use crate::ui_port::{ScheduledEvent, Scheduler, UiPort, close_evicted_toast};
 
 pub const MAX_FOLLOW_UPS: usize = 16;
 
@@ -333,7 +333,7 @@ impl CaptureDriver {
     }
 
     fn toast(&self, key: ToastKey) {
-        let (spec, _evicted) = self.deps.toasts.open(key, BTreeMap::new(), None);
+        let (spec, evicted) = self.deps.toasts.open(key, BTreeMap::new(), None);
         let layout = self.layout();
         let monitor = self
             .deps
@@ -343,6 +343,9 @@ impl CaptureDriver {
         if let Err(error) = self.deps.ui.toast(&spec, monitor) {
             tracing::error!(code = "toast_failed", error = %error);
             self.deps.toasts.close(spec.id);
+        }
+        if let Some(entry) = evicted {
+            close_evicted_toast(self.deps.ui.as_ref(), entry.id);
         }
     }
 }

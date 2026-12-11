@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use super::{ScheduledEvent, Scheduler, ToastSpec, UiError, UiPort};
+use super::{ScheduledEvent, Scheduler, ToastId, ToastSpec, UiError, UiPort};
 use crate::capture::CaptureId;
 use crate::capture::controller::CloseReason;
 use crate::capture::frame_cache::FrameMeta;
@@ -24,6 +24,7 @@ pub enum UiMethod {
     ShowQuickCard,
     HideQuickCardView,
     Toast,
+    CloseToast,
     RefreshTray,
 }
 
@@ -39,6 +40,7 @@ impl UiMethod {
             Self::ShowQuickCard => "show_quick_card",
             Self::HideQuickCardView => "hide_quick_card_view",
             Self::Toast => "toast",
+            Self::CloseToast => "close_toast",
             Self::RefreshTray => "refresh_tray",
         }
     }
@@ -74,6 +76,9 @@ pub enum UiCall {
         spec: ToastSpec,
         monitor: Option<MonitorId>,
     },
+    CloseToast {
+        id: ToastId,
+    },
     RefreshTray,
 }
 
@@ -89,6 +94,7 @@ impl UiCall {
             Self::ShowQuickCard { .. } => UiMethod::ShowQuickCard,
             Self::HideQuickCardView => UiMethod::HideQuickCardView,
             Self::Toast { .. } => UiMethod::Toast,
+            Self::CloseToast { .. } => UiMethod::CloseToast,
             Self::RefreshTray => UiMethod::RefreshTray,
         }
     }
@@ -254,6 +260,10 @@ impl UiPort for MockUi {
             spec: spec.clone(),
             monitor: monitor.map(|m| m.id),
         })
+    }
+
+    fn close_toast(&self, id: ToastId) -> Result<(), UiError> {
+        self.record(UiCall::CloseToast { id })
     }
 
     fn refresh_tray(&self) -> Result<(), UiError> {

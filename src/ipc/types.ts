@@ -145,6 +145,9 @@ export type FrontendContext = 'overlay' | 'quick-card' | 'settings' | 'onboardin
 export interface QuickCardHideEvent {
   shotId: number;
 }
+export interface ToastHideEvent {
+  id: number;
+}
 
 export interface ShortcutPairJson {
   mac: string | null;
@@ -250,6 +253,7 @@ export interface EventSpec {
   'quick-card:show': QuickCardView;
   'quick-card:hide': QuickCardHideEvent;
   'toast:show': ToastView;
+  'toast:hide': ToastHideEvent;
   'settings:changed': SettingsView;
   'permission:changed': PermissionView;
 }
