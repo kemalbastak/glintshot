@@ -1,0 +1,12 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 3ff86eb95877018f6e9d945bc9f10859ae8b7d5a3f565585f96a2010f17c614d # shrinks to index = 0, fx = 0.0, fy = 0.0
+cc 50b7da8609fa64b366031ac8098da2cca82435619bb80e0103f6283bf96c5a14 # shrinks to index = 0, fx = 0.0, fy = 0.0
+cc 56d406a7c24b65f9e1cb87703fd6079b5101b9d2a413be9b254ecf6e1bac3d45 # shrinks to index = 0, fx = 0.0, fy = 0.0
+cc 1c07fdb92159945f8f0af248c819802c45dfd795960cb69dc5f50a97cb871c7c # shrinks to index = 0, fx = 0.0, fy = 0.0
+cc 2d8da0eb85ec22f47259607f891a5260cdb8db30ff58dca5bfa9c069ebe5653c # shrinks to index = 0, fx = 0.0, fy = 0.0
+cc bdffc91b976eecfd291764f27447c4331efdb7ae4704a06d800a87f21dac2d87 # shrinks to layout_index = 0, monitor_index = 0, x = 0, y = 0, width = 0, height = 2235

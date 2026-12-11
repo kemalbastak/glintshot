@@ -1,0 +1,158 @@
+{
+  "layouts": {
+    "a": {
+      "description": "single 2x built-in display",
+      "monitors": [
+        {
+          "id": 1,
+          "name": "Built-in Retina Display",
+          "logical": { "x": 0, "y": 0, "width": 1728, "height": 1117 },
+          "physical": { "width": 3456, "height": 2234 },
+          "scale": 2.0,
+          "workArea": { "x": 0, "y": 38, "width": 1728, "height": 1079 },
+          "isPrimary": true
+        }
+      ],
+      "lookups": [
+        { "point": { "x": 0, "y": 0 }, "monitor": 1 },
+        { "point": { "x": 1727.5, "y": 1116.5 }, "monitor": 1 },
+        { "point": { "x": 1728, "y": 0 }, "monitor": null },
+        { "point": { "x": 0, "y": 1117 }, "monitor": null },
+        { "point": { "x": -0.5, "y": 10 }, "monitor": null }
+      ]
+    },
+    "b": {
+      "description": "2x primary with 1x external to the right",
+      "monitors": [
+        {
+          "id": 1,
+          "name": "Built-in Retina Display",
+          "logical": { "x": 0, "y": 0, "width": 1728, "height": 1117 },
+          "physical": { "width": 3456, "height": 2234 },
+          "scale": 2.0,
+          "workArea": { "x": 0, "y": 38, "width": 1728, "height": 1079 },
+          "isPrimary": true
+        },
+        {
+          "id": 2,
+          "name": "External QHD",
+          "logical": { "x": 1728, "y": 0, "width": 2560, "height": 1440 },
+          "physical": { "width": 2560, "height": 1440 },
+          "scale": 1.0,
+          "workArea": { "x": 1728, "y": 25, "width": 2560, "height": 1415 },
+          "isPrimary": false
+        }
+      ],
+      "lookups": [
+        { "point": { "x": 1728, "y": 500 }, "monitor": 2 },
+        { "point": { "x": 1727.75, "y": 500 }, "monitor": 1 },
+        { "point": { "x": 100, "y": 1117 }, "monitor": null },
+        { "point": { "x": 100, "y": 1116.9 }, "monitor": 1 },
+        { "point": { "x": 4288, "y": 0 }, "monitor": null },
+        { "point": { "x": 4287.5, "y": 1439.5 }, "monitor": 2 }
+      ]
+    },
+    "c": {
+      "description": "1x external left of the 2x primary (negative x)",
+      "monitors": [
+        {
+          "id": 1,
+          "name": "Built-in Retina Display",
+          "logical": { "x": 0, "y": 0, "width": 1728, "height": 1117 },
+          "physical": { "width": 3456, "height": 2234 },
+          "scale": 2.0,
+          "workArea": { "x": 0, "y": 38, "width": 1728, "height": 1079 },
+          "isPrimary": true
+        },
+        {
+          "id": 3,
+          "name": "External FHD",
+          "logical": { "x": -1920, "y": 0, "width": 1920, "height": 1080 },
+          "physical": { "width": 1920, "height": 1080 },
+          "scale": 1.0,
+          "workArea": { "x": -1920, "y": 25, "width": 1920, "height": 1055 },
+          "isPrimary": false
+        }
+      ],
+      "lookups": [
+        { "point": { "x": 0, "y": 500 }, "monitor": 1 },
+        { "point": { "x": -0.25, "y": 500 }, "monitor": 3 },
+        { "point": { "x": -1920, "y": 0 }, "monitor": 3 },
+        { "point": { "x": -1920.5, "y": 0 }, "monitor": null },
+        { "point": { "x": -100, "y": 1080 }, "monitor": null },
+        { "point": { "x": -100, "y": 1079.5 }, "monitor": 3 }
+      ]
+    },
+    "d": {
+      "description": "1x external above the 2x primary (negative y)",
+      "monitors": [
+        {
+          "id": 1,
+          "name": "Built-in Retina Display",
+          "logical": { "x": 0, "y": 0, "width": 1728, "height": 1117 },
+          "physical": { "width": 3456, "height": 2234 },
+          "scale": 2.0,
+          "workArea": { "x": 0, "y": 38, "width": 1728, "height": 1079 },
+          "isPrimary": true
+        },
+        {
+          "id": 4,
+          "name": "External FHD",
+          "logical": { "x": 0, "y": -1080, "width": 1920, "height": 1080 },
+          "physical": { "width": 1920, "height": 1080 },
+          "scale": 1.0,
+          "workArea": { "x": 0, "y": -1055, "width": 1920, "height": 1055 },
+          "isPrimary": false
+        }
+      ],
+      "lookups": [
+        { "point": { "x": 500, "y": 0 }, "monitor": 1 },
+        { "point": { "x": 500, "y": -0.5 }, "monitor": 4 },
+        { "point": { "x": 1800, "y": -10 }, "monitor": 4 },
+        { "point": { "x": 1800, "y": 10 }, "monitor": null },
+        { "point": { "x": 0, "y": -1080 }, "monitor": 4 },
+        { "point": { "x": 0, "y": -1080.5 }, "monitor": null }
+      ]
+    },
+    "e": {
+      "description": "triple 4K at 1.5x side by side",
+      "monitors": [
+        {
+          "id": 1,
+          "name": "4K Left",
+          "logical": { "x": 0, "y": 0, "width": 2560, "height": 1440 },
+          "physical": { "width": 3840, "height": 2160 },
+          "scale": 1.5,
+          "workArea": { "x": 0, "y": 25, "width": 2560, "height": 1415 },
+          "isPrimary": true
+        },
+        {
+          "id": 2,
+          "name": "4K Middle",
+          "logical": { "x": 2560, "y": 0, "width": 2560, "height": 1440 },
+          "physical": { "width": 3840, "height": 2160 },
+          "scale": 1.5,
+          "workArea": { "x": 2560, "y": 25, "width": 2560, "height": 1415 },
+          "isPrimary": false
+        },
+        {
+          "id": 3,
+          "name": "4K Right",
+          "logical": { "x": 5120, "y": 0, "width": 2560, "height": 1440 },
+          "physical": { "width": 3840, "height": 2160 },
+          "scale": 1.5,
+          "workArea": { "x": 5120, "y": 25, "width": 2560, "height": 1415 },
+          "isPrimary": false
+        }
+      ],
+      "lookups": [
+        { "point": { "x": 2560, "y": 700 }, "monitor": 2 },
+        { "point": { "x": 2559.5, "y": 700 }, "monitor": 1 },
+        { "point": { "x": 5120, "y": 0 }, "monitor": 3 },
+        { "point": { "x": 7679.5, "y": 1439.5 }, "monitor": 3 },
+        { "point": { "x": 7680, "y": 0 }, "monitor": null },
+        { "point": { "x": 100, "y": 1440 }, "monitor": null }
+      ]
+    }
+  }
+}

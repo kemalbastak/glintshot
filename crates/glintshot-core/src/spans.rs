@@ -1,0 +1,110 @@
+pub const SPAN_HOTKEY: &str = "hotkey";
+pub const SPAN_CAPTURE: &str = "capture";
+pub const SPAN_OVERLAY_SHOW: &str = "overlay_show";
+pub const SPAN_EXPORT: &str = "export";
+pub const SPAN_CLIPBOARD_WRITE: &str = "clipboard_write";
+pub const SPAN_SAVE: &str = "save";
+pub const SPAN_MAIN_THREAD: &str = "main_thread";
+pub const MAIN_THREAD_BUDGET_MS: u64 = 16;
+
+pub fn record_main_thread(op: &'static str, elapsed_ms: u64) {
+    let span = tracing::info_span!(SPAN_MAIN_THREAD, op, main_thread_ms = elapsed_ms);
+    let _entered = span.enter();
+    if elapsed_ms > MAIN_THREAD_BUDGET_MS {
+        tracing::warn!(op, main_thread_ms = elapsed_ms, "main_thread_over_budget");
+    }
+}
+
+#[cfg(any(test, feature = "mock"))]
+pub(crate) fn timed_main_thread<R>(op: &'static str, body: impl FnOnce() -> R) -> R {
+    let started = std::time::Instant::now();
+    let result = body();
+    let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+    record_main_thread(op, elapsed_ms);
+    result
+}
+
+pub fn record_export(export_ms: u32) {
+    let span = tracing::info_span!(SPAN_EXPORT, export_ms);
+    let _entered = span.enter();
+}
+
+#[cfg(test)]
+pub(crate) mod trace_capture {
+    use std::io::{self, Write};
+    use std::sync::{Arc, Mutex, PoisonError};
+
+    use tracing_subscriber::fmt::MakeWriter;
+    use tracing_subscriber::fmt::format::FmtSpan;
+
+    #[derive(Clone, Default)]
+    struct Buffer(Arc<Mutex<Vec<u8>>>);
+
+    impl Write for Buffer {
+        fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+            self.0
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .extend_from_slice(data);
+            Ok(data.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl<'a> MakeWriter<'a> for Buffer {
+        type Writer = Buffer;
+
+        fn make_writer(&'a self) -> Self::Writer {
+            self.clone()
+        }
+    }
+
+    pub(crate) fn capture_trace<R>(run: impl FnOnce() -> R) -> (R, String) {
+        let buffer = Buffer::default();
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(buffer.clone())
+            .with_ansi(false)
+            .with_span_events(FmtSpan::CLOSE)
+            .with_max_level(tracing::Level::TRACE)
+            .finish();
+        let result = tracing::subscriber::with_default(subscriber, run);
+        let bytes = buffer.0.lock().unwrap().clone();
+        (result, String::from_utf8(bytes).unwrap())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::trace_capture::capture_trace;
+    use super::*;
+
+    #[test]
+    fn main_thread_over_budget_warns() {
+        let ((), at_budget) = capture_trace(|| record_main_thread("reactivate", 16));
+        assert!(
+            at_budget.contains("main_thread{op=\"reactivate\" main_thread_ms=16}"),
+            "{at_budget}"
+        );
+        assert!(
+            !at_budget.contains("main_thread_over_budget"),
+            "{at_budget}"
+        );
+
+        let ((), over) = capture_trace(|| record_main_thread("reactivate", 17));
+        let warning = over
+            .lines()
+            .find(|line| line.contains("main_thread_over_budget"))
+            .unwrap_or_else(|| panic!("no warning in {over}"));
+        assert!(warning.contains("WARN"), "{warning}");
+        assert!(warning.contains("main_thread_ms=17"), "{warning}");
+    }
+
+    #[test]
+    fn export_span_carries_duration() {
+        let ((), trace) = capture_trace(|| record_export(42));
+        assert!(trace.contains("export{export_ms=42}"), "{trace}");
+    }
+}

@@ -10,6 +10,23 @@ description = "Glintshot core logic without OS or Tauri dependencies"
 mock = []
 
 [dependencies]
+fast_image_resize = "6.2.0"
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp", "tiff"] }
+serde = { version = "1.0.228", features = ["derive"] }
+thiserror = "2.0.21"
+tracing = "0.1.44"
+unicode-normalization = "0.1.25"
+
+[dev-dependencies]
+criterion = { version = "0.8.2", default-features = false, features = ["cargo_bench_support"] }
+proptest = "1.12.0"
+serde_json = "1.0.145"
+tempfile = "3.23.0"
+tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt", "std"] }
+
+[[bench]]
+name = "image_ops"
+harness = false
 
 [lints]
 workspace = true

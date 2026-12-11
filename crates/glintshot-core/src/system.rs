@@ -1,0 +1,82 @@
+use std::fmt;
+use std::sync::Arc;
+
+use crate::errors::PlatformError;
+
+#[cfg(any(test, feature = "mock"))]
+pub mod mock;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PermissionState {
+    Granted,
+    NotGranted,
+}
+
+pub trait PermissionProbe: Send + Sync {
+    fn screen_recording(&self) -> PermissionState;
+    fn request_screen_recording(&self) -> Result<PermissionState, PlatformError>;
+    fn open_screen_recording_settings(&self) -> Result<(), PlatformError>;
+    fn accessibility(&self, prompt: bool) -> Result<PermissionState, PlatformError>;
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct AppIdentity {
+    pub pid: i32,
+    pub name: String,
+    pub bundle_id: Option<String>,
+}
+
+impl fmt::Debug for AppIdentity {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AppIdentity")
+            .field("pid", &self.pid)
+            .field("name_len", &self.name.len())
+            .field("has_bundle_id", &self.bundle_id.is_some())
+            .finish()
+    }
+}
+
+pub trait AppInfoProvider: Send + Sync {
+    fn frontmost_app(&self) -> Result<Option<AppIdentity>, PlatformError>;
+    fn reactivate(&self, app: &AppIdentity) -> Result<(), PlatformError>;
+    fn own_pid(&self) -> i32;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionState {
+    Active,
+    Locked,
+    ScreenSaver,
+    Inactive,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SystemEvent {
+    DidWake,
+    DisplaysChanged,
+    Session(SessionState),
+}
+
+pub type SystemEventSink = Arc<dyn Fn(SystemEvent) + Send + Sync>;
+
+pub trait SystemEvents: Send + Sync {
+    fn session_state(&self) -> SessionState;
+    fn subscribe(&self, sink: SystemEventSink) -> Result<(), PlatformError>;
+}
+
+pub trait SoundPlayer: Send + Sync {
+    fn play_shutter(&self) -> Result<(), PlatformError>;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum AutostartError {
+    #[error("{operation} failed")]
+    Failed { operation: &'static str },
+    #[error("autostart is not supported")]
+    Unsupported,
+}
+
+pub trait Autostart: Send + Sync {
+    fn is_enabled(&self) -> Result<bool, AutostartError>;
+    fn set_enabled(&self, on: bool) -> Result<(), AutostartError>;
+}
