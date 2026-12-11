@@ -1,0 +1,67 @@
+use std::collections::BTreeMap;
+
+use crate::capture::CaptureId;
+use crate::capture::controller::{CloseReason, ToastKey};
+use crate::capture::frame_cache::FrameMeta;
+use crate::geometry::{MonitorId, MonitorInfo, MonitorLayout, TopologyDiff};
+use crate::quick_card::QuickCardView;
+use crate::shots::ShotId;
+
+#[cfg(any(test, feature = "mock"))]
+pub mod mock;
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum UiError {
+    #[error("window {label} is missing")]
+    WindowMissing { label: String },
+    #[error("{operation} failed")]
+    Tauri { operation: &'static str },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ToastId(pub u64);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToastAction {
+    ChooseFolder { shot: ShotId },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToastSpec {
+    pub id: ToastId,
+    pub key: ToastKey,
+    pub params: BTreeMap<&'static str, String>,
+    pub action: Option<ToastAction>,
+}
+
+pub trait UiPort: Send + Sync {
+    fn quick_card_visible(&self) -> bool;
+    fn hide_quick_card(&self) -> Result<(), UiError>;
+    fn present_overlays(
+        &self,
+        capture: CaptureId,
+        frames: &[FrameMeta],
+        layout: &MonitorLayout,
+    ) -> Result<(), UiError>;
+    fn reveal_overlay(&self, monitor: MonitorId, focus: bool) -> Result<(), UiError>;
+    fn close_overlays(&self, capture: CaptureId, reason: &CloseReason) -> Result<(), UiError>;
+    fn rebuild_overlays(&self, layout: &MonitorLayout, diff: &TopologyDiff) -> Result<(), UiError>;
+    fn cursor_monitor(&self, layout: &MonitorLayout) -> Option<MonitorId>;
+    fn open_onboarding(&self) -> Result<(), UiError>;
+    fn show_quick_card(&self, view: &QuickCardView, monitor: &MonitorInfo) -> Result<(), UiError>;
+    fn hide_quick_card_view(&self) -> Result<(), UiError>;
+    fn toast(&self, spec: &ToastSpec, monitor: Option<&MonitorInfo>) -> Result<(), UiError>;
+    fn refresh_tray(&self) -> Result<(), UiError>;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScheduledEvent {
+    PaintTimeout { capture: CaptureId },
+    StageTimeout { capture: CaptureId },
+    CardTick { shot: ShotId, generation: u64 },
+    ToastExpire { id: ToastId },
+}
+
+pub trait Scheduler: Send + Sync {
+    fn schedule(&self, after_ms: u64, ev: ScheduledEvent);
+}

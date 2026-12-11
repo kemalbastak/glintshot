@@ -1,0 +1,753 @@
+#![cfg(feature = "mock")]
+
+use std::collections::BTreeMap;
+use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use glintshot_core::capture::controller::{
+    CloseReason, ControllerConfig, ControllerEvent, FinishAction, ToastKey,
+};
+use glintshot_core::capture::driver::{CaptureDriver, DriverError, LayoutEnricher};
+use glintshot_core::capture::mock::{CaptureScript, DriverMocks, FrameFill, layout_of, monitor};
+use glintshot_core::capture::{CaptureError, CaptureId};
+use glintshot_core::geometry::{
+    LogicalRect, MonitorId, MonitorLayout, TopologyDiff, apply_work_areas,
+};
+use glintshot_core::shortcut::{HotkeyError, HotkeyReport, ShortcutId, UnavailableReason};
+use glintshot_core::shots::{Shot, ShotHolder, ShotId};
+use glintshot_core::system::{AppIdentity, PermissionState, SessionState};
+use glintshot_core::ui_port::mock::{UiCall, UiMethod};
+use glintshot_core::ui_port::{ScheduledEvent, ToastAction};
+
+const OWN_PID: i32 = 77;
+const FIRST: CaptureId = CaptureId(1);
+const HOOK_TIMEOUT: Duration = Duration::from_secs(10);
+
+fn two_monitors() -> MonitorLayout {
+    layout_of(vec![
+        monitor(1, 0.0, 4.0, 3.0, 2.0),
+        monitor(2, 4.0, 5.0, 3.0, 1.0),
+    ])
+}
+
+fn three_monitors() -> MonitorLayout {
+    layout_of(vec![
+        monitor(1, 0.0, 4.0, 3.0, 2.0),
+        monitor(2, 4.0, 5.0, 3.0, 1.0),
+        monitor(3, 9.0, 6.0, 3.0, 1.0),
+    ])
+}
+
+fn below_menu_bar(frame: LogicalRect) -> LogicalRect {
+    LogicalRect {
+        y: frame.y + 1.0,
+        height: frame.height - 1.0,
+        ..frame
+    }
+}
+
+fn menu_bar_enricher() -> LayoutEnricher {
+    Arc::new(|layout| {
+        let areas: Vec<(LogicalRect, LogicalRect)> = layout
+            .monitors()
+            .iter()
+            .map(|m| (m.logical, below_menu_bar(m.logical)))
+            .collect();
+        apply_work_areas(layout, &areas);
+    })
+}
+
+fn enriched(mut layout: MonitorLayout) -> MonitorLayout {
+    menu_bar_enricher()(&mut layout);
+    layout
+}
+
+fn finder() -> AppIdentity {
+    AppIdentity {
+        pid: 412,
+        name: "Finder".to_owned(),
+        bundle_id: Some("com.apple.finder".to_owned()),
+    }
+}
+
+struct Rig {
+    mocks: DriverMocks,
+    driver: Arc<CaptureDriver>,
+}
+
+impl Rig {
+    fn new() -> Self {
+        Self::with_layout(two_monitors())
+    }
+
+    fn with_layout(layout: MonitorLayout) -> Self {
+        let mocks = DriverMocks::new(layout.clone(), OWN_PID);
+        let driver = Arc::new(CaptureDriver::new(
+            mocks.deps(menu_bar_enricher()),
+            ControllerConfig::default(),
+            layout,
+        ));
+        Self { mocks, driver }
+    }
+
+    fn trigger(&self) {
+        assert_eq!(self.driver.dispatch(ControllerEvent::Trigger), Ok(()));
+    }
+
+    fn trigger_after_debounce(&self) {
+        self.mocks.clock.advance(301);
+        self.trigger();
+    }
+
+    fn paint(&self, capture: CaptureId, monitor: u32) {
+        let painted = ControllerEvent::OverlayPainted {
+            capture,
+            monitor: MonitorId(monitor),
+        };
+        assert_eq!(self.driver.dispatch(painted), Ok(()));
+    }
+
+    fn open_overlay(&self) {
+        self.trigger();
+        self.paint(FIRST, 1);
+        self.paint(FIRST, 2);
+        assert_eq!(self.driver.active_capture(), Some(FIRST));
+    }
+
+    fn fire_timeout(&self) -> Option<ControllerEvent> {
+        match self.mocks.scheduler.fire_next()? {
+            ScheduledEvent::PaintTimeout { capture } => {
+                Some(ControllerEvent::PaintTimeout { capture })
+            }
+            ScheduledEvent::StageTimeout { capture } => {
+                Some(ControllerEvent::StageTimeout { capture })
+            }
+            ScheduledEvent::CardTick { .. } | ScheduledEvent::ToastExpire { .. } => None,
+        }
+    }
+
+    fn toast_keys(&self) -> Vec<ToastKey> {
+        self.mocks
+            .ui
+            .calls()
+            .into_iter()
+            .filter_map(|call| match call {
+                UiCall::Toast { spec, .. } => Some(spec.key),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn count(&self, method: UiMethod) -> usize {
+        self.mocks.ui.count(method)
+    }
+}
+
+#[test]
+fn trigger_captures_presents_and_reveals_on_paint() {
+    let rig = Rig::new();
+    rig.mocks.ui.set_cursor_monitor(Some(MonitorId(2)));
+    rig.trigger();
+
+    assert_eq!(rig.mocks.capturer.capture_calls(), 1);
+    assert_eq!(rig.mocks.frames.len(), 1);
+    let frames = rig.mocks.frames.metas(FIRST).unwrap();
+    assert_eq!(
+        rig.mocks.ui.calls(),
+        [UiCall::PresentOverlays {
+            capture: FIRST,
+            frames,
+            layout: two_monitors()
+        }]
+    );
+    assert_eq!(
+        rig.mocks.scheduler.scheduled(),
+        [
+            (5_000, ScheduledEvent::StageTimeout { capture: FIRST }),
+            (2_000, ScheduledEvent::PaintTimeout { capture: FIRST })
+        ]
+    );
+    assert_eq!(rig.driver.active_capture(), Some(FIRST));
+
+    rig.paint(FIRST, 1);
+    rig.paint(FIRST, 2);
+    assert_eq!(
+        rig.mocks.ui.calls()[1..],
+        [
+            UiCall::RevealOverlay {
+                monitor: MonitorId(1),
+                focus: false
+            },
+            UiCall::RevealOverlay {
+                monitor: MonitorId(2),
+                focus: true
+            }
+        ]
+    );
+}
+
+#[test]
+fn overlay_close_empties_cache() {
+    for close in [
+        ControllerEvent::Cancel { capture: FIRST },
+        ControllerEvent::Finish {
+            capture: FIRST,
+            action: FinishAction::Done,
+        },
+    ] {
+        let rig = Rig::new();
+        rig.driver.remember_previous_app(Some(finder()));
+        rig.open_overlay();
+        assert_eq!(rig.mocks.frames.len(), 1);
+        rig.driver.dispatch(close).unwrap();
+        assert_eq!(rig.mocks.frames.len(), 0);
+        assert_eq!(rig.count(UiMethod::CloseOverlays), 1);
+        assert_eq!(rig.mocks.app_info.reactivated(), [412]);
+        assert_eq!(rig.driver.active_capture(), None);
+        assert_eq!(rig.toast_keys(), []);
+    }
+}
+
+#[test]
+fn finish_reports_its_action_to_the_ui() {
+    let rig = Rig::new();
+    rig.open_overlay();
+    rig.driver
+        .dispatch(ControllerEvent::Finish {
+            capture: FIRST,
+            action: FinishAction::Save,
+        })
+        .unwrap();
+    assert_eq!(
+        rig.mocks.ui.calls().last(),
+        Some(&UiCall::CloseOverlays {
+            capture: FIRST,
+            reason: CloseReason::Finished(FinishAction::Save)
+        })
+    );
+}
+
+#[test]
+fn third_capture_keeps_at_most_two_cached() {
+    let rig = Rig::new();
+    rig.trigger();
+    for capture in [FIRST, CaptureId(2)] {
+        rig.driver
+            .dispatch(ControllerEvent::StageTimeout {
+                capture: CaptureId(99),
+            })
+            .unwrap();
+        rig.mocks.frames.metas(capture).unwrap();
+        rig.driver
+            .dispatch(ControllerEvent::TopologyChanged {
+                diff: TopologyDiff {
+                    changed: vec![MonitorId(1)],
+                    ..TopologyDiff::default()
+                },
+                layout: two_monitors(),
+            })
+            .unwrap();
+        assert_eq!(rig.mocks.frames.len(), 0);
+        rig.trigger_after_debounce();
+    }
+    assert_eq!(rig.mocks.capturer.capture_calls(), 3);
+    assert_eq!(rig.mocks.frames.len(), 1);
+}
+
+#[test]
+fn card_is_hidden_before_the_capture_call() {
+    let rig = Rig::new();
+    rig.mocks.ui.set_quick_card_visible(true);
+    let captures_at_hide = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&captures_at_hide);
+    let capturer = Arc::clone(&rig.mocks.capturer);
+    rig.mocks.ui.set_hook(
+        UiMethod::HideQuickCard,
+        Arc::new(move || seen.lock().unwrap().push(capturer.capture_calls())),
+    );
+    rig.trigger();
+    assert_eq!(*captures_at_hide.lock().unwrap(), [0]);
+    assert_eq!(rig.mocks.capturer.capture_calls(), 1);
+    assert_eq!(
+        rig.mocks.ui.methods(),
+        [UiMethod::HideQuickCard, UiMethod::PresentOverlays]
+    );
+}
+
+#[test]
+fn hide_card_failure_still_captures() {
+    let rig = Rig::new();
+    rig.mocks.ui.set_quick_card_visible(true);
+    rig.mocks.ui.set_fail(UiMethod::HideQuickCard, true);
+    rig.trigger();
+    assert_eq!(rig.mocks.capturer.capture_calls(), 1);
+    assert_eq!(rig.count(UiMethod::PresentOverlays), 1);
+    assert_eq!(rig.toast_keys(), []);
+}
+
+#[test]
+fn black_frame_is_a_normal_capture() {
+    let rig = Rig::new();
+    rig.mocks
+        .capturer
+        .push_script(CaptureScript::Frames(FrameFill::Black));
+    rig.trigger();
+    assert_eq!(rig.mocks.capturer.capture_calls(), 1);
+    assert_eq!(rig.count(UiMethod::PresentOverlays), 1);
+    assert_eq!(rig.toast_keys(), []);
+    let taken = rig.mocks.frames.take(FIRST, MonitorId(2)).unwrap();
+    assert!(taken.bytes.chunks(4).all(|p| p == [0, 0, 0, 255]));
+}
+
+#[test]
+fn capture_error_toasts_without_overlay() {
+    let rig = Rig::new();
+    rig.mocks.ui.set_cursor_monitor(Some(MonitorId(2)));
+    rig.mocks
+        .capturer
+        .push_script(CaptureScript::Err(CaptureError::MonitorGone { monitor: 2 }));
+    rig.trigger();
+    assert_eq!(rig.count(UiMethod::PresentOverlays), 0);
+    assert_eq!(rig.toast_keys(), [ToastKey::CaptureFailed]);
+    assert_eq!(ToastKey::CaptureFailed.i18n_key(), "toast.captureFailed");
+    assert!(matches!(
+        rig.mocks.ui.calls().last(),
+        Some(UiCall::Toast {
+            monitor: Some(MonitorId(2)),
+            ..
+        })
+    ));
+    assert_eq!(rig.mocks.frames.len(), 0);
+    assert_eq!(rig.driver.active_capture(), None);
+    rig.trigger_after_debounce();
+    assert_eq!(rig.count(UiMethod::PresentOverlays), 1);
+}
+
+#[test]
+fn capture_panic_returns_idle() {
+    let rig = Rig::new();
+    rig.mocks.capturer.push_script(CaptureScript::Panic);
+    assert_eq!(rig.driver.dispatch(ControllerEvent::Trigger), Ok(()));
+    assert_eq!(rig.toast_keys(), [ToastKey::CaptureFailed]);
+    assert_eq!(rig.count(UiMethod::PresentOverlays), 0);
+    assert_eq!(rig.driver.active_capture(), None);
+    assert_eq!(rig.mocks.frames.len(), 0);
+
+    rig.trigger_after_debounce();
+    assert_eq!(rig.mocks.capturer.capture_calls(), 2);
+    assert_eq!(rig.count(UiMethod::PresentOverlays), 1);
+    assert_eq!(rig.driver.active_capture(), Some(CaptureId(2)));
+}
+
+#[test]
+fn capture_busy_after_watchdog_toasts() {
+    let rig = Rig::new();
+    let gate = rig.mocks.capturer.block_next();
+    let worker = {
+        let driver = Arc::clone(&rig.driver);
+        std::thread::spawn(move || driver.dispatch(ControllerEvent::Trigger))
+    };
+    gate.wait_entered();
+
+    let watchdog = rig.fire_timeout().unwrap();
+    assert_eq!(watchdog, ControllerEvent::StageTimeout { capture: FIRST });
+    rig.driver.dispatch(watchdog).unwrap();
+    assert_eq!(rig.toast_keys(), [ToastKey::CaptureFailed]);
+
+    rig.trigger_after_debounce();
+    assert_eq!(rig.mocks.capturer.capture_calls(), 1);
+    assert_eq!(
+        rig.toast_keys(),
+        [ToastKey::CaptureFailed, ToastKey::CaptureFailed]
+    );
+    assert_eq!(rig.driver.active_capture(), None);
+
+    gate.release();
+    assert_eq!(worker.join().unwrap(), Ok(()));
+    assert_eq!(rig.mocks.frames.len(), 0);
+    assert_eq!(rig.count(UiMethod::PresentOverlays), 0);
+
+    rig.trigger_after_debounce();
+    assert_eq!(rig.mocks.capturer.capture_calls(), 2);
+    assert_eq!(rig.count(UiMethod::PresentOverlays), 1);
+}
+
+#[test]
+fn paint_timeout_closes_and_frees() {
+    let rig = Rig::new();
+    rig.driver.remember_previous_app(Some(finder()));
+    rig.trigger();
+    assert_eq!(
+        rig.fire_timeout(),
+        Some(ControllerEvent::StageTimeout { capture: FIRST })
+    );
+    let paint = rig.fire_timeout().unwrap();
+    assert_eq!(paint, ControllerEvent::PaintTimeout { capture: FIRST });
+    rig.driver.dispatch(paint).unwrap();
+    assert_eq!(
+        rig.mocks.ui.methods(),
+        [
+            UiMethod::PresentOverlays,
+            UiMethod::CloseOverlays,
+            UiMethod::Toast
+        ]
+    );
+    assert_eq!(rig.mocks.frames.len(), 0);
+    assert_eq!(rig.mocks.app_info.reactivated(), [412]);
+    assert_eq!(rig.driver.active_capture(), None);
+}
+
+#[test]
+fn present_failure_closes_frees_and_toasts() {
+    let rig = Rig::new();
+    rig.mocks.ui.set_fail(UiMethod::PresentOverlays, true);
+    rig.trigger();
+    assert_eq!(
+        rig.mocks.ui.methods(),
+        [
+            UiMethod::PresentOverlays,
+            UiMethod::CloseOverlays,
+            UiMethod::Toast
+        ]
+    );
+    assert_eq!(rig.toast_keys(), [ToastKey::CaptureFailed]);
+    assert_eq!(rig.mocks.frames.len(), 0);
+    assert_eq!(rig.driver.active_capture(), None);
+}
+
+#[test]
+fn reveal_failure_closes_frees_reactivates_and_toasts() {
+    let rig = Rig::new();
+    rig.driver.remember_previous_app(Some(finder()));
+    rig.mocks.ui.set_fail(UiMethod::RevealOverlay, true);
+    rig.trigger();
+    rig.paint(FIRST, 1);
+    assert_eq!(
+        rig.mocks.ui.calls().last().map(UiCall::method),
+        Some(UiMethod::Toast)
+    );
+    assert_eq!(rig.count(UiMethod::CloseOverlays), 1);
+    assert_eq!(rig.mocks.frames.len(), 0);
+    assert_eq!(rig.mocks.app_info.reactivated(), [412]);
+    assert_eq!(rig.driver.active_capture(), None);
+}
+
+#[test]
+fn failing_close_effects_do_not_stop_the_rest() {
+    let rig = Rig::new();
+    rig.driver.remember_previous_app(Some(finder()));
+    rig.open_overlay();
+    rig.mocks.ui.set_fail(UiMethod::CloseOverlays, true);
+    assert_eq!(
+        rig.driver
+            .dispatch(ControllerEvent::Cancel { capture: FIRST }),
+        Ok(())
+    );
+    assert_eq!(rig.mocks.frames.len(), 0);
+    assert_eq!(rig.mocks.app_info.reactivated(), [412]);
+    assert_eq!(rig.driver.active_capture(), None);
+}
+
+#[test]
+fn failed_toast_is_not_left_open() {
+    let rig = Rig::new();
+    rig.mocks.ui.set_fail(UiMethod::Toast, true);
+    rig.mocks
+        .capturer
+        .push_script(CaptureScript::Err(CaptureError::NoMonitors));
+    rig.trigger();
+    let UiCall::Toast { spec, .. } = rig.mocks.ui.calls().remove(0) else {
+        panic!("no toast call");
+    };
+    assert_eq!(rig.mocks.toasts.close(spec.id), None);
+}
+
+#[test]
+fn denied_permission_opens_onboarding_without_capture() {
+    let rig = Rig::new();
+    rig.mocks
+        .permission
+        .set_screen_recording(PermissionState::NotGranted);
+    rig.trigger();
+    assert_eq!(rig.mocks.ui.calls(), [UiCall::OpenOnboarding]);
+    assert_eq!(rig.mocks.capturer.capture_calls(), 0);
+
+    rig.mocks
+        .permission
+        .set_screen_recording(PermissionState::Granted);
+    rig.trigger_after_debounce();
+    assert_eq!(rig.mocks.capturer.capture_calls(), 1);
+    rig.driver
+        .dispatch(ControllerEvent::Cancel { capture: FIRST })
+        .unwrap();
+
+    rig.mocks
+        .permission
+        .set_screen_recording(PermissionState::NotGranted);
+    rig.trigger_after_debounce();
+    assert_eq!(rig.count(UiMethod::OpenOnboarding), 2);
+    assert_eq!(rig.mocks.capturer.capture_calls(), 1);
+}
+
+#[test]
+fn locked_session_ignores_the_trigger() {
+    let rig = Rig::new();
+    rig.mocks.system.set_session(SessionState::Locked);
+    rig.trigger();
+    assert_eq!(rig.mocks.ui.calls(), []);
+    assert_eq!(rig.mocks.capturer.capture_calls(), 0);
+    assert_eq!(rig.mocks.scheduler.scheduled(), []);
+}
+
+#[test]
+fn debounced_and_overlay_open_triggers_capture_once() {
+    let rig = Rig::new();
+    rig.trigger();
+    rig.mocks.clock.advance(1_000);
+    rig.trigger();
+    assert_eq!(rig.mocks.capturer.capture_calls(), 1);
+    rig.driver
+        .dispatch(ControllerEvent::Cancel { capture: FIRST })
+        .unwrap();
+    rig.trigger();
+    assert_eq!(rig.mocks.capturer.capture_calls(), 2);
+    rig.driver
+        .dispatch(ControllerEvent::Cancel {
+            capture: CaptureId(2),
+        })
+        .unwrap();
+    rig.mocks.clock.advance(299);
+    rig.trigger();
+    assert_eq!(rig.mocks.capturer.capture_calls(), 2);
+}
+
+#[test]
+fn oversized_layout_is_refused_before_capture() {
+    let huge = layout_of(vec![
+        monitor(1, 0.0, 10_000.0, 10_000.0, 1.0),
+        monitor(2, 10_000.0, 10_000.0, 10_001.0, 1.0),
+    ]);
+    let rig = Rig::with_layout(huge);
+    rig.trigger();
+    assert_eq!(rig.mocks.capturer.capture_calls(), 0);
+    assert_eq!(rig.toast_keys(), [ToastKey::TooLarge]);
+    assert_eq!(rig.driver.active_capture(), None);
+}
+
+#[test]
+fn refresh_monitors_reapplies_work_areas() {
+    let rig = Rig::new();
+    assert!(
+        rig.driver
+            .layout()
+            .monitors()
+            .iter()
+            .all(|m| m.work_area.is_none())
+    );
+    assert_eq!(rig.driver.refresh_monitors(), Ok(TopologyDiff::default()));
+    assert_eq!(rig.driver.layout(), enriched(two_monitors()));
+    assert_eq!(
+        rig.driver.layout().monitors()[1].work_area,
+        Some(LogicalRect {
+            x: 4.0,
+            y: 1.0,
+            width: 5.0,
+            height: 2.0
+        })
+    );
+    assert_eq!(rig.mocks.capturer.monitors_calls(), 1);
+    assert_eq!(rig.mocks.ui.calls(), []);
+}
+
+#[test]
+fn rebuild_receives_new_layout() {
+    let rig = Rig::new();
+    rig.mocks.capturer.set_layout(Ok(three_monitors()));
+    let diff = rig.driver.refresh_monitors().unwrap();
+    assert_eq!(
+        diff,
+        TopologyDiff {
+            added: vec![MonitorId(3)],
+            ..TopologyDiff::default()
+        }
+    );
+    assert_eq!(
+        rig.mocks.ui.calls(),
+        [UiCall::RebuildOverlays {
+            layout: enriched(three_monitors()),
+            diff
+        }]
+    );
+    assert_eq!(rig.driver.layout(), enriched(three_monitors()));
+}
+
+#[test]
+fn refresh_monitors_failure_keeps_the_old_layout() {
+    let rig = Rig::new();
+    rig.mocks.capturer.set_layout(Err(CaptureError::NoMonitors));
+    assert_eq!(
+        rig.driver.refresh_monitors(),
+        Err(DriverError::Capture(CaptureError::NoMonitors))
+    );
+    assert_eq!(rig.driver.layout(), two_monitors());
+    assert_eq!(rig.mocks.ui.calls(), []);
+}
+
+#[test]
+fn display_change_while_open_cancels_frees_and_rebuilds() {
+    let rig = Rig::new();
+    rig.driver.remember_previous_app(Some(finder()));
+    rig.open_overlay();
+    rig.mocks.capturer.set_layout(Ok(three_monitors()));
+    rig.driver.refresh_monitors().unwrap();
+    assert_eq!(
+        rig.mocks.ui.methods()[3..],
+        [
+            UiMethod::CloseOverlays,
+            UiMethod::Toast,
+            UiMethod::RebuildOverlays
+        ]
+    );
+    assert_eq!(rig.toast_keys(), [ToastKey::DisplayChanged]);
+    assert_eq!(rig.mocks.frames.len(), 0);
+    assert_eq!(rig.mocks.app_info.reactivated(), [412]);
+    assert_eq!(rig.driver.active_capture(), None);
+}
+
+#[test]
+fn wake_reregisters_and_refreshes_once() {
+    let rig = Rig::new();
+    rig.mocks.hotkeys.set_report(HotkeyReport {
+        registered: Vec::new(),
+        failed: vec![(
+            ShortcutId::CaptureArea,
+            HotkeyError::Unavailable {
+                shortcut: "Cmd+Shift+D".to_owned(),
+                reason: UnavailableReason::RegistrationFailed,
+            },
+        )],
+    });
+    rig.mocks.capturer.set_layout(Ok(three_monitors()));
+    rig.driver.dispatch(ControllerEvent::DidWake).unwrap();
+    assert_eq!(rig.mocks.hotkeys.calls(), 1);
+    assert_eq!(rig.mocks.capturer.monitors_calls(), 1);
+    assert_eq!(rig.count(UiMethod::RebuildOverlays), 1);
+    assert_eq!(rig.driver.layout(), enriched(three_monitors()));
+
+    rig.driver.dispatch(ControllerEvent::DidWake).unwrap();
+    assert_eq!(rig.mocks.hotkeys.calls(), 2);
+    assert_eq!(rig.count(UiMethod::RebuildOverlays), 1);
+}
+
+#[test]
+fn wake_with_failing_monitor_refresh_keeps_running() {
+    let rig = Rig::new();
+    rig.mocks.capturer.set_layout(Err(CaptureError::NoMonitors));
+    assert_eq!(rig.driver.dispatch(ControllerEvent::DidWake), Ok(()));
+    assert_eq!(rig.driver.layout(), two_monitors());
+    rig.trigger();
+    assert_eq!(rig.mocks.capturer.capture_calls(), 1);
+}
+
+#[test]
+fn effects_run_without_the_controller_lock() {
+    let rig = Rig::new();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let record = Arc::clone(&seen);
+    let driver = Arc::clone(&rig.driver);
+    rig.mocks.ui.set_hook(
+        UiMethod::PresentOverlays,
+        Arc::new(move || {
+            let (tx, rx) = mpsc::channel();
+            let driver = Arc::clone(&driver);
+            std::thread::spawn(move || tx.send(driver.active_capture()));
+            let active = rx
+                .recv_timeout(HOOK_TIMEOUT)
+                .expect("controller lock is held while an effect runs");
+            record.lock().unwrap().push(active);
+        }),
+    );
+    rig.trigger();
+    assert_eq!(*seen.lock().unwrap(), [Some(FIRST)]);
+}
+
+#[test]
+fn trigger_during_close_effects_ignored() {
+    let rig = Rig::new();
+    rig.open_overlay();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let record = Arc::clone(&seen);
+    let driver = Arc::clone(&rig.driver);
+    let clock = Arc::clone(&rig.mocks.clock);
+    let capturer = Arc::clone(&rig.mocks.capturer);
+    rig.mocks.ui.set_hook(
+        UiMethod::CloseOverlays,
+        Arc::new(move || {
+            clock.advance(1_000);
+            let (tx, rx) = mpsc::channel();
+            let worker = Arc::clone(&driver);
+            std::thread::spawn(move || tx.send(worker.dispatch(ControllerEvent::Trigger)));
+            let dispatched = rx
+                .recv_timeout(HOOK_TIMEOUT)
+                .expect("controller lock is held while an effect runs");
+            record.lock().unwrap().push((
+                dispatched,
+                driver.active_capture(),
+                capturer.capture_calls(),
+            ));
+        }),
+    );
+    rig.driver
+        .dispatch(ControllerEvent::Cancel { capture: FIRST })
+        .unwrap();
+    assert_eq!(*seen.lock().unwrap(), [(Ok(()), None, 1)]);
+    assert_eq!(rig.count(UiMethod::PresentOverlays), 1);
+
+    rig.trigger();
+    assert_eq!(rig.mocks.capturer.capture_calls(), 2);
+    assert_eq!(rig.driver.active_capture(), Some(CaptureId(2)));
+}
+
+#[test]
+fn remember_previous_app_drops_own_pid() {
+    let rig = Rig::new();
+    rig.driver.remember_previous_app(Some(finder()));
+    rig.driver.remember_previous_app(Some(AppIdentity {
+        pid: OWN_PID,
+        name: "Glintshot".to_owned(),
+        bundle_id: None,
+    }));
+    assert_eq!(rig.driver.previous_app(), Some(finder()));
+    rig.open_overlay();
+    rig.driver
+        .dispatch(ControllerEvent::Cancel { capture: FIRST })
+        .unwrap();
+    assert_eq!(rig.mocks.app_info.reactivated(), [412]);
+
+    rig.driver.remember_previous_app(None);
+    assert_eq!(rig.driver.previous_app(), None);
+}
+
+#[test]
+fn driver_toast_evicting_choose_folder_releases_hold() {
+    let rig = Rig::new();
+    let shot = Shot::new(ShotId(9), 1, 1, MonitorId(1), 1_000, vec![0; 4], vec![1]);
+    rig.mocks.shots.insert(shot, ShotHolder::Toast);
+    let (held, _) = rig.mocks.toasts.open(
+        ToastKey::SaveFailed,
+        BTreeMap::from([("folder", "Screenshots".to_owned())]),
+        Some(ToastAction::ChooseFolder { shot: ShotId(9) }),
+    );
+    for failures in 1..=3 {
+        rig.mocks
+            .capturer
+            .push_script(CaptureScript::Err(CaptureError::NoMonitors));
+        rig.trigger_after_debounce();
+        let expected_shots = if failures < 3 { 1 } else { 0 };
+        assert_eq!(rig.mocks.shots.len(), expected_shots, "after {failures}");
+    }
+    assert_eq!(rig.toast_keys(), [ToastKey::CaptureFailed; 3]);
+    assert_eq!(rig.mocks.toasts.action(held.id), None);
+    assert_eq!(rig.mocks.toasts.close(held.id), None);
+}
