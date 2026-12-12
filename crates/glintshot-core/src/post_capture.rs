@@ -464,7 +464,6 @@ impl PostCaptureService {
     }
 
     fn save_failed_toast(&self, shot: &Shot, folder: &Path) {
-        self.deps.shots.hold(shot.id, ShotHolder::Toast);
         let action = ToastAction::ChooseFolder { shot: shot.id };
         let params = BTreeMap::from([(FOLDER_PARAM, folder_display(folder))]);
         let monitor = Some(shot.monitor);

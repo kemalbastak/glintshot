@@ -41,16 +41,20 @@ impl ToastRegistry {
         let id = ToastId(self.next_id.fetch_add(1, Ordering::Relaxed));
         let evicted = {
             let mut entries = self.lock();
+            if let Some(ToastAction::ChooseFolder { shot }) = action {
+                self.shots.hold(shot, ShotHolder::Toast);
+            }
             entries.push_back(ToastEntry { id, key, action });
-            if entries.len() > MAX_TOASTS {
+            let evicted = if entries.len() > MAX_TOASTS {
                 entries.pop_front()
             } else {
                 None
+            };
+            if let Some(entry) = &evicted {
+                self.release_unneeded_hold(&entries, entry);
             }
+            evicted
         };
-        if let Some(entry) = &evicted {
-            self.release_hold(entry);
-        }
         let spec = ToastSpec {
             id,
             key,
@@ -65,12 +69,10 @@ impl ToastRegistry {
     }
 
     pub fn close(&self, id: ToastId) -> Option<ToastEntry> {
-        let closed = {
-            let mut entries = self.lock();
-            let index = entries.iter().position(|e| e.id == id)?;
-            entries.remove(index)?
-        };
-        self.release_hold(&closed);
+        let mut entries = self.lock();
+        let index = entries.iter().position(|e| e.id == id)?;
+        let closed = entries.remove(index)?;
+        self.release_unneeded_hold(&entries, &closed);
         Some(closed)
     }
 
@@ -83,8 +85,10 @@ impl ToastRegistry {
         Some(entry.id)
     }
 
-    fn release_hold(&self, entry: &ToastEntry) {
-        if let Some(ToastAction::ChooseFolder { shot }) = entry.action {
+    fn release_unneeded_hold(&self, open: &VecDeque<ToastEntry>, closed: &ToastEntry) {
+        if let Some(ToastAction::ChooseFolder { shot }) = closed.action
+            && !open.iter().any(|entry| entry.action == closed.action)
+        {
             self.shots.release(shot, ShotHolder::Toast);
         }
     }
@@ -191,6 +195,18 @@ mod tests {
         toasts.close(spec.id);
         assert_eq!(shots.len(), 1);
         assert!(shots.release(ShotId(4), ShotHolder::Card));
+    }
+
+    #[test]
+    fn the_shot_stays_held_until_its_last_toast_closes() {
+        let (toasts, shots) = registry();
+        shots.insert(shot(4), ShotHolder::Toast);
+        let (first, _) = toasts.open(ToastKey::SaveFailed, BTreeMap::new(), choose_folder(4));
+        let (second, _) = toasts.open(ToastKey::SaveFailed, BTreeMap::new(), choose_folder(4));
+        toasts.close(first.id);
+        assert!(shots.get(ShotId(4)).is_some());
+        toasts.close(second.id);
+        assert!(shots.get(ShotId(4)).is_none());
     }
 
     #[test]
