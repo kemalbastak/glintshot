@@ -247,6 +247,13 @@ export class AnnotationEngine {
     this.cancelText();
   }
 
+  deselect(): void {
+    if (this.disposed || this.selected === null) return;
+    this.cancelDrag();
+    this.selected = null;
+    this.emit();
+  }
+
   deleteSelected(): void {
     if (this.disposed || this.selected === null) return;
     this.cancelDrag();
