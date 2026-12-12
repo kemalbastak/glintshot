@@ -934,6 +934,7 @@ mod tests {
             monitor(1, 1920.0, 1728.0, 1117.0, 2.0),
             monitor(2, 0.0, 1920.0, 1080.0, 1.0),
         ]);
+        let no_primary = layout_of(vec![monitor(1, 100.0, 1920.0, 1080.0, 1.0)]);
         let macos_cursor = |scale: f64, x: f64, y: f64| (x * scale, y * scale);
         let cases = [
             (&retina_primary, macos_cursor(2.0, 200.0, 100.0), Some(1)),
@@ -946,6 +947,7 @@ mod tests {
             (&plain_primary, macos_cursor(1.0, 1919.0, 10.0), Some(2)),
             (&plain_primary, macos_cursor(1.0, 1930.0, 10.0), Some(1)),
             (&plain_primary, macos_cursor(1.0, 3600.0, 1100.0), Some(1)),
+            (&no_primary, macos_cursor(1.0, 200.0, 100.0), None),
         ];
         for (layout, (x, y), expected) in cases {
             assert_eq!(
