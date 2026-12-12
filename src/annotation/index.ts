@@ -48,6 +48,11 @@ export {
   resizeKeepingRatio,
 } from './box-handles';
 export type { Direction, Handle } from './box-handles';
+export { sameContent } from './fingerprint';
+export { hitShape, shapeBounds, shapeFrame } from './hit-test';
+export type { MeasureText } from './hit-test';
+export { handlesOf, moveShape, resizeShape } from './transform';
+export type { ShapeHandle } from './transform';
 export { MAX_STROKE_POINTS, simplifyRadial } from './smoothing';
 export { mosaicPatch, mosaicRect, pixelate } from './mosaic';
 export { createTool } from './tools/tool';

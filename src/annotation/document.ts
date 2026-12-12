@@ -30,6 +30,10 @@ export function replaceShape(doc: AnnotationDoc, shape: Shape): AnnotationDoc {
   return { ...doc, shapes: doc.shapes.map((s) => (s.id === shape.id ? shape : s)) };
 }
 
+export function isBaseShape({ kind }: ShapeDraft): boolean {
+  return kind === 'image' || kind === 'mosaic';
+}
+
 export function stepNumbers(doc: AnnotationDoc): ReadonlyMap<ShapeId, number> {
   const numbers = new Map<ShapeId, number>();
   for (const shape of doc.shapes) {
