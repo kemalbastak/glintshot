@@ -1362,7 +1362,7 @@ fn toast_action_saves_into_the_chosen_folder_and_persists_it() {
 }
 
 #[test]
-fn a_toast_that_expires_behind_the_folder_dialog_keeps_the_shot_until_it_closes() {
+fn a_toast_closed_behind_the_folder_dialog_keeps_the_shot_until_the_dialog_closes() {
     let h = harness(PermissionState::Granted);
     let chosen = h.dir.path().join("chosen");
     std::fs::create_dir_all(&chosen).unwrap();
@@ -1382,7 +1382,7 @@ fn a_toast_that_expires_behind_the_folder_dialog_keeps_the_shot_until_it_closes(
         h.state().shots.release(shot, ShotHolder::Card);
         h.shell.set_folder(folder);
         let post = Arc::clone(&h.state().post);
-        h.shell.while_picking(move || post.toast_expired(toast.id));
+        h.shell.while_picking(move || post.close_toast(toast.id));
 
         let args = json!({"toastId": toast.id.0, "action": "chooseFolder"});
         let outcome = h.invoke("quick-card", "toast_action", args);
@@ -1391,6 +1391,58 @@ fn a_toast_that_expires_behind_the_folder_dialog_keeps_the_shot_until_it_closes(
             Err(error) => assert_eq!(code(outcome), error),
         }
         assert!(h.state().shots.is_empty(), "{expected:?}");
+    }
+}
+
+#[test]
+fn an_unsuccessful_folder_dialog_gives_its_toast_new_time_for_a_retry() {
+    let h = harness(PermissionState::Granted);
+    let chosen = h.dir.path().join("chosen");
+    std::fs::create_dir_all(&chosen).unwrap();
+    for folder in [None, Some(PathBuf::from("/etc"))] {
+        let shot = h.insert_shot(5);
+        let action = Some(ToastAction::ChooseFolder { shot });
+        let toast = h
+            .state()
+            .toasts
+            .open(ToastKey::SaveFailed, BTreeMap::new(), action)
+            .0;
+        assert!(h.state().post.start_toast_timer(toast.id));
+        h.state().shots.release(shot, ShotHolder::Card);
+        let args = json!({"toastId": toast.id.0, "action": "chooseFolder"});
+
+        h.shell.set_folder(folder.clone());
+        let failed = h.invoke("quick-card", "toast_action", args.clone());
+        assert_ne!(failed.unwrap_or_default()["kind"], json!("saved"));
+        h.state().post.toast_expired(toast.id);
+        assert_eq!(h.state().toasts.action(toast.id), action, "{folder:?}");
+
+        h.shell.set_folder(Some(chosen.clone()));
+        let saved = h.invoke("quick-card", "toast_action", args).unwrap();
+        assert_eq!(saved["kind"], json!("saved"), "{folder:?}");
+    }
+}
+
+#[test]
+fn a_shot_evicted_behind_the_folder_dialog_is_reported_as_gone() {
+    let h = harness(PermissionState::Granted);
+    for folder in [None, Some(PathBuf::from("/etc"))] {
+        let shot = h.insert_shot(5);
+        let action = Some(ToastAction::ChooseFolder { shot });
+        let toast = h
+            .state()
+            .toasts
+            .open(ToastKey::SaveFailed, BTreeMap::new(), action)
+            .0;
+        h.shell.set_folder(folder.clone());
+        let toasts = Arc::clone(&h.state().toasts);
+        h.shell.while_picking(move || {
+            toasts.clear_action_for_shot(shot);
+        });
+
+        let args = json!({"toastId": toast.id.0, "action": "chooseFolder"});
+        let outcome = h.invoke("quick-card", "toast_action", args);
+        assert_eq!(code(outcome), "not-found", "{folder:?}");
     }
 }
 

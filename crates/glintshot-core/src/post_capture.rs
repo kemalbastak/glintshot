@@ -208,11 +208,31 @@ impl PostCaptureService {
         report
     }
 
-    pub fn toast_expired(&self, id: ToastId) {
+    pub fn close_toast(&self, id: ToastId) {
         if self.deps.toasts.close(id).is_some() {
-            tracing::debug!(toast = id.0, "toast_closed");
-            close_toast_window(self.deps.ui.as_ref(), id);
+            self.toast_closed(id);
         }
+    }
+
+    pub fn toast_expired(&self, id: ToastId) {
+        if self.deps.toasts.expire(id).is_some() {
+            self.toast_closed(id);
+        }
+    }
+
+    pub fn start_toast_timer(&self, id: ToastId) -> bool {
+        let is_open = self.deps.toasts.start_timer(id);
+        if is_open {
+            self.deps
+                .scheduler
+                .schedule(ACTION_TOAST_TTL_MS, ScheduledEvent::ToastExpire { id });
+        }
+        is_open
+    }
+
+    fn toast_closed(&self, id: ToastId) {
+        tracing::debug!(toast = id.0, "toast_closed");
+        close_toast_window(self.deps.ui.as_ref(), id);
     }
 
     pub fn card_action(
@@ -468,9 +488,7 @@ impl PostCaptureService {
         let params = BTreeMap::from([(FOLDER_PARAM, folder_display(folder))]);
         let monitor = Some(shot.monitor);
         if let Some(id) = self.toast(ToastKey::SaveFailed, params, Some(action), monitor) {
-            self.deps
-                .scheduler
-                .schedule(ACTION_TOAST_TTL_MS, ScheduledEvent::ToastExpire { id });
+            self.start_toast_timer(id);
         }
     }
 
@@ -1007,6 +1025,45 @@ mod tests {
         rig.service.toast_expired(spec.id);
         rig.service.toast_expired(spec.id);
         assert_eq!(rig.driver.ui.calls(), [UiCall::CloseToast { id: spec.id }]);
+    }
+
+    #[test]
+    fn a_toast_does_not_expire_while_its_folder_dialog_is_open() {
+        let rig = rig();
+        let shot = rig.shot().id;
+        let action = Some(ToastAction::ChooseFolder { shot });
+        let toasts = &rig.driver.toasts;
+        let (spec, _) = toasts.open(ToastKey::SaveFailed, BTreeMap::new(), action);
+        let lease = toasts.lease_shot(spec.id).unwrap();
+        rig.service.toast_expired(spec.id);
+        drop(lease);
+        assert_eq!(toasts.action(spec.id), action);
+        assert_eq!(rig.driver.ui.calls(), []);
+    }
+
+    #[test]
+    fn a_restarted_toast_timer_replaces_the_running_one() {
+        let rig = rig();
+        let toasts = &rig.driver.toasts;
+        let (spec, _) = toasts.open(ToastKey::SaveFailed, BTreeMap::new(), None);
+        assert!(rig.service.start_toast_timer(spec.id));
+        assert!(rig.service.start_toast_timer(spec.id));
+        let expiry = (15_000, ScheduledEvent::ToastExpire { id: spec.id });
+        assert_eq!(rig.driver.scheduler.scheduled(), [expiry, expiry]);
+        rig.service.toast_expired(spec.id);
+        assert_eq!(rig.driver.ui.calls(), []);
+        rig.service.toast_expired(spec.id);
+        assert_eq!(rig.driver.ui.calls(), [UiCall::CloseToast { id: spec.id }]);
+    }
+
+    #[test]
+    fn a_closed_toast_gets_no_timer() {
+        let rig = rig();
+        let toasts = &rig.driver.toasts;
+        let (spec, _) = toasts.open(ToastKey::SaveFailed, BTreeMap::new(), None);
+        rig.service.close_toast(spec.id);
+        assert!(!rig.service.start_toast_timer(spec.id));
+        assert_eq!(rig.driver.scheduler.scheduled(), []);
     }
 
     #[test]

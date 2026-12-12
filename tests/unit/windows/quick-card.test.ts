@@ -370,6 +370,48 @@ describe('toasts', () => {
     expect(wrapper.find('[role="alert"]').exists()).toBe(false);
   });
 
+  it('keeps the toast while the folder dialog is open and gives it its full time after a cancel', async () => {
+    let close: (result: unknown) => void = () => undefined;
+    await send('toast:show', saveFailed);
+    await vi.advanceTimersByTimeAsync(14_000);
+    command.mockReturnValueOnce(new Promise((resolve) => (close = resolve)));
+    await press('Choose folder…');
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(callsTo('toast_dismiss')).toEqual([]);
+    close({ kind: 'cancelled' });
+    await flushPromises();
+    await vi.advanceTimersByTimeAsync(14_999);
+    expect(wrapper.find('[data-test="toast-action"]').exists()).toBe(true);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(callsTo('toast_dismiss')).toEqual([{ toastId: 7 }]);
+    expect(toastText()).toEqual([]);
+  });
+
+  it('does not restart the toast timer when the pointer leaves it for the folder dialog', async () => {
+    await send('toast:show', saveFailed);
+    await wrapper.get('[data-test="toast"]').trigger('mouseenter');
+    command.mockReturnValueOnce(new Promise(() => undefined));
+    await press('Choose folder…');
+    await wrapper.get('[data-test="toast"]').trigger('mouseleave');
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(callsTo('toast_dismiss')).toEqual([]);
+    expect(toastText()).toHaveLength(1);
+  });
+
+  it('offers a retry after a folder dialog that stayed open for long fails', async () => {
+    let fail: (error: unknown) => void = () => undefined;
+    await send('toast:show', saveFailed);
+    command.mockReturnValueOnce(new Promise((_resolve, reject) => (fail = reject)));
+    await press('Choose folder…');
+    await vi.advanceTimersByTimeAsync(60_000);
+    fail(failure('save-failed'));
+    await flushPromises();
+    command.mockReturnValueOnce({ kind: 'saved', fileName: 'a.png' });
+    await press('Choose folder…');
+    expect(callsTo('toast_action')).toHaveLength(2);
+    expect(toastText()).toEqual([]);
+  });
+
   it.each<[ErrorCode, string, boolean]>([
     ['not-found', 'This item is no longer available.', false],
     ['save-failed', "Couldn't save the image.", true],
@@ -386,20 +428,23 @@ describe('toasts', () => {
   it.each<[ErrorCode, string]>([
     ['not-found', 'This item is no longer available.'],
     ['save-failed', "Couldn't save the image."],
-  ])('shows %s without a retry when the toast expired behind the dialog', async (code, message) => {
-    let fail: (error: unknown) => void = () => undefined;
-    await send('toast:show', saveFailed);
-    command.mockReturnValueOnce(new Promise((_resolve, reject) => (fail = reject)));
-    await press('Choose folder…');
-    await send('toast:hide', { id: 7 });
-    await vi.advanceTimersByTimeAsync(200);
-    const before = callsTo('quick_card_layout').length;
-    fail(failure(code));
-    await flushPromises();
-    expect(wrapper.get('[role="alert"]').text()).toBe(message);
-    expect(wrapper.find('[data-test="toast-action"]').exists()).toBe(false);
-    expect(callsTo('quick_card_layout').length).toBe(before + 1);
-    await vi.advanceTimersByTimeAsync(8_000);
-    expect(toastText()).toEqual([]);
-  });
+  ])(
+    'shows %s without a retry when the toast was closed behind the dialog',
+    async (code, message) => {
+      let fail: (error: unknown) => void = () => undefined;
+      await send('toast:show', saveFailed);
+      command.mockReturnValueOnce(new Promise((_resolve, reject) => (fail = reject)));
+      await press('Choose folder…');
+      await send('toast:hide', { id: 7 });
+      await vi.advanceTimersByTimeAsync(200);
+      const before = callsTo('quick_card_layout').length;
+      fail(failure(code));
+      await flushPromises();
+      expect(wrapper.get('[role="alert"]').text()).toBe(message);
+      expect(wrapper.find('[data-test="toast-action"]').exists()).toBe(false);
+      expect(callsTo('quick_card_layout').length).toBe(before + 1);
+      await vi.advanceTimersByTimeAsync(8_000);
+      expect(toastText()).toEqual([]);
+    },
+  );
 });

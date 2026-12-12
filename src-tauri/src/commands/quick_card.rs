@@ -121,7 +121,7 @@ fn save_into_chosen<R: Runtime>(
         state.settings.set_save_folder(persist.to_path_buf())?;
         publish_settings(app, &state)?;
     }
-    state.post.toast_expired(toast);
+    state.post.close_toast(toast);
     Ok(ToastResultView::Saved {
         file_name: outcome.file_name,
     })
@@ -144,10 +144,21 @@ pub async fn toast_action<R: Runtime>(
         .ok_or_else(CommandError::not_found)?;
     blocking("toast_action", move || {
         let _hold = shell.hold_quick_card();
-        match shell.pick_folder()? {
-            None => Ok(ToastResultView::Cancelled),
-            Some(folder) => save_into_chosen(&app, toast, lease.shot(), &folder),
+        let outcome = match shell.pick_folder() {
+            Err(error) => Err(CommandError::from(error)),
+            Ok(None) => Ok(ToastResultView::Cancelled),
+            Ok(Some(folder)) => save_into_chosen(&app, toast, lease.shot(), &folder),
+        };
+        if matches!(outcome, Ok(ToastResultView::Saved { .. })) {
+            return outcome;
         }
+        let state = app_state(&app)?;
+        let is_open = state.post.start_toast_timer(toast);
+        let can_retry = state.toasts.lease_shot(toast).is_some();
+        if is_open && !can_retry {
+            return Err(CommandError::not_found());
+        }
+        outcome
     })
     .await?
 }
@@ -160,7 +171,7 @@ pub async fn toast_dismiss<R: Runtime>(
     require(&window, &[WindowKind::QuickCard])?;
     let toast = ToastId(toast_id.get()?);
     let post = Arc::clone(&app_state(window.app_handle())?.post);
-    blocking("toast_dismiss", move || post.toast_expired(toast)).await
+    blocking("toast_dismiss", move || post.close_toast(toast)).await
 }
 
 #[cfg(test)]

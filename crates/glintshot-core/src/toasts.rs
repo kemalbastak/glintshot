@@ -19,13 +19,25 @@ pub struct ToastEntry {
 #[derive(Debug, Default)]
 struct OpenToasts {
     entries: VecDeque<ToastEntry>,
-    leased: Vec<ShotId>,
+    leased: Vec<(ToastId, ShotId)>,
+    running_timers: Vec<ToastId>,
 }
 
 impl OpenToasts {
     fn need(&self, shot: ShotId) -> bool {
         let action = Some(ToastAction::ChooseFolder { shot });
-        self.leased.contains(&shot) || self.entries.iter().any(|entry| entry.action == action)
+        self.leased.iter().any(|(_, leased)| *leased == shot)
+            || self.entries.iter().any(|entry| entry.action == action)
+    }
+
+    fn is_leased(&self, id: ToastId) -> bool {
+        self.leased.iter().any(|(toast, _)| *toast == id)
+    }
+
+    fn finish_timer(&mut self, id: ToastId) {
+        if let Some(index) = self.running_timers.iter().position(|timer| *timer == id) {
+            self.running_timers.swap_remove(index);
+        }
     }
 }
 
@@ -39,6 +51,7 @@ pub struct ToastRegistry {
 #[derive(Debug)]
 pub struct ShotLease {
     toasts: Arc<ToastRegistry>,
+    toast: ToastId,
     shot: ShotId,
 }
 
@@ -50,7 +63,7 @@ impl ShotLease {
 
 impl Drop for ShotLease {
     fn drop(&mut self) {
-        self.toasts.end_lease(self.shot);
+        self.toasts.end_lease(self.toast, self.shot);
     }
 }
 
@@ -82,6 +95,7 @@ impl ToastRegistry {
                 None
             };
             if let Some(entry) = &evicted {
+                open.running_timers.retain(|timer| *timer != entry.id);
                 self.release_closed(&open, entry);
             }
             evicted
@@ -106,18 +120,41 @@ impl ToastRegistry {
         if !self.shots.hold(shot, ShotHolder::Toast) {
             return None;
         }
-        open.leased.push(shot);
+        open.leased.push((id, shot));
         Some(ShotLease {
             toasts: Arc::clone(self),
+            toast: id,
             shot,
         })
     }
 
     pub fn close(&self, id: ToastId) -> Option<ToastEntry> {
+        self.remove(&mut self.lock(), id)
+    }
+
+    pub fn start_timer(&self, id: ToastId) -> bool {
         let mut open = self.lock();
+        let is_open = open.entries.iter().any(|entry| entry.id == id);
+        if is_open {
+            open.running_timers.push(id);
+        }
+        is_open
+    }
+
+    pub fn expire(&self, id: ToastId) -> Option<ToastEntry> {
+        let mut open = self.lock();
+        open.finish_timer(id);
+        if open.is_leased(id) || open.running_timers.contains(&id) {
+            return None;
+        }
+        self.remove(&mut open, id)
+    }
+
+    fn remove(&self, open: &mut OpenToasts, id: ToastId) -> Option<ToastEntry> {
         let index = open.entries.iter().position(|e| e.id == id)?;
         let closed = open.entries.remove(index)?;
-        self.release_closed(&open, &closed);
+        open.running_timers.retain(|timer| *timer != id);
+        self.release_closed(open, &closed);
         Some(closed)
     }
 
@@ -131,9 +168,9 @@ impl ToastRegistry {
         Some(entry.id)
     }
 
-    fn end_lease(&self, shot: ShotId) {
+    fn end_lease(&self, toast: ToastId, shot: ShotId) {
         let mut open = self.lock();
-        if let Some(index) = open.leased.iter().position(|leased| *leased == shot) {
+        if let Some(index) = open.leased.iter().position(|l| *l == (toast, shot)) {
             open.leased.swap_remove(index);
         }
         self.release_unneeded(&open, shot);

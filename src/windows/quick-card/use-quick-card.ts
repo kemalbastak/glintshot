@@ -28,6 +28,8 @@ const TOAST_MS = 8_000;
 const ACTION_TOAST_MS = 15_000;
 const TOASTED_BY_RUST: ReadonlySet<ErrorCode> = new Set(['clipboard-failed', 'save-failed']);
 
+const toastKey = (id: number): string => `toast:${id}`;
+
 function report(error: unknown): GlintError {
   const glintError = toGlintError(error);
   reportError('quick-card', glintError);
@@ -116,23 +118,31 @@ export function useQuickCard(content: Readonly<Ref<HTMLElement | null>>): QuickC
     timers.delete(id);
   }
 
-  function showToast(toast: ToastView, error: GlintError | null): void {
+  const isShown = (id: number): boolean => toasts.value.some((shown) => shown.toast.id === id);
+
+  function updateTimer(id: number): void {
+    if (hoveredToast === id || running.has(toastKey(id))) timers.get(id)?.pause();
+    else timers.get(id)?.resume();
+  }
+
+  function restartTimer(toast: ToastView): void {
     stopTimer(toast.id);
-    const timer = new PausableTimer(toast.action ? ACTION_TOAST_MS : TOAST_MS, () =>
-      dismissToast(toast.id),
-    );
-    if (hoveredToast === toast.id) timer.pause();
-    timers.set(toast.id, timer);
+    const ms = toast.action ? ACTION_TOAST_MS : TOAST_MS;
+    timers.set(toast.id, new PausableTimer(ms, () => dismissToast(toast.id)));
+    updateTimer(toast.id);
+  }
+
+  function showToast(toast: ToastView, error: GlintError | null): void {
+    restartTimer(toast);
     const entry: ToastEntry = { toast, error };
-    const known = toasts.value.some((shown) => shown.toast.id === toast.id);
-    toasts.value = known
+    toasts.value = isShown(toast.id)
       ? toasts.value.map((shown) => (shown.toast.id === toast.id ? entry : shown))
       : [...toasts.value, entry];
     void present();
   }
 
   function removeToast(id: number): void {
-    if (!toasts.value.some((shown) => shown.toast.id === id)) return;
+    if (!isShown(id)) return;
     stopTimer(id);
     if (hoveredToast === id) hoveredToast = null;
     toasts.value = toasts.value.filter((shown) => shown.toast.id !== id);
@@ -146,27 +156,30 @@ export function useQuickCard(content: Readonly<Ref<HTMLElement | null>>): QuickC
 
   function hoverToast(id: number, hovering: boolean): void {
     hoveredToast = hovering ? id : null;
-    const timer = timers.get(id);
-    if (hovering) timer?.pause();
-    else timer?.resume();
+    updateTimer(id);
   }
 
   async function chooseFolder(id: number): Promise<void> {
     const toast = toasts.value.find((shown) => shown.toast.id === id)?.toast;
-    const key = `toast:${id}`;
+    const key = toastKey(id);
     if (!toast?.action || running.has(key)) return;
     running.add(key);
+    updateTimer(id);
+    let saved = false;
+    let error: GlintError | null = null;
     try {
       const result = await invokeCommand('toast_action', { toastId: id, action: toast.action.id });
-      if (result.kind === 'saved') removeToast(id);
+      saved = result.kind === 'saved';
     } catch (e) {
-      const error = report(e);
-      const open = toasts.value.some((shown) => shown.toast.id === id);
-      const canRetry = open && error.code !== 'not-found';
-      showToast(canRetry ? toast : { ...toast, action: null }, error);
+      error = report(e);
     } finally {
       running.delete(key);
     }
+    if (error) {
+      const canRetry = isShown(id) && error.code !== 'not-found';
+      showToast(canRetry ? toast : { ...toast, action: null }, error);
+    } else if (saved) removeToast(id);
+    else if (isShown(id)) restartTimer(toast);
   }
 
   const subscriptions = [
