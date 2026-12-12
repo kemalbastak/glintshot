@@ -17,3 +17,7 @@ export function shotUrl(shotId: number, thumb: boolean): string {
   const base = `${schemeBase()}/shot/${routeId(shotId)}`;
   return thumb ? `${base}/thumb` : base;
 }
+
+export function shotPixelsUrl(shotId: number): string {
+  return `${shotUrl(shotId, false)}/pixels`;
+}

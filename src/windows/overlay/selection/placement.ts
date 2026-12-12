@@ -36,30 +36,3 @@ export function placeLoupe(cursor: Pt, size: Size, monitor: Box, offset = 20): P
     y: besideCursor(cursor.y, size.height, monitor.y, monitor.height, offset),
   };
 }
-
-function cssLength(logical: number, scale: number): number {
-  const physical = Math.round(logical * scale);
-  const css = physical / scale;
-  return css * scale < physical ? css * (1 + Number.EPSILON) : css;
-}
-
-export interface StageGeometry {
-  cssWidth: number;
-  cssHeight: number;
-  pixelRatio: number;
-  contentScale: number;
-}
-
-export function stageGeometry(m: {
-  logicalWidth: number;
-  logicalHeight: number;
-  scale: number;
-}): StageGeometry {
-  if (!(m.scale > 0)) throw new RangeError(`scale ${m.scale}`);
-  return {
-    cssWidth: cssLength(m.logicalWidth, m.scale),
-    cssHeight: cssLength(m.logicalHeight, m.scale),
-    pixelRatio: m.scale,
-    contentScale: 1 / m.scale,
-  };
-}

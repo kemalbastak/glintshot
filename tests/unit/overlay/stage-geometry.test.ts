@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { stageGeometry } from '../../../src/windows/overlay/selection/placement';
+import { stageGeometry } from '../../../src/annotation-ui/placement';
 import layouts from '../../../crates/glintshot-core/tests/fixtures/geometry/layouts.json';
 
 describe('stage geometry', () => {

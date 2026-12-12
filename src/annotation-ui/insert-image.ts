@@ -6,7 +6,7 @@ export interface ImageTarget {
   assets: AssetStore;
 }
 
-function imageInvalid(): GlintError {
+export function imageInvalid(): GlintError {
   return new GlintError('image-invalid', 'toast.imageInvalid', {});
 }
 

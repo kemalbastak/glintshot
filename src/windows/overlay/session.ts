@@ -38,6 +38,7 @@ import {
   modifiers,
   pressesLetter,
 } from '../../annotation-ui/keys';
+import { stageGeometry, type StageGeometry } from '../../annotation-ui/placement';
 import {
   clearSel,
   handleCursors,
@@ -65,7 +66,6 @@ import type {
   WindowRectView,
 } from '../../ipc/types';
 import { overlayKey, type OverlayKey } from './selection/keyboard';
-import { stageGeometry, type StageGeometry } from './selection/placement';
 import { windowAt } from './selection/window-pick';
 
 export interface OverlayBridge {
