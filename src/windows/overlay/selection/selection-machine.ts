@@ -16,6 +16,7 @@ type Direction = -1 | 0 | 1;
 
 export const HANDLES: readonly Handle[] = ['nw', 'ne', 'se', 'sw', 'n', 'e', 's', 'w'];
 export const MIN_SELECTION_PX = 2;
+const ROUNDING_NOISE_PX = 1e-6;
 
 export const initialSel: SelState = Object.freeze({
   phase: 'idle',
@@ -246,6 +247,11 @@ export function selUp(
     return { state: initialSel, cancelled: true };
   }
   return { state: { ...initialSel, phase: 'selected', rect }, cancelled: false };
+}
+
+export function isClick(from: Pt, to: Pt): boolean {
+  const moved = Math.max(Math.abs(to.x - from.x), Math.abs(to.y - from.y));
+  return moved < MIN_SELECTION_PX - ROUNDING_NOISE_PX;
 }
 
 export function clearSel(): SelState {

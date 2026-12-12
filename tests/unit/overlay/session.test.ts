@@ -2,6 +2,7 @@ import { clearMocks } from '@tauri-apps/api/mocks';
 import Konva from 'konva';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GlintError } from '../../../src/ipc/errors';
+import type { CaptureBeginEvent } from '../../../src/ipc/types';
 import type { OverlaySession, PointerInput } from '../../../src/windows/overlay/session';
 import { installKonvaStub } from '../../setup/konva-stub';
 import { TEXT_LABEL, beginEvent, makeSession, stubFrames } from '../../setup/overlay';
@@ -61,6 +62,21 @@ function press(
 }
 
 const selection = { x: 20, y: 20, width: 100, height: 60 };
+const front = { x: 20, y: 10, width: 60, height: 40 };
+const back = { x: 0, y: 0, width: 120, height: 100 };
+const windows = [
+  { id: 9, ...front },
+  { id: 3, ...back },
+];
+const windowMode = (): CaptureBeginEvent => beginEvent({ mode: 'window', windows });
+
+function click(session: OverlaySession, at: [number, number]): void {
+  drag(session, at, at);
+}
+
+function frameOf(width: number, height: number): void {
+  frames.fetchFrame.mockResolvedValueOnce(new Response(new Uint8Array(width * height * 4)));
+}
 
 async function started(event = beginEvent()) {
   const made = makeSession();
@@ -153,11 +169,13 @@ describe('overlay session', () => {
     expect(session.view.snapshot.shapeCount).toBe(0);
   });
 
-  it('cancels the overlay on a click without a drag', async () => {
-    const { session, bridge } = await started();
-    session.pointerDown(at(10, 10));
-    session.pointerUp(at(10, 10));
-    expect(bridge.cancel).toHaveBeenCalledExactlyOnceWith(4);
+  it('cancels the overlay on a click where no window is', async () => {
+    for (const event of [beginEvent(), beginEvent({ windows }), windowMode()]) {
+      const { session, bridge } = await started(event);
+      click(session, [70, 55]);
+      expect(session.view.selection.rect).toBeNull();
+      expect(bridge.cancel).toHaveBeenCalledExactlyOnceWith(4);
+    }
   });
 
   it('sends one cancel while the first is pending and allows another after a rejection', async () => {
@@ -461,5 +479,223 @@ describe('overlay session', () => {
     stop();
     session.undo();
     expect(listener).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('overlay windows', () => {
+  it('selects the topmost window under a click in both modes', async () => {
+    for (const mode of ['area', 'window'] as const) {
+      for (const [point, rect] of [
+        [[20, 10], front],
+        [[59, 49], back],
+      ] as const) {
+        const { session, bridge } = await started(beginEvent({ mode, windows }));
+        click(session, [...point]);
+        expect(session.view.selection, mode).toMatchObject({ phase: 'selected', rect });
+        expect(bridge.claim.mock.calls).toEqual([[4, 1]]);
+        expect(bridge.cancel).not.toHaveBeenCalled();
+      }
+    }
+  });
+
+  it('selects another window with a click outside the selection', async () => {
+    const first = { x: 0, y: 0, width: 10, height: 10 };
+    const second = { x: 130, y: 100, width: 20, height: 15 };
+    const { session } = await started(
+      beginEvent({
+        windows: [
+          { id: 1, ...first },
+          { id: 2, ...second },
+        ],
+      }),
+    );
+    click(session, [2, 2]);
+    expect(session.view.selection.rect).toEqual(first);
+    click(session, [68, 53]);
+    expect(session.view.selection.rect).toEqual(second);
+  });
+
+  it('takes a drag under 2 px for a click and a drag of 2 px for an area', async () => {
+    for (const scale of [1, 1.5, 1.75, 2]) {
+      const dragBy = async (px: number) => {
+        frameOf(Math.round(80 * scale), Math.round(60 * scale));
+        const { session } = await started(beginEvent({ scale, windows }));
+        const from = 29;
+        drag(session, [from / scale, from / scale], [(from + px) / scale, (from + px) / scale]);
+        return session.view.selection.rect;
+      };
+      expect(await dragBy(1.9), `1.9 px at ${scale}`).toEqual(front);
+      expect(await dragBy(2), `2 px at ${scale}`).toEqual({ x: 29, y: 29, width: 2, height: 2 });
+    }
+  });
+
+  it('selects the window under the pointer after a drag without a height', async () => {
+    const { session } = await started(beginEvent({ windows }));
+    drag(session, [2, 10], [20, 10]);
+    expect(session.view.selection.rect).toEqual(front);
+  });
+
+  it('picks windows in monitor pixels whatever the origin and scale of the monitor', async () => {
+    for (const scale of [1, 1.5, 2]) {
+      const width = 80 * scale;
+      const height = 60 * scale;
+      frameOf(width, height);
+      const target = { x: 10 * scale, y: 8 * scale, width: 20 * scale, height: 12 * scale };
+      const { monitor } = beginEvent({ scale });
+      const { session } = await started(
+        beginEvent({
+          scale,
+          monitor: { ...monitor, logical: { ...monitor.logical, x: -80, y: -60 } },
+          windows: [{ id: 1, ...target }],
+        }),
+      );
+      click(session, [10, 8]);
+      expect(session.view.selection.rect, `${scale}`).toEqual(target);
+    }
+  });
+
+  it('picks a window that fills the monitor from its last pixel', async () => {
+    const full = { x: 0, y: 0, width: 160, height: 120 };
+    const { session } = await started(beginEvent({ windows: [{ id: 1, ...full }] }));
+    click(session, [79.9, 59.9]);
+    expect(session.view.selection.rect).toEqual(full);
+  });
+
+  it('highlights the window under the pointer in window mode only', async () => {
+    const area = await started(beginEvent({ windows }));
+    area.session.pointerMove(at(20, 10));
+    expect(area.session.view).toMatchObject({ mode: 'area', hoveredWindow: null });
+
+    const { session } = await started(windowMode());
+    expect(session.view).toMatchObject({ mode: 'window', hoveredWindow: null });
+    const listener = vi.fn();
+    session.subscribe(listener);
+    session.pointerMove(at(20, 10));
+    expect(session.view.hoveredWindow).toEqual(front);
+    session.pointerMove(at(21, 11));
+    expect(listener).toHaveBeenCalledTimes(1);
+    session.pointerMove(at(2, 2));
+    expect(session.view.hoveredWindow).toEqual(back);
+    session.pointerMove(at(70, 55));
+    expect(session.view.hoveredWindow).toBeNull();
+    session.pointerMove(at(2, 2));
+    session.pointerLeave();
+    expect(session.view.hoveredWindow).toBeNull();
+  });
+
+  it('keeps the highlight while the button is down and drops it for an area', async () => {
+    const { session } = await started(windowMode());
+    session.pointerMove(at(20, 10));
+    session.pointerDown(at(20, 10));
+    expect(session.view.hoveredWindow).toEqual(front);
+    session.pointerMove(at(30, 20));
+    expect(session.view.hoveredWindow).toBeNull();
+    session.pointerUp(at(30, 20));
+    expect(session.view.selection.rect).toEqual({ x: 40, y: 20, width: 20, height: 20 });
+    expect(session.view).toMatchObject({ mode: 'window', hoveredWindow: null });
+  });
+
+  it('drops the highlight when the window is selected or another monitor claims', async () => {
+    const { session } = await started(windowMode());
+    session.pointerMove(at(20, 10));
+    session.selectionClaimed({ captureId: 4, monitorId: 2 });
+    expect(session.view.hoveredWindow).toBeNull();
+    session.pointerMove(at(20, 10));
+    click(session, [20, 10]);
+    expect(session.view).toMatchObject({ hoveredWindow: null, selection: { rect: front } });
+    session.pointerMove(at(2, 2));
+    expect(session.view.hoveredWindow).toBeNull();
+  });
+
+  it('toggles the mode with Space and highlights without a new pointer move', async () => {
+    const { session } = await started(beginEvent({ windows }));
+    session.pointerMove(at(20, 10));
+    expect(press(session, ' ').defaultPrevented).toBe(true);
+    expect(session.view).toMatchObject({ mode: 'window', hoveredWindow: front });
+    expect(press(session, ' ', { repeat: true }).defaultPrevented).toBe(true);
+    expect(session.view.mode).toBe('window');
+    press(session, ' ');
+    expect(session.view).toMatchObject({ mode: 'area', hoveredWindow: null });
+  });
+
+  it('ignores Space during a drag, with a selection, in a text field and on a button', async () => {
+    const { session } = await started(beginEvent({ windows }));
+    session.pointerDown(at(10, 10));
+    press(session, ' ');
+    session.pointerMove(at(60, 40));
+    press(session, ' ');
+    session.pointerUp(at(60, 40));
+    press(session, ' ');
+    expect(session.view).toMatchObject({ mode: 'area', selection: { rect: selection } });
+    press(session, 'Escape');
+    for (const tag of ['textarea', 'input', 'button']) {
+      const target = document.body.appendChild(document.createElement(tag));
+      expect(press(session, ' ', {}, target).defaultPrevented, tag).toBe(false);
+      expect(session.view.mode, tag).toBe('area');
+    }
+  });
+
+  it('walks Escape through window mode, tool, selection and overlay', async () => {
+    const { session, bridge } = await started(windowMode());
+    click(session, [20, 10]);
+    session.toggleTool('arrow');
+    press(session, 'Escape');
+    expect(session.view).toMatchObject({ mode: 'area', selection: { rect: front } });
+    expect(session.view.snapshot.tool).toBe('arrow');
+    press(session, 'Escape');
+    expect(session.view.snapshot.tool).toBeNull();
+    press(session, 'Escape');
+    expect(session.view.selection.rect).toBeNull();
+    expect(bridge.cancel).not.toHaveBeenCalled();
+    press(session, 'Escape');
+    expect(bridge.cancel).toHaveBeenCalledExactlyOnceWith(4);
+  });
+
+  it('edits text first when Escape is pressed in window mode', async () => {
+    const { session } = await started(
+      beginEvent({ mode: 'window', windows, toolState: { tool: 'text' } }),
+    );
+    click(session, [20, 10]);
+    click(session, [25, 15]);
+    const area = session.root.querySelector('textarea') as HTMLTextAreaElement;
+    const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true });
+    area.addEventListener('keydown', (event) => session.keyDown(event), { once: true });
+    area.dispatchEvent(escape);
+    expect(session.root.querySelector('textarea')).toBeNull();
+    expect(session.view).toMatchObject({ mode: 'window', selection: { rect: front } });
+  });
+
+  it('names the window as the source only while the selection equals it', async () => {
+    const sourceAfter = async (change: (session: OverlaySession) => void) => {
+      const { session, bridge } = await started(beginEvent({ windows }));
+      click(session, [20, 10]);
+      change(session);
+      await session.finish('done');
+      return bridge.finish.mock.calls[0]?.[0];
+    };
+    expect(await sourceAfter(() => undefined)).toMatchObject({ source: 'window', rect: front });
+    expect(await sourceAfter((session) => press(session, 'ArrowRight'))).toMatchObject({
+      source: 'area',
+      rect: { ...front, x: 22 },
+    });
+    const movedBack = (session: OverlaySession): void => {
+      press(session, 'ArrowRight');
+      press(session, 'ArrowLeft');
+    };
+    expect(await sourceAfter(movedBack)).toMatchObject({ source: 'window' });
+    const redrawn = (session: OverlaySession): void => {
+      press(session, 'Escape');
+      drag(session, [10, 5], [40, 25]);
+    };
+    expect(await sourceAfter(redrawn)).toMatchObject({ source: 'area', rect: front });
+  });
+
+  it('starts every capture in its own mode and forgets it at the end', async () => {
+    const { session } = await started(windowMode());
+    session.pointerMove(at(20, 10));
+    session.captureEnded({ captureId: 4, reason: 'cancelled' });
+    expect(session.view).toMatchObject({ mode: 'area', hoveredWindow: null });
+    await session.begin(beginEvent({ captureId: 5, windows }));
+    expect(session.view).toMatchObject({ mode: 'area', hoveredWindow: null });
   });
 });

@@ -4,6 +4,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import '../../../src/styles/base.css';
 import { createAppI18n, type AppI18n, type MessageSchema } from '../../../src/i18n';
 import en from '../../../src/locales/en.json';
+import HintPill from '../../../src/windows/overlay/components/HintPill.vue';
 import InlineToolbar from '../../../src/windows/overlay/components/InlineToolbar.vue';
 import { idleView } from '../../../src/windows/overlay/session';
 import GeneralTab from '../../../src/windows/settings/components/GeneralTab.vue';
@@ -76,6 +77,17 @@ describe('pseudo-locale-40pct-no-clip', () => {
     expect(content.textContent).toContain('Launchéé');
     expect(content.querySelectorAll('[data-test="row"]')).toHaveLength(9);
     expect(clipped(content)).toEqual([]);
+  });
+
+  it.each(['area', 'window'])('overlay hint pill in %s mode', (mode) => {
+    const props = { phase: 'selecting', platform: 'macos', mode };
+    const host = mountInBrowser(HintPill, props, [pseudoI18n()]);
+    const pill = host.firstElementChild as Element;
+    expect(pill.textContent).toContain('Spaceéé');
+    expect(clipped(pill)).toEqual([]);
+    const { left, right } = pill.getBoundingClientRect();
+    expect(left).toBeGreaterThanOrEqual(0);
+    expect(right).toBeLessThanOrEqual(SETTINGS_WINDOW.width);
   });
 
   it('overlay toolbar', () => {

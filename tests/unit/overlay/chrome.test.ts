@@ -8,6 +8,7 @@ import { GlintError } from '../../../src/ipc/errors';
 import ErrorBanner from '../../../src/windows/overlay/components/ErrorBanner.vue';
 import SelectionChrome from '../../../src/windows/overlay/components/SelectionChrome.vue';
 import SizeLabel from '../../../src/windows/overlay/components/SizeLabel.vue';
+import WindowHighlight from '../../../src/windows/overlay/components/WindowHighlight.vue';
 
 const monitor: Box = { x: 0, y: 0, width: 1000, height: 800 };
 const accentLine = ['1.5px', 'solid', 'var(--color-accent)'];
@@ -82,6 +83,22 @@ describe('selection chrome', () => {
     const wrapper = mount(SelectionChrome, { props: { rect: null, monitor } });
     expect(wrapper.findAll('.scrim').map(({ element }) => boxOf(element))).toEqual([monitor]);
     expect(wrapper.findAll('.handle')).toHaveLength(0);
+  });
+});
+
+describe('window highlight', () => {
+  it('outlines and undims the window like a selection, without handles', () => {
+    const rect = { x: 100, y: 50, width: 300, height: 200 };
+    const highlight = mount(WindowHighlight, { props: { rect, monitor } });
+    const selected = mount(SelectionChrome, { props: { rect, monitor } });
+    expect(highlight.attributes('aria-hidden')).toBe('true');
+    expect(highlight.findAll('.handle')).toHaveLength(0);
+    for (const part of ['.outline', '.scrim']) {
+      const styles = (wrapper: typeof highlight | typeof selected) =>
+        wrapper.findAll(part).map(({ element }) => (element as HTMLElement).style.cssText);
+      expect(styles(highlight).length, part).toBeGreaterThan(0);
+      expect(styles(highlight), part).toEqual(styles(selected));
+    }
   });
 });
 

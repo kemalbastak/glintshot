@@ -29,8 +29,10 @@ import type {
   FinishAction,
   FinishMetaView,
   FinishOutcomeView,
+  OverlayMode,
   SelectionClaimedEvent,
   ToolStateView,
+  WindowRectView,
 } from '../../ipc/types';
 import { loadFrame, type LoadedFrame } from './frame-loader';
 import {
@@ -44,6 +46,7 @@ import {
   clearSel,
   hitTest,
   initialSel,
+  isClick,
   selDown,
   selMove,
   selUp,
@@ -51,6 +54,7 @@ import {
   type Hit,
   type SelState,
 } from './selection/selection-machine';
+import { windowAt } from './selection/window-pick';
 
 export interface OverlayBridge {
   painted(captureId: number, monitorId: number): Promise<void>;
@@ -74,6 +78,8 @@ export interface OverlayView {
   selection: SelState;
   pointer: Pt | null;
   error: GlintError | null;
+  mode: OverlayMode;
+  hoveredWindow: Box | null;
 }
 
 export interface PointerInput {
@@ -98,6 +104,8 @@ export const idleView: Readonly<OverlayView> = {
   selection: initialSel,
   pointer: null,
   error: null,
+  mode: 'area',
+  hoveredWindow: null,
 };
 
 interface Run {
@@ -111,6 +119,10 @@ interface Run {
   textArea: HTMLTextAreaElement | null;
   frame: LoadedFrame | null;
   drag: 'none' | 'select' | 'draw';
+  cursor: Pt | null;
+  pressedAt: Pt | null;
+  hovered: WindowRectView | null;
+  pickedWindow: Box | null;
   ownsSelection: boolean;
   finish: 'open' | 'exporting' | 'sent';
   cancelling: boolean;
@@ -168,6 +180,18 @@ function sameSnapshot(a: EngineSnapshot, b: EngineSnapshot): boolean {
     a.editingText?.x === b.editingText?.x &&
     a.editingText?.y === b.editingText?.y
   );
+}
+
+function boxOf({ x, y, width, height }: Box): Box {
+  return { x, y, width, height };
+}
+
+function sameBox(a: Box, b: Box): boolean {
+  return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
+}
+
+function roundPt(p: Pt): Pt {
+  return { x: Math.round(p.x), y: Math.round(p.y) };
 }
 
 function sameToolState(a: ToolStateView, b: ToolStateView): boolean {
@@ -255,6 +279,7 @@ export class OverlaySession {
     if (run.event.monitor.id === event.monitorId) return;
     run.ownsSelection = false;
     run.drag = 'none';
+    run.cursor = null;
     run.engine.cancelText();
     this.setSelection(clearSel());
   }
@@ -295,6 +320,7 @@ export class OverlaySession {
     const rect = this.current.selection.rect;
     if (!run?.frame || !rect || run.finish !== 'open') return;
     run.finish = 'exporting';
+    const source = run.pickedWindow && sameBox(rect, run.pickedWindow) ? 'window' : 'area';
     run.text.commit();
     let exported: ExportedBitmap;
     const started = performance.now();
@@ -321,7 +347,7 @@ export class OverlaySession {
       const { data, width, height } = exported;
       const { captureId, monitor } = run.event;
       await this.bridge.finish(
-        { capture: captureId, monitor: monitor.id, width, height, action, rect, source: 'area' },
+        { capture: captureId, monitor: monitor.id, width, height, action, rect, source },
         data,
         exportMs,
       );
@@ -346,7 +372,7 @@ export class OverlaySession {
   pointerDown(input: PointerInput): void {
     const run = this.interactive();
     if (!run) return;
-    const p = this.toImage(run, input);
+    const p = this.trackPointer(run, input);
     const { selection } = this.current;
     const hit = this.hit(run, p);
     if (this.activeTool() && hit.kind !== 'handle') {
@@ -355,36 +381,53 @@ export class OverlaySession {
       return;
     }
     run.drag = 'select';
-    if (hit.kind === 'outside') void this.claimSelection();
+    run.pressedAt = null;
+    if (hit.kind === 'outside') {
+      run.pressedAt = run.cursor;
+      run.pickedWindow = null;
+      void this.claimSelection();
+    }
     this.update({ selection: selDown(selection, p, hit), pointer: p });
+    this.refreshHover(run);
   }
 
   pointerMove(input: PointerInput): void {
     const run = this.interactive();
     if (!run) return;
-    const p = this.toImage(run, input);
+    const p = this.trackPointer(run, input);
     if (run.drag === 'draw') {
       run.engine.pointerMove(p, modifiers(input));
-    } else if (run.drag === 'select') {
+      return;
+    }
+    if (run.drag === 'select') {
       const selection = selMove(this.current.selection, p, modifiers(input), run.bounds);
       this.update({ selection, pointer: p });
     } else {
       this.root.style.cursor = cursorFor(this.hit(run, p), this.activeTool());
     }
+    this.refreshHover(run);
+  }
+
+  pointerLeave(): void {
+    const run = this.run;
+    if (!run) return;
+    run.cursor = null;
+    this.refreshHover(run);
   }
 
   pointerUp(input: PointerInput): void {
     const run = this.interactive();
     if (!run) return;
-    const p = this.toImage(run, input);
+    const p = this.trackPointer(run, input);
     const { drag } = run;
     run.drag = 'none';
     if (drag === 'draw') {
       run.engine.pointerUp(p, modifiers(input));
     } else if (drag === 'select') {
+      const clicked = this.isClicking(run);
       const released = selUp(this.current.selection, p, modifiers(input), run.bounds);
-      this.setSelection(released.state);
-      if (released.cancelled) void this.cancel();
+      if (clicked || released.cancelled) this.selectWindowOrCancel(run);
+      else this.setSelection(released.state);
     }
   }
 
@@ -419,9 +462,11 @@ export class OverlaySession {
       toolKeys: tools.toolKeys,
       platform,
       scale: monitor.scale,
+      mode: this.current.mode,
     });
     if (action.kind === 'none') return;
     event.preventDefault();
+    if (action.kind === 'toggle-mode' && event.repeat) return;
     this.perform(run, action);
   }
 
@@ -485,6 +530,10 @@ export class OverlaySession {
       textArea: null,
       frame: null,
       drag: 'none',
+      cursor: null,
+      pressedAt: null,
+      hovered: null,
+      pickedWindow: null,
       ownsSelection: false,
       finish: 'open',
       cancelling: false,
@@ -493,7 +542,7 @@ export class OverlaySession {
     engine.setTextFlush(() => text.commit());
     engine.subscribe((snapshot, doc, preview) => this.onEngine(run, snapshot, doc, preview));
     this.root.style.cursor = 'crosshair';
-    this.update({ ...idleView, snapshot: engine.snapshot });
+    this.update({ ...idleView, snapshot: engine.snapshot, mode: event.mode });
     return run;
   }
 
@@ -552,6 +601,8 @@ export class OverlaySession {
   private perform(run: Run, action: OverlayKey): void {
     if (action.kind === 'close') {
       void this.cancel();
+    } else if (action.kind === 'area-mode') {
+      this.setMode(run, 'area');
     } else if (action.kind === 'clear-selection') {
       run.drag = 'none';
       this.setSelection(clearSel());
@@ -560,6 +611,8 @@ export class OverlaySession {
       run.engine.setTool(null);
     } else if (run.drag !== 'none' || !run.frame) {
       return;
+    } else if (action.kind === 'toggle-mode') {
+      this.setMode(run, this.current.mode === 'window' ? 'area' : 'window');
     } else if (action.kind === 'rect') {
       this.setSelection({ ...initialSel, phase: 'selected', rect: action.rect });
     } else if (action.kind === 'confirm') {
@@ -591,16 +644,53 @@ export class OverlaySession {
     return hitTest(this.current.selection, p, target, run.bounds);
   }
 
-  private toImage(run: Run, input: PointerInput): Pt {
+  private trackPointer(run: Run, input: PointerInput): Pt {
     const { scale } = run.event.monitor;
-    return clampPt(
-      { x: Math.round(input.clientX * scale), y: Math.round(input.clientY * scale) },
-      run.bounds,
-    );
+    run.cursor = clampPt({ x: input.clientX * scale, y: input.clientY * scale }, run.bounds);
+    return roundPt(run.cursor);
   }
 
   private setSelection(selection: SelState): void {
     this.update({ selection, pointer: null });
+    if (this.run) this.refreshHover(this.run);
+  }
+
+  private setMode(run: Run, mode: OverlayMode): void {
+    this.update({ mode });
+    this.refreshHover(run);
+  }
+
+  private isClicking(run: Run): boolean {
+    const { phase } = this.current.selection;
+    if (phase !== 'creating' || !run.pressedAt || !run.cursor) return false;
+    return isClick(run.pressedAt, run.cursor);
+  }
+
+  private windowUnderCursor(run: Run): WindowRectView | null {
+    if (!run.cursor) return null;
+    const { x, y, width, height } = run.bounds;
+    const pixels = { x, y, width: width - 1, height: height - 1 };
+    return windowAt(run.event.windows, clampPt(roundPt(run.cursor), pixels));
+  }
+
+  private refreshHover(run: Run): void {
+    const { mode, selection } = this.current;
+    const aiming = mode === 'window' && (!selection.rect || this.isClicking(run));
+    const hovered = aiming ? this.windowUnderCursor(run) : null;
+    if (hovered === run.hovered) return;
+    run.hovered = hovered;
+    this.update({ hoveredWindow: hovered && boxOf(hovered) });
+  }
+
+  private selectWindowOrCancel(run: Run): void {
+    const picked = this.windowUnderCursor(run);
+    if (!picked) {
+      this.setSelection(clearSel());
+      void this.cancel();
+      return;
+    }
+    run.pickedWindow = boxOf(picked);
+    this.setSelection({ ...initialSel, phase: 'selected', rect: run.pickedWindow });
   }
 
   private showError(run: Run, cause: unknown): void {

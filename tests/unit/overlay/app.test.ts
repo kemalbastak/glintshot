@@ -38,9 +38,9 @@ afterEach(() => {
   clearMocks();
 });
 
-async function overlay() {
+async function overlay(event = beginEvent()) {
   const { session, bridge } = makeSession();
-  await session.begin(beginEvent());
+  await session.begin(event);
   const wrapper = mount(OverlayApp, {
     props: { session },
     global: { plugins: [createAppI18n('en')] },
@@ -73,6 +73,35 @@ describe('OverlayApp', () => {
     expect(wrapper.find('.loupe').exists()).toBe(false);
     expect(wrapper.find('[role="toolbar"]').exists()).toBe(true);
     expect(wrapper.get('[data-segment] b').text()).toBe('Enter');
+  });
+
+  it('highlights, selects and leaves windows in window mode', async () => {
+    const windows = [{ id: 9, x: 20, y: 10, width: 60, height: 40 }];
+    const { session, wrapper, pointer } = await overlay(beginEvent({ windows }));
+    const hintKeys = () => wrapper.findAll('[data-segment] b').map((key) => key.text());
+    const outline = () => {
+      const { left, top, width, height } = wrapper.get<HTMLElement>('.outline').element.style;
+      return [left, top, width, height];
+    };
+    const windowBox = ['10px', '5px', '30px', '20px'];
+    await pointer('pointermove', 20, 10);
+    expect(wrapper.find('.outline').exists()).toBe(false);
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: ' ' }));
+    await wrapper.vm.$nextTick();
+    expect(hintKeys()).toEqual(['Click', 'Space', 'Esc']);
+    expect(outline()).toEqual(windowBox);
+    await pointer('pointerleave', 90, 10);
+    expect(wrapper.find('.outline').exists()).toBe(false);
+    await pointer('pointerdown', 20, 10);
+    expect(outline()).toEqual(windowBox);
+    expect(wrapper.find('.handle').exists()).toBe(false);
+    expect(wrapper.find('.size-label').exists()).toBe(false);
+    expect(wrapper.find('.loupe').exists()).toBe(false);
+    await pointer('pointerup', 20, 10);
+    expect(outline()).toEqual(windowBox);
+    expect(wrapper.findAll('.handle')).toHaveLength(8);
+    expect(wrapper.find('[role="toolbar"]').exists()).toBe(true);
+    expect(session.view.selection.rect).toEqual({ x: 20, y: 10, width: 60, height: 40 });
   });
 
   it('connects every toolbar control to the session', async () => {

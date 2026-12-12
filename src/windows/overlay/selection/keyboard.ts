@@ -1,5 +1,6 @@
 import { isRedo, isUndo, toolForKey } from '../../../annotation';
 import type { Box, KeyLike, Platform, ToolId } from '../../../annotation';
+import type { OverlayMode } from '../../../ipc/types';
 import { MIN_SELECTION_PX, moveWithin } from './selection-machine';
 
 export type OverlayKey =
@@ -8,6 +9,8 @@ export type OverlayKey =
   | { kind: 'copy' }
   | { kind: 'undo' }
   | { kind: 'redo' }
+  | { kind: 'toggle-mode' }
+  | { kind: 'area-mode' }
   | { kind: 'deselect-tool' }
   | { kind: 'clear-selection' }
   | { kind: 'close' }
@@ -22,6 +25,7 @@ export interface OverlayKeyContext {
   toolKeys: Readonly<Record<ToolId, string>>;
   platform: Platform;
   scale: number;
+  mode: OverlayMode;
 }
 
 export const UNDO_LETTER = 'Z';
@@ -76,7 +80,12 @@ function nudge(e: KeyLike, rect: Box, ctx: OverlayKeyContext): Box | null {
   };
 }
 
+function isBareSpace(e: KeyLike): boolean {
+  return e.key === ' ' && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey;
+}
+
 function escapeStep(ctx: OverlayKeyContext): OverlayKey {
+  if (ctx.mode === 'window') return { kind: 'area-mode' };
   if (ctx.tool) return { kind: 'deselect-tool' };
   return ctx.rect ? { kind: 'clear-selection' } : { kind: 'close' };
 }
@@ -86,7 +95,7 @@ export function overlayKey(e: KeyLike, ctx: OverlayKeyContext): OverlayKey {
   if (e.key === 'Escape') return escapeStep(ctx);
   if (isUndo(e, ctx.platform)) return { kind: 'undo' };
   if (isRedo(e, ctx.platform)) return { kind: 'redo' };
-  if (!ctx.rect) return NONE;
+  if (!ctx.rect) return isBareSpace(e) ? { kind: 'toggle-mode' } : NONE;
   if (e.key === 'Enter') return { kind: 'confirm' };
   if (isCopy(e, ctx.platform)) return { kind: 'copy' };
   const rect = nudge(e, ctx.rect, ctx);

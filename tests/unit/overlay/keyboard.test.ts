@@ -24,6 +24,7 @@ const ctx: OverlayKeyContext = {
   },
   platform: 'macos',
   scale: 2,
+  mode: 'area',
 };
 
 function key(name: string, mods: Partial<KeyLike> = {}): KeyLike {
@@ -70,6 +71,27 @@ describe('overlay keyboard', () => {
     expect(press('Escape', {}, { tool: 'pen' })).toEqual({ kind: 'deselect-tool' });
     expect(press('Escape')).toEqual({ kind: 'clear-selection' });
     expect(press('Escape', {}, { rect: null })).toEqual({ kind: 'close' });
+  });
+
+  it('toggles the mode with a bare Space and only without a selection', () => {
+    const toggle = { kind: 'toggle-mode' };
+    const none = { kind: 'none' };
+    for (const mode of ['area', 'window'] as const) {
+      expect(press(' ', {}, { rect: null, mode })).toEqual(toggle);
+      expect(press(' ', {}, { mode })).toEqual(none);
+      expect(press(' ', {}, { rect: null, mode, textFocused: true })).toEqual(none);
+    }
+    for (const modifier of ['shiftKey', 'altKey', 'metaKey', 'ctrlKey'] as const) {
+      expect(press(' ', { [modifier]: true }, { rect: null }), modifier).toEqual(none);
+    }
+  });
+
+  it('leaves window mode with Escape before any other step', () => {
+    const areaMode = { kind: 'area-mode' };
+    expect(press('Escape', {}, { mode: 'window', tool: 'pen' })).toEqual(areaMode);
+    expect(press('Escape', {}, { mode: 'window' })).toEqual(areaMode);
+    expect(press('Escape', {}, { mode: 'window', rect: null })).toEqual(areaMode);
+    expect(press('Escape', {}, { mode: 'window', textFocused: true })).toEqual({ kind: 'none' });
   });
 
   it('clamps nudges and resizes at the monitor edges', () => {

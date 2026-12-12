@@ -3,39 +3,11 @@ import { computed, type CSSProperties } from 'vue';
 import type { Box } from '../../../annotation';
 import { HANDLES, handlePoint } from '../selection/selection-machine';
 import { pxStyle } from '../use-overlay';
+import { ACCENT, LINE_WIDTH, outlineStyle, scrimStyles } from './spotlight';
 
 const props = defineProps<{ rect: Box | null; monitor: Box }>();
 
 const HANDLE_SIZE = 10;
-const LINE_WIDTH = '1.5px';
-const ACCENT = 'var(--color-accent)';
-
-const scrims = computed<Box[]>(() => {
-  const { rect, monitor } = props;
-  if (!rect) return [monitor];
-  const right = rect.x + rect.width;
-  const bottom = rect.y + rect.height;
-  const monitorRight = monitor.x + monitor.width;
-  const monitorBottom = monitor.y + monitor.height;
-  return [
-    { x: monitor.x, y: monitor.y, width: monitor.width, height: rect.y - monitor.y },
-    { x: monitor.x, y: rect.y, width: rect.x - monitor.x, height: rect.height },
-    { x: right, y: rect.y, width: monitorRight - right, height: rect.height },
-    { x: monitor.x, y: bottom, width: monitor.width, height: monitorBottom - bottom },
-  ];
-});
-
-const scrimStyle = (box: Box): CSSProperties => ({
-  ...pxStyle(box, box),
-  background: 'var(--scrim)',
-});
-
-const outlineStyle = (rect: Box): CSSProperties => ({
-  ...pxStyle(rect, rect),
-  outlineWidth: LINE_WIDTH,
-  outlineStyle: 'solid',
-  outlineColor: ACCENT,
-});
 
 const handles = computed(() => {
   const { rect } = props;
@@ -58,7 +30,12 @@ const handles = computed(() => {
 
 <template>
   <div class="chrome" aria-hidden="true">
-    <div v-for="(box, index) in scrims" :key="index" class="scrim" :style="scrimStyle(box)" />
+    <div
+      v-for="(style, index) in scrimStyles(rect, monitor)"
+      :key="index"
+      class="scrim"
+      :style="style"
+    />
     <div v-if="rect" class="outline" :style="outlineStyle(rect)" />
     <div v-for="{ handle, style } in handles" :key="handle" class="handle" :style="style" />
   </div>

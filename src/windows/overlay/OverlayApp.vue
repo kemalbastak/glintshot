@@ -7,16 +7,18 @@ import InlineToolbar from './components/InlineToolbar.vue';
 import Loupe from './components/Loupe.vue';
 import SelectionChrome from './components/SelectionChrome.vue';
 import SizeLabel from './components/SizeLabel.vue';
+import WindowHighlight from './components/WindowHighlight.vue';
 import { isTextField, type OverlaySession } from './session';
 import { useOverlay } from './use-overlay';
 
 const props = defineProps<{ session: OverlaySession }>();
 
 const stage = useTemplateRef<HTMLElement>('stage');
-const { capture, snapshot, selection, pointer, error, phase } = useOverlay(props.session);
+const { capture, snapshot, selection, pointer, error, mode, hoveredWindow, phase } = useOverlay(
+  props.session,
+);
 
-const cssRect = computed<Box | null>(() => {
-  const { rect } = selection.value;
+function toCss(rect: Box | null): Box | null {
   const scale = capture.value?.scale;
   if (!rect || !scale) return null;
   return {
@@ -25,7 +27,10 @@ const cssRect = computed<Box | null>(() => {
     width: rect.width / scale,
     height: rect.height / scale,
   };
-});
+}
+
+const cssRect = computed(() => toCss(selection.value.rect));
+const highlight = computed(() => toCss(hoveredWindow.value));
 
 function keepFocus(event: MouseEvent): void {
   if (!isTextField(event.target)) event.preventDefault();
@@ -59,24 +64,26 @@ onBeforeUnmount(() => {
       @pointermove="session.pointerMove($event)"
       @pointerup="session.pointerUp($event)"
       @pointercancel="session.pointerCancel()"
+      @pointerleave="session.pointerLeave()"
     />
     <template v-if="capture">
-      <SelectionChrome :rect="cssRect" :monitor="capture.monitor" />
+      <WindowHighlight v-if="highlight" :rect="highlight" :monitor="capture.monitor" />
+      <SelectionChrome v-else :rect="cssRect" :monitor="capture.monitor" />
       <SizeLabel
-        v-if="selection.rect"
+        v-if="selection.rect && !highlight"
         :selection="selection.rect"
         :scale="capture.scale"
         :monitor="capture.monitor"
       />
       <Loupe
-        v-if="pointer"
+        v-if="pointer && !highlight"
         :phase="selection.phase"
         :point="pointer"
         :scale="capture.scale"
         :monitor="capture.monitor"
         :source="capture.source"
       />
-      <HintPill :phase="phase" :platform="capture.platform" />
+      <HintPill :phase="phase" :platform="capture.platform" :mode="mode" />
       <InlineToolbar
         v-if="cssRect && phase === 'selected'"
         :selection="cssRect"

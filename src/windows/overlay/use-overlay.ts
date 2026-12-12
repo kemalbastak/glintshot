@@ -8,8 +8,9 @@ import {
   type Ref,
   type ShallowRef,
 } from 'vue';
-import type { EngineSnapshot, Pt } from '../../annotation';
+import type { Box, EngineSnapshot, Pt } from '../../annotation';
 import type { GlintError } from '../../ipc/errors';
+import type { OverlayMode } from '../../ipc/types';
 import type { OverlayCapture, OverlaySession } from './session';
 import type { Size } from './selection/placement';
 import type { SelState } from './selection/selection-machine';
@@ -22,6 +23,8 @@ export interface OverlayBindings {
   selection: ShallowRef<SelState>;
   pointer: ShallowRef<Pt | null>;
   error: ShallowRef<GlintError | null>;
+  mode: ShallowRef<OverlayMode>;
+  hoveredWindow: ShallowRef<Box | null>;
   phase: ComputedRef<OverlayPhase>;
 }
 
@@ -32,19 +35,23 @@ export function useOverlay(session: OverlaySession): OverlayBindings {
   const selection = shallowRef(view.selection);
   const pointer = shallowRef(view.pointer);
   const error = shallowRef(view.error);
+  const mode = shallowRef(view.mode);
+  const hoveredWindow = shallowRef(view.hoveredWindow);
   const unsubscribe = session.subscribe((next) => {
     capture.value = next.capture;
     snapshot.value = next.snapshot;
     selection.value = next.selection;
     pointer.value = next.pointer;
     error.value = next.error;
+    mode.value = next.mode;
+    hoveredWindow.value = next.hoveredWindow;
   });
   onScopeDispose(unsubscribe);
   const phase = computed<OverlayPhase>(() => {
     const { phase: current } = selection.value;
     return current === 'idle' || current === 'creating' ? 'selecting' : 'selected';
   });
-  return { capture, snapshot, selection, pointer, error, phase };
+  return { capture, snapshot, selection, pointer, error, mode, hoveredWindow, phase };
 }
 
 export function useElementSize(element: Readonly<Ref<HTMLElement | null>>): ShallowRef<Size> {
