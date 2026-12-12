@@ -1,7 +1,7 @@
 import Konva from 'konva';
 import { stepNumbers, type AnnotationDoc } from './document';
 import { intersect, roundBox } from './geometry';
-import { assertFrame, copyRows, pixelate } from './mosaic';
+import { assertFrame, copyRows, fillCells, mosaicCells } from './mosaic';
 import { createNode, nodeSpec } from './renderer/nodes';
 import type { Box, FramePixels, Shape } from './types';
 
@@ -45,42 +45,11 @@ export function outputSize(
 
 type MosaicShape = Extract<Shape, { kind: 'mosaic' }>;
 
-function snapToGrid(origin: number, value: number, block: number, up: boolean): number {
-  const cells = (value - origin) / block;
-  return origin + (up ? Math.ceil(cells) : Math.floor(cells)) * block;
-}
-
 function applyMosaic(out: PreparedFrame, frame: FramePixels, sel: Box, m: MosaicShape): void {
   const box = roundBox(m.box);
   const visible = intersect(box, sel);
-  if (!visible) return;
-  const x0 = Math.max(0, box.x, snapToGrid(box.x, visible.x, m.block, false));
-  const y0 = Math.max(0, box.y, snapToGrid(box.y, visible.y, m.block, false));
-  const x1 = Math.min(
-    frame.width,
-    box.x + box.width,
-    snapToGrid(box.x, visible.x + visible.width, m.block, true),
-  );
-  const y1 = Math.min(
-    frame.height,
-    box.y + box.height,
-    snapToGrid(box.y, visible.y + visible.height, m.block, true),
-  );
-  const area = { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
-  const patch = copyRows(frame, area);
-  pixelate(
-    patch,
-    area.width,
-    area.height,
-    { x: box.x - area.x, y: box.y - area.y, width: box.width, height: box.height },
-    m.block,
-  );
-  const rowBytes = visible.width * 4;
-  for (let y = 0; y < visible.height; y += 1) {
-    const from = ((visible.y - area.y + y) * area.width + (visible.x - area.x)) * 4;
-    const to = ((visible.y - sel.y + y) * out.width + (visible.x - sel.x)) * 4;
-    out.data.set(patch.subarray(from, from + rowBytes), to);
-  }
+  const cells = visible && mosaicCells(frame, box, m.block, visible);
+  if (cells) fillCells(frame, { x: 0, y: 0 }, out, sel, cells, visible);
 }
 
 export function prepareFrame(input: ExportInput): PreparedFrame {
