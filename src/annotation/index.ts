@@ -29,7 +29,25 @@ export {
 export { MAX_SHAPES, addShape, emptyDoc, removeShape, replaceShape, stepNumbers } from './document';
 export type { AnnotationDoc } from './document';
 export { History } from './history';
-export { clampPt, intersect, normalizeBox, roundBox, snapAngle, squareBox } from './geometry';
+export {
+  clampPt,
+  containsPt,
+  intersect,
+  normalizeBox,
+  roundBox,
+  snapAngle,
+  squareBox,
+} from './geometry';
+export {
+  HANDLES,
+  directions,
+  handlePoint,
+  moveWithin,
+  ratioCorner,
+  resizeFree,
+  resizeKeepingRatio,
+} from './box-handles';
+export type { Direction, Handle } from './box-handles';
 export { MAX_STROKE_POINTS, simplifyRadial } from './smoothing';
 export { mosaicPatch, mosaicRect, pixelate } from './mosaic';
 export { createTool } from './tools/tool';

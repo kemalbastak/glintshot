@@ -32,6 +32,10 @@ export function clampPt(p: Pt, bounds: Box): Pt {
   };
 }
 
+export function containsPt(box: Box, p: Pt): boolean {
+  return p.x >= box.x && p.y >= box.y && p.x <= box.x + box.width && p.y <= box.y + box.height;
+}
+
 export function intersect(a: Box, b: Box): Box | null {
   const x = Math.max(a.x, b.x);
   const y = Math.max(a.y, b.y);
