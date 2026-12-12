@@ -224,6 +224,15 @@ describe('zoom', () => {
     }
   });
 
+  it('draws nothing when the frame covers no whole screen pixel', () => {
+    const { renderer, shown } = screenOf(frame);
+    renderer.render(editing(frame).doc, null);
+    const drawn = (): boolean => shown().data.some((value) => value !== 0);
+    expect(drawn()).toBe(true);
+    renderer.setViewport({ zoom: 0.001, x: 5.5, y: 5.5 });
+    expect(drawn()).toBe(false);
+  });
+
   it('lets no pixel under a mosaic through at its edges at any zoom', async () => {
     const engine = await redacted();
     const base = (doc: AnnotationDoc): FramePixels => ({
