@@ -582,6 +582,17 @@ mod tests {
     }
 
     #[test]
+    fn nothing_is_removed_while_the_index_has_room() {
+        let fs = Arc::new(MockFs::new());
+        add_captures(&fs, [5, 6]);
+        fs.add_file(&Path::new(DIR).join("x.png"), b"x");
+        let (store, reconciled) = start(&fs);
+        assert_eq!(reconciled, Ok(()));
+        assert_eq!(ids(&store), [6, 5]);
+        assert_eq!(file_ids(&fs), ["5.png", "6.png", "x.png"]);
+    }
+
+    #[test]
     fn an_orphan_that_cannot_be_removed_does_not_stop_the_others() {
         let fs = Arc::new(MockFs::new());
         add_captures(&fs, [5, 6, 7]);

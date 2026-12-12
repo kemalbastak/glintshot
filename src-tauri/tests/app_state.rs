@@ -10,9 +10,10 @@ use glintshot_app::paths::AppPaths;
 use glintshot_app::scheduler::deliver;
 use glintshot_app::setup::show_settings_reset;
 use glintshot_app::{TestDeps, build_app};
-use glintshot_core::capture::CaptureError;
-use glintshot_core::capture::controller::ToastKey;
+use glintshot_core::capture::controller::{FinishAction, ToastKey};
+use glintshot_core::capture::export::FinishMeta;
 use glintshot_core::capture::mock::{MockCapturer, layout_of, monitor};
+use glintshot_core::capture::{CaptureError, CaptureId};
 use glintshot_core::clipboard::mock::MockClipboard;
 use glintshot_core::clock::{LocalDateTime, MockClock};
 use glintshot_core::fs_port::FsError;
@@ -163,6 +164,43 @@ fn unwritable_data_files_start_in_memory_with_the_reset_toast() {
         })
         .collect();
     assert_eq!(toasts, [ToastKey::SettingsReset]);
+}
+
+#[test]
+fn an_unwritable_state_file_leaves_the_recent_images_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut parts = parts(dir.path(), Arc::new(MockUi::new()), None);
+    let fs = Arc::new(MockFs::new());
+    fs.fail(
+        FsOp::WriteAtomic,
+        &parts.paths.state,
+        FsError::PermissionDenied,
+    );
+    parts.services.fs = fs.clone();
+    assemble_state(parts).unwrap();
+    assert_eq!(fs.count(FsOp::ListFiles), 0);
+}
+
+#[test]
+fn a_shot_on_a_monitor_added_after_the_start_gets_its_scale() {
+    let dir = tempfile::tempdir().unwrap();
+    let capturer = Arc::new(MockCapturer::new(layout_of(vec![monitor(
+        1, 0.0, 1728.0, 1117.0, 2.0,
+    )])));
+    let mut parts = parts(dir.path(), Arc::new(MockUi::new()), None);
+    parts.services.capturer = capturer.clone();
+    let state = assemble_state(parts).unwrap();
+    capturer.set_layout(Ok(layout_of(vec![monitor(2, 0.0, 1000.0, 500.0, 3.0)])));
+    state.driver.refresh_monitors().unwrap();
+    let meta = FinishMeta {
+        capture: CaptureId(1),
+        monitor: MonitorId(2),
+        width: 1,
+        height: 1,
+        action: FinishAction::Done,
+    };
+    let shot = state.post.build_shot(&meta, vec![9; 4], None).unwrap();
+    assert_eq!(shot.scale.to_bits(), 3.0_f64.to_bits());
 }
 
 #[test]

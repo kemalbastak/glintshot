@@ -69,6 +69,18 @@ mod tests {
     }
 
     #[test]
+    fn replace_never_writes_into_the_old_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let shot = dir.path().join("shot.png");
+        let old = dir.path().join("old.png");
+        std::fs::write(&shot, b"old").unwrap();
+        std::fs::hard_link(&shot, &old).unwrap();
+        StdFs.replace(&shot, b"new").unwrap();
+        assert_eq!(std::fs::read(&shot).unwrap(), b"new");
+        assert_eq!(std::fs::read(&old).unwrap(), b"old");
+    }
+
+    #[test]
     fn replace_creates_a_missing_target_with_the_default_mode() {
         let dir = tempfile::tempdir().unwrap();
         let written = dir.path().join("written.png");
