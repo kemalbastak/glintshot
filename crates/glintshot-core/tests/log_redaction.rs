@@ -39,12 +39,14 @@ fn sentinel_never_logged() {
     use glintshot_core::capture::controller::{ControllerConfig, ControllerEvent, FinishAction};
     use glintshot_core::capture::driver::CaptureDriver;
     use glintshot_core::capture::export::FinishMeta;
+    use glintshot_core::capture::layout_cell::LayoutCell;
     use glintshot_core::capture::mock::{
         CaptureScript, DriverMocks, FrameFill, layout_of, monitor,
     };
     use glintshot_core::geometry::MonitorId;
     use glintshot_core::post_capture::mock::{DEFAULT_FOLDER, PostCaptureMocks};
     use glintshot_core::post_capture::{AfterCapture, CardAction};
+    use glintshot_core::save::SaveTarget;
     use glintshot_core::system::AppIdentity;
 
     const SENTINEL: &str = "SENTINEL-7f3a";
@@ -60,7 +62,7 @@ fn sentinel_never_logged() {
     let driver = CaptureDriver::new(
         mocks.deps(Arc::new(|_| {})),
         ControllerConfig::default(),
-        layout.clone(),
+        LayoutCell::new(layout.clone()),
     );
     let post = PostCaptureMocks::new(&mocks, layout);
     post.fs.add_dir(&folder);
@@ -107,6 +109,15 @@ fn sentinel_never_logged() {
         assert!(report.errors.is_empty(), "{:?}", report.errors);
         assert!(report.saved.is_some());
         service.card_action(shot.id, CardAction::Copy).unwrap();
+        let chosen = folder.join(format!("{SENTINEL}.webp"));
+        let saved = service
+            .save_shot(&shot, SaveTarget::Chosen(chosen.clone()))
+            .unwrap();
+        post.fs.set_modified(&chosen, 1);
+        let original = SaveTarget::Original(saved.saved_file().clone());
+        service.save_shot(&shot, original).unwrap();
+        let invalid = SaveTarget::Chosen(folder.join(format!("{SENTINEL}.gif")));
+        assert!(service.save_shot(&shot, invalid).is_err());
 
         post.fs.set_writable(&folder, false);
         post.fs.add_dir(Path::new(DEFAULT_FOLDER));

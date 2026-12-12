@@ -12,6 +12,7 @@ use glintshot_core::capture::controller::{
 };
 use glintshot_core::capture::driver::{CaptureDriver, DriverError, LayoutEnricher};
 use glintshot_core::capture::export::FinishMeta;
+use glintshot_core::capture::layout_cell::LayoutCell;
 use glintshot_core::capture::mock::{CaptureScript, DriverMocks, FrameFill, layout_of, monitor};
 use glintshot_core::capture::{CaptureError, CaptureId};
 use glintshot_core::clipboard::PasteInjector;
@@ -104,7 +105,7 @@ impl Rig {
         let driver = Arc::new(CaptureDriver::new(
             mocks.deps(menu_bar_enricher()),
             ControllerConfig::default(),
-            layout,
+            LayoutCell::new(layout),
         ));
         Self { mocks, driver }
     }

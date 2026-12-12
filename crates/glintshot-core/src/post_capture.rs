@@ -2,9 +2,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use crate::app_state::AppStateStore;
+use crate::app_state::{AppStateStore, SavedFile};
 use crate::capture::controller::{FinishAction, ToastKey};
 use crate::capture::export::FinishMeta;
+use crate::capture::layout_cell::LayoutCell;
 use crate::clipboard::{
     ClipboardBackend, ClipboardError, ClipboardFormat, ClipboardWrite, PrivacyMarkers,
 };
@@ -12,11 +13,11 @@ use crate::clock::{Clock, LocalDateTime};
 use crate::errors::PlatformError;
 use crate::filename::FilenameContext;
 use crate::fs_port::FsPort;
-use crate::geometry::{MonitorId, MonitorInfo, MonitorLayout};
+use crate::geometry::{MonitorId, MonitorInfo};
 use crate::image_ops::{ImageOpsError, PngSpeed, decode_png, encode_png, encode_tiff};
 use crate::quick_card::{AUTO_DISMISS_MS, DismissTimer};
 use crate::recents::{RecentsError, RecentsStore};
-use crate::save::{SaveError, SaveOutcome, SaveRequest, save_image};
+use crate::save::{SaveError, SaveOutcome, SaveRequest, SaveTarget, save_to};
 use crate::settings::{Settings, SettingsStore};
 use crate::shots::{Shot, ShotHolder, ShotId, ShotInit, ShotSource, ShotStore, UNSCALED};
 use crate::spans::{SPAN_CLIPBOARD_WRITE, record_export};
@@ -99,8 +100,6 @@ pub enum PostCaptureError {
     Encode(ImageOpsError),
 }
 
-pub type LayoutSource = Arc<dyn Fn() -> MonitorLayout + Send + Sync>;
-
 #[derive(Clone)]
 pub struct PostCaptureDeps {
     pub clipboard: Arc<dyn ClipboardBackend>,
@@ -115,7 +114,7 @@ pub struct PostCaptureDeps {
     pub recents: Arc<RecentsStore>,
     pub state: Arc<AppStateStore>,
     pub settings: Arc<SettingsStore>,
-    pub layout: LayoutSource,
+    pub layout: LayoutCell,
     pub default_folder: PathBuf,
 }
 
@@ -124,6 +123,17 @@ pub struct PostCaptureService {
     card: Mutex<Option<(ShotId, DismissTimer)>>,
     fallback_notified: Mutex<BTreeSet<PathBuf>>,
     last_shot_id: Mutex<u64>,
+}
+
+struct PipelineHold<'a> {
+    shots: &'a ShotStore,
+    shot: ShotId,
+}
+
+impl Drop for PipelineHold<'_> {
+    fn drop(&mut self) {
+        self.shots.release(self.shot, ShotHolder::Pipeline);
+    }
 }
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -165,7 +175,9 @@ impl PostCaptureService {
 
     fn export_scale(&self, monitor: MonitorId) -> f64 {
         let full_resolution = self.deps.settings.get().editor.save_retina_2x;
-        (self.deps.layout)()
+        self.deps
+            .layout
+            .get()
             .get(monitor)
             .map(|m| m.scale.get())
             .filter(|scale| full_resolution || *scale <= UNSCALED)
@@ -178,6 +190,7 @@ impl PostCaptureService {
         action: FinishAction,
         export_ms: Option<u32>,
     ) -> PostCaptureReport {
+        let _pipeline = self.pipeline_hold(shot);
         if let Some(ms) = export_ms {
             record_export(ms);
         }
@@ -212,8 +225,50 @@ impl PostCaptureService {
                 report.errors.push(error);
             }
         }
-        self.deps.shots.release(shot.id, ShotHolder::Pipeline);
         report
+    }
+
+    pub fn copy_shot(&self, shot: &Arc<Shot>) -> Result<(), PostCaptureError> {
+        let _pipeline = self.pipeline_hold(shot);
+        let folder = self.deps.settings.get().general.save.folder;
+        self.copy(shot)
+            .inspect_err(|error| self.surface(shot, &folder, error))
+    }
+
+    pub fn save_shot(
+        &self,
+        shot: &Arc<Shot>,
+        target: SaveTarget,
+    ) -> Result<SaveOutcome, PostCaptureError> {
+        let _pipeline = self.pipeline_hold(shot);
+        let settings = self.deps.settings.get();
+        let configured = &settings.general.save.folder;
+        self.save_into(shot, &settings, configured, &target)
+            .inspect_err(|error| {
+                let folder = match &target {
+                    SaveTarget::Configured => None,
+                    SaveTarget::Original(original) => original.path.parent(),
+                    SaveTarget::Chosen(path) => path.parent(),
+                };
+                self.surface(shot, folder.unwrap_or(configured), error);
+            })
+    }
+
+    pub fn report_finish_failure(&self, error: &ImageOpsError) {
+        let key = match error {
+            ImageOpsError::TooLarge { .. } => ToastKey::TooLarge,
+            ImageOpsError::BadBuffer { .. }
+            | ImageOpsError::Encode { .. }
+            | ImageOpsError::ZeroSize => ToastKey::CaptureFailed,
+        };
+        self.toast(key, BTreeMap::new(), None, None);
+    }
+
+    fn pipeline_hold(&self, shot: &Shot) -> PipelineHold<'_> {
+        PipelineHold {
+            shots: &self.deps.shots,
+            shot: shot.id,
+        }
     }
 
     pub fn close_toast(&self, id: ToastId) {
@@ -306,7 +361,7 @@ impl PostCaptureService {
     ) -> Result<SaveOutcome, PostCaptureError> {
         let shot = self.stored(shot)?;
         let settings = self.deps.settings.get();
-        self.save_into(&shot, &settings, folder)
+        self.save_into(&shot, &settings, folder, &SaveTarget::Configured)
     }
 
     pub fn open_recent(&self, id: ShotId) -> Result<QuickCardView, PostCaptureError> {
@@ -317,27 +372,30 @@ impl PostCaptureService {
             .map_err(PostCaptureError::Recents)?;
         let (rgba, width, height) = decode_png(&png).map_err(PostCaptureError::Encode)?;
         let monitor = self.card_monitor(None).map_err(PostCaptureError::Ui)?;
-        let created_unix_ms = self
+        let entry = self
             .deps
             .recents
             .list()
-            .iter()
+            .into_iter()
             .find(|entry| entry.id == id)
-            .map_or_else(|| self.deps.clock.unix_ms(), |entry| entry.created_unix_ms);
+            .ok_or(PostCaptureError::UnknownShot { id: id.0 })?;
         let shot = Shot::new(ShotInit {
             id,
             width,
             height,
             monitor: Some(monitor.id),
-            created_unix_ms,
+            created_unix_ms: entry.created_unix_ms,
             source_app: None,
             source: ShotSource::Recent,
-            scale: UNSCALED,
+            scale: entry.scale,
             place: None,
             rgba,
             png,
         });
         let shot = self.store(shot, ShotHolder::Card);
+        if let Some(saved) = entry.saved {
+            self.deps.shots.set_saved(id, saved);
+        }
         self.present_card(&shot, CardStatus::Plain, &monitor)
             .inspect_err(|_| {
                 self.deps.shots.release(id, ShotHolder::Card);
@@ -446,7 +504,8 @@ impl PostCaptureService {
     }
 
     fn save(&self, shot: &Shot, settings: &Settings) -> Result<SaveOutcome, PostCaptureError> {
-        self.save_into(shot, settings, &settings.general.save.folder)
+        let configured = &settings.general.save.folder;
+        self.save_into(shot, settings, configured, &SaveTarget::Configured)
     }
 
     fn save_into(
@@ -454,8 +513,10 @@ impl PostCaptureService {
         shot: &Shot,
         settings: &Settings,
         configured: &Path,
+        target: &SaveTarget,
     ) -> Result<SaveOutcome, PostCaptureError> {
         let save = &settings.general.save;
+        let counter = self.peek_save_counter();
         let rgba = shot.pixels().map_err(PostCaptureError::Encode)?;
         let request = SaveRequest {
             rgba: &rgba,
@@ -467,17 +528,29 @@ impl PostCaptureService {
             pattern: &save.filename_pattern,
             ctx: FilenameContext {
                 now: self.local_now(),
-                counter: self.next_save_counter(),
+                counter,
                 app: shot.source_app.as_ref().map(|app| app.name.as_str()),
             },
         };
         let outcome =
-            save_image(self.deps.fs.as_ref(), &request).map_err(PostCaptureError::Save)?;
+            save_to(self.deps.fs.as_ref(), &request, target).map_err(PostCaptureError::Save)?;
+        self.commit_save_counter(counter);
+        self.record_saved(shot, outcome.saved_file());
         if outcome.used_fallback && locked(&self.fallback_notified).insert(configured.to_owned()) {
             let params = BTreeMap::from([(FOLDER_PARAM, outcome.folder_display.clone())]);
             self.toast(ToastKey::SaveFolderFallback, params, None, shot.monitor);
         }
         Ok(outcome)
+    }
+
+    fn record_saved(&self, shot: &Shot, file: &SavedFile) {
+        if matches!(shot.source, ShotSource::EditorExport { .. }) {
+            return;
+        }
+        self.deps.shots.set_saved(shot.id, file.clone());
+        if let Err(error) = self.deps.recents.set_saved(shot.id, file.clone()) {
+            tracing::warn!(code = "recents_failed", error = %error);
+        }
     }
 
     fn surface(&self, shot: &Shot, folder: &Path, error: &PostCaptureError) {
@@ -517,7 +590,7 @@ impl PostCaptureService {
         monitor: Option<MonitorId>,
     ) -> Option<ToastId> {
         let (spec, evicted) = self.deps.toasts.open(key, params, action);
-        let layout = (self.deps.layout)();
+        let layout = self.deps.layout.get();
         let shown = match self
             .deps
             .ui
@@ -543,21 +616,22 @@ impl PostCaptureService {
         })
     }
 
-    fn next_save_counter(&self) -> u64 {
-        self.deps
+    fn peek_save_counter(&self) -> u64 {
+        self.deps.state.snapshot().save_counter.saturating_add(1)
+    }
+
+    fn commit_save_counter(&self, used: u64) {
+        let stored = self
+            .deps
             .state
-            .update(|s| {
-                s.save_counter = s.save_counter.saturating_add(1);
-                s.save_counter
-            })
-            .unwrap_or_else(|error| {
-                tracing::warn!(code = "save_counter_persist_failed", error = %error);
-                self.deps.state.snapshot().save_counter.saturating_add(1)
-            })
+            .update(|s| s.save_counter = s.save_counter.max(used));
+        if let Err(error) = stored {
+            tracing::warn!(code = "save_counter_persist_failed", error = %error);
+        }
     }
 
     fn card_monitor(&self, preferred: Option<MonitorId>) -> Result<MonitorInfo, UiError> {
-        let layout = (self.deps.layout)();
+        let layout = self.deps.layout.get();
         preferred
             .and_then(|id| layout.get(id))
             .or_else(|| {
@@ -657,10 +731,11 @@ mod tests {
     use crate::capture::mock::{DriverMocks, layout_of, monitor};
     use crate::clipboard::ClipboardFormat;
     use crate::clock::MockClock;
-    use crate::fs_port::mock::MockFs;
+    use crate::fs_port::FsError;
+    use crate::fs_port::mock::{FsOp, MockFs};
     use crate::geometry::MonitorId;
-    use crate::settings::Platform;
-    use crate::shots::ShotHolder;
+    use crate::settings::{Platform, SettingsPatch};
+    use crate::shots::{EditorId, ShotHolder};
     use crate::ui_port::mock::{UiCall, UiMethod};
     use crate::ui_port::{ScheduledEvent, ToastAction};
 
@@ -1176,6 +1251,227 @@ mod tests {
         assert_eq!(rig.post.clipboard.writes().len(), 0);
         assert_eq!(rig.toast_keys(), []);
         assert_eq!(rig.post.state.snapshot().save_counter, 1);
+    }
+
+    impl Rig {
+        fn block_default_folder(&self, blocked: bool) {
+            let default = Path::new(mock::DEFAULT_FOLDER);
+            self.post.fs.add_dir(default);
+            self.post.fs.set_writable(default, !blocked);
+        }
+
+        fn save_counter(&self) -> u64 {
+            self.post.state.snapshot().save_counter
+        }
+
+        fn recent_saved(&self) -> Option<SavedFile> {
+            self.post.recents.list()[0].saved.clone()
+        }
+
+        fn editor_export(&self) -> Arc<Shot> {
+            let template = self.shot();
+            let shot = Shot::new(ShotInit {
+                id: ShotId(50),
+                width: 2,
+                height: 1,
+                monitor: None,
+                created_unix_ms: 1,
+                source_app: None,
+                source: ShotSource::EditorExport {
+                    editor: EditorId(1),
+                    revision: 3,
+                    then_close: false,
+                },
+                scale: UNSCALED,
+                place: None,
+                rgba: vec![10; 8],
+                png: template.png().to_vec(),
+            });
+            self.driver.shots.insert(shot, ShotHolder::Pipeline).0
+        }
+    }
+
+    #[test]
+    fn failed_save_keeps_counter() {
+        let rig = rig();
+        rig.post
+            .settings
+            .apply(SettingsPatch::SetFilenamePattern("n{n}".to_owned()))
+            .unwrap();
+        rig.block_default_folder(true);
+        let shot = rig.shown_card();
+        for _ in 0..2 {
+            assert!(rig.service.card_action(shot.id, CardAction::Save).is_err());
+        }
+        assert_eq!(rig.save_counter(), 0);
+
+        rig.block_default_folder(false);
+        rig.service.card_action(shot.id, CardAction::Save).unwrap();
+        assert_eq!(rig.save_counter(), 1);
+        let names: Vec<_> = rig
+            .post
+            .fs
+            .files_in(Path::new(mock::DEFAULT_FOLDER))
+            .iter()
+            .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, ["n1.png"]);
+    }
+
+    #[test]
+    fn card_save_updates_recent_saved() {
+        let rig = rig();
+        let shot = rig.shown_card();
+        assert_eq!(rig.recent_saved(), None);
+        rig.service.card_action(shot.id, CardAction::Save).unwrap();
+        let saved = rig.recent_saved().unwrap();
+        assert_eq!(rig.post.fs.stamp(&saved.path), Ok(saved.stamp));
+        assert_eq!(rig.driver.shots.saved(shot.id), Some(saved));
+    }
+
+    #[test]
+    fn overlay_and_folder_change_saves_update_recent_saved() {
+        let rig = rig();
+        let shot = rig.shot();
+        let report = rig.service.run(&shot, FinishAction::Save, None);
+        let first = report.saved.unwrap().saved_file().clone();
+        assert_eq!(rig.recent_saved(), Some(first));
+
+        let chosen = Path::new("/Users/me/Chosen");
+        rig.post.fs.add_dir(chosen);
+        let moved = rig
+            .service
+            .save_after_folder_change(shot.id, chosen)
+            .unwrap();
+        assert_eq!(rig.recent_saved().as_ref(), Some(moved.saved_file()));
+    }
+
+    #[test]
+    fn copy_shot_and_save_shot_release_the_pipeline_on_every_path() {
+        let rig = rig();
+        let copied = rig.shot();
+        assert_eq!(rig.service.copy_shot(&copied), Ok(()));
+        assert!(rig.driver.shots.get(copied.id).is_none());
+        assert_eq!(rig.post.clipboard.writes().len(), 1);
+
+        let saved = rig.shot();
+        rig.service
+            .save_shot(&saved, SaveTarget::Configured)
+            .unwrap();
+        assert!(rig.driver.shots.get(saved.id).is_none());
+        assert_eq!(rig.toast_keys(), []);
+
+        rig.post
+            .clipboard
+            .set_fail(Some(ClipboardError::Unavailable));
+        let refused = rig.shot();
+        assert!(matches!(
+            rig.service.copy_shot(&refused),
+            Err(PostCaptureError::Clipboard(_))
+        ));
+        assert!(rig.driver.shots.get(refused.id).is_none());
+        assert_eq!(rig.toast_keys(), [ToastKey::ClipboardFailed]);
+
+        rig.block_default_folder(true);
+        let failed = rig.shot();
+        assert!(
+            rig.service
+                .save_shot(&failed, SaveTarget::Configured)
+                .is_err()
+        );
+        let spec = rig.toast_specs().pop().unwrap();
+        assert_eq!(spec.key, ToastKey::SaveFailed);
+        assert!(rig.driver.shots.get(failed.id).is_some());
+        rig.service.close_toast(spec.id);
+        assert!(rig.driver.shots.get(failed.id).is_none());
+    }
+
+    #[test]
+    fn save_shot_writes_to_the_given_target() {
+        let rig = rig();
+        let shot = rig.shown_card();
+        let chosen = PathBuf::from("/Users/me/Elsewhere/mine.png");
+        rig.post.fs.add_dir(chosen.parent().unwrap());
+        let outcome = rig
+            .service
+            .save_shot(&shot, SaveTarget::Chosen(chosen.clone()))
+            .unwrap();
+        assert_eq!(outcome.path(), chosen);
+        assert_eq!(rig.recent_saved().as_ref(), Some(outcome.saved_file()));
+
+        let original = outcome.saved_file().clone();
+        let again = rig
+            .service
+            .save_shot(&shot, SaveTarget::Original(original))
+            .unwrap();
+        assert_eq!(again.path(), chosen);
+
+        let invalid = SaveTarget::Chosen(PathBuf::from("/Users/me/Elsewhere/mine.gif"));
+        assert_eq!(
+            rig.service.save_shot(&shot, invalid).map(|o| o.file_name),
+            Err(PostCaptureError::Save(SaveError::TargetInvalid))
+        );
+        let spec = rig.toast_specs().pop().unwrap();
+        assert_eq!(spec.params["folder"], "Elsewhere");
+    }
+
+    #[test]
+    fn an_editor_export_save_does_not_become_the_saved_file_of_a_shot() {
+        let rig = rig();
+        let shot = rig.editor_export();
+        rig.driver.shots.hold(shot.id, ShotHolder::Toast);
+        rig.service.run(&shot, FinishAction::Copy, None);
+        rig.service
+            .save_shot(&shot, SaveTarget::Configured)
+            .unwrap();
+        assert_eq!(rig.driver.shots.saved(shot.id), None);
+        assert_eq!(rig.recent_saved(), None);
+        assert_eq!(rig.save_counter(), 1);
+    }
+
+    #[test]
+    fn a_failed_recents_update_does_not_fail_the_save() {
+        let rig = rig();
+        let shot = rig.shown_card();
+        rig.post.fs.fail(
+            FsOp::WriteAtomic,
+            Path::new("/data/state.json"),
+            FsError::NoSpace,
+        );
+        let (saved, trace) = crate::spans::trace_capture::capture_trace(|| {
+            rig.service.card_action(shot.id, CardAction::Save)
+        });
+        assert!(saved.is_ok());
+        assert!(rig.driver.shots.saved(shot.id).is_some());
+        assert!(trace.contains("recents_failed") && trace.contains("save_counter_persist_failed"));
+        assert_eq!(rig.toast_keys(), []);
+    }
+
+    #[test]
+    fn report_finish_failure_shows_a_toast() {
+        let rig = rig();
+        rig.service.report_finish_failure(&ImageOpsError::ZeroSize);
+        rig.service
+            .report_finish_failure(&ImageOpsError::TooLarge { pixels: 1 });
+        assert_eq!(
+            rig.toast_keys(),
+            [ToastKey::CaptureFailed, ToastKey::TooLarge]
+        );
+    }
+
+    #[test]
+    fn open_recent_restores_the_scale_and_the_saved_file() {
+        let rig = rig();
+        let shot = rig.shot_on(1);
+        rig.service.run(&shot, FinishAction::Save, None);
+        rig.service.card_action(shot.id, CardAction::Close).unwrap();
+        assert_eq!(rig.driver.shots.len(), 0);
+
+        rig.service.open_recent(shot.id).unwrap();
+        let reopened = rig.driver.shots.get(shot.id).unwrap();
+        assert_eq!(reopened.scale.to_bits(), 2.0_f64.to_bits());
+        assert!(rig.recent_saved().is_some());
+        assert_eq!(rig.driver.shots.saved(shot.id), rig.recent_saved());
     }
 
     #[test]

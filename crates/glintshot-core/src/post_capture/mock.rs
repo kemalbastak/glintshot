@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use super::{AfterCapture, PostCaptureDeps, PostCaptureService};
 use crate::app_state::AppStateStore;
+use crate::capture::layout_cell::LayoutCell;
 use crate::capture::mock::DriverMocks;
 use crate::clipboard::mock::MockClipboard;
 use crate::fs_port::mock::MockFs;
@@ -67,7 +68,7 @@ impl PostCaptureMocks {
             recents: Arc::clone(&recents),
             state: Arc::clone(&state),
             settings: Arc::clone(&settings),
-            layout: Arc::new(move || layout.clone()),
+            layout: LayoutCell::new(layout),
             default_folder: PathBuf::from(DEFAULT_FOLDER),
         };
         Self {

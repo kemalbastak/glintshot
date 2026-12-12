@@ -8,6 +8,7 @@ use super::controller::{
     ToastKey,
 };
 use super::frame_cache::{FrameCache, FrameMeta};
+use super::layout_cell::LayoutCell;
 use super::{CaptureError, CaptureId, Capturer, check_capture_budget};
 use crate::clock::Clock;
 use crate::geometry::{MonitorLayout, TopologyDiff, topology_diff};
@@ -84,7 +85,7 @@ pub struct CaptureDriver {
     controller: Mutex<CaptureController>,
     deps: DriverDeps,
     previous_app: Mutex<Option<AppIdentity>>,
-    layout: Mutex<MonitorLayout>,
+    layout: LayoutCell,
     measured: Mutex<Option<(CaptureId, HotkeyPress)>>,
     capture_in_flight: AtomicBool,
     close_in_flight: AtomicBool,
@@ -95,12 +96,12 @@ fn recovered<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl CaptureDriver {
-    pub fn new(deps: DriverDeps, cfg: ControllerConfig, layout: MonitorLayout) -> Self {
+    pub fn new(deps: DriverDeps, cfg: ControllerConfig, layout: LayoutCell) -> Self {
         Self {
             controller: Mutex::new(CaptureController::new(cfg)),
             deps,
             previous_app: Mutex::new(None),
-            layout: Mutex::new(layout),
+            layout,
             measured: Mutex::new(None),
             capture_in_flight: AtomicBool::new(false),
             close_in_flight: AtomicBool::new(false),
@@ -204,7 +205,7 @@ impl CaptureDriver {
     }
 
     pub fn layout(&self) -> MonitorLayout {
-        recovered(&self.layout).clone()
+        self.layout.get()
     }
 
     pub fn active_capture(&self) -> Option<CaptureId> {
@@ -346,10 +347,8 @@ impl CaptureDriver {
     fn reload_layout(&self) -> Result<(TopologyDiff, MonitorLayout), CaptureError> {
         let mut new = self.deps.capturer.monitors()?;
         (self.deps.enrich_layout)(&mut new);
-        let mut current = recovered(&self.layout);
-        let diff = topology_diff(&current, &new);
-        *current = new.clone();
-        Ok((diff, new))
+        let previous = self.layout.replace(new.clone());
+        Ok((topology_diff(&previous, &new), new))
     }
 
     fn capture_all(&self, capture: CaptureId) -> ControllerEvent {
@@ -464,8 +463,25 @@ mod tests {
         Arc::new(CaptureDriver::new(
             mocks.deps(Arc::new(|_| {})),
             ControllerConfig::default(),
-            layout,
+            LayoutCell::new(layout),
         ))
+    }
+
+    #[test]
+    fn refreshed_monitors_reach_the_shared_layout() {
+        let before = layout_of(vec![monitor(1, 0.0, 4.0, 3.0, 2.0)]);
+        let after = layout_of(vec![monitor(2, 0.0, 5.0, 3.0, 1.0)]);
+        let mocks = DriverMocks::new(before.clone(), 77);
+        let cell = LayoutCell::new(before);
+        let driver = CaptureDriver::new(
+            mocks.deps(Arc::new(|_| {})),
+            ControllerConfig::default(),
+            cell.clone(),
+        );
+        mocks.capturer.set_layout(Ok(after.clone()));
+        assert!(!driver.refresh_monitors().unwrap().is_empty());
+        assert_eq!(cell.get(), after);
+        assert_eq!(driver.layout(), after);
     }
 
     #[test]

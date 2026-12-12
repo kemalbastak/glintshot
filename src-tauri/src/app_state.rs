@@ -5,6 +5,7 @@ use glintshot_core::app_state::AppStateStore;
 use glintshot_core::capture::controller::ControllerConfig;
 use glintshot_core::capture::driver::{CaptureDriver, DriverDeps, LayoutEnricher};
 use glintshot_core::capture::frame_cache::{FrameCache, FrameEncoding};
+use glintshot_core::capture::layout_cell::LayoutCell;
 use glintshot_core::geometry::MonitorLayout;
 use glintshot_core::i18n::{self as core_i18n, I18nError, Translator};
 use glintshot_core::post_capture::{PostCaptureDeps, PostCaptureService};
@@ -152,15 +153,35 @@ pub fn assemble_state(parts: StateParts) -> Result<AppState, SetupError> {
         Arc::clone(&flags),
         Arc::clone(&ui),
     ));
+    let layout = LayoutCell::new(layout);
+    let post = Arc::new(PostCaptureService::new(PostCaptureDeps {
+        clipboard: Arc::clone(&services.clipboard),
+        sound: Arc::clone(&services.sound),
+        ui: Arc::clone(&ui),
+        fs,
+        clock: Arc::clone(&clock),
+        scheduler: Arc::clone(&scheduler),
+        app_info: Arc::clone(&services.app_info),
+        toasts: Arc::clone(&toasts),
+        shots: Arc::clone(&shots),
+        recents: Arc::clone(&recents),
+        state: Arc::clone(&app_state),
+        settings: Arc::clone(&settings),
+        layout: layout.clone(),
+        default_folder: Settings::defaults(platform, &paths.pictures)
+            .general
+            .save
+            .folder,
+    }));
     let driver = Arc::new(CaptureDriver::new(
         DriverDeps {
             capturer: Arc::clone(&services.capturer),
             permission: Arc::clone(&services.permissions),
             system: Arc::clone(&services.system_events),
             app_info: Arc::clone(&services.app_info),
-            clock: Arc::clone(&clock),
+            clock,
             ui: Arc::clone(&ui),
-            scheduler: Arc::clone(&scheduler),
+            scheduler,
             frames: Arc::clone(&frames),
             hotkeys,
             toasts: Arc::clone(&toasts),
@@ -169,26 +190,6 @@ pub fn assemble_state(parts: StateParts) -> Result<AppState, SetupError> {
         ControllerConfig::default(),
         layout,
     ));
-    let layout_driver = Arc::clone(&driver);
-    let post = Arc::new(PostCaptureService::new(PostCaptureDeps {
-        clipboard: Arc::clone(&services.clipboard),
-        sound: Arc::clone(&services.sound),
-        ui: Arc::clone(&ui),
-        fs,
-        clock,
-        scheduler,
-        app_info: Arc::clone(&services.app_info),
-        toasts: Arc::clone(&toasts),
-        shots: Arc::clone(&shots),
-        recents: Arc::clone(&recents),
-        state: Arc::clone(&app_state),
-        settings: Arc::clone(&settings),
-        layout: Arc::new(move || layout_driver.layout()),
-        default_folder: Settings::defaults(platform, &paths.pictures)
-            .general
-            .save
-            .folder,
-    }));
 
     Ok(AppState {
         settings,
