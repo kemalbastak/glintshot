@@ -16,7 +16,11 @@ declare global {
   }
 }
 
-export function routeTauriEvents(windowLabel: string, onCommand: CommandHandler = () => null) {
+export function routeTauriEvents(
+  windowLabel: string,
+  onCommand: CommandHandler = () => null,
+  hostReady?: Promise<void>,
+) {
   const listeners = new Map<number, Listener>();
 
   mockWindows(windowLabel);
@@ -24,8 +28,11 @@ export function routeTauriEvents(windowLabel: string, onCommand: CommandHandler 
     const args = (payload ?? {}) as Record<string, unknown>;
     if (cmd === 'plugin:event|listen') {
       const listener = args as unknown as Listener;
-      listeners.set(listener.handler, listener);
-      return listener.handler;
+      const register = (): number => {
+        listeners.set(listener.handler, listener);
+        return listener.handler;
+      };
+      return hostReady ? hostReady.then(register) : register();
     }
     if (cmd === 'plugin:event|unlisten') {
       listeners.delete(args.eventId as number);

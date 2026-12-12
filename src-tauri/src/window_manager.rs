@@ -881,6 +881,39 @@ mod tests {
         assert_eq!(placement.present(first), second);
     }
 
+    #[cfg(feature = "test-harness")]
+    #[test]
+    fn a_toast_after_any_hide_of_the_card_window_chooses_the_monitor() {
+        use std::collections::BTreeMap;
+
+        use glintshot_core::capture::controller::ToastKey;
+
+        let app = tauri::test::mock_app();
+        WebviewWindowBuilder::new(&app, QUICK_CARD_LABEL, WebviewUrl::default())
+            .build()
+            .unwrap();
+        let manager = WindowManager::new(app.handle().clone());
+        let area = work_area(1440.0, 860.0);
+
+        manager.card().move_to(area.unwrap());
+        manager.hide_quick_card().unwrap();
+        assert_eq!(manager.card().area, None);
+
+        manager.card().move_to(area.unwrap());
+        manager.hide_quick_card_view().unwrap();
+        assert_eq!(manager.card().area, None);
+
+        let next = monitor(2, 1728.0, 800.0, 600.0, 1.0);
+        let toast = ToastSpec {
+            id: ToastId(1),
+            key: ToastKey::CaptureFailed,
+            params: BTreeMap::new(),
+            action: None,
+        };
+        manager.toast(&toast, Some(&next)).unwrap();
+        assert_eq!(manager.card().present(area), Some(next.logical));
+    }
+
     #[test]
     fn primary_work_area_backs_the_card_placement() {
         let mut primary = monitor(1, 0.0, 1728.0, 1117.0, 2.0);

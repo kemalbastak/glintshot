@@ -1070,7 +1070,7 @@ fn a_hotkey_press_is_not_measured_against_a_later_capture() {
     let closed = trace
         .text
         .lines()
-        .position(|line| line.contains("hotkey{") && line.contains("close"));
+        .position(|line| line.contains("hotkey{capture=1}: ") && line.contains("close"));
     let presented = trace
         .text
         .lines()

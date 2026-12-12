@@ -215,8 +215,13 @@ describe('quick card page start', () => {
       if (name === 'quick_card_ready') listening = names.map((event) => events.listening(event));
       return null;
     });
+    let acceptListeners = (): void => undefined;
+    const hostReady = new Promise<void>((resolve) => (acceptListeners = resolve));
+    events = routeTauriEvents('quick-card', command, hostReady);
     wrapper = mount(QuickCardApp, { global: { plugins: [createAppI18n('en')] } });
+    await flushPromises();
     expect(callsTo('quick_card_ready')).toEqual([]);
+    acceptListeners();
     await flushPromises();
     expect(callsTo('quick_card_ready')).toHaveLength(1);
     expect(listening).toEqual([true, true, true, true]);
