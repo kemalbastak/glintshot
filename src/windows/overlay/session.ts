@@ -426,7 +426,8 @@ export class OverlaySession {
     } else if (drag === 'select') {
       const clicked = this.isClicking(run);
       const released = selUp(this.current.selection, p, modifiers(input), run.bounds);
-      if (clicked || released.cancelled) this.selectWindowOrCancel(run);
+      if (clicked) this.selectWindowOrCancel(run);
+      else if (released.cancelled) this.keepStartOrCancel();
       else this.setSelection(released.state);
     }
   }
@@ -439,8 +440,7 @@ export class OverlaySession {
     if (drag === 'draw') {
       run.engine.setTool(run.engine.snapshot.tool);
     } else if (drag === 'select') {
-      const { start } = this.current.selection;
-      this.setSelection(start ? { ...initialSel, phase: 'selected', rect: start } : clearSel());
+      this.restoreStart();
     }
   }
 
@@ -647,6 +647,7 @@ export class OverlaySession {
   private trackPointer(run: Run, input: PointerInput): Pt {
     const { scale } = run.event.monitor;
     run.cursor = clampPt({ x: input.clientX * scale, y: input.clientY * scale }, run.bounds);
+    if (run.pressedAt && !isClick(run.pressedAt, run.cursor)) run.pressedAt = null;
     return roundPt(run.cursor);
   }
 
@@ -661,9 +662,7 @@ export class OverlaySession {
   }
 
   private isClicking(run: Run): boolean {
-    const { phase } = this.current.selection;
-    if (phase !== 'creating' || !run.pressedAt || !run.cursor) return false;
-    return isClick(run.pressedAt, run.cursor);
+    return this.current.selection.phase === 'creating' && run.pressedAt !== null;
   }
 
   private windowUnderCursor(run: Run): WindowRectView | null {
@@ -680,6 +679,16 @@ export class OverlaySession {
     if (hovered === run.hovered) return;
     run.hovered = hovered;
     this.update({ hoveredWindow: hovered && boxOf(hovered) });
+  }
+
+  private restoreStart(): void {
+    const { start } = this.current.selection;
+    this.setSelection(start ? { ...initialSel, phase: 'selected', rect: start } : clearSel());
+  }
+
+  private keepStartOrCancel(): void {
+    this.restoreStart();
+    if (!this.current.selection.rect) void this.cancel();
   }
 
   private selectWindowOrCancel(run: Run): void {

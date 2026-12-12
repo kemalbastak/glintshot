@@ -529,10 +529,38 @@ describe('overlay windows', () => {
     }
   });
 
-  it('selects the window under the pointer after a drag without a height', async () => {
-    const { session } = await started(beginEvent({ windows }));
-    drag(session, [2, 10], [20, 10]);
-    expect(session.view.selection.rect).toEqual(front);
+  it('picks no window after a drag that passed the click distance', async () => {
+    for (const event of [beginEvent({ windows }), windowMode()]) {
+      for (const path of [[at(20, 10)], [at(30, 20), at(2, 10)]]) {
+        const { session, bridge } = await started(event);
+        session.pointerDown(at(2, 10));
+        for (const point of path) session.pointerMove(point);
+        expect(session.view.hoveredWindow).toBeNull();
+        session.pointerUp(path.at(-1) ?? at(2, 10));
+        expect(session.view.selection.rect).toBeNull();
+        expect(bridge.cancel).toHaveBeenCalledExactlyOnceWith(4);
+      }
+    }
+  });
+
+  it('keeps the selection when a handle drag collapses it', async () => {
+    for (const mode of ['area', 'window'] as const) {
+      const { session, bridge } = await withSelection(beginEvent({ mode, windows }));
+      const collapses = [
+        { handle: at(60, 40), release: at(10, 10) },
+        { handle: at(60, 40), release: at(10.5, 30) },
+        { handle: at(60, 40), release: at(40, 10) },
+        { handle: at(35, 40), release: at(35, 10) },
+      ];
+      for (const { handle, release } of collapses) {
+        session.pointerDown(handle);
+        session.pointerMove(release);
+        session.pointerUp(release);
+        const kept = { phase: 'selected', rect: selection };
+        expect(session.view.selection, mode).toMatchObject(kept);
+      }
+      expect(bridge.cancel).not.toHaveBeenCalled();
+    }
   });
 
   it('picks windows in monitor pixels whatever the origin and scale of the monitor', async () => {
@@ -683,6 +711,8 @@ describe('overlay windows', () => {
       press(session, 'ArrowLeft');
     };
     expect(await sourceAfter(movedBack)).toMatchObject({ source: 'window' });
+    const collapsed = (session: OverlaySession): void => drag(session, [40, 25], [10, 5]);
+    expect(await sourceAfter(collapsed)).toMatchObject({ source: 'window', rect: front });
     const redrawn = (session: OverlaySession): void => {
       press(session, 'Escape');
       drag(session, [10, 5], [40, 25]);
