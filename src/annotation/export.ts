@@ -1,9 +1,11 @@
 import Konva from 'konva';
-import { stepNumbers, type AnnotationDoc } from './document';
+import type { AssetStore } from './assets';
+import { composeBase, documentArea, regionOrigin } from './base-layer';
+import { isBaseShape, stepNumbers, type AnnotationDoc } from './document';
 import { intersect, roundBox } from './geometry';
-import { assertFrame, copyRows, fillCells, mosaicCells } from './mosaic';
+import { assertFrame } from './mosaic';
 import { createNode, nodeSpec } from './renderer/nodes';
-import type { Box, FramePixels, Shape } from './types';
+import type { Box, FramePixels } from './types';
 
 export interface ExportInput {
   frame: FramePixels;
@@ -11,6 +13,7 @@ export interface ExportInput {
   doc: AnnotationDoc;
   scale: number;
   retina2x: boolean;
+  assets?: AssetStore;
 }
 
 export interface ExportedBitmap {
@@ -43,31 +46,14 @@ export function outputSize(
   };
 }
 
-type MosaicShape = Extract<Shape, { kind: 'mosaic' }>;
-
-function applyMosaic(out: PreparedFrame, frame: FramePixels, sel: Box, m: MosaicShape): void {
-  const box = roundBox(m.box);
-  const visible = intersect(box, sel);
-  const cells = visible && mosaicCells(frame, box, m.block, visible);
-  if (cells) fillCells(frame, { x: 0, y: 0 }, out, sel, cells, visible);
-}
-
 export function prepareFrame(input: ExportInput): PreparedFrame {
   const { frame, doc } = input;
   assertFrame(frame);
   assertScale(input.scale);
-  const sel = intersect(roundBox(input.selection), {
-    x: 0,
-    y: 0,
-    width: frame.width,
-    height: frame.height,
-  });
+  const shown = documentArea(frame, doc);
+  const sel = shown && intersect(roundBox(input.selection), shown);
   if (!sel) throw new RangeError('selection does not intersect the frame');
-  const out: PreparedFrame = { ...sel, data: copyRows(frame, sel) };
-  for (const shape of doc.shapes) {
-    if (shape.kind === 'mosaic') applyMosaic(out, frame, sel, shape);
-  }
-  return out;
+  return { ...sel, data: composeBase(frame, doc, input.assets, sel) };
 }
 
 function context2d(canvas: HTMLCanvasElement): CanvasRenderingContext2D {
@@ -94,7 +80,8 @@ export async function exportSelection(
 ): Promise<ExportedBitmap> {
   const prepared = prepareFrame(input);
   const { width, height } = prepared;
-  const shapes = input.doc.shapes.filter((s) => s.kind !== 'mosaic');
+  const shapes = input.doc.shapes.filter((s) => !isBaseShape(s));
+  const origin = regionOrigin(input.doc);
   if (shapes.some((s) => s.kind === 'text' || s.kind === 'step')) await document.fonts?.ready;
   const background = canvasOf(width, height);
   context2d(background).putImageData(new ImageData(prepared.data, width, height), 0, 0);
@@ -111,7 +98,11 @@ export async function exportSelection(
         perfectDrawEnabled: false,
       }),
     );
-    const annotations = new Konva.Group({ x: -prepared.x, y: -prepared.y, listening: false });
+    const annotations = new Konva.Group({
+      x: origin.x - prepared.x,
+      y: origin.y - prepared.y,
+      listening: false,
+    });
     const numbers = stepNumbers(input.doc);
     for (const shape of shapes) {
       annotations.add(createNode(nodeSpec(shape, numbers.get(shape.id), input.scale)));

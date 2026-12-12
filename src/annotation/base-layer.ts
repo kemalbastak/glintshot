@@ -23,6 +23,11 @@ export function regionOrigin(doc: AnnotationDoc): Pt {
   return doc.region ? { x: Math.round(doc.region.x), y: Math.round(doc.region.y) } : frameOrigin;
 }
 
+export function documentArea(frame: FramePixels, doc: AnnotationDoc): Box | null {
+  const whole = { x: 0, y: 0, width: frame.width, height: frame.height };
+  return doc.region ? intersect(roundBox(doc.region), whole) : whole;
+}
+
 function inFrame(box: Box, at: Pt): Box {
   return { ...box, x: box.x + at.x, y: box.y + at.y };
 }

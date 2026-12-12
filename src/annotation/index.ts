@@ -77,6 +77,7 @@ export { AnnotationEngine } from './engine';
 export type { EngineListener, EngineOptions, EngineSnapshot, ToolDefaults } from './engine';
 export { KonvaRenderer } from './renderer/konva-renderer';
 export { ChromeRenderer } from './renderer/chrome';
+export { composeBase } from './base-layer';
 export { exportSelection, outputSize, prepareFrame } from './export';
 export type { ExportedBitmap, ExportInput, PreparedFrame } from './export';
 export { TextEditorOverlay } from './text-editor';

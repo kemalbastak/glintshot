@@ -4,7 +4,8 @@ import type { AnnotationDoc, Box, ShapeDraft } from '../../src/annotation';
 import { composeBase } from '../../src/annotation/base-layer';
 import { copyRows } from '../../src/annotation/mosaic';
 import { frameBitmap, noiseFrame, pixel, samePixels } from '../setup/canvas';
-import { boxOf, measure } from '../setup/shapes';
+import { editing, editorExport, part, place, wholeOf } from '../setup/export';
+import { boxOf, measure, noMods } from '../setup/shapes';
 
 const frame = noiseFrame(200, 150, 21);
 const whole = boxOf(0, 0, 200, 150);
@@ -138,5 +139,81 @@ describe('base layer with an image', () => {
     );
     const out = composeBase(frame, twice, store, boxOf(95, 35, 40, 40));
     expect(out).toEqual(copyRows(full, boxOf(95, 35, 40, 40)));
+  });
+});
+
+describe('export of an image under a mosaic', () => {
+  async function leaks(doc: AnnotationDoc): Promise<string[]> {
+    const area = doc.region ?? whole;
+    const masked = await editorExport(frame, doc, store);
+    const bare = await editorExport(frame, withoutMosaics(doc), store);
+    const raw = { data: copyRows(frame, area), width: area.width };
+    const found: string[] = [];
+    for (const shape of doc.shapes) {
+      if (shape.kind !== 'mosaic') continue;
+      const visible = intersect(shape.box, wholeOf(area));
+      if (!visible) continue;
+      found.push(...samePixels(masked, bare, visible), ...samePixels(masked, raw, visible));
+    }
+    return found;
+  }
+
+  async function redacting() {
+    const engine = editing(frame, store);
+    engine.insertImage(store.add(await frameBitmap(picture)), whole);
+    expect(engine.doc.shapes[0]).toMatchObject({ kind: 'image', box: boxOf(60, 35, 80, 80) });
+    place(engine, 'mosaic', { x: 100, y: 60 }, { x: 161, y: 109 });
+    return engine;
+  }
+
+  it('leaves no pixel of the image inside the mosaic after the image was moved and the move undone', async () => {
+    const engine = await redacting();
+    const placed = await editorExport(frame, engine.doc, store);
+    expect(await leaks(engine.doc)).toEqual([]);
+    engine.pointerDown({ x: 70, y: 50 }, noMods);
+    engine.pointerMove({ x: 95, y: 70 }, noMods);
+    expect((await editorExport(frame, engine.doc, store)).data).toEqual(placed.data);
+    engine.pointerUp({ x: 95, y: 70 }, noMods);
+    expect(engine.doc.shapes[0]).toMatchObject({ kind: 'image', box: boxOf(85, 55, 80, 80) });
+    const moved = await editorExport(frame, engine.doc, store);
+    expect(moved.data).not.toEqual(placed.data);
+    expect(await leaks(engine.doc)).toEqual([]);
+    engine.undo();
+    expect((await editorExport(frame, engine.doc, store)).data).toEqual(placed.data);
+    expect(await leaks(engine.doc)).toEqual([]);
+    engine.redo();
+    expect((await editorExport(frame, engine.doc, store)).data).toEqual(moved.data);
+    expect(await leaks(engine.doc)).toEqual([]);
+  });
+
+  it('leaves none where the crop edge cuts a block and two mosaics overlap across that edge', async () => {
+    const engine = await redacting();
+    place(engine, 'mosaic', { x: 150, y: 90 }, { x: 190, y: 140 });
+    const uncropped = await editorExport(frame, engine.doc, store);
+    expect(await leaks(engine.doc)).toEqual([]);
+    const crop = boxOf(90, 50, 70, 60);
+    engine.crop(crop);
+    expect(engine.doc.shapes).toHaveLength(3);
+    const out = await editorExport(frame, engine.doc, store);
+    expect([out.width, out.height]).toEqual([70, 60]);
+    expect(out.data).toEqual(part(uncropped, crop));
+    expect(await leaks(engine.doc)).toEqual([]);
+    engine.undo();
+    expect((await editorExport(frame, engine.doc, store)).data).toEqual(uncropped.data);
+  });
+
+  it('pixelates the image under a mosaic and shows an image that was inserted later', async () => {
+    const engine = await redacting();
+    const asset = store.add(await frameBitmap(noiseFrame(30, 30, 4)));
+    engine.insertImage(asset, boxOf(100, 60, 40, 40));
+    expect(engine.doc.shapes[2]).toMatchObject({ kind: 'image', box: boxOf(105, 65, 30, 30) });
+    const out = await editorExport(frame, engine.doc, store);
+    expect(pixel(out, 110, 70)).toEqual(pixel(noiseFrame(30, 30, 4), 5, 5));
+    const under = await editorExport(
+      frame,
+      { ...engine.doc, shapes: engine.doc.shapes.slice(0, 2) },
+      store,
+    );
+    expect(samePixels(out, under, boxOf(100, 60, 61, 49))).toHaveLength(61 * 49 - 30 * 30);
   });
 });
