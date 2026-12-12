@@ -120,7 +120,7 @@ then (23 now: `quick_card_ready` and `quick_card_hide` were added), and
 | Check                                                                                                | Result                                                                                                  |
 | ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
 | `cargo build` with the four capability files                                                         | accepted; every listed permission resolves                                                              |
-| `src-tauri/gen/schemas/acl-manifests.json` › `__app-acl__`                                           | 42 identifiers then, 46 now: `allow-<command-with-dashes>` and `deny-<command-with-dashes>` per command |
+| `src-tauri/gen/schemas/acl-manifests.json` › `__app-acl__`                                           | 42 identifiers then, 48 now: `allow-<command-with-dashes>` and `deny-<command-with-dashes>` per command |
 | `src-tauri/gen/schemas/capabilities.json` › `overlay.windows`                                        | `["overlay-*"]`                                                                                         |
 | Runtime authority from `generate_context!(test = true)` under the mock runtime (`tests/commands.rs`) | `overlay-1` and `overlay-2` reach exactly the overlay commands; an unlisted label reaches none          |
 | Real WKWebView, `overlay-1` (overlay harness below)                                                  | `app_info`, `overlay_ready`, `overlay_painted` and `overlay_finish` accepted                            |
@@ -316,6 +316,36 @@ Decision rule: if it fails, try `CGShieldingWindowLevel`.
 | Safari  | pending                           | pending                | pending      |
 | Preview | pending                           | pending                | pending      |
 
+## Spike S10: file dialog as a sheet on the overlay
+
+Status: **pending (manual)**. Question: does the open panel work as a sheet on the level-1000 overlay,
+also over a fullscreen app? Pass rule: the panel is visible and usable, and the overlay has the keyboard
+again after the panel closes.
+
+Implemented path, read from the sources: `WindowManager::pick_image` calls
+`FileDialogBuilder::set_parent` with the overlay (`tauri-plugin-dialog` 2.9.0, `src/lib.rs:479`), and
+`rfd` 0.18.0 attaches the panel to that window with `begin_modal`
+(`src/backend/macos/modal_future.rs`). When the capture ends while the panel is open, the overlay ends
+its sheet, `rfd` reports a cancelled dialog, and the command answers `capture-inactive`.
+
+Decision rule: if the panel is hidden or unusable, set the overlay to level 0 while the dialog is open
+and restore it afterwards.
+
+1. Start the app as described under "All manual checks that are still open". Press ⌘⇧D, select an area
+   and press I. The panel must be visible above the overlay.
+2. Pick a PNG. The image must appear in the selection; press Esc twice, without a click, to see that the
+   overlay has the keyboard.
+3. Repeat and close the panel with Cancel. Nothing is inserted, and Enter finishes the capture.
+4. Repeat steps 1 to 3 over Safari in native fullscreen.
+5. With two displays, open the panel on one, click the other overlay and press Esc. The panel and both
+   overlays must close. Start a new capture: I must open the panel again.
+6. Open the panel and unplug the second display. The result must be the same as in step 5.
+
+| Case              | Panel visible | Panel usable | Keyboard back in the overlay | Panel closes with the capture |
+| ----------------- | ------------- | ------------ | ---------------------------- | ----------------------------- |
+| Desktop           | pending       | pending      | pending                      | pending                       |
+| Fullscreen Safari | pending       | pending      | pending                      | pending                       |
+
 ## NFR-M1-1: hotkey to painted overlay
 
 Status: **pending (manual)**. The target is p95 ≤ 150 ms over 100 runs. The instrumentation exists: the
@@ -417,6 +447,7 @@ have or a person to judge the result.
 | FR-M1-19                                  | user  | The overlay covers the menu bar and the notch area, and the frozen frame lines up with the screen.                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | FR-M1-33                                  | user  | Save a capture with a mosaic and look at the saved PNG at full size: the covered pixels cannot be recovered.                                                                                                                                                                                                                                                                                                                                                                                                          |
 | FR-M1-34                                  | user  | Type `İ ı ş ğ`, a Japanese IME phrase and an emoji in the text tool and compare the overlay with the saved PNG.                                                                                                                                                                                                                                                                                                                                                                                                       |
+| S10 file dialog on the overlay            | user  | Follow the steps under Spike S10.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | M-EDIT-KEYS                               | user  | Command-C, V, X, A and Z in the text-tool text area and in the file-name field in Settings; Command-W, M and H do nothing in an overlay; Command-A outside the text area selects no text.                                                                                                                                                                                                                                                                                                                             |
 | M-CARD-HOVER                              | user  | With TextEdit in front, hover the card (the 6 s timer pauses) and leave it (the timer resumes).                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | M-PANEL-FRONT                             | user  | `Change…` in Settings opens the folder panel in front of all apps.                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
