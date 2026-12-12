@@ -613,6 +613,29 @@ fn refresh_monitors_failure_keeps_the_old_layout() {
 }
 
 #[test]
+fn a_start_without_monitors_reads_them_at_the_next_capture() {
+    let rig = Rig::with_layout(MonitorLayout::empty());
+    rig.mocks.capturer.set_layout(Err(CaptureError::NoMonitors));
+    rig.trigger();
+    assert_eq!(rig.toast_keys(), [ToastKey::CaptureFailed]);
+    assert_eq!(rig.mocks.capturer.monitors_calls(), 1);
+    assert_eq!(rig.driver.active_capture(), None);
+
+    rig.mocks.capturer.set_layout(Ok(two_monitors()));
+    rig.trigger_after_debounce();
+    let capture = rig.driver.active_capture().unwrap();
+    assert_eq!(
+        rig.mocks.ui.calls().last(),
+        Some(&UiCall::PresentOverlays {
+            capture,
+            frames: rig.mocks.frames.metas(capture).unwrap(),
+            layout: enriched(two_monitors())
+        })
+    );
+    assert_eq!(rig.driver.layout(), enriched(two_monitors()));
+}
+
+#[test]
 fn display_change_while_open_cancels_frees_and_rebuilds() {
     let rig = Rig::new();
     rig.driver.remember_previous_app(Some(finder()));

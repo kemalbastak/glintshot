@@ -275,7 +275,14 @@ impl CaptureDriver {
         }
     }
 
-    fn reload_layout(&self) -> Result<(TopologyDiff, MonitorLayout), DriverError> {
+    fn load_missing_layout(&self) -> Result<(), CaptureError> {
+        if self.layout().is_empty() {
+            self.reload_layout()?;
+        }
+        Ok(())
+    }
+
+    fn reload_layout(&self) -> Result<(TopologyDiff, MonitorLayout), CaptureError> {
         let mut new = self.deps.capturer.monitors()?;
         (self.deps.enrich_layout)(&mut new);
         let mut current = recovered(&self.layout);
@@ -285,9 +292,10 @@ impl CaptureDriver {
     }
 
     fn capture_all(&self, capture: CaptureId) -> ControllerEvent {
+        let loaded = self.load_missing_layout();
         let layout = self.layout();
         let cursor = self.deps.ui.cursor_monitor(&layout);
-        let result = self.capture_frames(capture, &layout);
+        let result = loaded.and_then(|()| self.capture_frames(capture, &layout));
         ControllerEvent::Captured {
             capture,
             result,

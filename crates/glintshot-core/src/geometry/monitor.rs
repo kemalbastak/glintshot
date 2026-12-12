@@ -42,6 +42,16 @@ impl MonitorLayout {
         Ok(Self { monitors })
     }
 
+    pub fn empty() -> Self {
+        Self {
+            monitors: Vec::new(),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.monitors.is_empty()
+    }
+
     pub fn monitors(&self) -> &[MonitorInfo] {
         &self.monitors
     }

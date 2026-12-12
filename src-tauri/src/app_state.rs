@@ -2,10 +2,10 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, RwLock};
 
 use glintshot_core::app_state::AppStateStore;
-use glintshot_core::capture::CaptureError;
 use glintshot_core::capture::controller::ControllerConfig;
 use glintshot_core::capture::driver::{CaptureDriver, DriverDeps, LayoutEnricher};
 use glintshot_core::capture::frame_cache::{FrameCache, FrameEncoding};
+use glintshot_core::geometry::MonitorLayout;
 use glintshot_core::i18n::{self as core_i18n, I18nError, Translator};
 use glintshot_core::post_capture::{PostCaptureDeps, PostCaptureService};
 use glintshot_core::recents::{RecentsError, RecentsStore};
@@ -69,8 +69,6 @@ pub enum SetupError {
     Recents(RecentsError),
     #[error("loading translations failed: {0}")]
     I18n(I18nError),
-    #[error("reading the monitor layout failed: {0}")]
-    Capture(CaptureError),
 }
 
 fn log_load_report(file: &'static str, report: &LoadReport) {
@@ -139,7 +137,10 @@ pub fn assemble_state(parts: StateParts) -> Result<AppState, SetupError> {
     let locale = core_i18n::resolve(&settings.get().general.language, system_locale.as_deref());
     let translator = i18n::translator(locale).map_err(SetupError::I18n)?;
 
-    let mut layout = services.capturer.monitors().map_err(SetupError::Capture)?;
+    let mut layout = services.capturer.monitors().unwrap_or_else(|error| {
+        tracing::warn!(code = "startup_monitors_failed", error = %error);
+        MonitorLayout::empty()
+    });
     enrich_layout(&mut layout);
     let frames = Arc::new(FrameCache::new(FrameEncoding::Rgba8));
     let shots = Arc::new(ShotStore::new());

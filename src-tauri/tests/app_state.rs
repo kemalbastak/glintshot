@@ -10,10 +10,12 @@ use glintshot_app::paths::AppPaths;
 use glintshot_app::scheduler::deliver;
 use glintshot_app::setup::show_settings_reset;
 use glintshot_app::{TestDeps, build_app};
+use glintshot_core::capture::CaptureError;
 use glintshot_core::capture::controller::ToastKey;
 use glintshot_core::capture::mock::{MockCapturer, layout_of, monitor};
 use glintshot_core::clipboard::mock::MockClipboard;
 use glintshot_core::clock::{LocalDateTime, MockClock};
+use glintshot_core::geometry::MonitorId;
 use glintshot_core::i18n::Locale;
 use glintshot_core::settings::Platform;
 use glintshot_core::shortcut::mock::MockRegistrar;
@@ -93,6 +95,24 @@ fn assemble_state_resolves_translator_from_system_locale() {
     assert_eq!(translator.t("tray.captureArea"), "Alan yakala");
     assert!(!state.flags.settings_reset_pending.load(Ordering::SeqCst));
     assert!(state.paths.settings.exists());
+}
+
+#[test]
+fn the_app_starts_without_monitors_and_builds_overlays_when_one_appears() {
+    let dir = tempfile::tempdir().unwrap();
+    let layout = layout_of(vec![monitor(1, 0.0, 1728.0, 1117.0, 2.0)]);
+    let capturer = Arc::new(MockCapturer::new(layout.clone()));
+    capturer.set_layout(Err(CaptureError::NoMonitors));
+    let ui = Arc::new(MockUi::new());
+    let mut parts = parts(dir.path(), Arc::clone(&ui), None);
+    parts.services.capturer = capturer.clone();
+    let state = assemble_state(parts).unwrap();
+    assert!(state.driver.layout().is_empty());
+
+    capturer.set_layout(Ok(layout.clone()));
+    let diff = state.driver.refresh_monitors().unwrap();
+    assert_eq!(diff.added, [MonitorId(1)]);
+    assert_eq!(ui.calls(), [UiCall::RebuildOverlays { layout, diff }]);
 }
 
 #[test]
