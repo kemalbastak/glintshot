@@ -86,8 +86,35 @@ describe('check-known-limitations', () => {
     expect(result.out).toContain('L-HW-QA');
   });
 
-  it('fails when the file is missing', () => {
-    expect(run(['--root', root]).status).toBe(1);
+  it('fails when the file is missing and says so', () => {
+    const result = run(['--root', root]);
+    expect(result.status).toBe(1);
+    expect(result.out).toContain('does not exist');
+  });
+
+  it('fails when the target line has no milestone', () => {
+    writeLimitations(fullDocument().replace(entry('L-HW-QA'), entry('L-HW-QA', 'Target:')));
+    const result = run(['--root', root]);
+    expect(result.status).toBe(1);
+    expect(result.out).toContain('L-HW-QA');
+  });
+
+  it('fails when a heading has no title', () => {
+    writeLimitations(fullDocument().replace('### L-HW-QA — Title of L-HW-QA', '### L-HW-QA — '));
+    const result = run(['--root', root]);
+    expect(result.status).toBe(1);
+    expect(result.out).toContain('L-HW-QA');
+  });
+
+  it('does not take the target line of a later section for an entry', () => {
+    const broken = fullDocument().replace(
+      entry('L-HW-QA'),
+      '### L-HW-QA — Title\n\nNo milestone here.\n\n## Another section\n\nTarget: v0.4\n',
+    );
+    writeLimitations(broken);
+    const result = run(['--root', root]);
+    expect(result.status).toBe(1);
+    expect(result.out).toContain('L-HW-QA');
   });
 
   it('passes on the repository documentation', () => {

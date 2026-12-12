@@ -307,7 +307,7 @@ same mock clipboard without bytes as in the "Finished captures" column above:
 Status: **pending (manual)**. Default kept: `NSScreenSaverWindowLevel` with the collection flags.
 Decision rule: if it fails, try `CGShieldingWindowLevel`.
 
-1. Start the app as described under "Manual checks".
+1. Start the app as described under "All manual checks that are still open".
 2. Open Safari in native fullscreen and press ⌘⇧D. Repeat with Preview.
 3. Press ⌘⇧D again, change the Space while the overlay is open, then press Esc.
 
@@ -396,51 +396,16 @@ confidence interval criterion reports. The frames are synthetic: 4K is 3840 × 2
 | `thumbnail_5k`       | 9.31 ms (9.23 to 9.36)    |
 | `p3_to_srgb_5k`      | 3.63 ms (3.56 to 3.69)    |
 
-## Manual checks for the overlay
+## All manual checks that are still open
 
-Start the app, then allow Glintshot (or the terminal that starts it) under System Settings › Privacy &
-Security › Screen Recording and start it again:
+Nothing in this list has been run. Start a release build, allow Glintshot (or the terminal that starts
+it) under System Settings › Privacy & Security › Screen Recording and start it again:
 
 ```sh
 . "$HOME/.cargo/env" && export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer && pnpm tauri build --no-bundle && ./target/release/glintshot-app
 ```
 
-| Check       | What to do                                                                                        | Result  |
-| ----------- | ------------------------------------------------------------------------------------------------- | ------- |
-| FR-M1-19    | The overlay covers the menu bar and the notch area, and the frozen frame lines up with the screen | pending |
-| S3 flash    | 20 captures on a dark and on a light desktop show no white or empty flash                         | pending |
-| FR-M1-34    | `İ ı ş ğ`, a Japanese IME phrase and an emoji look the same in the text tool and in the saved PNG | pending |
-| FR-M1-33    | In a saved PNG with a mosaic, the covered pixels cannot be recovered                              | pending |
-| M-EDIT-KEYS | ⌘C, ⌘V, ⌘X, ⌘A and ⌘Z work in the text-tool text area                                             | pending |
-| M-EDIT-KEYS | ⌘W, ⌘M and ⌘H do nothing while an overlay is open                                                 | pending |
-| M-EDIT-KEYS | ⌘A outside the text area does not select toolbar or hint text                                     | pending |
-| D-M1-8      | Two or three monitors, mixed scale, a monitor to the left of the primary one                      | pending |
-| NFR-M1-5    | 2 s after a capture, and after its card is gone, nothing flickers and the focus does not change   | pending |
-| NFR-M1-11   | Tab reaches every toolbar and popover control in the app's own overlay                            | pending |
-
-## Manual checks for the quick card, settings and onboarding
-
-Start the app as described above.
-
-| Check             | What to do                                                                                                | Result  |
-| ----------------- | --------------------------------------------------------------------------------------------------------- | ------- |
-| FR-M1-41          | Type in TextEdit while the card appears and disappears: no keystroke is lost and TextEdit stays frontmost | pending |
-| M-CARD-HOVER      | With TextEdit frontmost, hovering the card pauses the 6 s dismiss and leaving resumes it                  | pending |
-| M-PANEL-FRONT     | `Change…` in Settings opens the folder panel in front of all apps                                         | pending |
-| FR-M1-43          | Make the save folder read-only and save; `Choose folder` in the toast opens the panel in front            | pending |
-| FR-M1-44          | Change every setting, quit, start again: the values are kept                                              | pending |
-| FR-M1-9, FR-M1-46 | Switch English, Turkish and System with Settings open: all windows and the tray change without a restart  | pending |
-| FR-M1-47          | Launch at login on creates the plist in `~/Library/LaunchAgents`, off removes it                          | pending |
-| FR-M1-46          | Start with an unsupported macOS language and Glintshot set to System: the texts are English               | pending |
-| FR-M1-12          | Revoke Screen Recording, press ⌘⇧D: onboarding appears; grant it: the status changes                      | pending |
-| FR-M1-8           | A click on a recent capture in the tray shows the card with that image                                    | pending |
-| M-EDIT-KEYS       | ⌘C, ⌘V, ⌘X, ⌘A and ⌘Z work in the file-name field in Settings                                             | pending |
-
-## All manual checks that are still open
-
-Nothing in this list has been run. The overlay checks need a release build started as described under
-"Manual checks for the overlay"; the app asks for Screen Recording permission the first time, so these
-are for a person at the Mac. Owner `user` means the check needs hardware the development Mac does not
+The app asks for Screen Recording permission the first time, so these are for a person at the Mac. Owner `user` means the check needs hardware the development Mac does not
 have or a person to judge the result.
 
 | Check                                     | Owner | Steps                                                                                                                                                                                                                     |
@@ -465,3 +430,11 @@ have or a person to judge the result.
 | Network                                   | user  | `nettop` or Little Snitch shows no outbound connection during a 10-minute session of capture, save and Settings.                                                                                                          |
 | One-hour idle soak                        | user  | CPU averaged at most 0.1 %, memory at most 150 MB. The 8-hour soak belongs to M5.                                                                                                                                         |
 | First-run Screen Recording flow           | user  | Start with a stable Apple Development identity (see `README.md`); revoke and grant the permission.                                                                                                                        |
+| FR-M1-41                                  | user  | Type in TextEdit while the card appears and disappears: no keystroke is lost and TextEdit stays frontmost.                                                                                                                |
+| FR-M1-43                                  | user  | Make the save folder read-only and save; `Choose folder` in the toast opens the panel in front.                                                                                                                           |
+| FR-M1-44                                  | user  | Change every setting, quit, start again: the values are kept.                                                                                                                                                             |
+| FR-M1-9, FR-M1-46                         | user  | Switch English, Turkish and System with Settings open: all windows and the tray change without a restart.                                                                                                                 |
+| FR-M1-46 unsupported language             | user  | Start with an unsupported macOS language and Glintshot set to System: the texts are English.                                                                                                                              |
+| FR-M1-47                                  | user  | Launch at login on creates the plist in `~/Library/LaunchAgents`, off removes it.                                                                                                                                         |
+| FR-M1-12                                  | user  | Revoke Screen Recording, press ⌘⇧D: onboarding appears; grant it: the status changes.                                                                                                                                     |
+| FR-M1-8                                   | user  | Click a recent capture in the tray: the card shows that image.                                                                                                                                                            |

@@ -60,6 +60,12 @@ describe('check-bundle-size', () => {
     expect(run().status).toBe(1);
   });
 
+  it('ignores files that are not a dmg', () => {
+    putDmg('target/release/bundle/dmg/bundle_dmg.sh', limit + 1);
+    putDmg('target/release/bundle/dmg/small.dmg', 1000);
+    expect(run().status).toBe(0);
+  });
+
   it('fails when there is no dmg', () => {
     expect(run().status).toBe(1);
   });
