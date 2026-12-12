@@ -3,6 +3,7 @@ pub mod capture;
 pub mod clipboard;
 pub mod clock;
 pub mod fs;
+pub mod main_loop;
 pub mod main_thread;
 pub mod ocr;
 pub mod paste;

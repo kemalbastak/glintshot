@@ -76,11 +76,10 @@ impl<R: Runtime> PinSurface<R> for NativePins {
     }
 }
 
-pub fn show_menu<R: Runtime>(
+pub fn native_menu<R: Runtime>(
     app: &AppHandle<R>,
-    window: &WebviewWindow<R>,
     items: &[PinMenuItem],
-) -> tauri::Result<()> {
+) -> tauri::Result<Menu<R>> {
     let menu = Menu::new(app)?;
     for item in items {
         menu.append(&MenuItem::with_id(
@@ -91,7 +90,7 @@ pub fn show_menu<R: Runtime>(
             None::<&str>,
         )?)?;
     }
-    window.popup_menu(&menu)
+    Ok(menu)
 }
 
 fn reporting_failure(

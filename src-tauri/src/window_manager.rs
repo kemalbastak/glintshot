@@ -1115,8 +1115,9 @@ impl<R: Runtime> WindowShell for WindowManager<R> {
     }
 
     fn show_pin_menu(&self, id: PinId, items: &[PinMenuItem]) -> Result<(), UiError> {
-        pin_windows::show_menu(&self.app, &self.pin_window(id)?, items)
-            .map_err(tauri_failed("pin_menu"))
+        let window = self.pin_window(id)?;
+        let menu = pin_windows::native_menu(&self.app, items).map_err(tauri_failed("pin_menu"))?;
+        platform::popup_menu(&window, menu)
     }
 }
 

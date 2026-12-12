@@ -30,4 +30,10 @@ describe('window builders', () => {
     expect(shell).toContain('pin_windows::on_window_event(&app, id, event)');
     expect(read('lib.rs')).toContain('pin_windows::on_menu(app, event.id())');
   });
+
+  it('open the pin menu outside the event callback, only through the platform module', () => {
+    expect(shell).toContain('platform::popup_menu(&window, menu)');
+    expect(shell + read('pin_windows.rs')).not.toContain('.popup_menu(');
+    expect(read('platform/macos.rs')).toContain('schedule_menu(&MENU_OPEN, perform_on_main_loop');
+  });
 });

@@ -1,5 +1,6 @@
 use glintshot_core::geometry::LogicalRect;
 use glintshot_core::ui_port::UiError;
+use tauri::menu::Menu;
 use tauri::{App, AppHandle, Runtime, WebviewWindow};
 
 const MAIN_THREAD_NAME: &str = "main";
@@ -65,6 +66,15 @@ pub fn set_frame_exact<R: Runtime>(w: &WebviewWindow<R>, r: LogicalRect) -> Resu
         tracing::warn!(code = "set_frame_failed", error = %error);
         UiError::Tauri {
             operation: "set_frame",
+        }
+    })
+}
+
+pub fn popup_menu<R: Runtime>(w: &WebviewWindow<R>, menu: Menu<R>) -> Result<(), UiError> {
+    w.popup_menu(&menu).map_err(|error| {
+        tracing::warn!(code = "popup_menu_failed", error = %error);
+        UiError::Tauri {
+            operation: "popup_menu",
         }
     })
 }

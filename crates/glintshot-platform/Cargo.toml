@@ -62,12 +62,14 @@ objc2-core-graphics = { version = "0.3.2", default-features = false, features = 
 ] }
 objc2-core-foundation = { version = "0.3.2", default-features = false, features = [
     "std",
+    "block2",
     "CFArray",
     "CFBase",
     "CFCGTypes",
     "CFData",
     "CFDictionary",
     "CFNumber",
+    "CFRunLoop",
     "CFString",
 ] }
 
@@ -75,6 +77,9 @@ objc2-core-foundation = { version = "0.3.2", default-features = false, features 
 glintshot-core = { path = "../glintshot-core", features = ["mock"] }
 tempfile = "3.23.0"
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt", "std"] }
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["CFDate"] }
 
 [lints]
 workspace = true
