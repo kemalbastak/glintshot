@@ -187,7 +187,7 @@ flushed with `getImageData`, over 120 frames at the end of the stroke. WebKit ro
 
 Status: **idle after launch passes; memory 5 minutes after 10 captures passes NFR-M1-5 in the harness
 (limit +20 MB): +14.9, +2.0 and +14.1 MB in three runs after finished captures, and +2.0 MB in one run
-after cancelled captures, measured before the card renewal (de8e858). Not measured yet with the displays awake and the real clipboard.** The current numbers are
+after cancelled captures, measured before the card renewal (03fb6d4). Not measured yet with the displays awake and the real clipboard.** The current numbers are
 under "After the card renewal"; the sections before it are older. Decision rule: more than
 150 MB after 5 minutes idle → lazy overlays for the monitors without the cursor. With the quick-card
 page the idle value is 145.5 MB and 140.4 MB in two runs, so the rule is not triggered, but the margin
@@ -205,7 +205,7 @@ and 2 the quick-card page did not exist yet, so its window was empty. Runs 3 and
 | Run 3: 5 min idle, no capture yet   | 27        | 13  | 5.5        | 18         | 49        | 33        | 145.5 |
 | Run 4: 5 min idle, no capture yet   | 27        | 8.9 | 5.5        | 18         | 48        | 33        | 140.4 |
 
-Runs 3 and 4 used a harness rebuilt from commit fb32c07. They differ from runs 1 and 2 in more than the
+Runs 3 and 4 used a harness rebuilt from commit 9a22e95. They differ from runs 1 and 2 in more than the
 page, so the 7 to 12 MB difference is not the cost of the page alone:
 
 - Both displays were asleep and the system reported no monitors. The monitor layout was a fixed copy of
@@ -227,7 +227,7 @@ not describe the app.
 ### Variants
 
 Change from 20 to 30 s after launch to 65 to 95 s after 10 cancelled captures, total in MB. Harness built
-from commit df1b52c, otherwise the conditions listed below:
+from commit 9ab40b1, otherwise the conditions listed below:
 
 | Variant                                     | Runs            |
 | ------------------------------------------- | --------------- |
@@ -254,7 +254,7 @@ One run per column. What remains after finished captures is not in the overlays:
 - The quick-card page goes from 18 to 25 MB after 10 cards and to 77 MB after 80, and keeps it.
 - The GPU process goes from 9 to 23 MB after 10 captures and stays at 22 MB after 80.
 
-Conditions, 2026-12-12: both displays asleep and the screen locked; release build of commit de8e858;
+Conditions, 2026-12-12: both displays asleep and the screen locked; release build of commit 03fb6d4;
 capturer (noise frames), clipboard, permission, autostart, sound and hotkeys mocked; a 16 ms timer in
 place of `requestAnimationFrame`, which does not fire with the displays asleep. In the "finished" run the
 mock clipboard kept no bytes; with a mock that keeps a copy of the last image inside the app, the same
@@ -276,8 +276,8 @@ The growth of the quick-card page was a leak in the page. Each card creates a ne
 element kept its thumbnail until the next garbage collection, which is rare in an idle page: after 16
 cards 13 elements were still alive and 1 was attached. Two changes:
 
-1. The page removes the `src` of a thumbnail when its card goes away (ef581d0).
-2. The app recreates the quick-card window 2 s after the page reports that it is empty (2b91d69). It does
+1. The page removes the `src` of a thumbnail when its card goes away (7b11777).
+2. The app recreates the quick-card window 2 s after the page reports that it is empty (7fa478f). It does
    not do so while a card, a toast, a folder dialog or a waiting event exists.
 
 Finished captures, total in MB, with the change from the same run's idle value. Same conditions and the
