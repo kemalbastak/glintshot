@@ -1,11 +1,10 @@
-import type { ToolId } from '../types';
 import { NONE } from './drag';
 import type { ToolController, ToolOutcome } from './tool';
 
 export class InertTool implements ToolController {
-  readonly id: ToolId;
+  readonly id: 'image' | 'crop';
 
-  constructor(id: ToolId) {
+  constructor(id: 'image' | 'crop') {
     this.id = id;
   }
 

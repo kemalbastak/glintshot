@@ -16,7 +16,7 @@ import type {
   Modifiers,
   Platform,
   Pt,
-  ShapeDraft,
+  ShapePreview,
   StrokeLevel,
   ToolId,
 } from '../../annotation';
@@ -101,6 +101,8 @@ export const idleView: Readonly<OverlayView> = {
     canRedo: false,
     shapeCount: 0,
     editingText: null,
+    selected: null,
+    canDelete: false,
   },
   selection: initialSel,
   pointer: null,
@@ -178,6 +180,8 @@ function sameSnapshot(a: EngineSnapshot, b: EngineSnapshot): boolean {
     a.canUndo === b.canUndo &&
     a.canRedo === b.canRedo &&
     a.shapeCount === b.shapeCount &&
+    a.selected === b.selected &&
+    a.canDelete === b.canDelete &&
     a.editingText?.x === b.editingText?.x &&
     a.editingText?.y === b.editingText?.y
   );
@@ -555,7 +559,7 @@ export class OverlaySession {
     run: Run,
     snapshot: EngineSnapshot,
     doc: AnnotationDoc,
-    preview: ShapeDraft | null,
+    preview: ShapePreview | null,
   ): void {
     run.renderer.render(doc, preview);
     this.syncTextEditor(run, snapshot);

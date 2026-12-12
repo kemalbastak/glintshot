@@ -8,6 +8,7 @@ export type {
   Shape,
   ShapeDraft,
   ShapeId,
+  ShapePreview,
   StrokeLevel,
   ToolId,
   ToolStyle,
@@ -62,6 +63,7 @@ export type { KeyLike, Platform, ToolKeys } from './keymap';
 export { AnnotationEngine } from './engine';
 export type { EngineListener, EngineOptions, EngineSnapshot } from './engine';
 export { KonvaRenderer } from './renderer/konva-renderer';
+export { ChromeRenderer } from './renderer/chrome';
 export { exportSelection, outputSize, prepareFrame } from './export';
 export type { ExportedBitmap, ExportInput, PreparedFrame } from './export';
 export { TextEditorOverlay } from './text-editor';

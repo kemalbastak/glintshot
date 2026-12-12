@@ -1,0 +1,41 @@
+import { AnnotationEngine } from '../../src/annotation';
+import type { Modifiers, Pt, Shape, ShapeId, ToolId, ToolStyle } from '../../src/annotation';
+import { measure, noMods } from './shapes';
+
+export const bounds = { x: 0, y: 0, width: 400, height: 300 };
+const style: ToolStyle = { color: '#FF5A5F', stroke: 'medium', fontSizePt: 10, mosaicIntensity: 2 };
+
+export function engineWith(tool: ToolId | null = 'select'): AnnotationEngine {
+  return new AnnotationEngine({ scale: 2, bounds, style, tool, measure });
+}
+
+export function drag(engine: AnnotationEngine, from: Pt, to: Pt, mods: Modifiers = noMods): void {
+  engine.pointerDown(from, noMods);
+  engine.pointerMove({ x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 }, mods);
+  engine.pointerMove(to, mods);
+  engine.pointerUp(to, mods);
+}
+
+export function click(engine: AnnotationEngine, at: Pt): void {
+  engine.pointerDown(at, noMods);
+  engine.pointerUp(at, noMods);
+}
+
+export function drawn(engine: AnnotationEngine, tool: ToolId, from: Pt, to: Pt): ShapeId {
+  engine.setTool(tool);
+  drag(engine, from, to);
+  engine.setTool('select');
+  return engine.doc.shapes.at(-1)?.id ?? -1;
+}
+
+export function written(engine: AnnotationEngine, at: Pt, text: string): ShapeId {
+  engine.setTool('text');
+  click(engine, at);
+  engine.commitText(text);
+  engine.setTool('select');
+  return engine.doc.shapes.at(-1)?.id ?? -1;
+}
+
+export function shapeById(engine: AnnotationEngine, id: ShapeId): Shape | undefined {
+  return engine.doc.shapes.find((s) => s.id === id);
+}

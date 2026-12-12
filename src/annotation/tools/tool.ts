@@ -1,4 +1,6 @@
-import type { Box, Modifiers, Pt, ShapeDraft, ToolId, ToolStyle } from '../types';
+import type { AnnotationDoc } from '../document';
+import type { MeasureText } from '../hit-test';
+import type { Box, Modifiers, Pt, Shape, ShapeDraft, ShapeId, ToolId, ToolStyle } from '../types';
 import { ArrowTool } from './arrow';
 import { EllipseTool } from './ellipse';
 import { HighlighterTool } from './highlighter';
@@ -7,6 +9,7 @@ import { LineTool } from './line';
 import { MosaicTool } from './mosaic';
 import { PenTool } from './pen';
 import { RectTool } from './rect';
+import { SelectTool } from './select';
 import { StepTool } from './step';
 import { TextTool } from './text';
 
@@ -14,10 +17,16 @@ export interface ToolContext {
   style: ToolStyle;
   scale: number;
   bounds: Box;
+  doc: AnnotationDoc;
+  selected: ShapeId | null;
+  tolerance: number;
+  measure: MeasureText;
 }
 
 export type ToolOutcome =
   | { kind: 'none' }
+  | { kind: 'select'; id: ShapeId | null }
+  | { kind: 'transform'; shape: Shape; done: boolean }
   | { kind: 'preview'; draft: ShapeDraft }
   | { kind: 'commit'; draft: ShapeDraft }
   | { kind: 'edit-text'; at: Pt };
@@ -40,7 +49,7 @@ const factories: Readonly<Record<ToolId, () => ToolController>> = {
   mosaic: () => new MosaicTool(),
   text: () => new TextTool(),
   step: () => new StepTool(),
-  select: () => new InertTool('select'),
+  select: () => new SelectTool(),
   image: () => new InertTool('image'),
   crop: () => new InertTool('crop'),
 };

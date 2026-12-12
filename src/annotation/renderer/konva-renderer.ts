@@ -1,8 +1,8 @@
 import Konva from 'konva';
-import { stepNumbers, type AnnotationDoc } from '../document';
+import { isBaseShape, stepNumbers, type AnnotationDoc } from '../document';
 import { assertFrame, mosaicPatch, mosaicRect } from '../mosaic';
-import type { FramePixels, Shape, ShapeDraft, ShapeId } from '../types';
-import { createNode, nodeSpec } from './nodes';
+import type { FramePixels, Shape, ShapeDraft, ShapeId, ShapePreview } from '../types';
+import { createNode, nodeSpec, updateNode } from './nodes';
 
 export type { FramePixels } from '../types';
 
@@ -53,15 +53,23 @@ export class KonvaRenderer {
     this.layer.batchDraw();
   }
 
-  render(doc: AnnotationDoc, preview: ShapeDraft | null): void {
+  render(doc: AnnotationDoc, preview: ShapePreview | null): void {
     const numbers = stepNumbers(doc);
+    const movedInPlace = preview && 'id' in preview && !isBaseShape(preview) ? preview : null;
+    const overlaid = movedInPlace ? null : preview;
     let reorder = false;
     const live = new Set<ShapeId>();
-    for (const shape of doc.shapes) {
+    for (const committed of doc.shapes) {
+      const shape = movedInPlace?.id === committed.id ? movedInPlace : committed;
       live.add(shape.id);
       const step = numbers.get(shape.id);
       const entry = this.entries.get(shape.id);
       if (entry && entry.shape === shape && entry.step === step) continue;
+      if (entry && entry.step === step && !isBaseShape(shape)) {
+        updateNode(entry.node, nodeSpec(shape, step, this.scale));
+        entry.shape = shape;
+        continue;
+      }
       entry?.node.destroy();
       this.entries.delete(shape.id);
       const node = this.build(shape, step);
@@ -73,7 +81,7 @@ export class KonvaRenderer {
       entry.node.destroy();
       this.entries.delete(id);
     }
-    if (preview !== this.previewDraft) reorder = this.updatePreview(preview) || reorder;
+    if (overlaid !== this.previewDraft) reorder = this.updatePreview(overlaid) || reorder;
     if (reorder) this.restack(doc);
     this.layer.batchDraw();
   }
@@ -121,13 +129,13 @@ export class KonvaRenderer {
   }
 
   private restack(doc: AnnotationDoc): void {
-    const mosaics: ContentNode[] = [];
+    const baseNodes: ContentNode[] = [];
     const others: ContentNode[] = [];
     for (const shape of doc.shapes) {
       const node = this.entries.get(shape.id)?.node;
-      if (node) (shape.kind === 'mosaic' ? mosaics : others).push(node);
+      if (node) (isBaseShape(shape) ? baseNodes : others).push(node);
     }
-    const ordered = [this.frameNode, ...mosaics, ...others, this.previewNode].filter(
+    const ordered = [this.frameNode, ...baseNodes, ...others, this.previewNode].filter(
       (n): n is ContentNode => n !== null,
     );
     this.layer.removeChildren();

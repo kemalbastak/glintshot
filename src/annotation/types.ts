@@ -57,6 +57,7 @@ export type Shape =
   | { id: ShapeId; kind: 'image'; box: Box; asset: AssetId };
 export type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 export type ShapeDraft = DistributiveOmit<Shape, 'id'>;
+export type ShapePreview = ShapeDraft | Shape;
 export interface ToolStyle {
   color: string;
   stroke: StrokeLevel;

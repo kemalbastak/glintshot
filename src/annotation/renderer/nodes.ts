@@ -19,6 +19,24 @@ export type NodeSpec =
 const base = { listening: false } as const;
 const round = { lineCap: 'round', lineJoin: 'round' } as const;
 
+function textConfig(text: string, fontPx: number): Konva.TextConfig {
+  return {
+    ...base,
+    text,
+    fontSize: fontPx,
+    fontFamily: ANNOTATION_FONT_FAMILY,
+    fontStyle: 'bold',
+    lineHeight: TEXT_LINE_HEIGHT,
+  };
+}
+
+export function measureText(text: string, fontPx: number): { width: number; height: number } {
+  const node = new Konva.Text(textConfig(text, fontPx));
+  const size = node.size();
+  node.destroy();
+  return size;
+}
+
 export function nodeSpec(
   draft: ShapeDraft,
   stepNumber: number | undefined,
@@ -109,14 +127,9 @@ export function nodeSpec(
       return {
         type: 'text',
         config: {
-          ...base,
+          ...textConfig(draft.text, draft.fontPx),
           x: draft.at.x,
           y: draft.at.y,
-          text: draft.text,
-          fontSize: draft.fontPx,
-          fontFamily: ANNOTATION_FONT_FAMILY,
-          fontStyle: 'bold',
-          lineHeight: TEXT_LINE_HEIGHT,
           fill: draft.color,
         },
       };
@@ -141,6 +154,17 @@ export function nodeSpec(
         },
       };
   }
+}
+
+export function updateNode(node: Konva.Shape | Konva.Group, spec: NodeSpec): void {
+  if (spec.type !== 'step') {
+    node.setAttrs(spec.config);
+    return;
+  }
+  node.setAttrs(spec.group);
+  const [circle, label] = (node as Konva.Group).getChildren();
+  circle?.setAttrs(spec.circle);
+  label?.setAttrs(spec.label);
 }
 
 export function createNode(spec: NodeSpec): Konva.Shape | Konva.Group {

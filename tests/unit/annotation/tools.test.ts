@@ -20,6 +20,8 @@ import { nodeSpec } from '../../../src/annotation/renderer/nodes';
 import { createTool } from '../../../src/annotation/tools/tool';
 import type { ToolContext, ToolOutcome } from '../../../src/annotation/tools/tool';
 import type { Modifiers, Pt, ShapeDraft, ToolId } from '../../../src/annotation/types';
+import { emptyDoc } from '../../../src/annotation/document';
+import { measure } from '../../setup/shapes';
 
 const noMods: Modifiers = { shift: false, alt: false, meta: false, ctrl: false };
 const shift: Modifiers = { ...noMods, shift: true };
@@ -27,6 +29,10 @@ const ctx: ToolContext = {
   style: { color: '#4C9AFF', stroke: 'medium', fontSizePt: 18, mosaicIntensity: 6 },
   scale: 2,
   bounds: { x: 0, y: 0, width: 1000, height: 800 },
+  doc: emptyDoc,
+  selected: null,
+  tolerance: 8,
+  measure,
 };
 
 function drag(id: ToolId, from: Pt, to: Pt, m: Modifiers = noMods, c = ctx): ToolOutcome {

@@ -1,8 +1,22 @@
-import { addShape, emptyDoc, type AnnotationDoc } from './document';
+import { addShape, emptyDoc, removeShape, replaceShape, type AnnotationDoc } from './document';
+import { sameShape } from './fingerprint';
 import { History } from './history';
-import { MAX_TEXT_LENGTH, STROKE_PX, isHexColor, textFontPx } from './style';
+import type { MeasureText } from './hit-test';
+import { measureText } from './renderer/nodes';
+import { HIT_TOLERANCE_CSS_PX, MAX_TEXT_LENGTH, STROKE_PX, isHexColor, textFontPx } from './style';
 import { createTool, type ToolContext, type ToolController, type ToolOutcome } from './tools/tool';
-import type { Box, Modifiers, Pt, ShapeDraft, StrokeLevel, ToolId, ToolStyle } from './types';
+import type {
+  Box,
+  Modifiers,
+  Pt,
+  Shape,
+  ShapeDraft,
+  ShapeId,
+  ShapePreview,
+  StrokeLevel,
+  ToolId,
+  ToolStyle,
+} from './types';
 
 export interface EngineSnapshot {
   tool: ToolId | null;
@@ -11,12 +25,14 @@ export interface EngineSnapshot {
   canRedo: boolean;
   shapeCount: number;
   editingText: Pt | null;
+  selected: ShapeId | null;
+  canDelete: boolean;
 }
 
 export type EngineListener = (
   s: EngineSnapshot,
   doc: AnnotationDoc,
-  preview: ShapeDraft | null,
+  preview: ShapePreview | null,
 ) => void;
 
 export interface EngineOptions {
@@ -24,6 +40,7 @@ export interface EngineOptions {
   bounds: Box;
   style: ToolStyle;
   tool: ToolId | null;
+  measure?: MeasureText;
 }
 
 function assertColor(hex: string): void {
@@ -36,12 +53,15 @@ function assertStroke(s: StrokeLevel): void {
 
 export class AnnotationEngine {
   private readonly scale: number;
-  private readonly bounds: Box;
+  private readonly area: Box;
+  private readonly measure: MeasureText;
   private readonly history = new History<AnnotationDoc>(emptyDoc);
   private readonly listeners = new Set<EngineListener>();
   private style: ToolStyle;
   private tool: ToolController | null;
-  private preview: ShapeDraft | null = null;
+  private tolerance: number;
+  private preview: ShapePreview | null = null;
+  private selected: ShapeId | null = null;
   private editingText: Pt | null = null;
   private textFlush: (() => void) | null = null;
   private disposed = false;
@@ -62,13 +82,19 @@ export class AnnotationEngine {
       throw new RangeError(`mosaic intensity ${mosaicIntensity}`);
     }
     this.scale = opts.scale;
-    this.bounds = { ...opts.bounds };
+    this.area = { ...opts.bounds };
+    this.measure = opts.measure ?? measureText;
     this.style = { ...opts.style };
     this.tool = opts.tool === null ? null : createTool(opts.tool);
+    this.tolerance = HIT_TOLERANCE_CSS_PX * opts.scale;
   }
 
   get doc(): AnnotationDoc {
     return this.history.current;
+  }
+
+  get bounds(): Box {
+    return { ...this.area };
   }
 
   get snapshot(): EngineSnapshot {
@@ -79,6 +105,8 @@ export class AnnotationEngine {
       canRedo: this.history.canRedo,
       shapeCount: this.doc.shapes.length,
       editingText: this.editingText ? { ...this.editingText } : null,
+      selected: this.selected,
+      canDelete: this.selected !== null,
     };
   }
 
@@ -93,10 +121,16 @@ export class AnnotationEngine {
     this.textFlush = flush;
   }
 
+  setHitTolerance(px: number): void {
+    if (!(Number.isFinite(px) && px >= 0)) throw new RangeError(`hit tolerance ${px}`);
+    this.tolerance = px;
+  }
+
   setTool(t: ToolId | null): void {
     if (this.disposed) return;
     this.endTextEdit();
     this.cancelDrag();
+    if (this.tool?.id !== t) this.selected = null;
     this.tool = t === null ? null : createTool(t);
     this.emit();
   }
@@ -154,18 +188,20 @@ export class AnnotationEngine {
     this.emit();
   }
 
-  undo(): void {
-    if (this.disposed) return;
-    this.endTextEdit();
+  deleteSelected(): void {
+    if (this.disposed || this.selected === null) return;
     this.cancelDrag();
-    if (this.history.undo() !== null) this.emit();
+    this.history.push(removeShape(this.doc, this.selected));
+    this.selected = null;
+    this.emit();
+  }
+
+  undo(): void {
+    this.travel(() => this.history.undo());
   }
 
   redo(): void {
-    if (this.disposed) return;
-    this.endTextEdit();
-    this.cancelDrag();
-    if (this.history.redo() !== null) this.emit();
+    this.travel(() => this.history.redo());
   }
 
   dispose(): void {
@@ -173,11 +209,30 @@ export class AnnotationEngine {
     this.listeners.clear();
     this.textFlush = null;
     this.editingText = null;
+    this.selected = null;
     this.disposed = true;
   }
 
+  private travel(step: () => AnnotationDoc | null): void {
+    if (this.disposed) return;
+    this.endTextEdit();
+    const droppedPreview = this.preview !== null;
+    this.cancelDrag();
+    const travelled = step() !== null;
+    if (!this.doc.shapes.some((s) => s.id === this.selected)) this.selected = null;
+    if (travelled || droppedPreview) this.emit();
+  }
+
   private context(): ToolContext {
-    return { style: this.style, scale: this.scale, bounds: this.bounds };
+    return {
+      style: this.style,
+      scale: this.scale,
+      bounds: this.area,
+      doc: this.doc,
+      selected: this.selected,
+      tolerance: this.tolerance,
+      measure: this.measure,
+    };
   }
 
   private apply(outcome: ToolOutcome): void {
@@ -185,6 +240,14 @@ export class AnnotationEngine {
       case 'none':
         if (this.preview === null) return;
         this.preview = null;
+        break;
+      case 'select':
+        if (this.selected === outcome.id) return;
+        this.selected = outcome.id;
+        break;
+      case 'transform':
+        this.preview = outcome.done ? null : outcome.shape;
+        if (outcome.done) this.commitTransform(outcome.shape);
         break;
       case 'preview':
         this.preview = outcome.draft;
@@ -204,6 +267,11 @@ export class AnnotationEngine {
   private commit(draft: ShapeDraft): void {
     const next = addShape(this.doc, draft);
     if (next !== this.doc) this.history.push(next);
+  }
+
+  private commitTransform(shape: Shape): void {
+    const current = this.doc.shapes.find((s) => s.id === shape.id);
+    if (current && !sameShape(current, shape)) this.history.push(replaceShape(this.doc, shape));
   }
 
   private endTextEdit(): void {

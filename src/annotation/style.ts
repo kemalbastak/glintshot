@@ -33,6 +33,14 @@ export const MOSAIC_INTENSITY_RANGE: Readonly<{ min: number; max: number }> = Ob
   max: 10,
 });
 
+export const HIT_TOLERANCE_CSS_PX = 4;
+export const SELECTION_CHROME = Object.freeze({
+  stroke: PALETTE.gold,
+  handleFill: '#FFFFFF',
+  handleCssPx: 8,
+  lineCssPx: 1.5,
+});
+
 const hexColor = /^#[0-9a-fA-F]{6}$/;
 
 export function arrowHeadSize(strokeWidth: number): number {
