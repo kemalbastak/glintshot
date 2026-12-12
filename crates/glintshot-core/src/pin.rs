@@ -1,6 +1,6 @@
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use crate::geometry::{LogicalPoint, LogicalRect, LogicalSize};
+use crate::geometry::{LogicalPoint, LogicalRect, LogicalSize, MonitorLayout};
 use crate::i18n::Translator;
 use crate::shots::{Shot, ShotHolder, ShotId, ShotStore};
 
@@ -8,6 +8,7 @@ pub const MAX_PINS: usize = 12;
 pub const PIN_MIN_SCALE: f64 = 0.1;
 pub const PIN_MAX_SCALE: f64 = 8.0;
 pub const PIN_MAX_EXTENT: f64 = 16_384.0;
+pub const PIN_MIN_SIDE: f64 = 8.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct PinId(pub u32);
@@ -60,25 +61,44 @@ impl PinAction {
 const MENU_PREFIX: &str = "pin-";
 const ROUNDING: f64 = 1.0;
 
-pub fn place_pin(shot: &Shot, cursor_area: LogicalRect) -> LogicalRect {
+const MIN_VISIBLE: f64 = 32.0;
+
+fn shows_enough(start: f64, length: f64, from: f64, to: f64) -> bool {
+    let visible = (start + length).min(to) - start.max(from);
+    visible >= MIN_VISIBLE.min(length / 2.0)
+}
+
+fn is_reachable(frame: LogicalRect, layout: &MonitorLayout) -> bool {
+    layout.monitors().iter().any(|monitor| {
+        let area = monitor.logical;
+        shows_enough(frame.x, frame.width, area.x, area.x + area.width)
+            && shows_enough(frame.y, frame.height, area.y, area.y + area.height)
+    })
+}
+
+pub fn place_pin(shot: &Shot, layout: &MonitorLayout, cursor_area: LogicalRect) -> LogicalRect {
     let LogicalSize { width, height } = shot.logical_size();
-    let (x, y) = match shot.place {
-        Some(place) => (place.x, place.y),
-        None => (
-            cursor_area.x + (cursor_area.width - width) / 2.0,
-            cursor_area.y + (cursor_area.height - height) / 2.0,
-        ),
-    };
-    LogicalRect {
-        x,
-        y,
+    let captured = shot.place.map(|place| LogicalRect {
         width,
         height,
-    }
+        ..place
+    });
+    captured
+        .filter(|frame| is_reachable(*frame, layout))
+        .unwrap_or(LogicalRect {
+            x: cursor_area.x + (cursor_area.width - width) / 2.0,
+            y: cursor_area.y + (cursor_area.height - height) / 2.0,
+            width,
+            height,
+        })
+}
+
+pub fn pin_min_scale(base: LogicalSize) -> f64 {
+    (PIN_MIN_SIDE / base.width.min(base.height)).clamp(PIN_MIN_SCALE, 1.0)
 }
 
 pub fn pin_max_scale(base: LogicalSize) -> f64 {
-    (PIN_MAX_EXTENT / base.width.max(base.height)).clamp(PIN_MIN_SCALE, PIN_MAX_SCALE)
+    (PIN_MAX_EXTENT / base.width.max(base.height)).clamp(pin_min_scale(base), PIN_MAX_SCALE)
 }
 
 pub fn rescale_pin(
@@ -87,7 +107,7 @@ pub fn rescale_pin(
     scale: f64,
     anchor: (f64, f64),
 ) -> (LogicalRect, f64) {
-    let scale = scale.clamp(PIN_MIN_SCALE, pin_max_scale(base));
+    let scale = scale.clamp(pin_min_scale(base), pin_max_scale(base));
     let (width, height) = (base.width * scale, base.height * scale);
     let next = LogicalRect {
         x: frame.x + (frame.width - width) * anchor.0,
@@ -206,6 +226,7 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
+    use crate::capture::mock::{layout_of, monitor};
     use crate::i18n::{Catalog, Locale};
     use crate::shots::{ShotInit, ShotSource};
 
@@ -241,6 +262,13 @@ mod tests {
         })
     }
 
+    fn desktop() -> MonitorLayout {
+        layout_of(vec![
+            monitor(1, 0.0, 1000.0, 800.0, 1.0),
+            monitor(2, -1000.0, 1000.0, 800.0, 2.0),
+        ])
+    }
+
     #[test]
     fn a_pin_covers_its_capture_at_one_to_one() {
         let area = rect(1728.0, 40.0, 1000.0, 800.0);
@@ -250,15 +278,48 @@ mod tests {
             (2.0, size(300.0, 150.0)),
         ] {
             let place = rect(-120.5, 64.0, expected.width, expected.height);
-            let placed = place_pin(&shot(1, (600, 300), scale, Some(place)), area);
+            let placed = place_pin(&shot(1, (600, 300), scale, Some(place)), &desktop(), area);
             assert_eq!(placed, place, "{scale}");
+        }
+    }
+
+    #[test]
+    fn a_place_without_a_usable_part_on_a_monitor_is_replaced_by_the_centre() {
+        let area = rect(0.0, 0.0, 1000.0, 800.0);
+        for (pixels, at, stays) in [
+            ((300, 150), (968.0, 100.0), true),
+            ((300, 150), (968.5, 100.0), false),
+            ((300, 150), (999.0, 100.0), false),
+            ((300, 150), (1000.0, 100.0), false),
+            ((300, 150), (4000.0, 100.0), false),
+            ((300, 150), (-1268.0, 100.0), true),
+            ((300, 150), (-1268.5, 100.0), false),
+            ((300, 150), (100.0, 768.0), true),
+            ((300, 150), (100.0, 768.5), false),
+            ((300, 150), (100.0, -118.0), true),
+            ((300, 150), (100.0, -118.5), false),
+            ((300, 150), (999.0, 799.0), false),
+            ((20, 4), (989.0, 797.5), true),
+            ((20, 4), (991.0, 100.0), false),
+            ((20, 4), (100.0, 798.5), false),
+            ((20, 4), (-10.0, 100.0), true),
+            ((2400, 900), (-1200.0, -50.0), true),
+        ] {
+            let (width, height) = (f64::from(pixels.0), f64::from(pixels.1));
+            let place = rect(at.0, at.1, width, height);
+            let centre = rect(500.0 - width / 2.0, 400.0 - height / 2.0, width, height);
+            assert_eq!(
+                place_pin(&shot(1, pixels, 1.0, Some(place)), &desktop(), area),
+                if stays { place } else { centre },
+                "{pixels:?} {at:?}"
+            );
         }
     }
 
     #[test]
     fn a_pin_of_a_halved_export_keeps_the_origin_and_its_own_size() {
         let place = rect(10.0, 20.0, 101.5, 50.5);
-        let placed = place_pin(&shot(1, (102, 51), 1.0, Some(place)), place);
+        let placed = place_pin(&shot(1, (102, 51), 1.0, Some(place)), &desktop(), place);
         assert_eq!(placed, rect(10.0, 20.0, 102.0, 51.0));
     }
 
@@ -266,11 +327,11 @@ mod tests {
     fn a_pin_without_a_known_place_is_centred_at_one_to_one() {
         let area = rect(1728.0, 40.0, 1000.0, 800.0);
         assert_eq!(
-            place_pin(&shot(1, (600, 300), 2.0, None), area),
+            place_pin(&shot(1, (600, 300), 2.0, None), &desktop(), area),
             rect(2078.0, 365.0, 300.0, 150.0)
         );
         assert_eq!(
-            place_pin(&shot(1, (1200, 1000), 1.0, None), area),
+            place_pin(&shot(1, (1200, 1000), 1.0, None), &desktop(), area),
             rect(1628.0, -60.0, 1200.0, 1000.0)
         );
     }
@@ -295,6 +356,46 @@ mod tests {
         }
         assert_eq!(pin_max_scale(size(200.0, 100.0)), 8.0);
         assert_eq!(pin_max_scale(size(100.0, 8192.0)), 2.0);
+    }
+
+    #[test]
+    fn a_thin_or_tiny_pin_keeps_at_least_eight_points_or_its_own_size() {
+        for (base, smallest) in [
+            (size(200.0, 100.0), 0.1),
+            (size(400.0, 80.0), 0.1),
+            (size(400.0, 79.0), 8.0 / 79.0),
+            (size(40.0, 500.0), 0.2),
+            (size(500.0, 8.0), 1.0),
+            (size(500.0, 1.0), 1.0),
+            (size(1.0, 1.0), 1.0),
+            (size(20_000.0, 4.0), 1.0),
+        ] {
+            assert_eq!(pin_min_scale(base), smallest, "{base:?}");
+            assert!(pin_min_scale(base) <= pin_max_scale(base), "{base:?}");
+            let frame = rect(0.0, 0.0, base.width, base.height);
+            let (next, scale) = rescale_pin(frame, base, 0.01, (0.5, 0.5));
+            assert_eq!(scale, smallest, "{base:?}");
+            let side = next.width.min(next.height);
+            assert!(
+                side >= base.width.min(base.height).min(8.0) - 1e-9,
+                "{side}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_pin_opens_inside_its_own_limits() {
+        for base in [size(1.0, 1.0), size(500.0, 1.0), size(20_000.0, 4.0)] {
+            let (_, pins) = registry(&[5]);
+            let frame = rect(0.0, 0.0, base.width, base.height);
+            let id = pins.open(ShotId(5), base, frame).unwrap();
+            let scale = pins.get(id).map(|pin| pin.scale).unwrap();
+            assert!((pin_min_scale(base)..=pin_max_scale(base)).contains(&scale));
+            assert_eq!(
+                pins.zoom(id, 0.01, (0.0, 0.0)).map(|pin| pin.frame),
+                Some(frame)
+            );
+        }
     }
 
     #[test]

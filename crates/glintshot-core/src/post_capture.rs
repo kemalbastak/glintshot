@@ -565,7 +565,7 @@ impl PostCaptureService {
     pub fn pin(&self, shot: &Shot) -> Result<PinId, PostCaptureError> {
         let monitor = self.card_monitor(None).map_err(PostCaptureError::Ui)?;
         let area = monitor.work_area.unwrap_or(monitor.logical);
-        let frame = place_pin(shot, area);
+        let frame = place_pin(shot, &self.deps.layout.get(), area);
         let pins = &self.deps.pins;
         let opened = pins.open(shot.id, shot.logical_size(), frame);
         let Some(entry) = opened.and_then(|id| pins.get(id)) else {
@@ -3075,6 +3075,29 @@ mod tests {
             rig.post.pins.get(id).map(|pin| pin.frame),
             Some(logical(5.5, 1.5, 2.0, 1.0))
         );
+    }
+
+    #[test]
+    fn a_pin_of_a_capture_from_a_display_that_is_gone_is_centred_on_one_that_is_there() {
+        let first = monitor(1, 0.0, 400.0, 300.0, 1.0);
+        let rig = rig_with(vec![first.clone(), monitor(2, 400.0, 500.0, 300.0, 1.0)]);
+        let meta = FinishMeta {
+            width: 100,
+            height: 50,
+            rect: phys(10, 20, 100, 50),
+            ..meta(2, FinishAction::Pin)
+        };
+        let shot = rig
+            .service
+            .build_shot(&meta, vec![10; 100 * 50 * 4], None)
+            .unwrap();
+        let pinned_at = || {
+            let id = rig.service.pin(&shot).unwrap();
+            rig.post.pins.get(id).map(|pin| pin.frame)
+        };
+        assert_eq!(pinned_at(), Some(logical(410.0, 20.0, 100.0, 50.0)));
+        rig.service.deps.layout.set(layout_of(vec![first]));
+        assert_eq!(pinned_at(), Some(logical(150.0, 125.0, 100.0, 50.0)));
     }
 
     #[test]

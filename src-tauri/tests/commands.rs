@@ -3604,7 +3604,7 @@ fn pin_from_the_card_opens_a_pin_that_its_page_loads() {
         "logicalWidth": 3.0,
         "logicalHeight": 2.0,
         "scale": 1.0,
-        "minScale": 0.1,
+        "minScale": 1.0,
         "maxScale": 8.0,
         "title": "Pinned screenshot",
     });
@@ -3691,7 +3691,13 @@ fn pin_zoom_scales_the_pin_around_the_pointer_and_answers_the_scale_in_use() {
     );
     assert_eq!(h.shell.calls(), ["zoom_pin:1"]);
     assert_eq!(zoom(100.0, 0.0, 1.0), Ok(json!({"scale": 8.0})));
-    assert_eq!(zoom(0.01, 0.0, 1.0), Ok(json!({"scale": 0.1})));
+    assert_eq!(zoom(0.01, 0.0, 1.0), Ok(json!({"scale": 1.0})));
+    assert_eq!(zoom(2.5, 0.0, 1.0), Ok(json!({"scale": 2.5})));
+    let reopened = h.invoke("pin-1", "pin_open", json!({})).unwrap();
+    assert_eq!(
+        [&reopened["scale"], &reopened["minScale"]],
+        [&json!(2.5), &json!(1.0)]
+    );
 
     let app = h.app.handle().clone();
     *h.shell.before_zoom.lock().unwrap() = Some(Box::new(move || {

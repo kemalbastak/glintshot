@@ -1,6 +1,6 @@
 use std::sync::{Arc, PoisonError};
 
-use glintshot_core::pin::{self, PIN_MIN_SCALE, PinEntry, pin_max_scale};
+use glintshot_core::pin::{self, PinEntry, pin_max_scale, pin_min_scale};
 use tauri::{Manager, Runtime, WebviewWindow};
 
 use super::{Arg, CommandResult, app_state, blocking, require_pin, shell};
@@ -49,7 +49,7 @@ pub async fn pin_open<R: Runtime>(window: WebviewWindow<R>) -> CommandResult<Pin
         logical_width: entry.base.width,
         logical_height: entry.base.height,
         scale: entry.scale,
-        min_scale: PIN_MIN_SCALE,
+        min_scale: pin_min_scale(entry.base),
         max_scale: pin_max_scale(entry.base),
         title,
     })
