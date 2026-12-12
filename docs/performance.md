@@ -373,8 +373,7 @@ Decision rule: if one case below fails, remove the method and record the known l
 `L-TERMINATE-PROMPT`. A handler that delays or cancels a log-out without unsaved changes is not
 acceptable.
 
-An editor opens from the Edit button of the quick card, which arrives with the editor page. Until then
-only the two cases without an editor can be run.
+An editor opens from the Edit button of the quick card.
 
 1. Start the app as described under "All manual checks that are still open". Check that the log holds no
    `should_terminate_unavailable` line.
@@ -398,6 +397,74 @@ only the two cases without an editor can be run.
 | No editor    | pending   | pending |
 | Clean editor | pending   | pending |
 | Dirty editor | pending   | pending |
+
+## Spike S8: editor open latency, pan and zoom
+
+Status: **page side pass (canvas test)**; the real app is **PENDING (manual)**. Pass rule: card Edit to
+`editor_painted` p95 ≤ 400 ms for a 1920 × 1080 image over 20 runs of a release build (NFR-M2-6), and pan
+and zoom at 50 fps or more for 10 s on a 14.7 MP image.
+
+Method of the page side: `tests/canvas/editor-performance.test.ts` (`pnpm test:canvas`), Playwright WebKit,
+`deviceScaleFactor` 2, window 1512 × 850, dev Mac (Apple M5 Pro). The image is RGBA noise served by a stubbed
+`fetch`, so the numbers hold no Rust work, no window creation and no transfer. "Open" is the time from
+`session.start()` to the call of `editor_painted`. For pan and zoom the image has six annotations, two of
+them mosaics, and every animation frame gets one pan and one zoom wheel event; the frame rate comes from
+`requestAnimationFrame`.
+
+| Date       | Part                                   | Target   | Run 1                              | Run 2                              |
+| ---------- | -------------------------------------- | -------- | ---------------------------------- | ---------------------------------- |
+| 2026-12-13 | Open 1920 × 1080, 20 times, page only  | ≤ 400 ms | p50 30 ms, p95 32 ms               | p50 30 ms, p95 31 ms               |
+| 2026-12-13 | Pan and zoom 5120 × 2880 for 10 s      | ≥ 50 fps | 60.0 fps, p95 gap 18 ms, max 22 ms | 59.8 fps, p95 gap 18 ms, max 87 ms |
+| pending    | Card Edit to painted, release, 20 runs | ≤ 400 ms | pending                            | pending                            |
+| pending    | Pan and zoom in the app                | ≥ 50 fps | pending                            | pending                            |
+
+Decision: the canvas is redrawn on every frame of a gesture. The fallback (move the canvas with a CSS
+transform during the gesture and redraw at its end) is not built. If the real open path misses the target,
+show the PNG in an `<img>` first and swap in the canvas. If the real pan and zoom miss it, build the CSS
+transform fallback.
+
+How to finish S8:
+
+1. Start the app as described under "All manual checks that are still open".
+2. Capture an area of 1920 × 1080 pixels (the card shows the size) and press Edit on the card. Close the
+   editor. Do this 20 times.
+3. Read `editor_open_ms` of the `editor_open` span from the log, 20 values. The clock starts when the editor
+   window is created. The p95 must be at most 400 ms.
+4. For the frame rate run a debug build (`pnpm tauri dev`), capture the largest
+   display you have and press Edit on the card. In Safari choose Develop, the name of the Mac, then
+   the editor page, and record the Timelines "Rendering Frames" view while you pan and pinch for 10 s. The
+   frames must stay at 20 ms or less on average. Write down the size of the image.
+
+## Spike S11: paste an image into the editor
+
+Status: **handler pass (canvas test)**; the real WKWebView paste is **PENDING (manual)**. Question: does
+WKWebView send a `paste` event that carries the image when no input field has the focus?
+
+Method of the handler side: `tests/canvas/editor-window.test.ts` sends a `ClipboardEvent` with a PNG `File`
+to the body of the editor page in Playwright WebKit, with no field focused. The image is inserted and the
+default action is prevented. This shows that the handler works. It does not show that WKWebView sends the
+event.
+
+| Date       | Case                                     | Result  |
+| ---------- | ---------------------------------------- | ------- |
+| 2026-12-13 | Sent `paste` event with an image `File`  | pass    |
+| pending    | ⌘V in the app, image copied in Preview   | pending |
+| pending    | ⌘V in the app, image copied in Safari    | pending |
+| pending    | ⌘V in the app, PNG file copied in Finder | pending |
+
+Decision rule: if ⌘V does nothing, keep a hidden `contenteditable` element focused together with the
+canvas. If that fails too, read the image from the clipboard in Rust, for this command only.
+
+How to finish S11:
+
+1. Start the app as described under "All manual checks that are still open", capture an area and press Edit.
+2. Open a PNG in Preview, choose Edit › Select All and Edit › Copy. Click the canvas of the editor and press
+   ⌘V. The image must appear on the canvas, selected.
+3. Repeat with "Copy Image" from the context menu of a picture in Safari, and with a PNG file copied in
+   Finder.
+4. Repeat step 2 right after the editor opened, without a click on the canvas.
+5. Choose the text tool, click the canvas and paste a word with ⌘V. The word must land in the text and no
+   image may appear.
 
 ## NFR-M1-1: hotkey to painted overlay
 
@@ -501,6 +568,8 @@ have or a person to judge the result.
 | FR-M1-33                                  | user  | Save a capture with a mosaic and look at the saved PNG at full size: the covered pixels cannot be recovered.                                                                                                                                                                                                                                                                                                                                                                                                          |
 | FR-M1-34                                  | user  | Type `İ ı ş ğ`, a Japanese IME phrase and an emoji in the text tool and compare the overlay with the saved PNG.                                                                                                                                                                                                                                                                                                                                                                                                       |
 | S12 quit prompt, Dock Quit and log-out    | user  | Follow the steps under Spike S12.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| S8 editor open, pan and zoom              | user  | Follow "How to finish S8" and fill the table.                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| S11 paste into the editor                 | user  | Follow "How to finish S11" and fill the table.                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | S10 file dialog on the overlay            | user  | Follow the steps under Spike S10.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | M-EDIT-KEYS                               | user  | Command-C, V, X, A and Z in the text-tool text area and in the file-name field in Settings; Command-W, M and H do nothing in an overlay; Command-A outside the text area selects no text.                                                                                                                                                                                                                                                                                                                             |
 | M-CARD-HOVER                              | user  | With TextEdit in front, hover the card (the 6 s timer pauses) and leave it (the timer resumes).                                                                                                                                                                                                                                                                                                                                                                                                                       |
@@ -522,7 +591,7 @@ have or a person to judge the result.
 | FR-M1-46 unsupported language             | user  | Start with an unsupported macOS language and Glintshot set to System: the texts are English.                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | FR-M1-47                                  | user  | Launch at login on creates the plist in `~/Library/LaunchAgents`, off removes it.                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | FR-M1-12                                  | user  | Revoke Screen Recording, press ⌘⇧D: onboarding appears; grant it: the status changes.                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| FR-M1-8                                   | user  | Click a recent capture in the tray: the card shows that image.                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| FR-M1-8                                   | user  | Click a recent capture in the tray: an editor opens with that image.                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | FR-M1-5                                   | user  | With Glintshot running and Settings closed, there is no Dock icon. Run `./target/release/glintshot-app` in a second terminal: the second process exits within 1 s and Settings opens in the first one. The Dock icon is there while Settings is open and goes when you close it.                                                                                                                                                                                                                                      |
 | FR-M1-6                                   | user  | Click the menu bar icon: the menu opens. `Capture area` starts the overlay; press Esc. Open the menu again and choose `Quit Glintshot`: the icon goes and the process ends.                                                                                                                                                                                                                                                                                                                                           |
 | FR-M1-10                                  | user  | Quit Glintshot, start another app that holds ⌘⇧D as a global shortcut, then start Glintshot: the tray menu shows `Some shortcuts couldn't be registered` under the header, and clicking it opens Settings. If the row is missing, record which of the two apps reacts to ⌘⇧D.                                                                                                                                                                                                                                         |
