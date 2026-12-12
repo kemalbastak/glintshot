@@ -69,6 +69,18 @@ describe('rendering a shape that is being transformed', () => {
     }
   });
 
+  it('builds a new node when an id comes back as another kind of shape', () => {
+    const { layer, renderer } = rendererWithFrame();
+    for (const [shape, kind] of [
+      [draft.mosaic(box), 'Image'],
+      [draft.ellipse(box), 'Ellipse'],
+      [draft.rect(box), 'Rect'],
+    ] as const) {
+      renderer.render(docOf(shape), null);
+      expect(classes(layer)).toEqual(['Image', kind]);
+    }
+  });
+
   it('resizes the badge of a step with its number', () => {
     const { layer, renderer } = rendererWithFrame();
     const doc = docOf(draft.step({ x: 50, y: 60 }));
@@ -123,9 +135,11 @@ describe('ChromeRenderer', () => {
   it('follows the selected shape during a drag and ignores the preview of a new shape', () => {
     const layer = layerOnStage();
     const chrome = chromeOn(layer);
-    const doc = docOf(draft.mosaic(box));
+    const doc = docOf(draft.mosaic(box), draft.rect(box));
     chrome.render(doc, moveShape(nth(doc, 0), 12, 0), 1);
     expect(layer.getChildren()[0]?.position()).toEqual({ x: 62, y: 60 });
+    chrome.render(doc, moveShape(nth(doc, 1), 12, 0), 1);
+    expect(layer.getChildren()[0]?.position()).toEqual({ x: 50, y: 60 });
     chrome.render(doc, draft.rect(boxOf(0, 0, 5, 5)), 1);
     expect(layer.getChildren()[0]?.position()).toEqual({ x: 50, y: 60 });
   });
@@ -140,6 +154,8 @@ describe('ChromeRenderer', () => {
     expect(layer.getChildren()[0]).toBe(outline);
     chrome.destroy();
     expect(layer.getChildren()).toHaveLength(0);
+    chrome.render(doc, null, 1);
+    expect(layer.getChildren()).toHaveLength(9);
   });
 
   it('rejects a bad scale', () => {

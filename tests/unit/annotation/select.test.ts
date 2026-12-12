@@ -1,9 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import { AnnotationEngine } from '../../../src/annotation/engine';
+import { SelectTool } from '../../../src/annotation/tools/select';
 import { handlesOf } from '../../../src/annotation/transform';
 import type { Pt, Shape, ToolId } from '../../../src/annotation/types';
 import { bounds, click, drag, drawn, engineWith, shapeById, written } from '../../setup/engine';
-import { boxOf, measure, noMods, shift } from '../../setup/shapes';
+import { boxOf, docOf, draft, measure, noMods, shift } from '../../setup/shapes';
 
 const TOOLS: readonly ToolId[] = [
   'rect',
@@ -201,7 +202,7 @@ describe('resizing', () => {
     const id = drawn(engine, 'rect', { x: 50, y: 50 }, { x: 150, y: 150 });
     click(engine, { x: 50, y: 100 });
     const before = structuredClone(engine.doc);
-    drag(engine, { x: 155, y: 158 }, { x: 185, y: 198 });
+    drag(engine, { x: 165, y: 163 }, { x: 195, y: 203 });
     expect(shapeById(engine, id)).toMatchObject({ box: boxOf(50, 50, 130, 140) });
     engine.undo();
     expect(engine.doc).toEqual(before);
@@ -227,6 +228,43 @@ describe('resizing', () => {
     click(engine, { x: 56, y: 56 });
     drag(engine, { x: 56, y: 56 }, { x: 76, y: 66 });
     expect(shapeById(engine, id)).toMatchObject({ box: boxOf(70, 60, 12, 12) });
+    const line = drawn(engine, 'line', { x: 150, y: 50 }, { x: 162, y: 50 });
+    click(engine, { x: 156, y: 50 });
+    drag(engine, { x: 156, y: 50 }, { x: 176, y: 60 });
+    expect(shapeById(engine, line)).toMatchObject({ a: { x: 170, y: 60 }, b: { x: 182, y: 60 } });
+  });
+
+  it('takes the nearest of two handles within reach', () => {
+    const engine = engineWith();
+    const id = drawn(engine, 'mosaic', { x: 50, y: 50 }, { x: 80, y: 80 });
+    click(engine, { x: 65, y: 65 });
+    drag(engine, { x: 80, y: 80 }, { x: 90, y: 100 });
+    expect(shapeById(engine, id)).toMatchObject({ box: boxOf(50, 50, 40, 50) });
+  });
+
+  it('keeps the ratio of a mosaic that is scaled against the bounds', () => {
+    const engine = engineWith();
+    const id = drawn(engine, 'mosaic', { x: 300, y: 100 }, { x: 380, y: 140 });
+    click(engine, { x: 340, y: 120 });
+    drag(engine, { x: 375, y: 135 }, { x: 400, y: 140 }, shift);
+    expect(shapeById(engine, id)).toMatchObject({ box: boxOf(300, 100, 100, 50) });
+  });
+
+  it('transforms only the part of a mosaic that lies inside the bounds', () => {
+    const doc = docOf(draft.mosaic(boxOf(-30, 40, 100, 50)));
+    const dragged = (from: Pt, to: Pt, mods = noMods) => {
+      const tool = new SelectTool();
+      const { style } = engineWith().snapshot;
+      const ctx = { style, scale: 2, bounds, doc, selected: 1, tolerance: 8, measure };
+      tool.down(from, mods, ctx);
+      return tool.up(to, mods, ctx);
+    };
+    expect(dragged({ x: 30, y: 65 }, { x: 40, y: 65 })).toMatchObject({
+      shape: { box: boxOf(10, 40, 70, 50) },
+    });
+    expect(dragged({ x: 70, y: 90 }, { x: 140, y: 90 }, shift)).toMatchObject({
+      shape: { box: boxOf(0, 40, 140, 100) },
+    });
   });
 
   it('keeps a mosaic inside the bounds and at one pixel or more', () => {
@@ -252,6 +290,36 @@ describe('resizing', () => {
     click(engine, { x: 80, y: 212 });
     drag(engine, { x: 120, y: 225 }, { x: 200, y: 225 });
     expect(shapeById(engine, text)).toMatchObject({ at: { x: 40, y: 200 }, fontPx: 40 });
+  });
+
+  it('a handle dragged back to its start leaves no undo step between whole pixels', () => {
+    const engine = engineWith();
+    const ids = [
+      drawn(engine, 'rect', { x: 50.1, y: 60.7 }, { x: 150.3, y: 130.9 }),
+      drawn(engine, 'line', { x: 200.1, y: 60.7 }, { x: 300.3, y: 130.9 }),
+      drawn(engine, 'step', { x: 330.1, y: 200.7 }, { x: 330.1, y: 200.7 }),
+      written(engine, { x: 40.1, y: 220.7 }, 'abcdefgh'),
+    ];
+    const places = [
+      { x: 50.1, y: 95 },
+      { x: 250.2, y: 95.8 },
+      { x: 330.1, y: 200.7 },
+      { x: 80, y: 232 },
+    ];
+    const before = engine.doc;
+    for (const [i, id] of ids.entries()) {
+      click(engine, places[i] as Pt);
+      expect(engine.snapshot.selected).toBe(id);
+      const shape = shapeById(engine, id) as Shape;
+      for (const { handle, at } of handlesOf(shape, measure)) {
+        for (const mods of [noMods, shift]) {
+          engine.pointerDown(at, mods);
+          engine.pointerMove({ x: at.x + 20, y: at.y + 20 }, mods);
+          engine.pointerUp(at, mods);
+          expect(engine.doc === before, `${shape.kind} ${handle}`).toBe(true);
+        }
+      }
+    }
   });
 
   it('keeps every coordinate finite over random moves and resizes', () => {

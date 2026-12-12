@@ -65,7 +65,7 @@ export class KonvaRenderer {
       const step = numbers.get(shape.id);
       const entry = this.entries.get(shape.id);
       if (entry && entry.shape === shape && entry.step === step) continue;
-      if (entry && entry.step === step && !isBaseShape(shape)) {
+      if (entry?.shape.kind === shape.kind && entry.step === step && !isBaseShape(shape)) {
         updateNode(entry.node, nodeSpec(shape, step, this.scale));
         entry.shape = shape;
         continue;

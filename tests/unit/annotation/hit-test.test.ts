@@ -103,8 +103,10 @@ describe('hitShape', () => {
   it('hits text in its measured box and a badge in its circle', () => {
     const text = draft.text({ x: 10, y: 20 }, 'abcd');
     expect(hitKind({ x: 45, y: 40 }, text)).toBe('text');
+    expect(hitKind({ x: 53, y: 40 }, text)).toBe('text');
     expect(hitKind({ x: 60, y: 40 }, text)).toBeNull();
     expect(hitKind({ x: 70, y: 70 }, draft.step({ x: 50, y: 60 }))).toBe('step');
+    expect(hitKind({ x: 81, y: 60 }, draft.step({ x: 50, y: 60 }))).toBe('step');
     expect(hitKind({ x: 76, y: 86 }, draft.step({ x: 50, y: 60 }))).toBeNull();
   });
 });

@@ -112,6 +112,7 @@ export class SelectTool implements ToolController {
     const distance = Math.hypot(dx, dy);
     drag.started ||= distance > 0 && distance >= DRAG_START_IN_TOLERANCES * ctx.tolerance;
     if (!drag.started) return null;
+    if (distance === 0) return drag.shape;
     if (!drag.grabbed) return moved(drag.shape, dx, dy, ctx.bounds);
     const { handle, at } = drag.grabbed;
     const to = { x: at.x + dx, y: at.y + dy };
