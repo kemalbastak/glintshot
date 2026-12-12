@@ -202,7 +202,7 @@ impl PostCaptureService {
                 PostStep::RecordRecent => self
                     .deps
                     .recents
-                    .add(shot)
+                    .add(shot, self.deps.shots.saved(shot.id))
                     .map(|_evicted| ())
                     .map_err(PostCaptureError::Recents),
                 PostStep::RefreshTray => self.deps.ui.refresh_tray().map_err(PostCaptureError::Ui),

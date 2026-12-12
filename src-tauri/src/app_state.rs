@@ -130,7 +130,7 @@ pub fn assemble_state(parts: StateParts) -> Result<AppState, SetupError> {
         )
         .map_err(SetupError::Recents)?,
     );
-    if let Err(error) = recents.reconcile() {
+    if let Err(error) = recents.reconcile(&report) {
         tracing::warn!(code = "recents_reconcile_failed", error = %error);
     }
 

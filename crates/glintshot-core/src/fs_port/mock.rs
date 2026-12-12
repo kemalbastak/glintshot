@@ -192,6 +192,10 @@ impl MockFs {
         self.lock().faults.insert((op, normalize(path)), error);
     }
 
+    pub fn clear_faults(&self) {
+        self.lock().faults.clear();
+    }
+
     pub fn file(&self, path: &Path) -> Option<Vec<u8>> {
         match self.lock().nodes.get(&normalize(path)) {
             Some(Node::File { bytes, .. }) => Some(bytes.clone()),

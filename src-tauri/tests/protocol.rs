@@ -71,7 +71,7 @@ fn fixture(encoding: FrameEncoding) -> Fixture {
         )
         .unwrap(),
     );
-    recents.add(&shot(9, 4, 2)).unwrap();
+    recents.add(&shot(9, 4, 2), None).unwrap();
     let frames = Arc::new(FrameCache::new(encoding));
     let frame = Frame::new(MonitorId(1), 3, 2, ColorProfile::Srgb, rgba(3, 2)).unwrap();
     frames.insert(CaptureId(4), vec![frame]).unwrap();
