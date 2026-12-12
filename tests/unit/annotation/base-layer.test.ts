@@ -49,7 +49,14 @@ describe('composeBase without images', () => {
       draft.mosaic(boxOf(60, 40, 37, 31)),
     );
     const full = composeBase(frame, uncropped, undefined, whole);
-    for (const crop of [boxOf(33, 27, 40, 30), boxOf(65, 45, 20, 20), boxOf(0, 0, 64, 44)]) {
+    expect(same(full, frame.data, 120, boxOf(20, 10, 50, 50))).toBe(0);
+    expect(same(full, frame.data, 120, boxOf(60, 40, 37, 31))).toBe(0);
+    for (const crop of [
+      boxOf(33, 27, 40, 30),
+      boxOf(65, 45, 20, 20),
+      boxOf(0, 0, 64, 44),
+      boxOf(90, 60, 12, 12),
+    ]) {
       const cropped = applyCrop(uncropped, crop, measure);
       expect(cropped.shapes).toHaveLength(2);
       const out = composeBase(frame, cropped, undefined, crop);
