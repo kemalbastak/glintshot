@@ -4,6 +4,7 @@ pub mod autostart;
 pub mod card_page;
 pub mod commands;
 pub mod dialogs;
+pub mod drag_source;
 pub mod dto;
 pub mod editor_windows;
 pub mod error;

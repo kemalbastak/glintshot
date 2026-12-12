@@ -1,5 +1,9 @@
+use std::sync::Arc;
+
+use glintshot_core::drag_out::DragSource;
 use glintshot_core::geometry::LogicalRect;
 use glintshot_core::ui_port::UiError;
+use glintshot_platform::drag::UnsupportedDragSource;
 use tauri::menu::Menu;
 use tauri::{App, AppHandle, Runtime, WebviewWindow};
 
@@ -8,6 +12,10 @@ const MAIN_THREAD_NAME: &str = "main";
 pub fn set_accessory<R: Runtime>(_app: &mut App<R>) {}
 
 pub fn set_dock_visible<R: Runtime>(_app: &AppHandle<R>, _on: bool) {}
+
+pub fn drag_source<R: Runtime>(_app: &AppHandle<R>) -> Arc<dyn DragSource> {
+    Arc::new(UnsupportedDragSource)
+}
 
 pub fn is_main_thread() -> bool {
     std::thread::current().name() == Some(MAIN_THREAD_NAME)

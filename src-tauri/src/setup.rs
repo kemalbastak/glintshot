@@ -6,10 +6,10 @@ use std::time::{Duration, Instant};
 use anyhow::Context;
 use glintshot_core::capture::controller::{ControllerEvent, ToastKey};
 use glintshot_core::capture::driver::LayoutEnricher;
+use glintshot_core::drag_out::DragSource;
 use glintshot_core::geometry::{LogicalRect, MonitorLayout, apply_work_areas};
 use glintshot_core::system::{Autostart, PermissionState, SystemEvent};
 use glintshot_core::ui_port::{UiPort, close_toast_window};
-use glintshot_platform::drag::UnsupportedDragSource;
 use glintshot_platform::{MainThreadRunner, current_platform};
 use tauri::{App, AppHandle, Manager, Runtime};
 use tokio::sync::mpsc;
@@ -18,6 +18,7 @@ use tracing_appender::non_blocking::WorkerGuard;
 use crate::app_state::{AppFlags, AppState, StateParts, assemble_state};
 use crate::autostart::PluginAutostart;
 use crate::dialogs::{Dialogs, NativeDialogs};
+use crate::drag_source::CardDragSource;
 use crate::editor_windows::SavedEvents;
 use crate::hotkeys::{self, PluginRegistrar};
 use crate::main_thread::TauriMainThread;
@@ -55,7 +56,7 @@ pub fn setup<R: Runtime>(app: &mut App<R>, started: Instant) -> anyhow::Result<(
         runner,
         ui: Arc::clone(&windows) as Arc<dyn UiPort>,
         saved: Arc::new(SavedEvents::new(handle.clone())),
-        drag: Arc::new(UnsupportedDragSource),
+        drag: card_drag_source(&handle, &windows),
         scheduler: Arc::new(TauriScheduler::new(handle.clone())),
         registrar: Arc::new(PluginRegistrar::new(handle.clone())),
         autostart: Arc::new(PluginAutostart::new(handle.clone())),
@@ -97,6 +98,15 @@ pub fn setup<R: Runtime>(app: &mut App<R>, started: Instant) -> anyhow::Result<(
     }
     show_settings_reset(&state);
     Ok(())
+}
+
+fn card_drag_source<R: Runtime>(
+    app: &AppHandle<R>,
+    windows: &Arc<WindowManager<R>>,
+) -> Arc<dyn DragSource> {
+    let windows = Arc::clone(windows);
+    let hold_page = Box::new(move || windows.hold_quick_card());
+    Arc::new(CardDragSource::new(platform::drag_source(app), hold_page))
 }
 
 fn elapsed_ms(started: Instant) -> u64 {

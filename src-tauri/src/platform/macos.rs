@@ -1,27 +1,30 @@
+use glintshot_core::drag_out::DragSource;
 use glintshot_core::errors::PlatformError;
 use glintshot_core::geometry::LogicalRect;
 use glintshot_core::ui_port::UiError;
+use glintshot_platform::drag::AppKitDragSource;
 use glintshot_platform::main_loop::perform_on_main_loop;
 use glintshot_platform::main_thread::MainJob;
-use glintshot_platform::on_main;
 use glintshot_platform::window_native::{
     NativeWindow, NsWindowHandle, apply_policy, dismiss, overlay_policy, pin_policy,
     quick_card_policy,
 };
+use glintshot_platform::{QueuedRunner, on_main};
 use std::ffi::CStr;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
 
 use objc2::ffi::class_addMethod;
 use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
 use objc2::{MainThreadMarker, sel};
 use objc2_app_kit::NSApplication;
 use tauri::menu::Menu;
-use tauri::{ActivationPolicy, App, AppHandle, Runtime, WebviewWindow};
+use tauri::{ActivationPolicy, App, AppHandle, Manager, Runtime, WebviewWindow};
 
 use crate::main_thread::TauriMainThread;
 use crate::quit;
+use crate::window_manager::QUICK_CARD_LABEL;
 
 pub const STARTUP_ACTIVATION_POLICY: ActivationPolicy = ActivationPolicy::Accessory;
 
@@ -90,6 +93,16 @@ pub fn set_alpha<R: Runtime>(w: &WebviewWindow<R>, a: f64) -> Result<(), UiError
 pub fn dismiss_overlay<R: Runtime>(w: &WebviewWindow<R>) -> Result<(), UiError> {
     dismiss(&native(w)?);
     Ok(())
+}
+
+pub fn drag_source<R: Runtime>(app: &AppHandle<R>) -> Arc<dyn DragSource> {
+    let runner = QueuedRunner::new(Arc::new(perform_on_main_loop), Arc::new(is_main_thread));
+    let app = app.clone();
+    let card = move || {
+        let window = app.get_webview_window(QUICK_CARD_LABEL)?;
+        native(&window).ok()
+    };
+    Arc::new(AppKitDragSource::new(Arc::new(runner), Arc::new(card)))
 }
 
 type TerminateCheck = Box<dyn Fn() -> bool + Send + Sync>;
@@ -217,7 +230,6 @@ pub fn popup_menu<R: Runtime>(w: &WebviewWindow<R>, menu: Menu<R>) -> Result<(),
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
     use std::sync::atomic::AtomicU32;
 
     use super::*;
