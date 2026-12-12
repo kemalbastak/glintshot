@@ -103,6 +103,7 @@ export const idleView: Readonly<OverlayView> = {
     editingText: null,
     selected: null,
     canDelete: false,
+    textPending: false,
   },
   selection: initialSel,
   pointer: null,
@@ -182,6 +183,7 @@ function sameSnapshot(a: EngineSnapshot, b: EngineSnapshot): boolean {
     a.shapeCount === b.shapeCount &&
     a.selected === b.selected &&
     a.canDelete === b.canDelete &&
+    a.textPending === b.textPending &&
     a.editingText?.x === b.editingText?.x &&
     a.editingText?.y === b.editingText?.y
   );
@@ -585,6 +587,7 @@ export class OverlaySession {
       cssY: editingText.y / scale,
       fontCssPx: style.fontSizePt,
       color: style.color,
+      onInput: (hasText) => run.engine.textInput(hasText),
       onCommit: (value) => run.engine.commitText(value),
       onCancel: () => run.engine.cancelText(),
     });

@@ -61,7 +61,7 @@ export type { ToolContext, ToolController, ToolOutcome } from './tools/tool';
 export { isRedo, isUndo, toolForKey } from './keymap';
 export type { KeyLike, Platform, ToolKeys } from './keymap';
 export { AnnotationEngine } from './engine';
-export type { EngineListener, EngineOptions, EngineSnapshot } from './engine';
+export type { EngineListener, EngineOptions, EngineSnapshot, ToolDefaults } from './engine';
 export { KonvaRenderer } from './renderer/konva-renderer';
 export { ChromeRenderer } from './renderer/chrome';
 export { exportSelection, outputSize, prepareFrame } from './export';

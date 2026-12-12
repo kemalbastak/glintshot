@@ -58,6 +58,31 @@ describe('overlay tools', () => {
     expect(pressed('R', asSentByRust)).toEqual({ kind: 'tool', tool: 'rect' });
   });
 
+  it('reports typed text as pending until the edit ends', async () => {
+    const { session } = makeSession();
+    await session.begin(beginEvent({ toolState: { tool: 'text' } }));
+    const at = (clientX: number, clientY: number) => ({
+      clientX,
+      clientY,
+      shiftKey: false,
+      altKey: false,
+      metaKey: false,
+      ctrlKey: false,
+    });
+    session.pointerDown(at(10, 10));
+    session.pointerUp(at(60, 40));
+    session.pointerDown(at(30, 25));
+    session.pointerUp(at(30, 25));
+    expect(session.view.snapshot.textPending).toBe(false);
+    const area = session.root.querySelector('textarea') as HTMLTextAreaElement;
+    area.value = 'note';
+    area.dispatchEvent(new Event('input'));
+    expect(session.view.snapshot.textPending).toBe(true);
+    session.toggleTool('rect');
+    expect(session.view.snapshot).toMatchObject({ textPending: false, shapeCount: 1 });
+    session.end();
+  });
+
   it('never remembers image or crop as the last tool', async () => {
     const { session, bridge } = makeSession();
     await session.begin(beginEvent());

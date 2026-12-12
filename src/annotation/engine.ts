@@ -27,6 +27,7 @@ export interface EngineSnapshot {
   editingText: Pt | null;
   selected: ShapeId | null;
   canDelete: boolean;
+  textPending: boolean;
 }
 
 export type EngineListener = (
@@ -34,6 +35,8 @@ export type EngineListener = (
   doc: AnnotationDoc,
   preview: ShapePreview | null,
 ) => void;
+
+export type ToolDefaults = Pick<ToolStyle, 'fontSizePt' | 'mosaicIntensity'>;
 
 export interface EngineOptions {
   scale: number;
@@ -51,6 +54,21 @@ function assertStroke(s: StrokeLevel): void {
   if (!Object.hasOwn(STROKE_PX, s)) throw new RangeError(`stroke ${s}`);
 }
 
+function assertDefaults({ fontSizePt, mosaicIntensity }: ToolDefaults): void {
+  if (!(Number.isFinite(fontSizePt) && fontSizePt > 0)) {
+    throw new RangeError(`font size ${fontSizePt}`);
+  }
+  if (!Number.isFinite(mosaicIntensity)) {
+    throw new RangeError(`mosaic intensity ${mosaicIntensity}`);
+  }
+}
+
+interface TextEdit {
+  at: Pt;
+  fontPx: number;
+  pending: boolean;
+}
+
 export class AnnotationEngine {
   private readonly scale: number;
   private readonly area: Box;
@@ -62,7 +80,7 @@ export class AnnotationEngine {
   private tolerance: number;
   private preview: ShapePreview | null = null;
   private selected: ShapeId | null = null;
-  private editingText: Pt | null = null;
+  private textEdit: TextEdit | null = null;
   private textFlush: (() => void) | null = null;
   private disposed = false;
 
@@ -74,13 +92,7 @@ export class AnnotationEngine {
     if (!(width > 0 && height > 0)) throw new RangeError(`bounds ${width}x${height}`);
     assertColor(opts.style.color);
     assertStroke(opts.style.stroke);
-    const { fontSizePt, mosaicIntensity } = opts.style;
-    if (!(Number.isFinite(fontSizePt) && fontSizePt > 0)) {
-      throw new RangeError(`font size ${fontSizePt}`);
-    }
-    if (!Number.isFinite(mosaicIntensity)) {
-      throw new RangeError(`mosaic intensity ${mosaicIntensity}`);
-    }
+    assertDefaults(opts.style);
     this.scale = opts.scale;
     this.area = { ...opts.bounds };
     this.measure = opts.measure ?? measureText;
@@ -104,9 +116,10 @@ export class AnnotationEngine {
       canUndo: this.history.canUndo,
       canRedo: this.history.canRedo,
       shapeCount: this.doc.shapes.length,
-      editingText: this.editingText ? { ...this.editingText } : null,
+      editingText: this.textEdit ? { ...this.textEdit.at } : null,
       selected: this.selected,
       canDelete: this.selected !== null,
+      textPending: this.textEdit?.pending ?? false,
     };
   }
 
@@ -149,6 +162,13 @@ export class AnnotationEngine {
     this.emit();
   }
 
+  setDefaults({ fontSizePt, mosaicIntensity }: ToolDefaults): void {
+    assertDefaults({ fontSizePt, mosaicIntensity });
+    if (this.disposed) return;
+    this.style = { ...this.style, fontSizePt, mosaicIntensity };
+    this.emit();
+  }
+
   pointerDown(p: Pt, m: Modifiers): void {
     if (this.disposed || !this.tool) return;
     this.endTextEdit();
@@ -165,27 +185,33 @@ export class AnnotationEngine {
     this.apply(this.tool.up(p, m, this.context()));
   }
 
+  textInput(hasText: boolean): void {
+    if (this.disposed || !hasText || !this.textEdit || this.textEdit.pending) return;
+    this.textEdit = { ...this.textEdit, pending: true };
+    this.emit();
+  }
+
   commitText(text: string): void {
-    const at = this.editingText;
-    if (this.disposed || !at) return;
-    this.editingText = null;
+    if (this.disposed || !this.textEdit) return;
+    const { at, fontPx } = this.textEdit;
+    this.textEdit = null;
     const value = text.slice(0, MAX_TEXT_LENGTH);
     if (value.trim() !== '') {
-      this.commit({
-        kind: 'text',
-        at,
-        text: value,
-        color: this.style.color,
-        fontPx: textFontPx(this.style.fontSizePt, this.scale),
-      });
+      this.commit({ kind: 'text', at, text: value, color: this.style.color, fontPx });
     }
     this.emit();
   }
 
   cancelText(): void {
-    if (this.disposed || !this.editingText) return;
-    this.editingText = null;
+    if (this.disposed || !this.textEdit) return;
+    this.textEdit = null;
     this.emit();
+  }
+
+  endTextEdit(): void {
+    if (!this.textEdit) return;
+    this.textFlush?.();
+    this.cancelText();
   }
 
   deleteSelected(): void {
@@ -208,7 +234,7 @@ export class AnnotationEngine {
     this.cancelDrag();
     this.listeners.clear();
     this.textFlush = null;
-    this.editingText = null;
+    this.textEdit = null;
     this.selected = null;
     this.disposed = true;
   }
@@ -258,7 +284,11 @@ export class AnnotationEngine {
         break;
       case 'edit-text':
         this.preview = null;
-        this.editingText = { ...outcome.at };
+        this.textEdit = {
+          at: { ...outcome.at },
+          fontPx: textFontPx(this.style.fontSizePt, this.scale),
+          pending: false,
+        };
         break;
     }
     this.emit();
@@ -272,12 +302,6 @@ export class AnnotationEngine {
   private commitTransform(shape: Shape): void {
     const current = this.doc.shapes.find((s) => s.id === shape.id);
     if (current && !sameShape(current, shape)) this.history.push(replaceShape(this.doc, shape));
-  }
-
-  private endTextEdit(): void {
-    if (!this.editingText) return;
-    this.textFlush?.();
-    this.cancelText();
   }
 
   private cancelDrag(): void {

@@ -18,6 +18,7 @@ function options(over: Partial<TextEditOptions> = {}): TextEditOptions {
     cssY: 20,
     fontCssPx: 18,
     color: '#4C9AFF',
+    onInput: vi.fn(),
     onCommit: vi.fn(),
     onCancel: vi.fn(),
     ...over,

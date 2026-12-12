@@ -5,6 +5,7 @@ export interface TextEditOptions {
   cssY: number;
   fontCssPx: number;
   color: string;
+  onInput(hasText: boolean): void;
   onCommit(text: string): void;
   onCancel(): void;
 }
@@ -68,6 +69,7 @@ export class TextEditorOverlay {
       const lines = area.value.split('\n');
       area.rows = Math.max(1, lines.length);
       area.cols = Math.max(1, ...lines.map((line) => Array.from(line).length + 1));
+      o.onInput(area.value !== '');
     };
     const onKeyDown = (e: KeyboardEvent): void => {
       e.stopPropagation();
