@@ -4,11 +4,11 @@ import { mount } from '@vue/test-utils';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PALETTE } from '../../../src/annotation';
 import { createAppI18n } from '../../../src/i18n';
-import ColorStrokePopover from '../../../src/windows/overlay/components/ColorStrokePopover.vue';
+import ColorStrokePopover from '../../../src/annotation-ui/ColorStrokePopover.vue';
 
 const monitor = { x: 0, y: 0, width: 1728, height: 1117 };
 const source = readFileSync(
-  resolve(import.meta.dirname, '../../../src/windows/overlay/components/ColorStrokePopover.vue'),
+  resolve(import.meta.dirname, '../../../src/annotation-ui/ColorStrokePopover.vue'),
   'utf8',
 );
 

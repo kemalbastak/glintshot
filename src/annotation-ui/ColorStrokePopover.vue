@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, shallowRef, useId, useTemplateRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { PALETTE, STROKE_PX, isHexColor, type Box, type StrokeLevel } from '../../../annotation';
-import { placeToolbar } from '../selection/placement';
-import { pxStyle } from '../use-overlay';
+import { PALETTE, STROKE_PX, isHexColor, type Box, type StrokeLevel } from '../annotation';
+import { placeToolbar } from '../windows/overlay/selection/placement';
+import { pxStyle } from '../windows/overlay/use-overlay';
 
 const props = defineProps<{ color: string; stroke: StrokeLevel; monitor: Box }>();
 
