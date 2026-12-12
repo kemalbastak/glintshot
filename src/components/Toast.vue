@@ -1,8 +1,11 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n';
 import Button from './Button.vue';
+import Icon from './Icon.vue';
 import IconButton from './IconButton.vue';
-import type { ToastView } from '../ipc/types';
+import type { ToastKey, ToastView } from '../ipc/types';
+
+const NOTICES: ReadonlySet<ToastKey> = new Set(['toast.saveFolderFallback', 'toast.settingsReset']);
 
 defineProps<{ toast: ToastView }>();
 
@@ -13,6 +16,13 @@ const { t } = useI18n();
 
 <template>
   <div class="toast" role="status">
+    <Icon
+      v-if="!NOTICES.has(toast.key)"
+      class="toast__warning"
+      data-test="toast-warning"
+      name="warning"
+      :size="18"
+    />
     <p class="toast__message">{{ t(toast.key, toast.params) }}</p>
     <Button
       v-if="toast.action"
@@ -38,6 +48,10 @@ const { t } = useI18n();
   box-shadow: var(--shadow-card);
   color: var(--text-primary);
   font-size: 13px;
+}
+
+.toast__warning {
+  color: var(--warning-text);
 }
 
 .toast__message {

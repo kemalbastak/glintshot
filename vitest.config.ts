@@ -1,9 +1,10 @@
 import { fileURLToPath } from 'node:url';
-import { defineConfig } from 'vitest/config';
+import { configDefaults, defineConfig } from 'vitest/config';
 import vue from '@vitejs/plugin-vue';
 import { playwright } from '@vitest/browser-playwright';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
+const realLayoutUnitTest = 'tests/unit/i18n/pseudo-locale.test.ts';
 
 export default defineConfig({
   plugins: [vue()],
@@ -22,6 +23,7 @@ export default defineConfig({
           name: 'unit',
           environment: 'happy-dom',
           include: ['tests/unit/**/*.test.ts', 'tests/config/**/*.test.ts'],
+          exclude: [...configDefaults.exclude, realLayoutUnitTest],
           setupFiles: ['tests/setup/unit.ts'],
           passWithNoTests: true,
         },
@@ -31,7 +33,7 @@ export default defineConfig({
         root,
         test: {
           name: 'canvas',
-          include: ['tests/canvas/**/*.test.ts'],
+          include: ['tests/canvas/**/*.test.ts', realLayoutUnitTest],
           setupFiles: ['tests/setup/canvas.ts'],
           passWithNoTests: true,
           testTimeout: 60_000,

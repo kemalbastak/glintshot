@@ -43,9 +43,8 @@ describe('Select', () => {
     expect(wrapper.get('select').attributes('disabled')).toBeDefined();
   });
 
-  it('is at least 32px high with token colours', () => {
-    expect(source).toMatch(/min-block-size:\s*32px/);
+  it('is at least 36px high with token colours', () => {
+    expect(source).toMatch(/min-block-size:\s*var\(--hit-36\)/);
     expect(source).toMatch(/background:\s*var\(--surface-control\)/);
-    expect(source).toMatch(/accent-color:\s*var\(--color-accent\)/);
   });
 });

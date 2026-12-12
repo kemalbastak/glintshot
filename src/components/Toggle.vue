@@ -6,7 +6,13 @@ const checked = defineModel<boolean>({ required: true });
 
 <template>
   <label class="toggle" :class="{ 'toggle--disabled': disabled }">
-    <input v-model="checked" type="checkbox" class="toggle__box" :disabled="disabled" />
+    <input
+      v-model="checked"
+      type="checkbox"
+      tabindex="0"
+      class="toggle__box"
+      :disabled="disabled"
+    />
     <span class="toggle__label">{{ label }}</span>
   </label>
 </template>

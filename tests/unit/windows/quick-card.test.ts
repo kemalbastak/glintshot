@@ -1,0 +1,358 @@
+import { clearMocks, mockConvertFileSrc } from '@tauri-apps/api/mocks';
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createAppI18n } from '../../../src/i18n';
+import type { ErrorCode, QuickCardView, ToastView } from '../../../src/ipc/types';
+import QuickCardApp from '../../../src/windows/quick-card/QuickCardApp.vue';
+import { missingAccessibleNames } from '../../setup/a11y';
+import { routeTauriEvents } from '../../setup/tauri-events';
+
+const copied: QuickCardView = {
+  shotId: 12,
+  width: 1120,
+  height: 680,
+  status: { kind: 'copied' },
+};
+const saveFailed: ToastView = {
+  id: 7,
+  key: 'toast.saveFailed',
+  params: { folder: 'Screenshots' },
+  action: { id: 'chooseFolder', labelKey: 'toast.action.chooseFolder' },
+};
+const captureFailed: ToastView = { id: 8, key: 'toast.captureFailed', params: {}, action: null };
+
+const failure = (code: ErrorCode) => ({ code, messageKey: `error.${code}`, params: {} });
+
+const command = vi.fn<(name: string, args: Record<string, unknown>) => unknown>();
+const callsTo = (name: string) =>
+  command.mock.calls.filter(([called]) => called === name).map(([, args]) => args);
+
+let wrapper: VueWrapper;
+let events: ReturnType<typeof routeTauriEvents>;
+let contentHeight: number;
+let notifyResize: () => void;
+
+beforeEach(async () => {
+  vi.useFakeTimers();
+  contentHeight = 290;
+  command.mockReset().mockReturnValue(null);
+  events = routeTauriEvents('quick-card', command);
+  mockConvertFileSrc('macos');
+  vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(380);
+  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(() => contentHeight);
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(callback: () => void) {
+        notifyResize = callback;
+      }
+      observe() {}
+      disconnect() {}
+    },
+  );
+  wrapper = mount(QuickCardApp, {
+    global: { plugins: [createAppI18n('en')] },
+    attachTo: document.body,
+  });
+  await flushPromises();
+});
+
+afterEach(() => {
+  wrapper.unmount();
+  clearMocks();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+async function send(
+  event: 'quick-card:show' | 'quick-card:hide' | 'toast:show' | 'toast:hide',
+  payload: unknown,
+) {
+  events.emitTo('quick-card', event, payload);
+  await flushPromises();
+}
+
+const button = (name: string) => {
+  const found = wrapper
+    .findAll('button')
+    .find((b) => b.text() === name || b.attributes('aria-label') === name);
+  if (!found) throw new Error(`no button named ${name}`);
+  return found;
+};
+
+async function press(name: string) {
+  await button(name).trigger('click');
+  await flushPromises();
+}
+
+describe('quick card', () => {
+  it.each<[string, QuickCardView['status'], string]>([
+    ['copied', { kind: 'copied' }, 'Copied to clipboard'],
+    ['saved', { kind: 'saved', fileName: 'Shot {1}.png' }, 'Saved: Shot {1}.png'],
+    ['plain', { kind: 'plain' }, ''],
+  ])('status-variants: %s', async (_kind, status, text) => {
+    await send('quick-card:show', { ...copied, status });
+    expect(wrapper.get('[data-test="status"]').text()).toBe(text);
+    expect(wrapper.get('[data-test="dimensions"]').text()).toBe('1120 × 680');
+  });
+
+  it('disabled-edit-pin', async () => {
+    await send('quick-card:show', copied);
+    for (const name of ['Edit', 'Pin']) {
+      expect(button(name).attributes()).toMatchObject({
+        disabled: '',
+        'aria-disabled': 'true',
+        title: 'Available in a later version',
+      });
+    }
+    expect(missingAccessibleNames(wrapper.element as Element)).toEqual([]);
+  });
+
+  it('thumb-uses-shot-url', async () => {
+    await send('quick-card:show', copied);
+    expect(wrapper.get('img').attributes('src')).toBe('glintshot://localhost/shot/12/thumb');
+  });
+
+  it('hover-calls-command', async () => {
+    await send('quick-card:show', copied);
+    const card = wrapper.get('[data-test="card"]');
+    await card.trigger('mouseenter');
+    await card.trigger('mouseleave');
+    expect(callsTo('quick_card_hover')).toEqual([
+      { shotId: 12, hovering: true },
+      { shotId: 12, hovering: false },
+    ]);
+  });
+
+  it('pauses the next card when it appears under the pointer, but not after a hide', async () => {
+    await send('quick-card:show', copied);
+    await wrapper.get('[data-test="card"]').trigger('mouseenter');
+    await send('quick-card:show', { ...copied, shotId: 13 });
+    expect(callsTo('quick_card_hover').at(-1)).toEqual({ shotId: 13, hovering: true });
+    await send('quick-card:hide', { shotId: 13 });
+    await send('quick-card:show', { ...copied, shotId: 14 });
+    expect(callsTo('quick_card_hover')).toHaveLength(2);
+  });
+
+  it('never moves the keyboard focus', async () => {
+    const focus = vi.spyOn(HTMLElement.prototype, 'focus');
+    await send('quick-card:show', copied);
+    await send('toast:show', saveFailed);
+    expect(focus).not.toHaveBeenCalled();
+    expect(wrapper.find('[autofocus]').exists()).toBe(false);
+  });
+});
+
+describe('quick card actions', () => {
+  it('shows the status returned by Save', async () => {
+    await send('quick-card:show', copied);
+    command.mockReturnValueOnce({ ...copied, status: { kind: 'saved', fileName: 'Shot.png' } });
+    await press('Save');
+    expect(callsTo('quick_card_action')).toEqual([{ shotId: 12, action: 'save' }]);
+    expect(wrapper.get('[data-test="status"]').text()).toBe('Saved: Shot.png');
+  });
+
+  it.each<[string, ErrorCode]>([
+    ['Copy', 'clipboard-failed'],
+    ['Save', 'save-failed'],
+  ])('keeps the status when %s fails, because Rust shows the toast', async (name, code) => {
+    await send('quick-card:show', copied);
+    command.mockImplementationOnce(() => {
+      throw failure(code);
+    });
+    await press(name);
+    expect(wrapper.get('[data-test="status"]').text()).toBe('Copied to clipboard');
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+    expect(callsTo('report_frontend_error')).toEqual([{ code, where: 'quick-card' }]);
+  });
+
+  it('shows an error that Rust did not toast and clears it with the next card', async () => {
+    await send('quick-card:show', copied);
+    command.mockImplementationOnce(() => {
+      throw failure('not-found');
+    });
+    await press('Save');
+    expect(wrapper.get('[role="alert"]').text()).toBe('This item is no longer available.');
+    await send('quick-card:show', { ...copied, shotId: 13 });
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+  });
+
+  it('ignores a repeated click while the action runs and a result for a replaced card', async () => {
+    let finish: (view: QuickCardView) => void = () => undefined;
+    await send('quick-card:show', copied);
+    command.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+    await press('Save');
+    await press('Save');
+    expect(callsTo('quick_card_action')).toHaveLength(1);
+    await send('quick-card:show', { ...copied, shotId: 13 });
+    finish({ ...copied, status: { kind: 'saved', fileName: 'old.png' } });
+    await flushPromises();
+    expect(wrapper.get('[data-test="status"]').text()).toBe('Copied to clipboard');
+  });
+
+  it('closes a card whose capture is already gone', async () => {
+    await send('quick-card:show', copied);
+    command.mockImplementationOnce(() => {
+      throw failure('not-found');
+    });
+    await press('Close');
+    expect(callsTo('quick_card_action')).toEqual([{ shotId: 12, action: 'close' }]);
+    expect(wrapper.find('[data-test="card"]').exists()).toBe(false);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(callsTo('quick_card_layout').at(-1)).toEqual({ width: 1, height: 1 });
+  });
+});
+
+describe('quick card window layout', () => {
+  it('asks for no layout before something is shown', async () => {
+    notifyResize();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(callsTo('quick_card_layout')).toEqual([]);
+  });
+
+  it('reports the size of a new card without waiting for an animation frame', async () => {
+    vi.stubGlobal('requestAnimationFrame', () => 0);
+    await send('quick-card:show', copied);
+    expect(callsTo('quick_card_layout')).toEqual([{ width: 380, height: 290 }]);
+  });
+
+  it('brings a second card to the front even when its size is unchanged', async () => {
+    await send('quick-card:show', copied);
+    await vi.advanceTimersByTimeAsync(200);
+    await send('quick-card:show', { ...copied, shotId: 13 });
+    expect(callsTo('quick_card_layout')).toHaveLength(2);
+  });
+
+  it('reports at most once per frame and only the latest size', async () => {
+    await send('quick-card:show', copied);
+    for (const height of [300, 310, 320]) {
+      contentHeight = height;
+      notifyResize();
+    }
+    expect(callsTo('quick_card_layout')).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(200);
+    notifyResize();
+    expect(callsTo('quick_card_layout').slice(1)).toEqual([{ width: 380, height: 320 }]);
+  });
+
+  it('never asks for more than the height the command accepts', async () => {
+    contentHeight = 801;
+    await send('quick-card:show', copied);
+    expect(callsTo('quick_card_layout')).toEqual([{ width: 380, height: 800 }]);
+  });
+
+  it('leaves the window hidden when the card goes and no toast remains', async () => {
+    await send('quick-card:show', copied);
+    notifyResize();
+    await send('quick-card:hide', { shotId: 12 });
+    notifyResize();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(callsTo('quick_card_layout')).toHaveLength(1);
+    expect(wrapper.find('[data-test="card"]').exists()).toBe(false);
+  });
+
+  it('brings the remaining toast back after Rust hid the window with the card', async () => {
+    await send('quick-card:show', copied);
+    await send('toast:show', captureFailed);
+    await vi.advanceTimersByTimeAsync(200);
+    const before = callsTo('quick_card_layout').length;
+    contentHeight = 54;
+    await send('quick-card:hide', { shotId: 12 });
+    expect(callsTo('quick_card_layout').slice(before)).toEqual([{ width: 380, height: 54 }]);
+  });
+
+  it('shrinks the window away when the last toast goes', async () => {
+    await send('toast:show', captureFailed);
+    await vi.advanceTimersByTimeAsync(200);
+    await send('toast:hide', { id: 8 });
+    expect(callsTo('quick_card_layout').at(-1)).toEqual({ width: 1, height: 1 });
+  });
+});
+
+describe('toasts', () => {
+  const toastText = () => wrapper.findAll('[data-test="toast"]').map((toast) => toast.text());
+
+  it.each<[string, ToastView, number]>([
+    ['8 s', captureFailed, 8_000],
+    ['15 s with an action', saveFailed, 15_000],
+  ])('dismisses after %s', async (_name, toast, ms) => {
+    await send('toast:show', toast);
+    await vi.advanceTimersByTimeAsync(ms - 1);
+    expect(callsTo('toast_dismiss')).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(callsTo('toast_dismiss')).toEqual([{ toastId: toast.id }]);
+    expect(toastText()).toEqual([]);
+  });
+
+  it('pauses while hovered and continues with the remaining time', async () => {
+    await send('toast:show', captureFailed);
+    await vi.advanceTimersByTimeAsync(7_000);
+    await wrapper.get('[data-test="toast"]').trigger('mouseenter');
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(callsTo('toast_dismiss')).toEqual([]);
+    await wrapper.get('[data-test="toast"]').trigger('mouseleave');
+    await vi.advanceTimersByTimeAsync(999);
+    expect(callsTo('toast_dismiss')).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(callsTo('toast_dismiss')).toEqual([{ toastId: 8 }]);
+  });
+
+  it('removes only the toast Rust closes and stops its timer', async () => {
+    await send('toast:show', saveFailed);
+    await send('toast:show', captureFailed);
+    await send('toast:hide', { id: 7 });
+    expect(toastText()).toEqual(["Couldn't capture the screen"]);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(callsTo('toast_dismiss')).toEqual([{ toastId: 8 }]);
+  });
+
+  it('dismisses on request', async () => {
+    await send('toast:show', captureFailed);
+    await press('Dismiss');
+    expect(callsTo('toast_dismiss')).toEqual([{ toastId: 8 }]);
+    expect(toastText()).toEqual([]);
+  });
+
+  it('keeps the toast when the folder dialog is cancelled and opens one dialog at a time', async () => {
+    let close: (result: unknown) => void = () => undefined;
+    await send('toast:show', saveFailed);
+    command.mockReturnValueOnce(new Promise((resolve) => (close = resolve)));
+    await press('Choose folder…');
+    await press('Choose folder…');
+    expect(callsTo('toast_action')).toEqual([{ toastId: 7, action: 'chooseFolder' }]);
+    close({ kind: 'cancelled' });
+    await flushPromises();
+    expect(toastText()).toHaveLength(1);
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+  });
+
+  it.each<[ErrorCode, string, boolean]>([
+    ['not-found', 'This item is no longer available.', false],
+    ['save-failed', "Couldn't save the image.", true],
+  ])('shows %s from the folder action inside the toast', async (code, message, retry) => {
+    await send('toast:show', saveFailed);
+    command.mockImplementationOnce(() => {
+      throw failure(code);
+    });
+    await press('Choose folder…');
+    expect(wrapper.get('[role="alert"]').text()).toBe(message);
+    expect(wrapper.find('[data-test="toast-action"]').exists()).toBe(retry);
+  });
+
+  it('shows the folder action error even when the toast expired behind the dialog', async () => {
+    let fail: (error: unknown) => void = () => undefined;
+    await send('toast:show', saveFailed);
+    command.mockReturnValueOnce(new Promise((_resolve, reject) => (fail = reject)));
+    await press('Choose folder…');
+    await send('toast:hide', { id: 7 });
+    await vi.advanceTimersByTimeAsync(200);
+    const before = callsTo('quick_card_layout').length;
+    fail(failure('not-found'));
+    await flushPromises();
+    expect(wrapper.get('[role="alert"]').text()).toBe('This item is no longer available.');
+    expect(callsTo('quick_card_layout').length).toBe(before + 1);
+    await vi.advanceTimersByTimeAsync(8_000);
+    expect(toastText()).toEqual([]);
+  });
+});

@@ -58,6 +58,8 @@ export const icons = {
   ],
   close: [path('M6 6l12 12M18 6L6 18')],
   check: [path('M5 12l5 5 9-10')],
+  chevronDown: [path('M6 9l6 6 6-6')],
+  warning: [path('M12 4L2.5 20h19z'), path('M12 10v4.5M12 17.2v.1')],
   logo: [
     path('M12 2 L14 10 L22 12 L14 14 L12 22 L10 14 L2 12 L10 10 Z', {
       fill: 'currentColor',

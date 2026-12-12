@@ -14,6 +14,7 @@ defineEmits<{ click: [event: MouseEvent] }>();
 <template>
   <button
     type="button"
+    tabindex="0"
     class="btn"
     :class="[`btn--${variant}`, `btn--${size}`]"
     :disabled="disabled"

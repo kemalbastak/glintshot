@@ -23,6 +23,16 @@ describe('Toast', () => {
     expect(wrapper.text()).toContain("Couldn't save the image to Screenshots");
   });
 
+  it.each<[ToastView['key'], boolean]>([
+    ['toast.saveFailed', true],
+    ['toast.captureFailed', true],
+    ['toast.saveFolderFallback', false],
+    ['toast.settingsReset', false],
+  ])('marks %s as an error: %s', (key, isError) => {
+    const wrapper = mountToast({ id: 1, key, params: { folder: 'Screenshots' }, action: null });
+    expect(wrapper.find('[data-test="toast-warning"]').exists()).toBe(isError);
+  });
+
   it('offers the action and emits it with the toast id', async () => {
     const wrapper = mountToast(saveFailed);
     const action = wrapper.get('[data-test="toast-action"]');
