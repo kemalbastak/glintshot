@@ -4,7 +4,7 @@ import { page, userEvent } from 'vitest/browser';
 import { beforeAll, describe, expect, it } from 'vitest';
 import '../../src/styles/base.css';
 import { createAppI18n } from '../../src/i18n';
-import type { ToastView } from '../../src/ipc/types';
+import type { PermissionView, ToastView } from '../../src/ipc/types';
 import GeneralTab from '../../src/windows/settings/components/GeneralTab.vue';
 import SettingsNav from '../../src/windows/settings/components/SettingsNav.vue';
 import QuickCard from '../../src/windows/quick-card/components/QuickCard.vue';
@@ -14,7 +14,6 @@ import { mountInBrowser } from '../setup/browser-mount';
 import { settingsView } from '../setup/settings';
 
 const MIN_TARGET = 36;
-const permission = { screenRecording: 'notGranted', requestedThisSession: false } as const;
 const saveFailed: ToastView = {
   id: 1,
   key: 'toast.saveFailed',
@@ -38,7 +37,8 @@ function smallTargets(root: Element): string[] {
     .map(({ name, box }) => `${name} ${box.width}x${box.height}`);
 }
 
-function settings(): void {
+function settings(screenRecording: PermissionView['screenRecording'] = 'notGranted'): void {
+  const permission = { screenRecording, requestedThisSession: false };
   const plugins = [createPinia(), createAppI18n('en')];
   mountInBrowser(SettingsNav, {}, plugins);
   mountInBrowser(GeneralTab, { view: settingsView({ permission }) }, plugins);
@@ -50,8 +50,8 @@ beforeAll(async () => {
 });
 
 describe('settings layout', () => {
-  it('row-min-height-44', () => {
-    settings();
+  it.each(['granted', 'notGranted'] as const)('row-min-height-44: permission %s', (status) => {
+    settings(status);
     const heights = [...document.querySelectorAll('[data-test="row"]')].map(
       (row) => row.getBoundingClientRect().height,
     );

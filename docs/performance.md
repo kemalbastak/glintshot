@@ -278,6 +278,7 @@ Start the app as described above.
 | FR-M1-44          | Change every setting, quit, start again: the values are kept                                              | pending |
 | FR-M1-9, FR-M1-46 | Switch English, Turkish and System with Settings open: all windows and the tray change without a restart  | pending |
 | FR-M1-47          | Launch at login on creates the plist in `~/Library/LaunchAgents`, off removes it                          | pending |
+| FR-M1-46          | Start with an unsupported macOS language and Glintshot set to System: the texts are English               | pending |
 | FR-M1-12          | Revoke Screen Recording, press ⌘⇧D: onboarding appears; grant it: the status changes                      | pending |
 | FR-M1-8           | A click on a recent capture in the tray shows the card with that image                                    | pending |
 | M-EDIT-KEYS       | ⌘C, ⌘V, ⌘X, ⌘A and ⌘Z work in the file-name field in Settings                                             | pending |

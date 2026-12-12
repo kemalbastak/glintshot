@@ -225,6 +225,23 @@ describe('settings general tab', () => {
     expect(callsTo('settings_update')).toHaveLength(2);
   });
 
+  it('reverts a failed change even when the permission was refreshed meanwhile', async () => {
+    await open();
+    let fail: (error: unknown) => void = () => undefined;
+    responses.settings_update = () => new Promise((_resolve, reject) => (fail = reject));
+    responses.permission_status = () => ({
+      screenRecording: 'notGranted',
+      requestedThisSession: false,
+    });
+    await toggle('Launch at login').setValue(false);
+    window.dispatchEvent(new Event('focus'));
+    await flushPromises();
+    fail(launchFailed);
+    await flushPromises();
+    expect(toggle('Launch at login').element.checked).toBe(true);
+    expect(wrapper.get('[data-test="permission"]').text()).toContain('Not granted');
+  });
+
   it('reverts another control and shows the error when persisting fails', async () => {
     await open();
     responses.settings_update = reject({

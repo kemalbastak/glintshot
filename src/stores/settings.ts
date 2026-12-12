@@ -73,7 +73,9 @@ export const useSettingsStore = defineStore('settings', () => {
       error.value = null;
       if (patch.op === 'setFilenamePattern') patternError.value = false;
     } catch (e) {
-      if (view.value === optimistic) view.value = previous;
+      if (view.value?.settings === optimistic.settings) {
+        view.value = { ...view.value, settings: previous.settings };
+      }
       const cause = failure(e);
       if (cause.code === 'settings-invalid' && patch.op === 'setFilenamePattern') {
         patternError.value = true;
