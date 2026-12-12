@@ -1,14 +1,22 @@
 import Konva from 'konva';
+import type { AssetStore } from '../assets';
+import { composeBase, documentArea, regionOrigin } from '../base-layer';
 import { isBaseShape, stepNumbers, type AnnotationDoc } from '../document';
-import { assertFrame, mosaicPatch, mosaicRect } from '../mosaic';
-import type { FramePixels, Shape, ShapeDraft, ShapeId, ShapePreview } from '../types';
+import { intersect, roundBox } from '../geometry';
+import { expand } from '../hit-test';
+import { assertFrame } from '../mosaic';
+import type { Box, FramePixels, Shape, ShapeDraft, ShapeId, ShapePreview } from '../types';
 import type { Viewport } from '../viewport';
 import { LayerPlacement } from './layer-placement';
-import { createNode, nodeSpec, updateNode } from './nodes';
+import { createNode, imageConfig, nodeSpec, updateNode } from './nodes';
 
 export type { FramePixels } from '../types';
 
+const BASE_PATCH_MARGIN = 64;
+
 type ContentNode = Konva.Group | Konva.Shape;
+type MosaicShape = Extract<Shape, { kind: 'mosaic' }>;
+type ImageShape = Extract<Shape, { kind: 'image' }>;
 
 interface Entry {
   shape: Shape;
@@ -16,23 +24,34 @@ interface Entry {
   node: ContentNode;
 }
 
+function lastMosaicIndex(shapes: readonly Shape[]): number {
+  for (let i = shapes.length - 1; i >= 0; i -= 1) {
+    if (shapes[i]?.kind === 'mosaic') return i;
+  }
+  return -1;
+}
+
 export class KonvaRenderer {
   private readonly layer: Konva.Layer;
   private readonly placement: LayerPlacement;
   private readonly scale: number;
+  private readonly assets: AssetStore | undefined;
   private readonly entries = new Map<ShapeId, Entry>();
   private frameNode: Konva.Image | null = null;
   private frame: FramePixels | null = null;
+  private region: Box | null = null;
+  private base: readonly Shape[] = [];
   private previewDraft: ShapeDraft | null = null;
   private previewNode: ContentNode | null = null;
 
-  constructor(layer: Konva.Layer, opts: { scale: number }) {
+  constructor(layer: Konva.Layer, opts: { scale: number; assets?: AssetStore }) {
     if (!Number.isFinite(opts.scale) || opts.scale <= 0) {
       throw new RangeError(`scale ${opts.scale}`);
     }
     this.layer = layer;
     this.placement = new LayerPlacement(layer);
     this.scale = opts.scale;
+    this.assets = opts.assets;
   }
 
   setViewport(v: Viewport | null): void {
@@ -51,6 +70,7 @@ export class KonvaRenderer {
       listening: false,
       perfectDrawEnabled: false,
     });
+    this.showRegion();
     for (const [id, entry] of this.entries) {
       if (entry.shape.kind === 'mosaic') {
         entry.node.destroy();
@@ -64,34 +84,49 @@ export class KonvaRenderer {
 
   render(doc: AnnotationDoc, preview: ShapePreview | null): void {
     const numbers = stepNumbers(doc);
-    const movedInPlace = preview && 'id' in preview && !isBaseShape(preview) ? preview : null;
+    const lastMosaic = lastMosaicIndex(doc.shapes);
+    const moved = preview && 'id' in preview ? preview : null;
+    const movedAt = moved ? doc.shapes.findIndex((s) => s.id === moved.id) : -1;
+    const movesInPlace =
+      moved !== null && (!isBaseShape(moved) || (moved.kind === 'image' && movedAt > lastMosaic));
+    const movedInPlace = movesInPlace ? moved : null;
     const overlaid = movedInPlace ? null : preview;
+    const shapes = movedInPlace
+      ? doc.shapes.map((s) => (s.id === movedInPlace.id ? movedInPlace : s))
+      : doc.shapes;
+    const base = shapes.filter(isBaseShape);
+    const staleFrom = this.staleFrom(doc, base);
     let reorder = false;
+    let baseCount = 0;
     const live = new Set<ShapeId>();
-    for (const committed of doc.shapes) {
-      const shape = movedInPlace?.id === committed.id ? movedInPlace : committed;
+    for (const shape of shapes) {
       live.add(shape.id);
+      if (isBaseShape(shape)) baseCount += 1;
       const step = numbers.get(shape.id);
       const entry = this.entries.get(shape.id);
-      if (entry && entry.shape === shape && entry.step === step) continue;
-      if (entry?.shape.kind === shape.kind && entry.step === step && !isBaseShape(shape)) {
-        updateNode(entry.node, nodeSpec(shape, step, this.scale));
+      const isStale = shape.kind === 'mosaic' && baseCount > staleFrom;
+      if (entry && entry.shape === shape && entry.step === step && !isStale) continue;
+      if (entry?.shape.kind === shape.kind && entry.step === step && shape.kind !== 'mosaic') {
+        if (shape.kind === 'image')
+          entry.node.setAttrs(imageConfig(shape.box, this.sourceOf(shape)));
+        else updateNode(entry.node, nodeSpec(shape, step, this.scale));
         entry.shape = shape;
         continue;
       }
       entry?.node.destroy();
       this.entries.delete(shape.id);
-      const node = this.build(shape, step);
+      const node = this.build(doc, shape, step, base.slice(0, baseCount));
       if (node) this.entries.set(shape.id, { shape, step, node });
       reorder = true;
     }
+    this.base = base;
     for (const [id, entry] of this.entries) {
       if (live.has(id)) continue;
       entry.node.destroy();
       this.entries.delete(id);
     }
     if (overlaid !== this.previewDraft) reorder = this.updatePreview(overlaid) || reorder;
-    if (reorder) this.restack(doc);
+    if (reorder) this.restack(shapes);
     this.layer.batchDraw();
   }
 
@@ -104,6 +139,28 @@ export class KonvaRenderer {
     this.frameNode?.destroy();
     this.frameNode = null;
     this.frame = null;
+    this.region = null;
+    this.base = [];
+  }
+
+  private staleFrom(doc: AnnotationDoc, base: readonly Shape[]): number {
+    if (doc.region !== this.region) {
+      this.region = doc.region;
+      this.showRegion();
+      return 0;
+    }
+    let same = 0;
+    while (same < base.length && base[same] === this.base[same]) same += 1;
+    return same;
+  }
+
+  private showRegion(): void {
+    if (!this.frameNode || !this.frame) return;
+    const shown = documentArea(this.frame, { region: this.region });
+    this.frameNode.visible(shown !== null);
+    if (!shown) return;
+    this.frameNode.size({ width: shown.width, height: shown.height });
+    this.frameNode.crop(this.region ? shown : { x: 0, y: 0, width: 0, height: 0 });
   }
 
   private updatePreview(preview: ShapeDraft | null): boolean {
@@ -119,28 +176,61 @@ export class KonvaRenderer {
     return true;
   }
 
-  private build(shape: Shape, step: number | undefined): ContentNode | null {
-    if (shape.kind !== 'mosaic') return createNode(nodeSpec(shape, step, this.scale));
-    const rect = this.frame ? mosaicRect(this.frame, shape.box) : null;
-    if (!this.frame || !rect) return null;
+  private sourceOf(shape: ImageShape): CanvasImageSource {
+    const asset = this.assets?.get(shape.asset);
+    if (!asset) throw new RangeError(`image asset ${shape.asset} is not in the store`);
+    return asset.source;
+  }
+
+  private build(
+    doc: AnnotationDoc,
+    shape: Shape,
+    step: number | undefined,
+    below: readonly Shape[],
+  ): ContentNode | null {
+    if (shape.kind === 'image')
+      return new Konva.Image(imageConfig(shape.box, this.sourceOf(shape)));
+    if (shape.kind === 'mosaic') return this.patch(doc, shape, below);
+    return createNode(nodeSpec(shape, step, this.scale));
+  }
+
+  private patch(
+    doc: AnnotationDoc,
+    shape: MosaicShape,
+    below: readonly Shape[],
+  ): Konva.Image | null {
+    const { frame } = this;
+    const shown = frame && documentArea(frame, doc);
+    if (!frame || !shown) return null;
+    const at = regionOrigin(doc);
+    const box = roundBox(shape.box);
+    const rect = intersect({ ...box, x: box.x + at.x, y: box.y + at.y }, shown);
+    const area = rect && intersect(expand(rect, BASE_PATCH_MARGIN), shown);
+    if (!rect || !area) return null;
+    const pixels = composeBase(frame, { ...doc, shapes: below }, this.assets, area);
     const canvas = Konva.Util.createCanvasElement();
-    canvas.width = rect.width;
-    canvas.height = rect.height;
+    canvas.width = area.width;
+    canvas.height = area.height;
     const ctx = canvas.getContext('2d');
     if (!ctx) throw new Error('2d canvas context unavailable');
-    ctx.putImageData(mosaicPatch(this.frame, shape.box, shape.block), 0, 0);
+    ctx.putImageData(new ImageData(pixels, area.width, area.height), 0, 0);
     return new Konva.Image({
-      ...rect,
+      x: rect.x - at.x,
+      y: rect.y - at.y,
+      offsetX: rect.x - area.x,
+      offsetY: rect.y - area.y,
+      width: area.width,
+      height: area.height,
       image: canvas,
       listening: false,
       perfectDrawEnabled: false,
     });
   }
 
-  private restack(doc: AnnotationDoc): void {
+  private restack(shapes: readonly Shape[]): void {
     const baseNodes: ContentNode[] = [];
     const others: ContentNode[] = [];
-    for (const shape of doc.shapes) {
+    for (const shape of shapes) {
       const node = this.entries.get(shape.id)?.node;
       if (node) (isBaseShape(shape) ? baseNodes : others).push(node);
     }

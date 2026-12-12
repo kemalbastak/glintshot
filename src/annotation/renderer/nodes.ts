@@ -7,7 +7,7 @@ import {
   STEP_TEXT_COLOR,
   TEXT_LINE_HEIGHT,
 } from '../style';
-import type { ShapeDraft } from '../types';
+import type { Box, ShapeDraft } from '../types';
 
 export type NodeSpec =
   | { type: 'rect'; config: Konva.RectConfig }
@@ -19,6 +19,10 @@ export type NodeSpec =
 
 const base = { listening: false } as const;
 const round = { lineCap: 'round', lineJoin: 'round' } as const;
+
+export function imageConfig(box: Box, image: CanvasImageSource): Konva.ImageConfig {
+  return { ...base, ...box, image, perfectDrawEnabled: false };
+}
 
 function textConfig(text: string, fontPx: number): Konva.TextConfig {
   return {

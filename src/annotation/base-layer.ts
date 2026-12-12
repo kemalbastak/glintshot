@@ -19,11 +19,13 @@ type BaseLayer =
 
 const frameOrigin: Pt = { x: 0, y: 0 };
 
-export function regionOrigin(doc: AnnotationDoc): Pt {
+type Cropped = Pick<AnnotationDoc, 'region'>;
+
+export function regionOrigin(doc: Cropped): Pt {
   return doc.region ? { x: Math.round(doc.region.x), y: Math.round(doc.region.y) } : frameOrigin;
 }
 
-export function documentArea(frame: FramePixels, doc: AnnotationDoc): Box | null {
+export function documentArea(frame: FramePixels, doc: Cropped): Box | null {
   const whole = { x: 0, y: 0, width: frame.width, height: frame.height };
   return doc.region ? intersect(roundBox(doc.region), whole) : whole;
 }

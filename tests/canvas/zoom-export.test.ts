@@ -1,0 +1,157 @@
+import Konva from 'konva';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { AssetStore, KonvaRenderer } from '../../src/annotation';
+import type {
+  AnnotationDoc,
+  AnnotationEngine,
+  Box,
+  FramePixels,
+  Viewport,
+} from '../../src/annotation';
+import { composeBase } from '../../src/annotation/base-layer';
+import {
+  frameBitmap,
+  frameCanvas,
+  noiseFrame,
+  pixel,
+  samePixels,
+  stageFactory,
+} from '../setup/canvas';
+import { editing, editorExport, place, wholeOf } from '../setup/export';
+import { boxOf, noMods } from '../setup/shapes';
+
+const frame = noiseFrame(300, 200, 29);
+const picture = noiseFrame(120, 90, 31);
+
+let store: AssetStore;
+
+beforeEach(() => {
+  store = new AssetStore();
+});
+
+afterEach(() => {
+  store.dispose();
+});
+
+async function redacted(): Promise<AnnotationEngine> {
+  const engine = editing(frame, store);
+  engine.insertImage(store.add(await frameBitmap(picture)), wholeOf(frame));
+  expect(engine.doc.shapes[0]).toMatchObject({ box: boxOf(90, 55, 120, 90) });
+  place(engine, 'mosaic', { x: 131, y: 77 }, { x: 204, y: 138 });
+  place(engine, 'rect', { x: 20, y: 20 }, { x: 80, y: 60 });
+  return engine;
+}
+
+function screenOf(pixels: FramePixels, width = 300, height = 200) {
+  const layer = new Konva.Layer({ listening: false });
+  layer.getCanvas().setPixelRatio(1);
+  stageFactory(width, height).add(layer);
+  const renderer = new KonvaRenderer(layer, { scale: 2, assets: store });
+  renderer.setFrame(frameCanvas(pixels), pixels);
+  const shown = (): ImageData => {
+    layer.draw();
+    const ctx = layer.getCanvas()._canvas.getContext('2d');
+    if (!ctx) throw new Error('2d canvas context unavailable');
+    return ctx.getImageData(0, 0, width, height);
+  };
+  return { renderer, shown };
+}
+
+function onScreen(view: Viewport, box: Box): Box {
+  const left = Math.max(0, Math.ceil(box.x * view.zoom + view.x));
+  const top = Math.max(0, Math.ceil(box.y * view.zoom + view.y));
+  const right = Math.min(300, Math.floor((box.x + box.width) * view.zoom + view.x));
+  const bottom = Math.min(200, Math.floor((box.y + box.height) * view.zoom + view.y));
+  return boxOf(left, top, right - left, bottom - top);
+}
+
+function worstDelta(a: ImageData, b: ImageData, box: Box): number {
+  let delta = 0;
+  for (let y = box.y; y < box.y + box.height; y += 1) {
+    for (let x = box.x; x < box.x + box.width; x += 1) {
+      const [p, q] = [pixel(a, x, y), pixel(b, x, y)];
+      p.forEach((value, i) => (delta = Math.max(delta, Math.abs(value - (q[i] as number)))));
+    }
+  }
+  return delta;
+}
+
+function maxDelta(a: ArrayLike<number>, b: ArrayLike<number>): number {
+  let delta = a.length === b.length ? 0 : 255;
+  for (let i = 0; i < a.length; i += 1) {
+    delta = Math.max(delta, Math.abs((a[i] as number) - (b[i] as number)));
+  }
+  return delta;
+}
+
+const views: Viewport[] = [
+  { zoom: 0.5, x: 0, y: 0 },
+  { zoom: 0.5, x: 3.3, y: 1.7 },
+  { zoom: 0.37, x: 11.4, y: 6.2 },
+  { zoom: 0.1, x: 20, y: 20 },
+  { zoom: 2, x: -150.5, y: -99.25 },
+  { zoom: 8, x: -1100, y: -700 },
+];
+
+describe('zoom', () => {
+  it('exports the same pixels at every zoom as at 100 %', async () => {
+    const engine = await redacted();
+    const { renderer, shown } = screenOf(frame);
+    engine.subscribe((_snapshot, doc, preview) => renderer.render(doc, preview));
+    renderer.render(engine.doc, null);
+    const atFull = await editorExport(frame, engine.doc, store);
+    for (const view of views) {
+      renderer.setViewport(view);
+      shown();
+      const out = await editorExport(frame, engine.doc, store);
+      expect(out.data, `zoom ${view.zoom}`).toEqual(atFull.data);
+    }
+    engine.pointerDown({ x: 100, y: 60 }, noMods);
+    engine.pointerMove({ x: 120, y: 90 }, noMods);
+    shown();
+    expect((await editorExport(frame, engine.doc, store)).data).toEqual(atFull.data);
+  });
+
+  it('shows at 100 % what the export holds', async () => {
+    const engine = await redacted();
+    const { renderer, shown } = screenOf(frame);
+    renderer.render(engine.doc, null);
+    const out = await editorExport(frame, engine.doc, store);
+    expect(maxDelta(shown().data, out.data)).toBeLessThanOrEqual(2);
+    engine.crop(boxOf(100, 60, 150, 100));
+    renderer.render(engine.doc, null);
+    const cropped = await editorExport(frame, engine.doc, store);
+    const visible = new Uint8Array(150 * 100 * 4);
+    const screen = shown();
+    for (let y = 0; y < 100; y += 1) {
+      visible.set(screen.data.subarray(y * 300 * 4, (y * 300 + 150) * 4), y * 150 * 4);
+    }
+    expect(maxDelta(visible, cropped.data)).toBeLessThanOrEqual(2);
+  });
+
+  it('lets no pixel under a mosaic through at its edges at any zoom', async () => {
+    const engine = await redacted();
+    const base = (doc: AnnotationDoc): FramePixels => ({
+      ...wholeOf(frame),
+      data: composeBase(frame, doc, store, wholeOf(frame)),
+    });
+    const onlyBase = { ...engine.doc, shapes: engine.doc.shapes.slice(0, 2) };
+    const live = screenOf(frame);
+    live.renderer.render(onlyBase, null);
+    const flat = screenOf(base(onlyBase));
+    flat.renderer.render({ ...onlyBase, shapes: [] }, null);
+    const around = boxOf(131 - 24, 77 - 24, 73 + 48, 61 + 48);
+    for (const view of views) {
+      live.renderer.setViewport(view);
+      flat.renderer.setViewport(view);
+      const seen = onScreen(view, around);
+      expect(seen.width * seen.height, `zoom ${view.zoom}`).toBeGreaterThan(0);
+      const delta = worstDelta(live.shown(), flat.shown(), seen);
+      expect(delta, `zoom ${view.zoom}`).toBeLessThanOrEqual(2);
+    }
+    const bare = screenOf(base({ ...onlyBase, shapes: onlyBase.shapes.slice(0, 1) }));
+    bare.renderer.render({ ...onlyBase, shapes: [] }, null);
+    live.renderer.setViewport(null);
+    expect(samePixels(live.shown(), bare.shown(), boxOf(131, 77, 73, 61))).toEqual([]);
+  });
+});
