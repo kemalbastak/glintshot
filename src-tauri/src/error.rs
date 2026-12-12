@@ -127,8 +127,10 @@ impl From<ExportError> for CommandError {
             ExportError::DimensionsOutOfRange { width, height } if width > 0 && height > 0 => {
                 ErrorCode::TooLarge
             }
-            ExportError::LargerThanMonitor => ErrorCode::TooLarge,
+            ExportError::LargerThanMonitor | ExportError::OverPixelBudget => ErrorCode::TooLarge,
             ExportError::InvalidMeta
+            | ExportError::LargerThanSource
+            | ExportError::ScaleMismatch
             | ExportError::UnknownMonitor
             | ExportError::DimensionsOutOfRange { .. }
             | ExportError::LengthMismatch { .. }
@@ -239,6 +241,9 @@ mod tests {
             (ExportError::LargerThanMonitor, ErrorCode::TooLarge),
             (ExportError::RectOutsideMonitor, ErrorCode::InvalidInput),
             (ExportError::RectSizeMismatch, ErrorCode::InvalidInput),
+            (ExportError::LargerThanSource, ErrorCode::InvalidInput),
+            (ExportError::ScaleMismatch, ErrorCode::InvalidInput),
+            (ExportError::OverPixelBudget, ErrorCode::TooLarge),
         ];
         for (error, code) in cases {
             assert_eq!(CommandError::from(error).code, code, "{error:?}");

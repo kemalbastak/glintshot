@@ -55,6 +55,12 @@ pub enum ExportError {
     RectOutsideMonitor,
     #[error("export size does not match its selection")]
     RectSizeMismatch,
+    #[error("export is larger than its source image")]
+    LargerThanSource,
+    #[error("export scale differs from its source image")]
+    ScaleMismatch,
+    #[error("export has more pixels than the budget allows")]
+    OverPixelBudget,
 }
 
 pub fn confirmed_area(meta: &FinishMeta, monitor: &MonitorInfo) -> Option<LastArea> {
