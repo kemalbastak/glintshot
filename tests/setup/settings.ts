@@ -1,0 +1,82 @@
+import type { SettingsJsonV1, SettingsView } from '../../src/ipc/types';
+
+type General = SettingsJsonV1['general'];
+
+const unbound = { mac: null, win: null };
+
+function settingsJson(general: Partial<General>): SettingsJsonV1 {
+  return {
+    version: 1,
+    general: {
+      language: 'system',
+      launchAtLogin: true,
+      afterCapture: { copyToClipboard: true, showQuickCard: true, playSound: false },
+      save: {
+        folder: '/Users/someone/Pictures/Glintshot',
+        format: 'png',
+        filenamePattern: 'Glintshot {date} {time}',
+      },
+      ...general,
+    },
+    shortcuts: {
+      captureArea: { mac: 'Cmd+Shift+D', win: null },
+      captureWindow: unbound,
+      captureFull: unbound,
+      recaptureLast: unbound,
+      captureText: unbound,
+      clipboardHistory: unbound,
+      openRecent: unbound,
+      pasteNextQueued: unbound,
+      tools: {
+        arrow: 'A',
+        rect: 'R',
+        ellipse: 'E',
+        line: 'L',
+        pen: 'P',
+        text: 'T',
+        mosaic: 'M',
+        highlight: 'H',
+        step: 'N',
+        crop: 'C',
+        select: 'V',
+        image: 'I',
+      },
+    },
+    editor: {
+      defaultColor: '#F2B544',
+      strokeWidth: 'medium',
+      fontSizePt: 18,
+      arrowStyle: 'curved',
+      mosaic: { mode: 'pixelate', intensity: 6 },
+      rememberLastTool: true,
+      closeAfterSave: true,
+      saveRetina2x: true,
+    },
+    clipboard: {
+      enabled: true,
+      retentionDays: 30,
+      shelf: { position: 'bottom', horizontalHeight: 300, verticalWidth: 380 },
+      types: { text: true, image: true, link: true, file: true, color: true },
+      ocrImages: true,
+      maskSensitive: true,
+      skipPasswordManagers: true,
+      excludedApps: [],
+    },
+    updates: { autoDownload: true },
+  };
+}
+
+export function settingsView(
+  over: Partial<Omit<SettingsView, 'settings'>> & { general?: Partial<General> } = {},
+): SettingsView {
+  const { general = {}, ...view } = over;
+  return {
+    settings: settingsJson(general),
+    resolvedLocale: 'en',
+    systemLanguageName: 'English',
+    saveFolderName: 'Glintshot',
+    permission: { screenRecording: 'granted', requestedThisSession: false },
+    launchError: null,
+    ...view,
+  };
+}

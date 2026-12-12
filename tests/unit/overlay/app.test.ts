@@ -1,4 +1,4 @@
-import { clearMocks, mockIPC } from '@tauri-apps/api/mocks';
+import { clearMocks, mockIPC, mockWindows } from '@tauri-apps/api/mocks';
 import { emit } from '@tauri-apps/api/event';
 import { mount } from '@vue/test-utils';
 import Konva from 'konva';
@@ -22,6 +22,7 @@ afterAll(() => {
 });
 
 beforeEach(() => {
+  mockWindows('overlay-1');
   mockIPC(() => undefined, { shouldMockEvents: true });
   stubFrames();
   const context = stubCanvas().getContext('2d');

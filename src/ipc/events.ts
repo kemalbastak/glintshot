@@ -1,4 +1,4 @@
-import { listen } from '@tauri-apps/api/event';
+import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { eventGuards, type Guard } from './guards';
 import type { EventName, EventPayload } from './types';
 
@@ -7,7 +7,7 @@ export function onEvent<E extends EventName>(
   handler: (payload: EventPayload[E]) => void,
 ): Promise<() => void> {
   const guard: Guard<EventPayload[E]> = eventGuards[name];
-  return listen<unknown>(name, (event) => {
+  return getCurrentWebviewWindow().listen<unknown>(name, (event) => {
     if (guard(event.payload)) handler(event.payload);
     else console.error(`glintshot: dropped invalid ${name} payload`);
   });

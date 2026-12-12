@@ -1,9 +1,11 @@
 import { emit } from '@tauri-apps/api/event';
-import { clearMocks, mockIPC } from '@tauri-apps/api/mocks';
+import { clearMocks, mockIPC, mockWindows } from '@tauri-apps/api/mocks';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { onEvent } from '../../../src/ipc/events';
+import { routeTauriEvents } from '../../setup/tauri-events';
 
 beforeEach(() => {
+  mockWindows('quick-card');
   mockIPC(() => null, { shouldMockEvents: true });
 });
 
@@ -28,6 +30,16 @@ describe('onEvent', () => {
     expect(handler).not.toHaveBeenCalled();
     expect(log).toHaveBeenCalledTimes(1);
     expect(String(log.mock.calls[0]?.[0])).toContain('capture:end');
+  });
+
+  it('receives events sent to its own window and broadcasts, but none sent to another window', async () => {
+    const { emitTo, broadcast } = routeTauriEvents('overlay-1');
+    const handler = vi.fn();
+    await onEvent('quick-card:hide', handler);
+    emitTo('overlay-2', 'quick-card:hide', { shotId: 2 });
+    emitTo('overlay-1', 'quick-card:hide', { shotId: 1 });
+    broadcast('quick-card:hide', { shotId: 3 });
+    expect(handler.mock.calls).toEqual([[{ shotId: 1 }], [{ shotId: 3 }]]);
   });
 
   it('stops delivering after unlisten', async () => {
