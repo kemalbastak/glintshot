@@ -82,9 +82,6 @@ pub async fn editor_dirty<R: Runtime>(
     if state.editors.get(id).is_none() {
         return Err(CommandError::not_found());
     }
-    let now = state.platform.clock.monotonic_ms();
-    let page = state.editor_pages.page(id, now);
-    let _report = page.reports.lock().await;
     if state.editors.set_dirty(id, revision, dirty) || state.editors.get(id).is_some() {
         Ok(())
     } else {
@@ -100,8 +97,6 @@ pub async fn editor_close<R: Runtime>(window: WebviewWindow<R>) -> CommandResult
     if state.editors.get(id).is_none() {
         return Err(CommandError::not_found());
     }
-    let now = state.platform.clock.monotonic_ms();
-    state.editor_pages.page(id, now).reports_settled().await;
     let closing = app.clone();
     blocking("editor_close", move || editor_windows::close(&closing, id)).await?
 }
@@ -207,7 +202,6 @@ pub async fn editor_export<R: Runtime>(
         meta,
         rgba: body.clone(),
     };
-    page.reports_settled().await;
     blocking("editor_export", move || {
         let _slot = slot;
         job.run()

@@ -61,7 +61,6 @@ pub fn editor_window_size(
 #[derive(Debug)]
 pub struct EditorPage {
     pub opened: Arc<AtomicBool>,
-    pub reports: tokio::sync::Mutex<()>,
     pub created_ms: u64,
     exporting: AtomicBool,
 }
@@ -79,7 +78,6 @@ impl EditorPage {
     fn new(created_ms: u64) -> Self {
         Self {
             opened: Arc::new(AtomicBool::new(false)),
-            reports: tokio::sync::Mutex::new(()),
             created_ms,
             exporting: AtomicBool::new(false),
         }
@@ -91,10 +89,6 @@ impl EditorPage {
         } else {
             Some(ExportSlot(Arc::clone(self)))
         }
-    }
-
-    pub async fn reports_settled(&self) {
-        drop(self.reports.lock().await);
     }
 }
 
@@ -244,10 +238,6 @@ impl<R: Runtime> SavedSink for SavedEvents<R> {
 
 #[cfg(test)]
 mod tests {
-    use std::future::Future;
-    use std::pin::pin;
-    use std::task::{Context, Poll, Waker};
-
     use super::*;
 
     #[test]
@@ -336,19 +326,5 @@ mod tests {
         });
         assert!(job.join().is_err());
         assert!(page.begin_export().is_some());
-    }
-
-    #[test]
-    fn exports_and_closes_wait_for_a_pending_dirty_report() {
-        let page = EditorPages::default().page(EditorId(1), 0);
-        let mut context = Context::from_waker(Waker::noop());
-        let report = page.reports.try_lock().unwrap();
-        let mut settled = pin!(page.reports_settled());
-        assert_eq!(settled.as_mut().poll(&mut context), Poll::Pending);
-        assert_eq!(settled.as_mut().poll(&mut context), Poll::Pending);
-        drop(report);
-        assert_eq!(settled.as_mut().poll(&mut context), Poll::Ready(()));
-        let mut free = pin!(page.reports_settled());
-        assert_eq!(free.as_mut().poll(&mut context), Poll::Ready(()));
     }
 }
