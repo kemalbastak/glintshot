@@ -3,10 +3,12 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 use super::driver::{DriverDeps, HotkeyService, LayoutEnricher};
 use super::frame_cache::{FrameCache, FrameEncoding};
+use super::window_list::RawWindow;
 use super::{CaptureError, Capturer, ColorProfile, Frame};
 use crate::clock::{LocalDateTime, MockClock};
 use crate::geometry::{
-    LogicalRect, MonitorId, MonitorInfo, MonitorLayout, PhysSize, ScaleFactor, expected_physical,
+    DesktopSpace, LogicalRect, MonitorId, MonitorInfo, MonitorLayout, PhysSize, ScaleFactor,
+    expected_physical,
 };
 use crate::shortcut::HotkeyReport;
 use crate::shots::ShotStore;
@@ -109,12 +111,22 @@ pub enum CaptureScript {
     Blocked(Arc<CaptureGate>),
 }
 
+#[derive(Debug, Clone)]
+pub enum WindowScript {
+    List(Vec<RawWindow>),
+    Err(CaptureError),
+    Panic,
+}
+
 #[derive(Debug)]
 struct CapturerState {
     layout: Result<MonitorLayout, CaptureError>,
     scripts: VecDeque<CaptureScript>,
+    windows: WindowScript,
     monitors_calls: u32,
     capture_calls: u32,
+    captured_monitors: Vec<MonitorId>,
+    window_calls: u32,
 }
 
 #[derive(Debug)]
@@ -128,8 +140,11 @@ impl MockCapturer {
             state: Mutex::new(CapturerState {
                 layout: Ok(layout),
                 scripts: VecDeque::new(),
+                windows: WindowScript::List(Vec::new()),
                 monitors_calls: 0,
                 capture_calls: 0,
+                captured_monitors: Vec::new(),
+                window_calls: 0,
             }),
         }
     }
@@ -155,6 +170,18 @@ impl MockCapturer {
     pub fn capture_calls(&self) -> u32 {
         lock(&self.state).capture_calls
     }
+
+    pub fn captured_monitors(&self) -> Vec<MonitorId> {
+        lock(&self.state).captured_monitors.clone()
+    }
+
+    pub fn set_windows(&self, script: WindowScript) {
+        lock(&self.state).windows = script;
+    }
+
+    pub fn window_calls(&self) -> u32 {
+        lock(&self.state).window_calls
+    }
 }
 
 const DEFAULT_FILL: FrameFill = FrameFill::Noise { seed: 1 };
@@ -177,21 +204,15 @@ fn fill_pixels(fill: FrameFill, monitor: MonitorId, len: usize) -> Vec<u8> {
     }
 }
 
-fn frames_for(layout: &MonitorLayout, fill: FrameFill) -> Result<Vec<Frame>, CaptureError> {
-    layout
-        .monitors()
-        .iter()
-        .map(|m| {
-            let len = m.physical.width as usize * m.physical.height as usize * 4;
-            Frame::new(
-                m.id,
-                m.physical.width,
-                m.physical.height,
-                ColorProfile::Srgb,
-                fill_pixels(fill, m.id, len),
-            )
-        })
-        .collect()
+fn frame_for(m: &MonitorInfo, fill: FrameFill) -> Result<Frame, CaptureError> {
+    let len = m.physical.width as usize * m.physical.height as usize * 4;
+    Frame::new(
+        m.id,
+        m.physical.width,
+        m.physical.height,
+        ColorProfile::Srgb,
+        fill_pixels(fill, m.id, len),
+    )
 }
 
 #[allow(clippy::panic)]
@@ -207,18 +228,59 @@ impl Capturer for MockCapturer {
     }
 
     fn capture_all(&self, layout: &MonitorLayout) -> Result<Vec<Frame>, CaptureError> {
+        let fill = self.play_script()?;
+        layout
+            .monitors()
+            .iter()
+            .map(|monitor| frame_for(monitor, fill))
+            .collect()
+    }
+
+    fn capture_monitor(
+        &self,
+        layout: &MonitorLayout,
+        id: MonitorId,
+    ) -> Result<Frame, CaptureError> {
+        lock(&self.state).captured_monitors.push(id);
+        let fill = self.play_script()?;
+        let monitor = layout
+            .get(id)
+            .ok_or(CaptureError::MonitorGone { monitor: id.0 })?;
+        frame_for(monitor, fill)
+    }
+
+    fn windows(&self, _layout: &MonitorLayout) -> Result<Vec<RawWindow>, CaptureError> {
+        let script = {
+            let mut state = lock(&self.state);
+            state.window_calls += 1;
+            state.windows.clone()
+        };
+        match script {
+            WindowScript::List(windows) => Ok(windows),
+            WindowScript::Err(error) => Err(error),
+            WindowScript::Panic => scripted_panic(),
+        }
+    }
+
+    fn desktop_space(&self) -> DesktopSpace {
+        DesktopSpace::Points
+    }
+}
+
+impl MockCapturer {
+    fn play_script(&self) -> Result<FrameFill, CaptureError> {
         let script = {
             let mut state = lock(&self.state);
             state.capture_calls += 1;
             state.scripts.pop_front()
         };
         match script.unwrap_or(CaptureScript::Frames(DEFAULT_FILL)) {
-            CaptureScript::Frames(fill) => frames_for(layout, fill),
+            CaptureScript::Frames(fill) => Ok(fill),
             CaptureScript::Err(error) => Err(error),
             CaptureScript::Panic => scripted_panic(),
             CaptureScript::Blocked(gate) => {
                 gate.block();
-                frames_for(layout, DEFAULT_FILL)
+                Ok(DEFAULT_FILL)
             }
         }
     }

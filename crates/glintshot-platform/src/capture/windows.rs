@@ -1,6 +1,7 @@
+use glintshot_core::capture::window_list::RawWindow;
 use glintshot_core::capture::{CaptureError, Capturer, Frame};
 use glintshot_core::errors::PlatformError;
-use glintshot_core::geometry::MonitorLayout;
+use glintshot_core::geometry::{DesktopSpace, MonitorId, MonitorLayout};
 
 #[derive(Debug, Default, Clone, Copy)]
 pub struct UnsupportedCapturer;
@@ -18,6 +19,28 @@ impl Capturer for UnsupportedCapturer {
             operation: "capture_all",
         }
         .into())
+    }
+
+    fn capture_monitor(
+        &self,
+        _layout: &MonitorLayout,
+        _id: MonitorId,
+    ) -> Result<Frame, CaptureError> {
+        Err(PlatformError::Unsupported {
+            operation: "capture_monitor",
+        }
+        .into())
+    }
+
+    fn windows(&self, _layout: &MonitorLayout) -> Result<Vec<RawWindow>, CaptureError> {
+        Err(PlatformError::Unsupported {
+            operation: "windows",
+        }
+        .into())
+    }
+
+    fn desktop_space(&self) -> DesktopSpace {
+        DesktopSpace::Pixels
     }
 }
 
@@ -42,5 +65,18 @@ mod tests {
                 operation: "capture_all"
             }))
         );
+        assert_eq!(
+            UnsupportedCapturer.capture_monitor(&layout, MonitorId(1)),
+            Err(CaptureError::Platform(PlatformError::Unsupported {
+                operation: "capture_monitor"
+            }))
+        );
+        assert_eq!(
+            UnsupportedCapturer.windows(&layout),
+            Err(CaptureError::Platform(PlatformError::Unsupported {
+                operation: "windows"
+            }))
+        );
+        assert_eq!(UnsupportedCapturer.desktop_space(), DesktopSpace::Pixels);
     }
 }

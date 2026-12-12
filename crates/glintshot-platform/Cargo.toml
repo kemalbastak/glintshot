@@ -55,12 +55,14 @@ objc2-core-graphics = { version = "0.3.2", default-features = false, features = 
     "CGDirectDisplay",
     "CGDisplayConfiguration",
     "CGError",
+    "CGGeometry",
     "CGImage",
     "CGSession",
     "CGWindow",
 ] }
 objc2-core-foundation = { version = "0.3.2", default-features = false, features = [
     "std",
+    "CFArray",
     "CFBase",
     "CFCGTypes",
     "CFData",

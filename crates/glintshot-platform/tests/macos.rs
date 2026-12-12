@@ -1,10 +1,12 @@
 #![cfg(all(target_os = "macos", feature = "contract"))]
 #![allow(clippy::print_stderr)]
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Instant;
 
 use glintshot_core::capture::Capturer;
+use glintshot_core::capture::window_list::window_targets;
 use glintshot_core::clipboard::{
     ClipboardBackend, ClipboardFormat, ClipboardWrite, PrivacyMarkers,
 };
@@ -62,6 +64,53 @@ fn monitor_frame_sizes_match_scale() {
         );
         assert_eq!(frame.width, expected_width);
         assert_eq!(frame.height, expected_height);
+    }
+}
+
+#[test]
+#[ignore = "needs a display and the Screen Recording permission"]
+fn window_list_has_no_own_window() {
+    let capturer = XcapCapturer::new();
+    let layout = capturer.monitors().expect("monitor layout");
+    let started = Instant::now();
+    let windows = capturer.windows(&layout).expect("window list");
+    let list_ms = started.elapsed().as_secs_f64() * 1_000.0;
+    let pids: BTreeMap<u32, u32> = windows.iter().map(|w| (w.id, w.pid)).collect();
+    assert_eq!(pids.len(), windows.len(), "window ids repeat");
+    assert!(
+        windows
+            .iter()
+            .all(|w| w.title.is_none() && w.app_name.is_none())
+    );
+
+    let space = capturer.desktop_space();
+    let targets = window_targets(&windows, &layout, space, std::process::id());
+    let front = targets.first().expect("open a window to run this test");
+    let front_pid = pids[&front.id];
+    let others = window_targets(&windows, &layout, space, front_pid);
+    assert!(others.iter().all(|target| pids[&target.id] != front_pid));
+    eprintln!(
+        "window list raw={} targets={} without_front_app={} list_ms={list_ms:.1}",
+        windows.len(),
+        targets.len(),
+        others.len()
+    );
+}
+
+#[test]
+#[ignore = "needs a display and the Screen Recording permission"]
+fn single_monitor_capture_matches_the_layout() {
+    let capturer = XcapCapturer::new();
+    let layout = capturer.monitors().expect("monitor layout");
+    for info in layout.monitors() {
+        let frame = capturer
+            .capture_monitor(&layout, info.id)
+            .expect("capture_monitor");
+        assert_eq!(frame.monitor, info.id);
+        assert_eq!(
+            (frame.width, frame.height),
+            (info.physical.width, info.physical.height)
+        );
     }
 }
 

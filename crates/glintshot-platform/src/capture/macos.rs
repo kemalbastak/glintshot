@@ -4,18 +4,27 @@ use std::ptr::{self, NonNull};
 use std::sync::Arc;
 use std::time::Instant;
 
+use glintshot_core::capture::window_list::RawWindow;
 use glintshot_core::capture::{
-    CaptureError, Capturer, ColorProfile, Frame, check_capture_budget, validate_frames,
+    CaptureError, Capturer, ColorProfile, Frame, check_capture_budget, check_monitor_budget,
+    validate_frame, validate_frames,
 };
 use glintshot_core::geometry::{
-    LogicalRect, MonitorId, MonitorInfo, MonitorLayout, PhysSize, ScaleFactor,
+    DesktopRect, DesktopSpace, LogicalRect, MonitorId, MonitorInfo, MonitorLayout, PhysSize,
+    ScaleFactor,
 };
 use glintshot_core::image_ops::display_p3_to_srgb_in_place;
-use objc2_core_foundation::{CFRetained, CGPoint, CGRect, CGSize};
+use objc2_core_foundation::{
+    CFArray, CFBoolean, CFDictionary, CFNumber, CFRetained, CFString, CFType, CGPoint, CGRect,
+    CGSize,
+};
 use objc2_core_graphics::{
     CGBitmapContextCreate, CGBitmapInfo, CGColorRenderingIntent, CGColorSpace, CGContext,
     CGDataProvider, CGImage, CGImageAlphaInfo, CGInterpolationQuality,
-    CGPreflightScreenCaptureAccess, kCGColorSpaceSRGB,
+    CGPreflightScreenCaptureAccess, CGRectMakeWithDictionaryRepresentation,
+    CGWindowListCopyWindowInfo, CGWindowListOption, kCGColorSpaceSRGB, kCGNullWindowID,
+    kCGWindowAlpha, kCGWindowBounds, kCGWindowIsOnscreen, kCGWindowLayer, kCGWindowNumber,
+    kCGWindowOwnerPID,
 };
 
 use super::{
@@ -284,6 +293,73 @@ fn capture_one(
     ))
 }
 
+type WindowInfo = CFDictionary<CFString, CFType>;
+
+const NORMAL_LAYER: i64 = 0;
+
+fn info_number(info: &WindowInfo, key: &CFString) -> Option<CFRetained<CFNumber>> {
+    info.get(key)?.downcast().ok()
+}
+
+fn info_u32(info: &WindowInfo, key: &CFString) -> Option<u32> {
+    u32::try_from(info_number(info, key)?.as_i64()?).ok()
+}
+
+fn info_bounds(info: &WindowInfo) -> Option<DesktopRect> {
+    let bounds = info
+        .get(unsafe { kCGWindowBounds })?
+        .downcast::<CFDictionary>()
+        .ok()?;
+    let mut rect = CGRect::default();
+    unsafe { CGRectMakeWithDictionaryRepresentation(Some(&bounds), &mut rect) }.then_some(
+        DesktopRect {
+            x: rect.origin.x,
+            y: rect.origin.y,
+            width: rect.size.width,
+            height: rect.size.height,
+        },
+    )
+}
+
+fn is_transparent(info: &WindowInfo) -> bool {
+    info_number(info, unsafe { kCGWindowAlpha })
+        .and_then(|alpha| alpha.as_f64())
+        .is_some_and(|alpha| alpha <= 0.0)
+}
+
+fn raw_window(info: &WindowInfo) -> Option<RawWindow> {
+    let layer = info_number(info, unsafe { kCGWindowLayer })?.as_i64()?;
+    let on_screen = info
+        .get(unsafe { kCGWindowIsOnscreen })
+        .and_then(|value| value.downcast::<CFBoolean>().ok())
+        .is_some_and(|value| value.as_bool());
+    Some(RawWindow {
+        id: info_u32(info, unsafe { kCGWindowNumber })?,
+        pid: info_u32(info, unsafe { kCGWindowOwnerPID })?,
+        title: None,
+        app_name: None,
+        bounds: info_bounds(info)?,
+        minimized: false,
+        on_screen,
+        overlay_layer: layer != NORMAL_LAYER,
+    })
+}
+
+fn raw_windows(infos: &CFArray<WindowInfo>) -> Vec<RawWindow> {
+    let mut windows = Vec::with_capacity(infos.len());
+    let mut incomplete = 0_usize;
+    for info in infos.iter().filter(|info| !is_transparent(info)) {
+        match raw_window(&info) {
+            Some(window) => windows.push(window),
+            None => incomplete += 1,
+        }
+    }
+    if incomplete > 0 {
+        tracing::warn!(code = "window_info_incomplete", incomplete);
+    }
+    windows
+}
+
 #[derive(Debug, Default, Clone, Copy)]
 pub struct XcapCapturer;
 
@@ -358,13 +434,54 @@ impl Capturer for XcapCapturer {
         self.capture_all_with_stats(layout)
             .map(|(frames, _)| frames)
     }
+
+    fn capture_monitor(
+        &self,
+        layout: &MonitorLayout,
+        id: MonitorId,
+    ) -> Result<Frame, CaptureError> {
+        if !CGPreflightScreenCaptureAccess() {
+            return Err(CaptureError::PermissionDenied);
+        }
+        let gone = CaptureError::MonitorGone { monitor: id.0 };
+        let info = layout.get(id).ok_or(gone.clone())?;
+        check_monitor_budget(info)?;
+        let monitors = xcap::Monitor::all().map_err(backend("monitor_all"))?;
+        let monitor = monitors
+            .iter()
+            .find(|monitor| monitor.id().ok() == Some(id.0))
+            .ok_or(gone)?;
+        let (frame, _) = capture_one(info, monitor)?;
+        validate_frame(info, &frame)?;
+        Ok(frame)
+    }
+
+    fn windows(&self, _layout: &MonitorLayout) -> Result<Vec<RawWindow>, CaptureError> {
+        if !CGPreflightScreenCaptureAccess() {
+            return Err(CaptureError::PermissionDenied);
+        }
+        let options =
+            CGWindowListOption::OptionOnScreenOnly | CGWindowListOption::ExcludeDesktopElements;
+        let infos = CGWindowListCopyWindowInfo(options, kCGNullWindowID).ok_or_else(|| {
+            CaptureError::Backend {
+                operation: "window_list",
+                detail: "no window information".to_owned(),
+            }
+        })?;
+        let infos = unsafe { CFRetained::cast_unchecked::<CFArray<WindowInfo>>(infos) };
+        Ok(raw_windows(&infos))
+    }
+
+    fn desktop_space(&self) -> DesktopSpace {
+        DesktopSpace::Points
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use std::num::NonZeroUsize;
 
-    use objc2_core_graphics::kCGColorSpaceDisplayP3;
+    use objc2_core_graphics::{CGRectCreateDictionaryRepresentation, kCGColorSpaceDisplayP3};
 
     use super::*;
 
@@ -485,6 +602,90 @@ mod tests {
         .unwrap();
         assert_eq!(path, ColorPath::Generic);
         assert_eq!(out, input);
+    }
+
+    fn window_info(skip: &[&CFString], layer: i32, alpha: f64) -> CFRetained<WindowInfo> {
+        let number = CFNumber::new_i64(4_021);
+        let pid = CFNumber::new_i32(501);
+        let layer = CFNumber::new_i32(layer);
+        let alpha = CFNumber::new_f64(alpha);
+        let bounds = CGRectCreateDictionaryRepresentation(CGRect::new(
+            CGPoint::new(-12.5, 40.0),
+            CGSize::new(800.0, 600.0),
+        ));
+        let entries: [(&CFString, &CFType); 6] = unsafe {
+            [
+                (kCGWindowNumber, &number),
+                (kCGWindowOwnerPID, &pid),
+                (kCGWindowLayer, &layer),
+                (kCGWindowAlpha, &alpha),
+                (kCGWindowBounds, &bounds),
+                (kCGWindowIsOnscreen, CFBoolean::new(true)),
+            ]
+        };
+        let (keys, values): (Vec<&CFString>, Vec<&CFType>) = entries
+            .into_iter()
+            .filter(|(key, _)| !skip.contains(key))
+            .unzip();
+        CFDictionary::from_slices(&keys, &values)
+    }
+
+    fn read(infos: &[CFRetained<WindowInfo>]) -> Vec<RawWindow> {
+        raw_windows(&CFArray::from_retained_objects(infos))
+    }
+
+    #[test]
+    fn window_info_becomes_a_raw_window_without_title_and_app_name() {
+        assert_eq!(
+            read(&[window_info(&[], 0, 1.0)]),
+            [RawWindow {
+                id: 4_021,
+                pid: 501,
+                title: None,
+                app_name: None,
+                bounds: DesktopRect {
+                    x: -12.5,
+                    y: 40.0,
+                    width: 800.0,
+                    height: 600.0
+                },
+                minimized: false,
+                on_screen: true,
+                overlay_layer: false,
+            }]
+        );
+    }
+
+    #[test]
+    fn windows_outside_the_normal_layer_are_marked() {
+        let marked: Vec<bool> = read(&[
+            window_info(&[], 25, 1.0),
+            window_info(&[], 0, 1.0),
+            window_info(&[], -1, 1.0),
+        ])
+        .into_iter()
+        .map(|window| window.overlay_layer)
+        .collect();
+        assert_eq!(marked, [true, false, true]);
+    }
+
+    #[test]
+    fn transparent_and_incomplete_windows_are_skipped() {
+        let required: [&CFString; 4] = unsafe {
+            [
+                kCGWindowNumber,
+                kCGWindowOwnerPID,
+                kCGWindowLayer,
+                kCGWindowBounds,
+            ]
+        };
+        let mut infos = vec![window_info(&[], 0, 0.0)];
+        infos.extend(required.map(|key| window_info(&[key], 0, 1.0)));
+        assert_eq!(read(&infos), []);
+        let (alpha, on_screen) = unsafe { (kCGWindowAlpha, kCGWindowIsOnscreen) };
+        let optional = read(&[window_info(&[alpha, on_screen], 0, 1.0)]);
+        assert_eq!(optional.len(), 1);
+        assert!(!optional[0].on_screen);
     }
 
     #[test]

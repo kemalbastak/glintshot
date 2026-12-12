@@ -14,9 +14,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::errors::PlatformError;
 use crate::geometry::{
-    GeometryError, MAX_MONITORS, MonitorId, MonitorLayout, PhysSize, expected_physical,
+    DesktopSpace, GeometryError, MAX_MONITORS, MonitorId, MonitorInfo, MonitorLayout, PhysSize,
+    expected_physical,
 };
 use crate::image_ops::{MAX_TOTAL_PIXELS, check_pixel_budget};
+
+use window_list::RawWindow;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -94,6 +97,10 @@ impl fmt::Debug for Frame {
 pub trait Capturer: Send + Sync {
     fn monitors(&self) -> Result<MonitorLayout, CaptureError>;
     fn capture_all(&self, layout: &MonitorLayout) -> Result<Vec<Frame>, CaptureError>;
+    fn capture_monitor(&self, layout: &MonitorLayout, id: MonitorId)
+    -> Result<Frame, CaptureError>;
+    fn windows(&self, layout: &MonitorLayout) -> Result<Vec<RawWindow>, CaptureError>;
+    fn desktop_space(&self) -> DesktopSpace;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -141,18 +148,7 @@ pub fn validate_frames(layout: &MonitorLayout, frames: &[Frame]) -> Result<(), C
                 detail: "duplicate frame for a monitor".to_owned(),
             });
         }
-        let expected = expected_physical(&monitors[index]);
-        let actual = PhysSize {
-            width: frame.width,
-            height: frame.height,
-        };
-        if actual != expected {
-            return Err(CaptureError::SizeMismatch {
-                monitor: frame.monitor.0,
-                expected,
-                actual,
-            });
-        }
+        validate_frame(&monitors[index], frame)?;
     }
     match monitors.iter().zip(seen).find(|(_, seen)| !seen) {
         Some((missing, _)) => Err(CaptureError::MonitorGone {
@@ -162,8 +158,36 @@ pub fn validate_frames(layout: &MonitorLayout, frames: &[Frame]) -> Result<(), C
     }
 }
 
+pub fn validate_frame(monitor: &MonitorInfo, frame: &Frame) -> Result<(), CaptureError> {
+    if frame.monitor != monitor.id {
+        return Err(CaptureError::MonitorGone {
+            monitor: monitor.id.0,
+        });
+    }
+    let expected = expected_physical(monitor);
+    let actual = PhysSize {
+        width: frame.width,
+        height: frame.height,
+    };
+    if actual != expected {
+        return Err(CaptureError::SizeMismatch {
+            monitor: monitor.id.0,
+            expected,
+            actual,
+        });
+    }
+    Ok(())
+}
+
 pub fn check_capture_budget(layout: &MonitorLayout) -> Result<u64, CaptureError> {
-    let total_pixels = layout.total_physical_pixels();
+    check_pixels(layout.total_physical_pixels())
+}
+
+pub fn check_monitor_budget(monitor: &MonitorInfo) -> Result<u64, CaptureError> {
+    check_pixels(u64::from(monitor.physical.width) * u64::from(monitor.physical.height))
+}
+
+fn check_pixels(total_pixels: u64) -> Result<u64, CaptureError> {
     check_pixel_budget(total_pixels).map_err(|_| CaptureError::TooLarge {
         total_pixels,
         limit: MAX_TOTAL_PIXELS,
@@ -313,5 +337,43 @@ mod tests {
         let frames = capturer.capture_all(&layout).unwrap();
         assert_eq!(validate_frames(&layout, &frames), Ok(()));
         assert_eq!((mock.monitors_calls(), mock.capture_calls()), (1, 1));
+
+        let second = layout.get(MonitorId(2)).unwrap();
+        let frame = capturer.capture_monitor(&layout, second.id).unwrap();
+        assert_eq!(validate_frame(second, &frame), Ok(()));
+        assert_eq!(
+            capturer.capture_monitor(&layout, MonitorId(9)),
+            Err(CaptureError::MonitorGone { monitor: 9 })
+        );
+        assert_eq!(mock.captured_monitors(), [MonitorId(2), MonitorId(9)]);
+        assert_eq!(mock.capture_calls(), 3);
+    }
+
+    #[test]
+    fn validate_frame_checks_the_monitor_and_its_size() {
+        let retina = monitor(1, 0.0, 4.0, 3.0, 2.0);
+        assert_eq!(validate_frame(&retina, &frame(1, 8, 6)), Ok(()));
+        assert!(matches!(
+            validate_frame(&retina, &frame(1, 4, 3)),
+            Err(CaptureError::SizeMismatch { monitor: 1, .. })
+        ));
+        assert_eq!(
+            validate_frame(&retina, &frame(2, 8, 6)),
+            Err(CaptureError::MonitorGone { monitor: 1 })
+        );
+    }
+
+    #[test]
+    fn monitor_budget_counts_one_monitor() {
+        let at_limit = monitor(1, 0.0, 20_000.0, 10_000.0, 1.0);
+        assert_eq!(check_monitor_budget(&at_limit), Ok(MAX_TOTAL_PIXELS));
+        let over = monitor(1, 0.0, 10_000.0, 5_001.0, 2.0);
+        assert_eq!(
+            check_monitor_budget(&over),
+            Err(CaptureError::TooLarge {
+                total_pixels: 200_040_000,
+                limit: MAX_TOTAL_PIXELS
+            })
+        );
     }
 }
