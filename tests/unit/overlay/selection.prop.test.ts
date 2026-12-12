@@ -8,7 +8,7 @@ import {
   selUp,
   type Hit,
   type SelState,
-} from '../../../src/windows/overlay/selection/selection-machine';
+} from '../../../src/annotation-ui/selection-machine';
 import layouts from '../../../crates/glintshot-core/tests/fixtures/geometry/layouts.json';
 
 const monitors = Object.values(layouts.layouts).flatMap((layout) => layout.monitors);

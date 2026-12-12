@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, useTemplateRef } from 'vue';
 import type { Box } from '../../annotation';
+import { isTextField } from '../../annotation-ui/keys';
 import ErrorBanner from './components/ErrorBanner.vue';
 import HintPill from './components/HintPill.vue';
 import InlineToolbar from './components/InlineToolbar.vue';
@@ -8,7 +9,7 @@ import Loupe from './components/Loupe.vue';
 import SelectionChrome from './components/SelectionChrome.vue';
 import SizeLabel from './components/SizeLabel.vue';
 import WindowHighlight from './components/WindowHighlight.vue';
-import { isTextField, type OverlaySession } from './session';
+import type { OverlaySession } from './session';
 import { useOverlay } from './use-overlay';
 
 const props = defineProps<{ session: OverlaySession }>();

@@ -1,11 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Box } from '../../../src/annotation';
-import {
-  placeLoupe,
-  placeSizeLabel,
-  placeToolbar,
-  sizeLabelValues,
-} from '../../../src/windows/overlay/selection/placement';
+import { placeToolbar, sizeLabelValues } from '../../../src/annotation-ui/placement';
+import { placeLoupe, placeSizeLabel } from '../../../src/windows/overlay/selection/placement';
 import layouts from '../../../crates/glintshot-core/tests/fixtures/geometry/layouts.json';
 
 const monitor: Box = { x: 0, y: 0, width: 1728, height: 1117 };

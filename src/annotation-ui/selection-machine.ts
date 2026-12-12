@@ -14,9 +14,20 @@ import {
   type Handle,
   type Modifiers,
   type Pt,
-} from '../../../annotation';
+} from '../annotation';
 
 export { HANDLES, handlePoint, moveWithin, type Handle };
+
+export const handleCursors: Readonly<Record<Handle, string>> = {
+  nw: 'nwse-resize',
+  se: 'nwse-resize',
+  ne: 'nesw-resize',
+  sw: 'nesw-resize',
+  n: 'ns-resize',
+  s: 'ns-resize',
+  e: 'ew-resize',
+  w: 'ew-resize',
+};
 
 export type Hit = { kind: 'handle'; handle: Handle } | { kind: 'inside' } | { kind: 'outside' };
 

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { loadFrame } from '../../../src/windows/overlay/frame-loader';
+import { loadFrame } from '../../../src/annotation-ui/frame-loader';
 
 const url = 'glintshot://localhost/frame/3/1';
 const rgba = Uint8Array.from({ length: 2 * 3 * 4 }, (_, i) => i);

@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
+import { COPY_LETTER, UNDO_LETTER } from '../../../annotation-ui/keys';
 import type { OverlayMode, Platform } from '../../../ipc/types';
-import { COPY_LETTER, UNDO_LETTER } from '../selection/keyboard';
 import type { OverlayPhase } from '../use-overlay';
 
 const props = defineProps<{ phase: OverlayPhase; platform: Platform; mode: OverlayMode }>();

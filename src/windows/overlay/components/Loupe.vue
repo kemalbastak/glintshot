@@ -2,10 +2,10 @@
 import { computed, useTemplateRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { Box, Pt } from '../../../annotation';
+import { pxStyle } from '../../../annotation-ui/placement';
+import type { SelState } from '../../../annotation-ui/selection-machine';
 import { placeLoupe } from '../selection/placement';
-import type { SelState } from '../selection/selection-machine';
 import type { OverlayCapture } from '../session';
-import { pxStyle } from '../use-overlay';
 
 defineOptions({ name: 'OverlayLoupe' });
 

@@ -9,11 +9,11 @@ import {
   type ShallowRef,
 } from 'vue';
 import type { Box, EngineSnapshot, Pt } from '../../annotation';
+import type { Size } from '../../annotation-ui/placement';
+import type { SelState } from '../../annotation-ui/selection-machine';
 import type { GlintError } from '../../ipc/errors';
 import type { OverlayMode } from '../../ipc/types';
 import type { OverlayCapture, OverlaySession } from './session';
-import type { Size } from './selection/placement';
-import type { SelState } from './selection/selection-machine';
 
 export type OverlayPhase = 'selecting' | 'selected';
 
@@ -65,12 +65,4 @@ export function useElementSize(element: Readonly<Ref<HTMLElement | null>>): Shal
   onMounted(measure);
   onUpdated(measure);
   return size;
-}
-
-export function pxStyle(position: Pt, size?: Size): Record<string, string> {
-  return {
-    left: `${position.x}px`,
-    top: `${position.y}px`,
-    ...(size && { width: `${size.width}px`, height: `${size.height}px` }),
-  };
 }

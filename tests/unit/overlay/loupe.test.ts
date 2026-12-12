@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Box, Pt } from '../../../src/annotation';
 import { createAppI18n } from '../../../src/i18n';
 import Loupe from '../../../src/windows/overlay/components/Loupe.vue';
-import type { SelState } from '../../../src/windows/overlay/selection/selection-machine';
+import type { SelState } from '../../../src/annotation-ui/selection-machine';
 
 const monitor: Box = { x: 0, y: 0, width: 1728, height: 1117 };
 const source = document.createElement('canvas');

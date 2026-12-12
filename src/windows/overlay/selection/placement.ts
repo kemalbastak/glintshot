@@ -1,37 +1,8 @@
 import type { Box, Pt } from '../../../annotation';
-
-export interface Size {
-  width: number;
-  height: number;
-}
-
-export interface Placed {
-  x: number;
-  y: number;
-  placement: 'below' | 'above' | 'inside';
-}
+import { clampStart, type Size } from '../../../annotation-ui/placement';
 
 const SIZE_LABEL_GAP = 6;
 const SIZE_LABEL_MIN_ROOM = 4;
-
-function clampStart(start: number, length: number, from: number, extent: number): number {
-  return Math.max(from, Math.min(start, from + extent - length));
-}
-
-export function placeToolbar(sel: Box, size: Size, monitor: Box, gap = 8): Placed {
-  const x = clampStart(sel.x + (sel.width - size.width) / 2, size.width, monitor.x, monitor.width);
-  const selBottom = sel.y + sel.height;
-  const below = selBottom + gap;
-  if (below + size.height <= monitor.y + monitor.height) return { x, y: below, placement: 'below' };
-  const above = sel.y - gap - size.height;
-  if (above >= monitor.y) return { x, y: above, placement: 'above' };
-  const inside = selBottom - gap - size.height;
-  return {
-    x,
-    y: clampStart(inside, size.height, monitor.y, monitor.height),
-    placement: 'inside',
-  };
-}
 
 export function placeSizeLabel(
   sel: Box,
@@ -64,10 +35,6 @@ export function placeLoupe(cursor: Pt, size: Size, monitor: Box, offset = 20): P
     x: besideCursor(cursor.x, size.width, monitor.x, monitor.width, offset),
     y: besideCursor(cursor.y, size.height, monitor.y, monitor.height, offset),
   };
-}
-
-export function sizeLabelValues(sel: Box): { w: number; h: number } {
-  return { w: Math.round(sel.width), h: Math.round(sel.height) };
 }
 
 function cssLength(logical: number, scale: number): number {

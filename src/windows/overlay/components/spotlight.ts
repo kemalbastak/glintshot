@@ -1,6 +1,6 @@
 import type { CSSProperties } from 'vue';
 import type { Box } from '../../../annotation';
-import { pxStyle } from '../use-overlay';
+import { pxStyle } from '../../../annotation-ui/placement';
 
 export const LINE_WIDTH = '1.5px';
 export const ACCENT = 'var(--color-accent)';

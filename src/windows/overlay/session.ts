@@ -15,14 +15,41 @@ import type {
   Box,
   EngineSnapshot,
   ExportedBitmap,
-  Modifiers,
   Platform,
   Pt,
   ShapePreview,
   StrokeLevel,
   ToolId,
 } from '../../annotation';
+import { loadFrame, type LoadedFrame } from '../../annotation-ui/frame-loader';
+import {
+  fillLayer,
+  offscreenStage,
+  rememberable,
+  sameSnapshot,
+  sameToolState,
+  twoAnimationFrames,
+} from '../../annotation-ui/host';
 import { insertImage, insertProblem } from '../../annotation-ui/insert-image';
+import {
+  activatesButton,
+  hasPrimaryModifier,
+  isTextField,
+  modifiers,
+  pressesLetter,
+} from '../../annotation-ui/keys';
+import {
+  clearSel,
+  handleCursors,
+  hitTest,
+  initialSel,
+  isClick,
+  selDown,
+  selMove,
+  selUp,
+  type Hit,
+  type SelState,
+} from '../../annotation-ui/selection-machine';
 import { toGlintError, type GlintError } from '../../ipc/errors';
 import { onEvent } from '../../ipc/events';
 import { frameUrl } from '../../ipc/frame-url';
@@ -32,32 +59,13 @@ import type {
   FinishAction,
   FinishMetaView,
   FinishOutcomeView,
-  LastToolId,
   OverlayMode,
   SelectionClaimedEvent,
   ToolStateView,
   WindowRectView,
 } from '../../ipc/types';
-import { loadFrame, type LoadedFrame } from './frame-loader';
-import {
-  hasPrimaryModifier,
-  overlayKey,
-  pressesLetter,
-  type OverlayKey,
-} from './selection/keyboard';
+import { overlayKey, type OverlayKey } from './selection/keyboard';
 import { stageGeometry, type StageGeometry } from './selection/placement';
-import {
-  clearSel,
-  hitTest,
-  initialSel,
-  isClick,
-  selDown,
-  selMove,
-  selUp,
-  type Handle,
-  type Hit,
-  type SelState,
-} from './selection/selection-machine';
 import { windowAt } from './selection/window-pick';
 
 export interface OverlayBridge {
@@ -144,58 +152,10 @@ interface Run {
 const HANDLE_TARGET_CSS_PX = 36;
 const REACH_WHILE_DRAWING_CSS_PX = 9;
 
-const handleCursors: Readonly<Record<Handle, string>> = {
-  nw: 'nwse-resize',
-  se: 'nwse-resize',
-  ne: 'nesw-resize',
-  sw: 'nesw-resize',
-  n: 'ns-resize',
-  s: 'ns-resize',
-  e: 'ew-resize',
-  w: 'ew-resize',
-};
-
 function cursorFor(hit: Hit, tool: ToolId | null): string {
   if (hit.kind === 'handle') return handleCursors[hit.handle];
   if (tool === 'select') return 'default';
   return hit.kind === 'inside' && !tool ? 'move' : 'crosshair';
-}
-
-function modifiers(input: PointerInput): Modifiers {
-  return {
-    shift: input.shiftKey,
-    alt: input.altKey,
-    meta: input.metaKey,
-    ctrl: input.ctrlKey,
-  };
-}
-
-export function isTextField(target: EventTarget | null): boolean {
-  return target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement;
-}
-
-function activatesButton(event: KeyboardEvent): boolean {
-  return (
-    (event.key === 'Enter' || event.key === ' ') &&
-    event.target instanceof Element &&
-    event.target.closest('button') !== null
-  );
-}
-
-function sameSnapshot(a: EngineSnapshot, b: EngineSnapshot): boolean {
-  return (
-    a.tool === b.tool &&
-    a.style.color === b.style.color &&
-    a.style.stroke === b.style.stroke &&
-    a.canUndo === b.canUndo &&
-    a.canRedo === b.canRedo &&
-    a.shapeCount === b.shapeCount &&
-    a.selected === b.selected &&
-    a.canDelete === b.canDelete &&
-    a.textPending === b.textPending &&
-    a.editingText?.x === b.editingText?.x &&
-    a.editingText?.y === b.editingText?.y
-  );
 }
 
 function boxOf({ x, y, width, height }: Box): Box {
@@ -210,35 +170,10 @@ function roundPt(p: Pt): Pt {
   return { x: Math.round(p.x), y: Math.round(p.y) };
 }
 
-function rememberable(tool: ToolId | null): LastToolId | null {
-  return tool === 'image' || tool === 'crop' ? null : tool;
-}
-
-function sameToolState(a: ToolStateView, b: ToolStateView): boolean {
-  return a.tool === b.tool && a.color === b.color && a.stroke === b.stroke;
-}
-
-function twoAnimationFrames(): Promise<void> {
-  return new Promise((resolve) => {
-    requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
-  });
-}
-
-function offscreenStage(width: number, height: number): Konva.Stage {
-  return new Konva.Stage({ container: document.createElement('div'), width, height });
-}
-
 function addLayer(stage: Konva.Stage, { contentScale, pixelRatio }: StageGeometry): Konva.Layer {
   const layer = new Konva.Layer({ listening: false, scaleX: contentScale, scaleY: contentScale });
   layer.getCanvas().setPixelRatio(pixelRatio);
   stage.add(layer);
-  return layer;
-}
-
-function fillLayer(root: HTMLElement): HTMLElement {
-  const layer = document.createElement('div');
-  Object.assign(layer.style, { position: 'absolute', inset: '0' });
-  root.appendChild(layer);
   return layer;
 }
 

@@ -4,12 +4,12 @@ import { useI18n } from 'vue-i18n';
 import Button from '../../../components/Button.vue';
 import IconButton from '../../../components/IconButton.vue';
 import ColorStrokePopover from '../../../annotation-ui/ColorStrokePopover.vue';
+import { placeToolbar, pxStyle } from '../../../annotation-ui/placement';
 import { toolItems } from '../../../annotation-ui/toolbar-items';
 import type { Box, EngineSnapshot, StrokeLevel, ToolId } from '../../../annotation';
 import type { FinishAction } from '../../../ipc/types';
 import { OVERLAY_TOOLS } from '../selection/keyboard';
-import { placeToolbar } from '../selection/placement';
-import { pxStyle, useElementSize } from '../use-overlay';
+import { useElementSize } from '../use-overlay';
 
 const props = defineProps<{ selection: Box; monitor: Box; snapshot: EngineSnapshot }>();
 

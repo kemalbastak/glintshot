@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, type CSSProperties } from 'vue';
 import type { Box } from '../../../annotation';
-import { HANDLES, handlePoint } from '../selection/selection-machine';
-import { pxStyle } from '../use-overlay';
+import { pxStyle } from '../../../annotation-ui/placement';
+import { HANDLES, handlePoint } from '../../../annotation-ui/selection-machine';
 import { ACCENT, LINE_WIDTH, outlineStyle, scrimStyles } from './spotlight';
 
 const props = defineProps<{ rect: Box | null; monitor: Box }>();

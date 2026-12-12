@@ -1,8 +1,8 @@
 import { isRedo, isUndo, toolForKey } from '../../../annotation';
 import type { Box, KeyLike, Platform, ToolId, ToolKeys } from '../../../annotation';
-import type { ToolbarTool } from '../../../annotation-ui/toolbar-items';
+import { isBare, isCopy, isDelete } from '../../../annotation-ui/keys';
+import { MIN_SELECTION_PX, moveWithin } from '../../../annotation-ui/selection-machine';
 import type { OverlayMode } from '../../../ipc/types';
-import { MIN_SELECTION_PX, moveWithin } from './selection-machine';
 
 export type OverlayKey =
   | { kind: 'rect'; rect: Box }
@@ -42,10 +42,7 @@ export const OVERLAY_TOOLS = [
   'text',
   'step',
   'image',
-] as const satisfies readonly ToolbarTool[];
-
-export const UNDO_LETTER = 'Z';
-export const COPY_LETTER = 'C';
+] as const satisfies readonly Exclude<ToolId, 'crop'>[];
 
 const NUDGE_CSS_PX = 1;
 const LARGE_NUDGE_CSS_PX = 10;
@@ -57,23 +54,6 @@ const arrows: Readonly<Record<string, { x: number; y: number }>> = {
   ArrowUp: { x: 0, y: -1 },
   ArrowDown: { x: 0, y: 1 },
 };
-
-const printableAscii = /^[\x21-\x7e]$/;
-
-export function hasPrimaryModifier(e: KeyLike, platform: Platform): boolean {
-  return platform === 'macos' ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
-}
-
-export function pressesLetter(e: KeyLike, letter: string): boolean {
-  if (!printableAscii.test(e.key)) return e.code === `Key${letter}`;
-  return e.key.localeCompare(letter, 'en', { sensitivity: 'base' }) === 0;
-}
-
-function isCopy(e: KeyLike, platform: Platform): boolean {
-  return (
-    hasPrimaryModifier(e, platform) && !e.shiftKey && !e.altKey && pressesLetter(e, COPY_LETTER)
-  );
-}
 
 function resizeLength(length: number, delta: number, available: number): number {
   return Math.min(available, Math.max(MIN_SELECTION_PX, length + delta));
@@ -98,14 +78,6 @@ function nudge(e: KeyLike, rect: Box, ctx: OverlayKeyContext): Box | null {
 
 function offeredKeys(keys: ToolKeys): ToolKeys {
   return Object.fromEntries(OVERLAY_TOOLS.map((tool) => [tool, keys[tool]]));
-}
-
-function isBare(e: KeyLike): boolean {
-  return !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey;
-}
-
-function isDelete(e: KeyLike): boolean {
-  return (e.key === 'Delete' || e.key === 'Backspace') && isBare(e);
 }
 
 function escapeStep(ctx: OverlayKeyContext): OverlayKey {

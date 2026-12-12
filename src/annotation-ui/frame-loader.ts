@@ -1,6 +1,6 @@
-import type { FramePixels } from '../../annotation';
-import { GlintError, internalError } from '../../ipc/errors';
-import type { FrameMetaView } from '../../ipc/types';
+import type { FramePixels } from '../annotation';
+import { GlintError, internalError } from '../ipc/errors';
+import type { FrameMetaView } from '../ipc/types';
 
 export interface LoadedFrame {
   source: CanvasImageSource;

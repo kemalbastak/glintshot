@@ -1,13 +1,14 @@
 import type { ToolId } from '../annotation';
 
-export type ToolbarTool = Exclude<ToolId, 'crop'>;
-
-export interface ToolItem {
-  readonly tool: ToolbarTool;
+export interface ToolItem<T extends ToolId = ToolId> {
+  readonly tool: T;
   readonly pressed: boolean | undefined;
 }
 
-export function toolItems(tools: readonly ToolbarTool[], active: ToolId | null): ToolItem[] {
+export function toolItems<T extends ToolId>(
+  tools: readonly T[],
+  active: ToolId | null,
+): ToolItem<T>[] {
   return tools.map((tool) => ({
     tool,
     pressed: tool === 'image' ? undefined : tool === active,

@@ -2,8 +2,9 @@
 import { computed, useTemplateRef } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { Box } from '../../../annotation';
-import { placeSizeLabel, sizeLabelValues } from '../selection/placement';
-import { pxStyle, useElementSize } from '../use-overlay';
+import { pxStyle, sizeLabelValues } from '../../../annotation-ui/placement';
+import { placeSizeLabel } from '../selection/placement';
+import { useElementSize } from '../use-overlay';
 
 const props = defineProps<{ selection: Box; scale: number; monitor: Box }>();
 

@@ -11,7 +11,7 @@ import {
   selUp,
   type Handle,
   type SelState,
-} from '../../../src/windows/overlay/selection/selection-machine';
+} from '../../../src/annotation-ui/selection-machine';
 
 const free: Modifiers = { shift: false, alt: false, meta: false, ctrl: false };
 const shift: Modifiers = { ...free, shift: true };
