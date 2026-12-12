@@ -89,6 +89,7 @@
   "toast.saveFailed": "Couldn't save the image to {folder}",
   "toast.saveFolderFallback": "The save folder isn't available, so the image was saved to {folder}",
   "toast.settingsReset": "Settings couldn't be read and were reset to defaults",
+  "toast.imageInvalid": "This image can't be inserted. Use a PNG, JPEG or WebP up to 50 megapixels.",
   "toast.action.chooseFolder": "Choose folder…",
   "toast.dismiss": "Dismiss",
 
@@ -149,6 +150,7 @@
   "error.autostart-failed": "Couldn't change launch at login.",
   "error.dialog-cancelled": "The dialog was cancelled.",
   "error.unsupported": "This isn't supported on this system.",
+  "error.image-invalid": "This file isn't an image that can be inserted.",
   "error.internal": "Something went wrong.",
   "error.generic": "Something went wrong. Please try again."
 }

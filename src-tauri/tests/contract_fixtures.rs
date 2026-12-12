@@ -26,7 +26,7 @@ use glintshot_core::ui_port::{ToastAction, ToastId, ToastSpec};
 use serde::Serialize;
 use serde_json::{Value, json};
 
-const TS_ERROR_CODES: [&str; 15] = [
+const TS_ERROR_CODES: [&str; 16] = [
     "invalid-input",
     "not-found",
     "capture-inactive",
@@ -41,6 +41,7 @@ const TS_ERROR_CODES: [&str; 15] = [
     "autostart-failed",
     "dialog-cancelled",
     "unsupported",
+    "image-invalid",
     "internal",
 ];
 
@@ -343,7 +344,7 @@ fn quick_card_view_fields_match_ts() {
 }
 
 #[test]
-fn error_code_15_kebab() {
+fn error_codes_are_kebab_case() {
     let codes: Vec<Value> = ErrorCode::ALL
         .iter()
         .map(|code| serde_json::to_value(code).unwrap())

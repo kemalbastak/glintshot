@@ -31,11 +31,12 @@ pub enum ErrorCode {
     AutostartFailed,
     DialogCancelled,
     Unsupported,
+    ImageInvalid,
     Internal,
 }
 
 impl ErrorCode {
-    pub const ALL: [ErrorCode; 15] = [
+    pub const ALL: [ErrorCode; 16] = [
         Self::InvalidInput,
         Self::NotFound,
         Self::CaptureInactive,
@@ -50,6 +51,7 @@ impl ErrorCode {
         Self::AutostartFailed,
         Self::DialogCancelled,
         Self::Unsupported,
+        Self::ImageInvalid,
         Self::Internal,
     ];
 
@@ -69,6 +71,7 @@ impl ErrorCode {
             Self::AutostartFailed => "error.autostart-failed",
             Self::DialogCancelled => "error.dialog-cancelled",
             Self::Unsupported => "error.unsupported",
+            Self::ImageInvalid => "error.image-invalid",
             Self::Internal => "error.internal",
         }
     }

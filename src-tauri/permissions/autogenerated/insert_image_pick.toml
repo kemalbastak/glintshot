@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-insert-image-pick"
+description = "Enables the insert_image_pick command without any pre-configured scope."
+commands.allow = ["insert_image_pick"]
+
+[[permission]]
+identifier = "deny-insert-image-pick"
+description = "Denies the insert_image_pick command without any pre-configured scope."
+commands.deny = ["insert_image_pick"]

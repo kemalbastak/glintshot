@@ -93,6 +93,8 @@ function matching(pattern: RegExp): Guard<string> {
 const isString: Guard<string> = (value): value is string => typeof value === 'string';
 const isBool: Guard<boolean> = (value): value is boolean => typeof value === 'boolean';
 const isNull: Guard<null> = (value): value is null => value === null;
+const isRawBytes: Guard<ArrayBuffer> = (value): value is ArrayBuffer =>
+  value instanceof ArrayBuffer;
 const isFiniteNumber: Guard<number> = (value): value is number => Number.isFinite(value);
 const isPositive: Guard<number> = (value): value is number =>
   Number.isFinite(value) && (value as number) > 0;
@@ -119,6 +121,7 @@ export const isErrorCode = literal<ErrorCode>(
   'autostart-failed',
   'dialog-cancelled',
   'unsupported',
+  'image-invalid',
   'internal',
 );
 const isLastTool = literal<LastToolId>(
@@ -245,6 +248,7 @@ const isToastKey = literal<ToastKey>(
   'toast.saveFailed',
   'toast.saveFolderFallback',
   'toast.settingsReset',
+  'toast.imageInvalid',
 );
 export const isToastView = exact<ToastView>({
   id: isUint,
@@ -384,6 +388,7 @@ export const commandResultGuards: { [K in CommandName]: Guard<CommandResult[K]> 
   overlay_cancel: isNull,
   overlay_claim_selection: isNull,
   overlay_finish: isFinishOutcomeView,
+  insert_image_pick: isRawBytes,
   remember_tool_state: isNull,
   quick_card_ready: isNull,
   quick_card_action: nullable(isQuickCardView),

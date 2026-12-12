@@ -26,6 +26,7 @@ describe('Toast', () => {
   it.each<[ToastView['key'], boolean]>([
     ['toast.saveFailed', true],
     ['toast.captureFailed', true],
+    ['toast.imageInvalid', true],
     ['toast.saveFolderFallback', false],
     ['toast.settingsReset', false],
   ])('marks %s as an error: %s', (key, isError) => {

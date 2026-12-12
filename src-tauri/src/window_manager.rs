@@ -21,7 +21,7 @@ use glintshot_platform::{current_platform, on_main};
 use tauri::{
     AppHandle, Manager, Runtime, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
-use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_dialog::{DialogExt, FilePath};
 
 use crate::card_page::{CardPage, CardPageEvent, CardPageHold, EmptyPage};
 use crate::dto::{
@@ -41,6 +41,8 @@ pub const ONBOARDING_LABEL: &str = "onboarding";
 const OVERLAY_PREFIX: &str = "overlay-";
 const DOCK_WINDOWS: [&str; 2] = [SETTINGS_LABEL, ONBOARDING_LABEL];
 const WINDOW_TITLE: &str = "Glintshot";
+const IMAGE_FILTER: &str = "PNG, JPEG, WebP";
+const IMAGE_EXTENSIONS: [&str; 4] = ["png", "jpg", "jpeg", "webp"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OverlayShowStrategy {
@@ -62,6 +64,7 @@ pub trait WindowShell: Send + Sync {
     fn close_onboarding(&self) -> Result<(), UiError>;
     fn retitle(&self) -> Result<(), UiError>;
     fn pick_folder(&self) -> Result<Option<PathBuf>, UiError>;
+    fn pick_image(&self, owner: &str) -> Result<Option<PathBuf>, UiError>;
 }
 
 #[derive(Debug, Default)]
@@ -247,6 +250,19 @@ fn main_failed(operation: &'static str) -> impl FnOnce(PlatformError) -> UiError
 
 fn missing(label: String) -> UiError {
     UiError::WindowMissing { label }
+}
+
+fn chosen_path(
+    operation: &'static str,
+    chosen: Option<FilePath>,
+) -> Result<Option<PathBuf>, UiError> {
+    chosen
+        .map(FilePath::into_path)
+        .transpose()
+        .map_err(|error| {
+            tracing::warn!(code = "file_dialog_failed", operation, error = %error);
+            UiError::Tauri { operation }
+        })
 }
 
 fn destroy_and_wait<R: Runtime>(window: &WebviewWindow<R>) -> Result<(), UiError> {
@@ -726,7 +742,7 @@ impl<R: Runtime> UiPort for WindowManager<R> {
         let labels: Vec<String> = overlays.iter().map(|w| w.label().to_owned()).collect();
         self.on_main("close_overlays", move || {
             for window in &overlays {
-                platform::set_alpha(window, 0.0)?;
+                platform::dismiss_overlay(window)?;
                 window.hide().map_err(tauri_failed("hide_overlay"))?;
             }
             Ok(())
@@ -865,15 +881,23 @@ impl<R: Runtime> WindowShell for WindowManager<R> {
     fn pick_folder(&self) -> Result<Option<PathBuf>, UiError> {
         let _hold = self.hold_quick_card();
         platform::activate_app(&self.app)?;
-        match self.app.dialog().file().blocking_pick_folder() {
-            None => Ok(None),
-            Some(path) => path.into_path().map(Some).map_err(|error| {
-                tracing::warn!(code = "pick_folder_failed", error = %error);
-                UiError::Tauri {
-                    operation: "pick_folder",
-                }
-            }),
-        }
+        chosen_path(
+            "pick_folder",
+            self.app.dialog().file().blocking_pick_folder(),
+        )
+    }
+
+    fn pick_image(&self, owner: &str) -> Result<Option<PathBuf>, UiError> {
+        let parent = self
+            .window(owner)
+            .ok_or_else(|| missing(owner.to_owned()))?;
+        let dialog = self
+            .app
+            .dialog()
+            .file()
+            .set_parent(&parent)
+            .add_filter(IMAGE_FILTER, &IMAGE_EXTENSIONS);
+        chosen_path("pick_image", dialog.blocking_pick_file())
     }
 }
 

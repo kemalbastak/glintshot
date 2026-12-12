@@ -45,6 +45,7 @@ pub struct AppState {
 pub struct AppFlags {
     pub hotkey_failed: AtomicBool,
     pub settings_reset_pending: AtomicBool,
+    pub image_dialog_open: AtomicBool,
     pub launch_error: Mutex<Option<AutostartError>>,
 }
 

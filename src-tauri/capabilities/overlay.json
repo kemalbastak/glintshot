@@ -11,6 +11,7 @@
     "allow-overlay-cancel",
     "allow-overlay-claim-selection",
     "allow-overlay-finish",
+    "allow-insert-image-pick",
     "allow-remember-tool-state",
     "allow-app-info",
     "allow-report-frontend-error"

@@ -33,6 +33,10 @@ pub fn set_alpha<R: Runtime>(_w: &WebviewWindow<R>, _a: f64) -> Result<(), UiErr
     Ok(())
 }
 
+pub fn dismiss_overlay<R: Runtime>(_w: &WebviewWindow<R>) -> Result<(), UiError> {
+    Ok(())
+}
+
 pub fn order_front_regardless<R: Runtime>(w: &WebviewWindow<R>) -> Result<(), UiError> {
     w.show().map_err(|error| {
         tracing::warn!(code = "show_failed", error = %error);

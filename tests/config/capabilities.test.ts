@@ -40,6 +40,7 @@ const EXPECTED: Record<string, string[]> = {
     'allow-overlay-cancel',
     'allow-overlay-claim-selection',
     'allow-overlay-finish',
+    'allow-insert-image-pick',
     'allow-remember-tool-state',
   ],
   'quick-card': [
@@ -115,7 +116,7 @@ describe('capabilities', () => {
   );
 
   it('maps every app permission to a build.rs command and every command to a window', () => {
-    expect(buildCommands).toHaveLength(23);
+    expect(buildCommands).toHaveLength(24);
     const granted = new Set(
       capabilities.flatMap((c) => c.permissions).filter((p) => p.startsWith('allow-')),
     );

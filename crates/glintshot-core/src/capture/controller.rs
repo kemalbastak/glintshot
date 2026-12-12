@@ -167,6 +167,7 @@ pub enum ToastKey {
     SaveFailed,
     SaveFolderFallback,
     SettingsReset,
+    ImageInvalid,
 }
 
 impl ToastKey {
@@ -179,6 +180,7 @@ impl ToastKey {
             Self::SaveFailed => "toast.saveFailed",
             Self::SaveFolderFallback => "toast.saveFolderFallback",
             Self::SettingsReset => "toast.settingsReset",
+            Self::ImageInvalid => "toast.imageInvalid",
         }
     }
 }
@@ -1573,5 +1575,6 @@ mod tests {
         assert_eq!(ToastKey::CaptureFailed.i18n_key(), "toast.captureFailed");
         assert_eq!(ToastKey::DisplayChanged.i18n_key(), "toast.displayChanged");
         assert_eq!(ToastKey::TooLarge.i18n_key(), "toast.tooLarge");
+        assert_eq!(ToastKey::ImageInvalid.i18n_key(), "toast.imageInvalid");
     }
 }

@@ -55,6 +55,7 @@ pub trait NativeWindow {
     fn set_alpha(&self, a: f64);
     fn order_front_regardless(&self);
     fn set_frame_exact(&self, r: LogicalRect);
+    fn end_sheet(&self);
 }
 
 pub fn apply_policy(w: &dyn NativeWindow, p: &WindowPolicy) {
@@ -62,6 +63,11 @@ pub fn apply_policy(w: &dyn NativeWindow, p: &WindowPolicy) {
     w.set_collection_behavior(p.collection_behavior);
     w.set_order_animation(p.order_animation);
     w.set_alpha(p.alpha_on_show);
+}
+
+pub fn dismiss(w: &dyn NativeWindow) {
+    w.end_sheet();
+    w.set_alpha(0.0);
 }
 
 pub fn appkit_frame(r: LogicalRect, primary_height: f64) -> LogicalRect {
@@ -79,6 +85,7 @@ pub enum WindowCall {
     Alpha(f64),
     OrderFrontRegardless,
     FrameExact(LogicalRect),
+    EndSheet,
 }
 
 #[derive(Debug, Default)]
@@ -129,6 +136,10 @@ impl NativeWindow for RecordingWindow {
 
     fn set_frame_exact(&self, r: LogicalRect) {
         self.record(WindowCall::FrameExact(r));
+    }
+
+    fn end_sheet(&self) {
+        self.record(WindowCall::EndSheet);
     }
 }
 
@@ -184,6 +195,16 @@ mod tests {
                 WindowCall::OrderAnimation(false),
                 WindowCall::Alpha(0.0),
             ]
+        );
+    }
+
+    #[test]
+    fn a_dismissed_window_first_ends_the_dialog_attached_to_it() {
+        let window = RecordingWindow::new();
+        dismiss(&window);
+        assert_eq!(
+            window.calls(),
+            vec![WindowCall::EndSheet, WindowCall::Alpha(0.0)]
         );
     }
 

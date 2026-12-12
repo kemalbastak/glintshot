@@ -30,6 +30,7 @@ export type ErrorCode =
   | 'autostart-failed'
   | 'dialog-cancelled'
   | 'unsupported'
+  | 'image-invalid'
   | 'internal';
 export interface CommandErrorView {
   code: ErrorCode;
@@ -128,7 +129,8 @@ export type ToastKey =
   | 'toast.clipboardFailed'
   | 'toast.saveFailed'
   | 'toast.saveFolderFallback'
-  | 'toast.settingsReset';
+  | 'toast.settingsReset'
+  | 'toast.imageInvalid';
 export interface ToastActionView {
   id: 'chooseFolder';
   labelKey: 'toast.action.chooseFolder';
@@ -250,6 +252,7 @@ export interface CommandSpec {
   overlay_cancel: { args: { captureId: number }; result: null };
   overlay_claim_selection: { args: { captureId: number; monitorId: number }; result: null };
   overlay_finish: { args: never; result: FinishOutcomeView };
+  insert_image_pick: { args: NoArgs; result: ArrayBuffer };
   remember_tool_state: { args: { toolState: ToolStateView }; result: null };
   quick_card_ready: { args: NoArgs; result: null };
   quick_card_action: {

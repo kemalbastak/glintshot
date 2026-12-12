@@ -89,6 +89,7 @@
   "toast.saveFailed": "Görüntü {folder} klasörüne kaydedilemedi",
   "toast.saveFolderFallback": "Kayıt klasörü kullanılamadığı için görüntü {folder} klasörüne kaydedildi",
   "toast.settingsReset": "Ayarlar okunamadı ve varsayılanlara sıfırlandı",
+  "toast.imageInvalid": "Bu resim eklenemiyor. En fazla 50 megapiksel PNG, JPEG veya WebP kullan.",
   "toast.action.chooseFolder": "Klasör seç…",
   "toast.dismiss": "Kapat",
 
@@ -149,6 +150,7 @@
   "error.autostart-failed": "Oturum açılınca başlatma değiştirilemedi.",
   "error.dialog-cancelled": "İletişim kutusu iptal edildi.",
   "error.unsupported": "Bu sistemde desteklenmiyor.",
+  "error.image-invalid": "Bu dosya eklenebilecek bir resim değil.",
   "error.internal": "Bir şeyler ters gitti.",
   "error.generic": "Bir şeyler ters gitti. Lütfen tekrar deneyin."
 }

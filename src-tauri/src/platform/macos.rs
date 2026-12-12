@@ -2,7 +2,7 @@ use glintshot_core::geometry::LogicalRect;
 use glintshot_core::ui_port::UiError;
 use glintshot_platform::on_main;
 use glintshot_platform::window_native::{
-    NativeWindow, NsWindowHandle, apply_policy, overlay_policy, quick_card_policy,
+    NativeWindow, NsWindowHandle, apply_policy, dismiss, overlay_policy, quick_card_policy,
 };
 use objc2::MainThreadMarker;
 use objc2_app_kit::NSApplication;
@@ -66,6 +66,11 @@ pub fn apply_card_policy<R: Runtime>(w: &WebviewWindow<R>) -> Result<(), UiError
 
 pub fn set_alpha<R: Runtime>(w: &WebviewWindow<R>, a: f64) -> Result<(), UiError> {
     native(w)?.set_alpha(a);
+    Ok(())
+}
+
+pub fn dismiss_overlay<R: Runtime>(w: &WebviewWindow<R>) -> Result<(), UiError> {
+    dismiss(&native(w)?);
     Ok(())
 }
 

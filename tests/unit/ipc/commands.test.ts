@@ -52,6 +52,18 @@ describe('invokeCommand', () => {
     expect((error as GlintError).code).toBe('internal');
   });
 
+  it('accepts only raw bytes for a picked image', async () => {
+    const bytes = Uint8Array.of(1, 2, 3).buffer;
+    mockIPC(() => bytes);
+    await expect(invokeCommand('insert_image_pick', {})).resolves.toBe(bytes);
+    for (const result of [[1, 2, 3], null, 'AQID']) {
+      mockIPC(() => result);
+      await expect(invokeCommand('insert_image_pick', {})).rejects.toMatchObject({
+        code: 'internal',
+      });
+    }
+  });
+
   it('accepts null for unit commands', async () => {
     mockIPC(() => null);
     await expect(invokeCommand('overlay_ready', { monitorId: 1 })).resolves.toBeNull();

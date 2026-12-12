@@ -17,6 +17,7 @@ use glintshot_app::protocol::serve;
 use glintshot_app::window_manager::WindowShell;
 use glintshot_app::{TestDeps, build_app};
 use glintshot_core::app_state::LastArea;
+use glintshot_core::capture::CaptureId;
 use glintshot_core::capture::controller::{CaptureMode, ControllerEvent, ToastKey};
 use glintshot_core::capture::export::parse_finish_meta;
 use glintshot_core::capture::mock::{MockCapturer, layout_of, monitor};
@@ -25,6 +26,8 @@ use glintshot_core::clipboard::mock::MockClipboard;
 use glintshot_core::clock::{LocalDateTime, MockClock};
 use glintshot_core::geometry::{LogicalSize, MonitorId, MonitorLayout, PhysRect, PhysSize};
 use glintshot_core::i18n::Locale;
+use glintshot_core::image_ops::{ImageFormat, encode};
+use glintshot_core::image_probe::MAX_IMAGE_FILE_BYTES;
 use glintshot_core::settings::Platform;
 use glintshot_core::shortcut::mock::MockRegistrar;
 use glintshot_core::shots::{Shot, ShotHolder, ShotId, ShotInit, ShotSource};
@@ -38,7 +41,7 @@ use glintshot_platform::fs::StdFs;
 use glintshot_platform::{MainThreadRunner, PlatformServices, QueuedRunner};
 use serde_json::{Value, json};
 use tauri::http::{HeaderMap, HeaderName, HeaderValue, Method, Request, StatusCode};
-use tauri::ipc::{CallbackFn, InvokeBody};
+use tauri::ipc::{CallbackFn, InvokeBody, InvokeResponseBody};
 use tauri::test::{
     INVOKE_KEY, MockRuntime, get_ipc_response, mock_app, mock_builder, mock_context, noop_assets,
 };
@@ -69,6 +72,7 @@ const LABELS: [&str; 6] = [
 struct MockShell {
     calls: Mutex<Vec<String>>,
     folder: Mutex<Option<PathBuf>>,
+    image: Mutex<Option<PathBuf>>,
     while_picking: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     card_page: Arc<Mutex<CardPage>>,
 }
@@ -86,8 +90,19 @@ impl MockShell {
         *self.folder.lock().unwrap() = folder;
     }
 
+    fn set_image(&self, image: Option<PathBuf>) {
+        *self.image.lock().unwrap() = image;
+    }
+
     fn while_picking(&self, event: impl FnOnce() + Send + 'static) {
         *self.while_picking.lock().unwrap() = Some(Box::new(event));
+    }
+
+    fn run_picking_event(&self) {
+        let event = self.while_picking.lock().unwrap().take();
+        if let Some(event) = event {
+            event();
+        }
     }
 }
 
@@ -131,10 +146,14 @@ impl WindowShell for MockShell {
 
     fn pick_folder(&self) -> Result<Option<PathBuf>, UiError> {
         self.record("pick_folder".to_owned());
-        if let Some(event) = self.while_picking.lock().unwrap().take() {
-            event();
-        }
+        self.run_picking_event();
         Ok(self.folder.lock().unwrap().clone())
+    }
+
+    fn pick_image(&self, owner: &str) -> Result<Option<PathBuf>, UiError> {
+        self.record(format!("pick_image:{owner}"));
+        self.run_picking_event();
+        Ok(self.image.lock().unwrap().clone())
     }
 }
 
@@ -234,6 +253,34 @@ fn harness_seeded(
     }
 }
 
+fn send(
+    window: &WebviewWindow<MockRuntime>,
+    cmd: &str,
+    body: InvokeBody,
+    headers: HeaderMap,
+) -> Result<InvokeResponseBody, Value> {
+    get_ipc_response(
+        window,
+        InvokeRequest {
+            cmd: cmd.into(),
+            callback: CallbackFn(0),
+            error: CallbackFn(1),
+            url: "tauri://localhost".parse().unwrap(),
+            body,
+            headers,
+            invoke_key: INVOKE_KEY.to_string(),
+        },
+    )
+}
+
+fn pick_image(window: &WebviewWindow<MockRuntime>, args: Value) -> Result<Vec<u8>, Value> {
+    let body = InvokeBody::Json(args);
+    send(window, "insert_image_pick", body, HeaderMap::new()).map(|body| match body {
+        InvokeResponseBody::Raw(bytes) => bytes,
+        InvokeResponseBody::Json(json) => panic!("expected raw bytes, got {json}"),
+    })
+}
+
 impl Harness {
     fn state(&self) -> tauri::State<'_, AppState> {
         self.app.state::<AppState>()
@@ -246,19 +293,18 @@ impl Harness {
         body: InvokeBody,
         headers: HeaderMap,
     ) -> Result<Value, Value> {
-        get_ipc_response(
-            &self.windows[label],
-            InvokeRequest {
-                cmd: cmd.into(),
-                callback: CallbackFn(0),
-                error: CallbackFn(1),
-                url: "tauri://localhost".parse().unwrap(),
-                body,
-                headers,
-                invoke_key: INVOKE_KEY.to_string(),
-            },
-        )
-        .map(|body| body.deserialize::<Value>().unwrap())
+        send(&self.windows[label], cmd, body, headers)
+            .map(|body| body.deserialize::<Value>().unwrap())
+    }
+
+    fn pick_image(&self, args: Value) -> Result<Vec<u8>, Value> {
+        pick_image(&self.windows["overlay-1"], args)
+    }
+
+    fn image_file(&self, name: &str, bytes: &[u8]) -> PathBuf {
+        let path = self.dir.path().join(name);
+        std::fs::write(&path, bytes).unwrap();
+        path
     }
 
     fn invoke(&self, label: &str, cmd: &str, args: Value) -> Result<Value, Value> {
@@ -398,6 +444,7 @@ fn capability_acl_scopes_commands_per_window_label() {
                 "overlay_cancel",
                 "overlay_claim_selection",
                 "overlay_finish",
+                "insert_image_pick",
                 "remember_tool_state",
             ],
         ),
@@ -409,6 +456,7 @@ fn capability_acl_scopes_commands_per_window_label() {
                 "overlay_cancel",
                 "overlay_claim_selection",
                 "overlay_finish",
+                "insert_image_pick",
                 "remember_tool_state",
             ],
         ),
@@ -481,7 +529,7 @@ fn capability_acl_scopes_commands_per_window_label() {
 #[test]
 fn every_design_command_is_registered() {
     let h = harness(PermissionState::Granted);
-    assert_eq!(COMMANDS.len(), 23);
+    assert_eq!(COMMANDS.len(), 24);
     for cmd in COMMANDS {
         let error = h.invoke("rogue", cmd, json!({})).unwrap_err();
         assert_eq!(error["code"], json!("invalid-input"), "{cmd}: {error}");
@@ -592,6 +640,19 @@ fn invalid_inputs_table_per_command() {
             "overlay_finish",
             json!({"meta": meta(capture, 1, 1, 1)}),
             "invalid-input",
+        ),
+        (
+            "quick-card",
+            "insert_image_pick",
+            json!({}),
+            "invalid-input",
+        ),
+        ("settings", "insert_image_pick", json!({}), "invalid-input"),
+        (
+            "overlay-1",
+            "insert_image_pick",
+            json!({"path": "/etc/passwd"}),
+            "dialog-cancelled",
         ),
         (
             "overlay-1",
@@ -951,6 +1012,122 @@ fn invalid_inputs_table_per_command() {
     assert_eq!(h.files(), before);
     assert!(h.clipboard.writes().is_empty());
     assert_eq!(h.ui.count(UiMethod::ShowQuickCard), 0);
+}
+
+const IMAGE_SIZE: (u32, u32) = (3, 2);
+
+fn encoded_image(format: ImageFormat) -> Vec<u8> {
+    let (width, height) = IMAGE_SIZE;
+    let rgba = vec![200; (width * height * 4) as usize];
+    encode(&rgba, width, height, format).unwrap()
+}
+
+fn jpeg_one_pixel_over_the_limit() -> Vec<u8> {
+    let mut jpeg = encoded_image(ImageFormat::Jpg);
+    let frame = jpeg
+        .windows(2)
+        .position(|marker| marker == [0xff, 0xc0])
+        .unwrap();
+    jpeg[frame + 5..frame + 7].copy_from_slice(&3_561_u16.to_be_bytes());
+    jpeg[frame + 7..frame + 9].copy_from_slice(&14_041_u16.to_be_bytes());
+    jpeg
+}
+
+#[test]
+fn insert_image_pick_returns_the_bytes_of_the_chosen_file() {
+    let h = harness(PermissionState::Granted);
+    h.start_capture();
+    for (name, format) in [
+        ("a.png", ImageFormat::Png),
+        ("b.jpg", ImageFormat::Jpg),
+        ("c.webp", ImageFormat::Webp),
+    ] {
+        let bytes = encoded_image(format);
+        h.shell.set_image(Some(h.image_file(name, &bytes)));
+        assert_eq!(h.pick_image(json!({})), Ok(bytes.clone()));
+        assert_eq!(h.pick_image(json!({"path": "/etc/passwd"})), Ok(bytes));
+    }
+    assert_eq!(h.shell.calls(), ["pick_image:overlay-1"; 6]);
+}
+
+#[test]
+fn insert_image_pick_refuses_files_that_are_no_accepted_image() {
+    let h = harness(PermissionState::Granted);
+    h.start_capture();
+    let too_long = h.dir.path().join("long.png");
+    std::fs::File::create(&too_long)
+        .unwrap()
+        .set_len(MAX_IMAGE_FILE_BYTES + 1)
+        .unwrap();
+    let png = encoded_image(ImageFormat::Png);
+    let cases = [
+        h.image_file("cut.png", &png[..20]),
+        h.image_file("big.jpg", &jpeg_one_pixel_over_the_limit()),
+        h.image_file("still.gif", b"GIF89a\x01\0\x01\0\0\0\0;"),
+        h.image_file("empty.png", b""),
+        too_long,
+        h.dir.path().join("missing.png"),
+        h.dir.path().to_path_buf(),
+    ];
+    for path in cases {
+        h.shell.set_image(Some(path.clone()));
+        let refused = h.pick_image(json!({})).unwrap_err();
+        assert_eq!(
+            refused,
+            json!({"code": "image-invalid", "messageKey": "error.image-invalid", "params": {}}),
+            "{path:?}"
+        );
+    }
+    h.shell.set_image(None);
+    assert_eq!(
+        h.pick_image(json!({})).unwrap_err()["code"],
+        json!("dialog-cancelled")
+    );
+}
+
+#[test]
+fn insert_image_pick_needs_an_active_capture() {
+    let h = harness(PermissionState::Granted);
+    let png = encoded_image(ImageFormat::Png);
+    h.shell.set_image(Some(h.image_file("a.png", &png)));
+    let inactive = |h: &Harness| h.pick_image(json!({})).unwrap_err()["code"].clone();
+    assert_eq!(inactive(&h), json!("capture-inactive"));
+    assert!(h.shell.calls().is_empty());
+
+    let capture = CaptureId(h.start_capture());
+    let driver = Arc::clone(&h.state().driver);
+    h.shell.while_picking(move || {
+        driver
+            .dispatch(ControllerEvent::Cancel { capture })
+            .unwrap();
+    });
+    assert_eq!(inactive(&h), json!("capture-inactive"));
+    assert_eq!(h.shell.calls(), ["pick_image:overlay-1"]);
+    let open = &h.state().flags.image_dialog_open;
+    assert!(!open.load(Ordering::SeqCst));
+}
+
+#[test]
+fn insert_image_pick_opens_one_dialog_at_a_time() {
+    let h = harness(PermissionState::Granted);
+    h.start_capture();
+    let png = encoded_image(ImageFormat::Png);
+    h.shell.set_image(Some(h.image_file("a.png", &png)));
+    let other = h.windows["overlay-2"].clone();
+    let second = Arc::new(Mutex::new(None));
+    let seen = Arc::clone(&second);
+    h.shell.while_picking(move || {
+        *seen.lock().unwrap() = Some(pick_image(&other, json!({})));
+    });
+    assert_eq!(h.pick_image(json!({})), Ok(png.clone()));
+    let refused = second.lock().unwrap().take().unwrap().unwrap_err();
+    assert_eq!(refused["code"], json!("invalid-input"));
+    assert_eq!(h.shell.calls(), ["pick_image:overlay-1"]);
+
+    h.shell.set_image(None);
+    h.pick_image(json!({})).unwrap_err();
+    h.shell.set_image(Some(h.dir.path().join("a.png")));
+    assert_eq!(h.pick_image(json!({})), Ok(png));
 }
 
 #[test]

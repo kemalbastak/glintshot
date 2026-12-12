@@ -18,6 +18,7 @@ const errorCodes = [
   'autostart-failed',
   'dialog-cancelled',
   'unsupported',
+  'image-invalid',
   'internal',
 ];
 
@@ -112,6 +113,7 @@ const inventory = [
     'saveFailed',
     'saveFolderFallback',
     'settingsReset',
+    'imageInvalid',
     'action.chooseFolder',
     'dismiss',
   ].map((t) => `toast.${t}`),

@@ -57,6 +57,14 @@ impl NativeWindow for NsWindowHandle {
         });
     }
 
+    fn end_sheet(&self) {
+        self.with_window("end_sheet", |window, _| {
+            if let Some(sheet) = window.attachedSheet() {
+                window.endSheet(&sheet);
+            }
+        });
+    }
+
     fn set_frame_exact(&self, r: LogicalRect) {
         self.with_window("set_frame_exact", |window, mtm| {
             let Some(primary) = NSScreen::screens(mtm).firstObject() else {

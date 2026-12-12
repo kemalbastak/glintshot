@@ -1,4 +1,5 @@
 pub mod app;
+pub mod images;
 pub mod overlay;
 pub mod permissions;
 pub mod quick_card;
@@ -17,12 +18,13 @@ use crate::window_manager::{
     ONBOARDING_LABEL, QUICK_CARD_LABEL, SETTINGS_LABEL, WindowShell, overlay_label,
 };
 
-pub const COMMANDS: [&str; 23] = [
+pub const COMMANDS: [&str; 24] = [
     "overlay_ready",
     "overlay_painted",
     "overlay_cancel",
     "overlay_claim_selection",
     "overlay_finish",
+    "insert_image_pick",
     "remember_tool_state",
     "quick_card_ready",
     "quick_card_action",
@@ -148,6 +150,7 @@ pub fn handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + 
         overlay::overlay_cancel,
         overlay::overlay_claim_selection,
         overlay::overlay_finish,
+        images::insert_image_pick,
         overlay::remember_tool_state,
         quick_card::quick_card_ready,
         quick_card::quick_card_action,

@@ -17,6 +17,8 @@ impl NativeWindow for UnsupportedWindow {
     fn order_front_regardless(&self) {}
 
     fn set_frame_exact(&self, _r: LogicalRect) {}
+
+    fn end_sheet(&self) {}
 }
 
 #[cfg(test)]

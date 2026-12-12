@@ -6,11 +6,11 @@ pub mod windows;
 #[cfg(target_os = "macos")]
 pub use macos::{
     STARTUP_ACTIVATION_POLICY, activate_app, apply_card_policy, apply_overlay_policy,
-    is_main_thread, order_front_regardless, set_accessory, set_alpha, set_dock_visible,
-    set_frame_exact,
+    dismiss_overlay, is_main_thread, order_front_regardless, set_accessory, set_alpha,
+    set_dock_visible, set_frame_exact,
 };
 #[cfg(target_os = "windows")]
 pub use windows::{
-    activate_app, apply_card_policy, apply_overlay_policy, is_main_thread, order_front_regardless,
-    set_accessory, set_alpha, set_dock_visible, set_frame_exact,
+    activate_app, apply_card_policy, apply_overlay_policy, dismiss_overlay, is_main_thread,
+    order_front_regardless, set_accessory, set_alpha, set_dock_visible, set_frame_exact,
 };
