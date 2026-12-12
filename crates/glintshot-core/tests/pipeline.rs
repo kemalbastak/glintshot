@@ -31,8 +31,8 @@ use glintshot_core::post_capture::{
 use glintshot_core::shortcut::{HotkeyError, HotkeyReport, ShortcutId, UnavailableReason};
 use glintshot_core::shots::{Shot, ShotHolder, ShotId};
 use glintshot_core::spans::{
-    MAIN_THREAD_BUDGET_MS, SPAN_CAPTURE, SPAN_CLIPBOARD_WRITE, SPAN_EXPORT, SPAN_MAIN_THREAD,
-    SPAN_OVERLAY_SHOW, SPAN_SAVE,
+    MAIN_THREAD_BUDGET_MS, SPAN_CAPTURE, SPAN_CLIPBOARD_WRITE, SPAN_EXPORT, SPAN_HOTKEY,
+    SPAN_MAIN_THREAD, SPAN_OVERLAY_SHOW, SPAN_SAVE,
 };
 use glintshot_core::system::{AppIdentity, PermissionProbe, PermissionState, SessionState};
 use glintshot_core::ui_port::mock::{UiCall, UiHook, UiMethod};
@@ -1029,6 +1029,54 @@ fn spans_present_in_trace() {
         trace.named(SPAN_EXPORT)[0].fields.get("export_ms"),
         Some(&"12".to_owned())
     );
+}
+
+fn painted_times(trace: &common::Trace) -> Vec<&str> {
+    trace
+        .text
+        .split_whitespace()
+        .filter_map(|word| word.strip_prefix("hotkey_to_painted_ms="))
+        .collect()
+}
+
+#[test]
+fn a_hotkey_capture_logs_the_time_to_the_first_painted_overlay() {
+    let rig = Rig::new();
+    let ((), trace) = common::capture_trace(|| {
+        let press = rig.driver.hotkey_pressed();
+        rig.mocks.clock.advance(20);
+        assert_eq!(rig.driver.dispatch_hotkey(press), Ok(()));
+        rig.mocks.clock.advance(75);
+        rig.paint(FIRST, 1);
+        rig.mocks.clock.advance(10);
+        rig.paint(FIRST, 2);
+    });
+    assert_eq!(trace.count(SPAN_HOTKEY), 1);
+    assert_eq!(painted_times(&trace), ["95"], "{}", trace.text);
+}
+
+#[test]
+fn a_hotkey_press_is_not_measured_against_a_later_capture() {
+    let rig = Rig::new();
+    let failure = CaptureScript::Err(CaptureError::NoMonitors);
+    rig.mocks.capturer.push_script(failure);
+    let ((), trace) = common::capture_trace(|| {
+        let failed = rig.driver.hotkey_pressed();
+        assert_eq!(rig.driver.dispatch_hotkey(failed), Ok(()));
+        rig.trigger_after_debounce();
+        let capture = rig.driver.active_capture().unwrap();
+        rig.paint(capture, 1);
+    });
+    let closed = trace
+        .text
+        .lines()
+        .position(|line| line.contains("hotkey{") && line.contains("close"));
+    let presented = trace
+        .text
+        .lines()
+        .position(|line| line.contains(SPAN_OVERLAY_SHOW));
+    assert!(closed.is_some() && closed < presented, "{}", trace.text);
+    assert_eq!(painted_times(&trace), [] as [&str; 0]);
 }
 
 #[test]

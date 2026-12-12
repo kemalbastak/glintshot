@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use glintshot_core::capture::controller::ControllerEvent;
-use glintshot_core::capture::driver::HotkeyService;
+use glintshot_core::capture::driver::{CaptureDriver, DriverError, HotkeyService};
 use glintshot_core::settings::{Platform, SettingsStore};
 use glintshot_core::shortcut::{
     Accelerator, HotkeyError, HotkeyReport, ShortcutId, ShortcutRegistrar, UnavailableReason,
@@ -13,7 +13,7 @@ use glintshot_platform::current_platform;
 use tauri::{AppHandle, Runtime};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
-use crate::app_state::AppFlags;
+use crate::app_state::{AppFlags, AppState};
 use crate::scheduler::run_blocking;
 use crate::{managed_state, tray};
 
@@ -46,7 +46,7 @@ impl<R: Runtime> ShortcutRegistrar for PluginRegistrar<R> {
             .global_shortcut()
             .on_shortcut(combo.as_str(), move |app, _shortcut, event| {
                 if event.state == ShortcutState::Pressed && id == ShortcutId::CaptureArea {
-                    trigger_capture(app);
+                    capture_from_hotkey(app);
                 }
             })
             .map_err(unavailable(combo))
@@ -60,10 +60,23 @@ impl<R: Runtime> ShortcutRegistrar for PluginRegistrar<R> {
     }
 }
 
+fn capture_from_hotkey<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(state) = managed_state(app) {
+        let press = state.driver.hotkey_pressed();
+        start_capture(&state, |driver| driver.dispatch_hotkey(press));
+    }
+}
+
 pub fn trigger_capture<R: Runtime>(app: &AppHandle<R>) {
-    let Some(state) = managed_state(app) else {
-        return;
-    };
+    if let Some(state) = managed_state(app) {
+        start_capture(&state, |driver| driver.dispatch(ControllerEvent::Trigger));
+    }
+}
+
+fn start_capture(
+    state: &AppState,
+    trigger: impl FnOnce(&CaptureDriver) -> Result<(), DriverError> + Send + 'static,
+) {
     let previous = state
         .platform
         .app_info
@@ -75,7 +88,7 @@ pub fn trigger_capture<R: Runtime>(app: &AppHandle<R>) {
     state.driver.remember_previous_app(previous);
     let driver = Arc::clone(&state.driver);
     run_blocking("trigger", move || {
-        if let Err(error) = driver.dispatch(ControllerEvent::Trigger) {
+        if let Err(error) = trigger(&driver) {
             tracing::warn!(code = "trigger_dispatch_failed", error = %error);
         }
     });

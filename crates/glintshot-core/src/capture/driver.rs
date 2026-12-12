@@ -12,7 +12,7 @@ use super::{CaptureError, CaptureId, Capturer, check_capture_budget};
 use crate::clock::Clock;
 use crate::geometry::{MonitorLayout, TopologyDiff, topology_diff};
 use crate::shortcut::HotkeyReport;
-use crate::spans::{SPAN_CAPTURE, SPAN_OVERLAY_SHOW};
+use crate::spans::{SPAN_CAPTURE, SPAN_HOTKEY, SPAN_OVERLAY_SHOW};
 use crate::system::{
     AppIdentity, AppInfoProvider, PermissionProbe, PermissionState, SessionState, SystemEvents,
 };
@@ -74,11 +74,18 @@ impl FollowUps {
     }
 }
 
+#[derive(Debug)]
+pub struct HotkeyPress {
+    span: tracing::Span,
+    pressed_ms: u64,
+}
+
 pub struct CaptureDriver {
     controller: Mutex<CaptureController>,
     deps: DriverDeps,
     previous_app: Mutex<Option<AppIdentity>>,
     layout: Mutex<MonitorLayout>,
+    measured: Mutex<Option<(CaptureId, HotkeyPress)>>,
     capture_in_flight: AtomicBool,
     close_in_flight: AtomicBool,
 }
@@ -94,6 +101,7 @@ impl CaptureDriver {
             deps,
             previous_app: Mutex::new(None),
             layout: Mutex::new(layout),
+            measured: Mutex::new(None),
             capture_in_flight: AtomicBool::new(false),
             close_in_flight: AtomicBool::new(false),
         }
@@ -111,11 +119,34 @@ impl CaptureDriver {
         recovered(&self.previous_app).clone()
     }
 
+    pub fn hotkey_pressed(&self) -> HotkeyPress {
+        HotkeyPress {
+            span: tracing::info_span!(SPAN_HOTKEY, capture = tracing::field::Empty),
+            pressed_ms: self.deps.clock.monotonic_ms(),
+        }
+    }
+
+    pub fn dispatch_hotkey(&self, press: HotkeyPress) -> Result<(), DriverError> {
+        let span = press.span.clone();
+        span.in_scope(|| self.run_events(ControllerEvent::Trigger, Some(press)))
+    }
+
     pub fn dispatch(&self, ev: ControllerEvent) -> Result<(), DriverError> {
+        self.run_events(ev, None)
+    }
+
+    fn run_events(
+        &self,
+        ev: ControllerEvent,
+        mut press: Option<HotkeyPress>,
+    ) -> Result<(), DriverError> {
         let mut queue = FollowUps::default();
         let mut next = Some(ev);
         while let Some(ev) = next {
             let (effects, _closing) = self.step(ev)?;
+            if let Some(press) = press.take() {
+                self.measure_accepted(press, &effects);
+            }
             let (timers, rest): (Vec<Effect>, Vec<Effect>) =
                 effects.into_iter().partition(arms_timeout);
             for effect in timers.into_iter().chain(rest) {
@@ -123,11 +154,40 @@ impl CaptureDriver {
             }
             next = queue.pop();
         }
+        self.forget_unpainted_press();
         if queue.overflowed {
             tracing::error!(code = "effect_loop_limit");
             return Err(DriverError::EffectLoopLimit);
         }
         Ok(())
+    }
+
+    fn measure_accepted(&self, press: HotkeyPress, effects: &[Effect]) {
+        let accepted = effects.iter().find_map(|effect| match effect {
+            Effect::ArmStageTimeout { capture, .. } => Some(*capture),
+            _ => None,
+        });
+        if let Some(capture) = accepted {
+            press.span.record("capture", capture.0);
+            *recovered(&self.measured) = Some((capture, press));
+        }
+    }
+
+    fn log_first_paint(&self, capture: CaptureId) {
+        let painted = recovered(&self.measured).take_if(|(measured, _)| *measured == capture);
+        if let Some((_, press)) = painted {
+            let now_ms = self.deps.clock.monotonic_ms();
+            let elapsed_ms = now_ms.saturating_sub(press.pressed_ms);
+            press
+                .span
+                .in_scope(|| tracing::info!(hotkey_to_painted_ms = elapsed_ms, "overlay_painted"));
+        }
+    }
+
+    fn forget_unpainted_press(&self) {
+        recovered(&self.measured).take_if(|(measured, _)| {
+            recovered(&self.controller).phase().capture() != Some(*measured)
+        });
     }
 
     pub fn refresh_monitors(&self) -> Result<TopologyDiff, DriverError> {
@@ -216,15 +276,16 @@ impl CaptureDriver {
                 capture,
                 monitor,
                 focus,
-            } => {
-                if let Err(error) = ui.reveal_overlay(monitor, focus) {
+            } => match ui.reveal_overlay(monitor, focus) {
+                Ok(()) => self.log_first_paint(capture),
+                Err(error) => {
                     tracing::error!(code = "reveal_overlay_failed", error = %error);
                     queue.push(ControllerEvent::EffectFailed {
                         capture,
                         effect: FailedEffect::RevealOverlay,
                     });
                 }
-            }
+            },
             Effect::ArmPaintTimeout { capture, after_ms } => self
                 .deps
                 .scheduler
