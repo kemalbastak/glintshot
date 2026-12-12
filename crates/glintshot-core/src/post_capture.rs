@@ -613,7 +613,7 @@ impl PostCaptureService {
 
     pub fn report_pin_failure(&self, id: PinId) {
         let monitor = self.pinned_shot(id).ok().and_then(|shot| shot.monitor);
-        self.toast(ToastKey::CaptureFailed, BTreeMap::new(), None, monitor);
+        self.toast(ToastKey::ActionFailed, BTreeMap::new(), None, monitor);
     }
 
     pub fn load_recent(&self, id: ShotId) -> Result<Arc<Shot>, PostCaptureError> {
@@ -3191,7 +3191,7 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(toasts, [(ToastKey::CaptureFailed, Some(MonitorId(2)))]);
+        assert_eq!(toasts, [(ToastKey::ActionFailed, Some(MonitorId(2)))]);
     }
 
     fn after(copy: bool, card: bool, sound: bool) -> AfterCapture {

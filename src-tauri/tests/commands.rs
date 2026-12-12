@@ -20,7 +20,7 @@ use glintshot_app::pin_windows;
 use glintshot_app::protocol::serve;
 use glintshot_app::quit::{QuitShell, may_terminate, may_terminate_with, quit_now};
 use glintshot_app::tray;
-use glintshot_app::window_manager::{RescalePin, StillWanted, WindowShell};
+use glintshot_app::window_manager::{RescalePin, StillWanted, WindowManager, WindowShell};
 use glintshot_app::{TestDeps, build_app};
 use glintshot_core::app_state::LastArea;
 use glintshot_core::capture::CaptureId;
@@ -3773,12 +3773,12 @@ fn a_failed_pin_action_answers_its_code_and_shows_one_toast() {
 
     h.ui.set_fail(UiMethod::OpenEditor, true);
     assert_eq!(code(h.pin_action("edit")), "internal");
-    assert_eq!(h.toasts()[2..], [ToastKey::CaptureFailed]);
+    assert_eq!(h.toasts()[2..], [ToastKey::ActionFailed]);
     h.ui.set_fail(UiMethod::OpenEditor, false);
 
     h.ui.set_fail(UiMethod::ClosePin, true);
     assert_eq!(code(h.pin_action("close")), "internal");
-    assert_eq!(h.toasts()[3..], [ToastKey::CaptureFailed]);
+    assert_eq!(h.toasts()[3..], [ToastKey::ActionFailed]);
 
     for shot in 1..=4 {
         h.dirty_editor(shot);
@@ -3842,6 +3842,19 @@ fn a_pin_window_reports_where_it_is_and_frees_its_image_when_it_is_gone() {
     assert!(h.state().pins.is_empty());
     assert!(h.state().shots.get(ShotId(5)).is_none());
     event(WindowEvent::Destroyed);
+}
+
+#[test]
+fn closing_a_pin_that_lost_its_window_frees_its_image() {
+    let h = harness(PermissionState::Granted);
+    let manager = WindowManager::new(h.app.handle().clone());
+    h.pin(5);
+    h.pin(6);
+    let lost = h.pin(7);
+    assert_eq!(manager.close_pin(lost), Ok(()));
+    assert_eq!(h.state().pins.get(lost), None);
+    assert!(h.state().shots.get(ShotId(7)).is_none());
+    assert_eq!(h.state().pins.len(), 2);
 }
 
 #[test]

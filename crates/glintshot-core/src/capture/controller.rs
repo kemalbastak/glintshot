@@ -171,6 +171,7 @@ pub enum ToastKey {
     ImageInvalid,
     TooManyEditors,
     TooManyPins,
+    ActionFailed,
 }
 
 impl ToastKey {
@@ -186,6 +187,7 @@ impl ToastKey {
             Self::ImageInvalid => "toast.imageInvalid",
             Self::TooManyEditors => "toast.tooManyEditors",
             Self::TooManyPins => "toast.tooManyPins",
+            Self::ActionFailed => "error.generic",
         }
     }
 }
@@ -1588,5 +1590,6 @@ mod tests {
         assert_eq!(ToastKey::ImageInvalid.i18n_key(), "toast.imageInvalid");
         assert_eq!(ToastKey::TooManyEditors.i18n_key(), "toast.tooManyEditors");
         assert_eq!(ToastKey::TooManyPins.i18n_key(), "toast.tooManyPins");
+        assert_eq!(ToastKey::ActionFailed.i18n_key(), "error.generic");
     }
 }

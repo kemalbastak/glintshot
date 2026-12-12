@@ -299,6 +299,7 @@ const isToastKey = literal<ToastKey>(
   'toast.imageInvalid',
   'toast.tooManyEditors',
   'toast.tooManyPins',
+  'error.generic',
 );
 export const isToastView = exact<ToastView>({
   id: isUint,

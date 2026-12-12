@@ -55,11 +55,14 @@ it('fills the window with the image on a transparent page that cannot scroll', a
   }
 });
 
-it('follows the size of its window', async () => {
+it.each([
+  [480, 321],
+  [24, 10],
+])('fills a window of %i × %i that was rounded to whole points', async (width, height) => {
   const image = await pin();
-  await page.viewport(PIN.width * 2, PIN.height * 2);
-  await expect.poll(() => image.getBoundingClientRect().width).toBe(PIN.width * 2);
-  expect(image.getBoundingClientRect().height).toBe(PIN.height * 2);
+  await page.viewport(width, height);
+  await expect.poll(() => image.getBoundingClientRect().width).toBe(width);
+  expect(image.getBoundingClientRect()).toMatchObject({ left: 0, top: 0, height });
 });
 
 it('sends the place of the pointer as a part of the window', async () => {

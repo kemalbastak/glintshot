@@ -422,7 +422,7 @@ describe('dto guards', () => {
 
   it('ToastView and ToastResultView follow their unions', () => {
     expect(isToastView({ ...toast, action: null })).toBe(true);
-    for (const key of ['toast.tooManyEditors', 'toast.tooManyPins']) {
+    for (const key of ['toast.tooManyEditors', 'toast.tooManyPins', 'error.generic']) {
       expect(isToastView({ ...toast, key, action: null }), key).toBe(true);
     }
     expect(isToastView({ ...toast, key: 'toast.unknown' })).toBe(false);

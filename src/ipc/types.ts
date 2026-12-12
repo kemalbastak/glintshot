@@ -177,7 +177,8 @@ export type ToastKey =
   | 'toast.settingsReset'
   | 'toast.imageInvalid'
   | 'toast.tooManyEditors'
-  | 'toast.tooManyPins';
+  | 'toast.tooManyPins'
+  | 'error.generic';
 export interface ToastActionView {
   id: 'chooseFolder';
   labelKey: 'toast.action.chooseFolder';
