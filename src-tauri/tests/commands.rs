@@ -29,7 +29,7 @@ use glintshot_core::system::mock::{
 };
 use glintshot_core::system::{Autostart, AutostartError, PermissionState};
 use glintshot_core::ui_port::mock::{MockScheduler, MockUi, UiCall, UiMethod};
-use glintshot_core::ui_port::{ToastAction, UiError, UiPort};
+use glintshot_core::ui_port::{ScheduledEvent, ToastAction, UiError, UiPort};
 use glintshot_platform::fs::StdFs;
 use glintshot_platform::{MainThreadRunner, PlatformServices, QueuedRunner};
 use serde_json::{Value, json};
@@ -142,6 +142,7 @@ struct Harness {
     permissions: Arc<MockPermissions>,
     autostart: Arc<MockAutostart>,
     clipboard: Arc<MockClipboard>,
+    scheduler: Arc<MockScheduler>,
     dir: tempfile::TempDir,
 }
 
@@ -179,6 +180,7 @@ fn harness_seeded(
     let permissions = Arc::new(MockPermissions::new(permission));
     let autostart = Arc::new(MockAutostart::default());
     let clipboard = Arc::new(MockClipboard::default());
+    let scheduler = Arc::new(MockScheduler::new());
     let state = assemble_state(StateParts {
         services: PlatformServices {
             capturer: Arc::new(MockCapturer::new(layout)),
@@ -192,7 +194,7 @@ fn harness_seeded(
         },
         runner: inline_runner(),
         ui: ui.clone(),
-        scheduler: Arc::new(MockScheduler::new()),
+        scheduler: scheduler.clone(),
         registrar: Arc::new(MockRegistrar::new()),
         autostart: autostart.clone(),
         enrich_layout: Arc::new(|_| {}),
@@ -223,6 +225,7 @@ fn harness_seeded(
         permissions,
         autostart,
         clipboard,
+        scheduler,
         dir,
     }
 }
@@ -1414,8 +1417,11 @@ fn an_unsuccessful_folder_dialog_gives_its_toast_new_time_for_a_retry() {
         h.shell.set_folder(folder.clone());
         let failed = h.invoke("quick-card", "toast_action", args.clone());
         assert_ne!(failed.unwrap_or_default()["kind"], json!("saved"));
+        let expiry = Some(ScheduledEvent::ToastExpire { id: toast.id });
+        assert_eq!(h.scheduler.fire_next(), expiry, "{folder:?}");
         h.state().post.toast_expired(toast.id);
         assert_eq!(h.state().toasts.action(toast.id), action, "{folder:?}");
+        assert_eq!(h.scheduler.fire_next(), expiry, "{folder:?}");
 
         h.shell.set_folder(Some(chosen.clone()));
         let saved = h.invoke("quick-card", "toast_action", args).unwrap();

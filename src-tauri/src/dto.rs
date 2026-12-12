@@ -527,6 +527,19 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_save_folder_name_outside_utf8_keeps_its_parent_complete() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+
+        let folder = Path::new(OsStr::from_bytes(b"/Users/me/Work/Caf\xe9"));
+        assert_eq!(
+            abbreviated_folder(folder, Some(Path::new("/Users/me"))),
+            ("~/Work/".to_owned(), "Caf\u{fffd}".to_owned())
+        );
+    }
+
     #[test]
     fn tool_defaults_use_last_tool_only_when_remembered() {
         let mut settings = Settings::defaults(Platform::MacOs, Path::new("/p"));
