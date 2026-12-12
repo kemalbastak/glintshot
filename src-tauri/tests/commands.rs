@@ -3460,7 +3460,10 @@ impl Harness {
         assert_eq!(self.card_action(shot, "pin"), Ok(Value::Null));
         assert_eq!(self.state().pins.len(), before + 1);
         self.state().shots.release(shot, ShotHolder::Card);
-        PinId(u32::try_from(before + 1).unwrap())
+        match self.ui.calls().last() {
+            Some(UiCall::OpenPin { entry }) if entry.shot == shot => entry.id,
+            other => panic!("expected the pin of {shot:?}, got {other:?}"),
+        }
     }
 
     fn pin_action(&self, action: &str) -> Result<Value, Value> {
@@ -3839,6 +3842,34 @@ fn a_pin_window_reports_where_it_is_and_frees_its_image_when_it_is_gone() {
     assert!(h.state().pins.is_empty());
     assert!(h.state().shots.get(ShotId(5)).is_none());
     event(WindowEvent::Destroyed);
+}
+
+#[test]
+fn ten_editors_and_ten_pins_opened_and_closed_leave_nothing_behind() {
+    let h = harness(PermissionState::Granted);
+    let state = h.state();
+    for cycle in 1..=10 {
+        let image = 100 + cycle;
+        let editor = h.open_editor(image);
+        assert!(!state.shots.release(ShotId(image), ShotHolder::Card));
+        assert_eq!(h.holds(image), [false, false, true, false]);
+        assert_eq!(state.shots.len(), 1);
+        editor_windows::on_destroyed(h.app.handle(), editor);
+        assert!(state.editors.get(editor).is_none(), "editor {}", editor.0);
+        assert!(state.editor_pages.get(editor).is_none());
+        assert_eq!(h.holds(image), [false; 4]);
+        assert!(state.shots.is_empty(), "cycle {cycle}");
+
+        let image = 200 + cycle;
+        let pin = h.pin(image);
+        assert_eq!(h.holds(image), [true, false, false, false]);
+        assert_eq!((state.pins.len(), state.shots.len()), (1, 1));
+        pin_windows::on_window_event(h.app.handle(), pin, &WindowEvent::Destroyed);
+        assert_eq!(h.holds(image), [false; 4]);
+        assert!(state.pins.is_empty() && state.shots.is_empty(), "{cycle}");
+    }
+    assert_eq!(h.ui.count(UiMethod::OpenEditor), 10);
+    assert_eq!(h.ui.count(UiMethod::OpenPin), 10);
 }
 
 #[test]

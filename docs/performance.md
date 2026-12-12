@@ -466,6 +466,68 @@ How to finish S11:
 5. Choose the text tool, click the canvas and paste a word with ⌘V. The word must land in the text and no
    image may appear.
 
+## Spike S13: memory of editor and pin windows
+
+Status: **cycle tests pass**; the `footprint` numbers are **PENDING (manual)**. Question: does closing an
+editor or a pin give its memory back? Pass rule (NFR-M2-4): after 10 editor and 10 pin open and close
+cycles and 60 s the total is at most 20 MB above the baseline, and no editor or pin window is left. Open
+pins are recorded only; there is no limit for them.
+
+What the tests show, without a real window:
+
+- `ten_editors_and_ten_pins_opened_and_closed_leave_nothing_behind` (`src-tauri/tests/commands.rs`): after
+  each cycle the editor and pin registries, the holds of the image and the image store are empty.
+- "leaves no image, canvas or stage behind after ten windows" (`tests/unit/editor/session.test.ts`): after
+  each cycle the base image and an inserted image are closed and `AssetStore.dispose()` ran once.
+- The editor page frees its images on `pagehide` (`tests/unit/editor/main.test.ts`). The pin page keeps its
+  `<img>` until the window is destroyed (`tests/unit/windows/pin.test.ts`).
+
+They do not show when WebKit ends the WebContent process of a closed window.
+
+| Date    | Moment                                           | Limit            | Total   | WebContent processes |
+| ------- | ------------------------------------------------ | ---------------- | ------- | -------------------- |
+| pending | Baseline: 1 capture, then 60 s                   | none             | pending | pending              |
+| pending | 10 editor cycles, then 60 s                      | baseline + 20 MB | pending | pending              |
+| pending | 10 pin cycles, then 60 s                         | baseline + 20 MB | pending | pending              |
+| pending | 1 pin open                                       | none             | pending | pending              |
+| pending | 12 pins open                                     | none             | pending | pending              |
+| pending | 12 pins closed, then 60 s                        | baseline + 20 MB | pending | pending              |
+| pending | 1 editor open with 100 MP of inserted images     | none             | pending | pending              |
+| pending | The same editor closed without saving, then 60 s | baseline + 20 MB | pending | pending              |
+
+Decision rule: if a closed window keeps its memory, clear the `<img>` source and close the bitmaps before
+the window is destroyed (`DetachImage`). This is not built. If that does not help, the web view process is
+out of our control: record the number and report it.
+
+How to finish S13:
+
+1. Quit Glintshot, Safari, Mail and every other app with web pages. In a terminal remember the WebKit
+   processes that stay, and define the measurement. Keep this terminal open.
+
+   ```sh
+   before=$(mktemp)
+   pgrep -f 'com.apple.WebKit.(WebContent|GPU|Networking)' > "$before"
+   web() { pgrep -f "com.apple.WebKit.($1)" | grep -vxFf "$before"; }
+   measure() {
+     footprint -f bytes $(pgrep -x glintshot-app) $(web 'WebContent|GPU|Networking') |
+       awk '/phys_footprint:/ { sum += $2 } END { printf "%.1f MB\n", sum / 1048576 }'
+     echo "$(web WebContent | wc -l) WebContent processes"
+   }
+   ```
+
+2. Start the app as described under "All manual checks that are still open" in a second terminal. Capture
+   the whole display once with `Done`, wait 60 s after the card is gone and run `measure`. This is the
+   baseline.
+3. Editor cycles: open the capture from the recents in the tray menu, wait until the image shows and close
+   the editor with ⌘W. Do this 10 times, wait 60 s and run `measure`. No editor window and no Dock icon may
+   be left.
+4. Pin cycles: press ⌘⇧D, select the whole display, press Pin in the toolbar, click the pin and close it
+   with Esc. Do this 10 times, wait 60 s and run `measure`. No pin may be left.
+5. Pin the whole display once and run `measure`. Pin it 11 more times and run `measure` again. A 13th Pin
+   must show "Close a pin first. Up to 12 can be open." Close all pins, wait 60 s and run `measure`.
+6. Open the capture from the recents and insert two images of 8000 × 6250 pixels (50 MP each) with the
+   image tool. Run `measure`. Close the editor without saving, wait 60 s and run `measure`.
+
 ## NFR-M1-1: hotkey to painted overlay
 
 Status: **pending (manual)**. The target is p95 ≤ 150 ms over 100 runs. The instrumentation exists: the
@@ -570,6 +632,10 @@ have or a person to judge the result.
 | S12 quit prompt, Dock Quit and log-out    | user  | Follow the steps under Spike S12.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | S8 editor open, pan and zoom              | user  | Follow "How to finish S8" and fill the table.                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | S11 paste into the editor                 | user  | Follow "How to finish S11" and fill the table.                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| S13 memory of editors and pins            | user  | Follow "How to finish S13" and fill the table.                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| Pin over other apps                       | user  | With TextEdit in front, pin a selection from the overlay and one from the card: each pin lies over the place it was captured from, and typing goes on in TextEdit. Bring Safari to native fullscreen and change the Space: the pins stay visible. With pins only, there is no Dock icon.                                                                                                                                                                                                                              |
+| Pin with the mouse                        | user  | Drag a pin. Scroll and pinch over it: it grows and shrinks around the pointer, between 10 % and 800 %. Hold ⌥ and scroll: it fades between 10 % and 100 %. Double-click it: an editor opens and the pin stays. Do each also while another app is active, and write down whether the first click only activates the pin.                                                                                                                                                                                               |
+| Pin menu and keys                         | user  | Right-click a pin: Copy, Save, Edit and Close work, also after the language is changed in Settings. Click a pin and press Esc, then another one and press ⌘W: each closes only that pin.                                                                                                                                                                                                                                                                                                                              |
 | S10 file dialog on the overlay            | user  | Follow the steps under Spike S10.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | M-EDIT-KEYS                               | user  | Command-C, V, X, A and Z in the text-tool text area and in the file-name field in Settings; Command-W, M and H do nothing in an overlay; Command-A outside the text area selects no text.                                                                                                                                                                                                                                                                                                                             |
 | M-CARD-HOVER                              | user  | With TextEdit in front, hover the card (the 6 s timer pauses) and leave it (the timer resumes).                                                                                                                                                                                                                                                                                                                                                                                                                       |

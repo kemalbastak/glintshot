@@ -1,6 +1,7 @@
 import { clearMocks } from '@tauri-apps/api/mocks';
 import Konva from 'konva';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AssetStore } from '../../../src/annotation';
 import type { EditorExportView } from '../../../src/ipc/types';
 import type { EditorSession } from '../../../src/windows/editor/session';
 import {
@@ -9,6 +10,7 @@ import {
   editorView,
   failure,
   flush,
+  imageFile,
   makeEditor,
   onImage,
   openEditor,
@@ -121,6 +123,21 @@ describe('opening an editor', () => {
     await started;
     expect(shot.close).toHaveBeenCalledTimes(2);
     expect(late.bridge.painted).not.toHaveBeenCalled();
+  });
+
+  it('leaves no image, canvas or stage behind after ten windows', async () => {
+    const disposed = vi.spyOn(AssetStore.prototype, 'dispose');
+    for (let cycle = 1; cycle <= 10; cycle += 1) {
+      const { session } = await openEditor();
+      await session.insertFile(imageFile());
+      expect(shot.close).toHaveBeenCalledTimes(2 * (cycle - 1));
+      session.dispose();
+      expect(disposed).toHaveBeenCalledTimes(cycle);
+      expect(shot.close).toHaveBeenCalledTimes(2 * cycle);
+      expect(session.root.childElementCount).toBe(0);
+      expect(Konva.stages).toHaveLength(0);
+    }
+    disposed.mockRestore();
   });
 
   it('starts with the defaults of the settings', async () => {
