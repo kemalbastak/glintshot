@@ -5,6 +5,7 @@ use glintshot_platform::window_native::{
     NativeWindow, NsWindowHandle, apply_policy, dismiss, overlay_policy, quick_card_policy,
 };
 use std::ffi::CStr;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::OnceLock;
 
 use objc2::ffi::class_addMethod;
@@ -88,11 +89,14 @@ const TERMINATE_CANCEL: usize = 0;
 const TERMINATE_NOW: usize = 1;
 const SHOULD_TERMINATE_TYPES: &CStr = c"Q@:@";
 
-pub fn should_terminate_reply(may_terminate: bool) -> usize {
-    if may_terminate {
-        TERMINATE_NOW
-    } else {
-        TERMINATE_CANCEL
+pub fn terminate_reply(check: impl FnOnce() -> bool) -> usize {
+    match catch_unwind(AssertUnwindSafe(check)) {
+        Ok(false) => TERMINATE_CANCEL,
+        Ok(true) => TERMINATE_NOW,
+        Err(_) => {
+            tracing::error!(code = "should_terminate_failed");
+            TERMINATE_NOW
+        }
     }
 }
 
@@ -101,7 +105,7 @@ extern "C-unwind" fn should_terminate(
     _cmd: Sel,
     _sender: *mut AnyObject,
 ) -> usize {
-    should_terminate_reply(TERMINATE_CHECK.get().is_none_or(|check| check()))
+    terminate_reply(|| TERMINATE_CHECK.get().is_none_or(|check| check()))
 }
 
 pub fn install_should_terminate<R: Runtime>(app: &AppHandle<R>) -> Result<(), UiError> {
@@ -161,8 +165,13 @@ mod tests {
 
     #[test]
     fn termination_is_refused_only_while_it_may_not_happen() {
-        assert_eq!(should_terminate_reply(true), 1);
-        assert_eq!(should_terminate_reply(false), 0);
+        assert_eq!(terminate_reply(|| true), 1);
+        assert_eq!(terminate_reply(|| false), 0);
+    }
+
+    #[test]
+    fn a_panicking_check_never_blocks_termination_and_does_not_unwind() {
+        assert_eq!(terminate_reply(|| panic!("check failed")), 1);
     }
 
     #[test]
