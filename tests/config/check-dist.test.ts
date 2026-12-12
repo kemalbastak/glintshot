@@ -53,6 +53,17 @@ describe('check-dist', () => {
     expect(result.out).toContain(file.replace('dist/', ''));
   });
 
+  it('accepts the documentation links inside vue and konva error messages', () => {
+    cleanDist();
+    put(
+      'dist/assets/b.js',
+      'a(`https://vuejs.org/error-reference/#runtime-${r}`);b("see https://konvajs.org/docs/posts/Tainted_Canvas.html.")',
+    );
+    expect(run().status).toBe(0);
+    put('dist/assets/b.js', 'fetch("https://konvajs.org/docs/posts/other.json")');
+    expect(run().status).toBe(1);
+  });
+
   it('scans binary assets for font cdn hosts', () => {
     cleanDist();
     put('dist/assets/x.png', new TextEncoder().encode('\u0000fonts.gstatic.com\u0000'));

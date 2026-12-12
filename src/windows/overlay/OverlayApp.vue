@@ -1,0 +1,121 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, useTemplateRef } from 'vue';
+import type { Box } from '../../annotation';
+import ErrorBanner from './components/ErrorBanner.vue';
+import HintPill from './components/HintPill.vue';
+import InlineToolbar from './components/InlineToolbar.vue';
+import Loupe from './components/Loupe.vue';
+import SelectionChrome from './components/SelectionChrome.vue';
+import SizeLabel from './components/SizeLabel.vue';
+import { isTextField, type OverlaySession } from './session';
+import { useOverlay } from './use-overlay';
+
+const props = defineProps<{ session: OverlaySession }>();
+
+const stage = useTemplateRef<HTMLElement>('stage');
+const { capture, snapshot, selection, pointer, error, phase } = useOverlay(props.session);
+
+const cssRect = computed<Box | null>(() => {
+  const { rect } = selection.value;
+  const scale = capture.value?.scale;
+  if (!rect || !scale) return null;
+  return {
+    x: rect.x / scale,
+    y: rect.y / scale,
+    width: rect.width / scale,
+    height: rect.height / scale,
+  };
+});
+
+function keepFocus(event: MouseEvent): void {
+  if (!isTextField(event.target)) event.preventDefault();
+}
+
+function onPointerDown(event: PointerEvent): void {
+  if (event.button !== 0 || isTextField(event.target)) return;
+  stage.value?.setPointerCapture(event.pointerId);
+  props.session.pointerDown(event);
+}
+
+const onKeydown = (event: KeyboardEvent): void => props.session.keyDown(event);
+
+onMounted(() => {
+  stage.value?.appendChild(props.session.root);
+  window.addEventListener('keydown', onKeydown);
+});
+
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onKeydown);
+  props.session.root.remove();
+});
+</script>
+
+<template>
+  <div class="overlay" @contextmenu.prevent @mousedown="keepFocus">
+    <div
+      ref="stage"
+      class="stage"
+      @pointerdown="onPointerDown"
+      @pointermove="session.pointerMove($event)"
+      @pointerup="session.pointerUp($event)"
+      @pointercancel="session.pointerCancel()"
+    />
+    <template v-if="capture">
+      <SelectionChrome :rect="cssRect" :monitor="capture.monitor" />
+      <SizeLabel
+        v-if="selection.rect"
+        :selection="selection.rect"
+        :scale="capture.scale"
+        :monitor="capture.monitor"
+      />
+      <Loupe
+        v-if="pointer"
+        :phase="selection.phase"
+        :point="pointer"
+        :scale="capture.scale"
+        :monitor="capture.monitor"
+        :source="capture.source"
+      />
+      <HintPill :phase="phase" :platform="capture.platform" />
+      <InlineToolbar
+        v-if="cssRect && phase === 'selected'"
+        :selection="cssRect"
+        :monitor="capture.monitor"
+        :snapshot="snapshot"
+        @cancel="session.cancel()"
+        @tool="session.toggleTool($event)"
+        @color="session.setColor($event)"
+        @stroke="session.setStroke($event)"
+        @undo="session.undo()"
+        @finish="session.finish($event)"
+      />
+      <ErrorBanner v-if="error" :error="error" />
+    </template>
+  </div>
+</template>
+
+<style>
+html,
+body {
+  background: transparent;
+}
+
+.overlay {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.overlay :is(input, textarea) {
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.overlay .stage {
+  position: absolute;
+  inset: 0;
+  touch-action: none;
+}
+</style>

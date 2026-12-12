@@ -9,6 +9,10 @@ const root = resolve(
 const dist = join(root, 'dist');
 const textFile = /\.(?:html|js|mjs|cjs|css|json|svg|txt|map|webmanifest)$/;
 const fontHosts = ['fonts.googleapis.com', 'fonts.gstatic.com'];
+const errorMessageLinks = [
+  'https://vuejs.org/error-reference/#runtime-',
+  'https://konvajs.org/docs/posts/Tainted_Canvas.html',
+];
 const requiredFonts = [
   { name: 'InterVariable', pattern: /^InterVariable(?:-[\w-]+)?\.woff2$/ },
   { name: 'JetBrainsMono-Regular', pattern: /^JetBrainsMono-Regular(?:-[\w-]+)?\.woff2$/ },
@@ -36,7 +40,8 @@ for (const path of files) {
   for (const host of fontHosts) {
     if (content.includes(host)) errors.push(`${shown}: references ${host}`);
   }
-  if (textFile.test(path) && content.includes('https://')) {
+  const fetchable = errorMessageLinks.reduce((text, link) => text.replaceAll(link, ''), content);
+  if (textFile.test(path) && fetchable.includes('https://')) {
     errors.push(`${shown}: contains an https:// URL`);
   }
 }
