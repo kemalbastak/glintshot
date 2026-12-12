@@ -11,6 +11,7 @@ use glintshot_core::capture::layout_cell::LayoutCell;
 use glintshot_core::editor::EditorRegistry;
 use glintshot_core::geometry::MonitorLayout;
 use glintshot_core::i18n::{self as core_i18n, I18nError, Translator};
+use glintshot_core::pin::PinRegistry;
 use glintshot_core::post_capture::{PostCaptureDeps, PostCaptureService, SavedSink};
 use glintshot_core::recents::{RecentsError, RecentsStore};
 use glintshot_core::settings::{LoadReport, Platform, Settings, SettingsError, SettingsStore};
@@ -37,6 +38,7 @@ pub struct AppState {
     pub toasts: Arc<ToastRegistry>,
     pub editors: Arc<EditorRegistry>,
     pub editor_pages: Arc<EditorPages>,
+    pub pins: Arc<PinRegistry>,
     pub platform: PlatformServices,
     pub ui: Arc<dyn UiPort>,
     pub autostart: Arc<dyn Autostart>,
@@ -164,8 +166,10 @@ pub fn assemble_state(parts: StateParts) -> Result<AppState, SetupError> {
     ));
     let layout = LayoutCell::new(layout);
     let editors = Arc::new(EditorRegistry::new());
+    let pins = Arc::new(PinRegistry::new(Arc::clone(&shots)));
     let post = Arc::new(PostCaptureService::new(PostCaptureDeps {
         editors: Arc::clone(&editors),
+        pins: Arc::clone(&pins),
         saved,
         clipboard: Arc::clone(&services.clipboard),
         sound: Arc::clone(&services.sound),
@@ -216,6 +220,7 @@ pub fn assemble_state(parts: StateParts) -> Result<AppState, SetupError> {
         toasts,
         editors,
         editor_pages: Arc::new(EditorPages::default()),
+        pins,
         platform: services,
         ui,
         autostart,

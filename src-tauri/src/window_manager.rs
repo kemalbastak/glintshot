@@ -14,6 +14,7 @@ use glintshot_core::geometry::{
     DesktopSpace, LogicalRect, LogicalSize, MonitorId, MonitorInfo, MonitorLayout, TopologyDiff,
     monitor_at_desktop, overlay_window_frame, place_quick_card,
 };
+use glintshot_core::pin::{PinEntry, PinId, PinMenuItem};
 use glintshot_core::quick_card::{CARD_MARGIN, CARD_SIZE, QuickCardView};
 use glintshot_core::settings::{Platform, Settings};
 use glintshot_core::shots::{EditorId, Shot, ShotId};
@@ -36,10 +37,13 @@ use crate::editor_windows::{
 };
 use crate::events::{EventName, emit_to};
 use crate::main_thread::TauriMainThread;
-use crate::navigation::editor_guard;
+use crate::navigation::{editor_guard, pin_guard};
 use crate::overlay_renewal::{OverlayRenewal, RENEWAL_DELAY, RenewalTicket};
+use crate::pin_windows::{
+    NativePins, PIN_TITLE_KEY, PinSurface, pin_id, pin_label, pin_window_config,
+};
 use crate::scheduler::run_blocking;
-use crate::{managed_state, platform, tray};
+use crate::{managed_state, pin_windows, platform, tray};
 
 pub const QUICK_CARD_LABEL: &str = "quick-card";
 pub const SETTINGS_LABEL: &str = "settings";
@@ -50,6 +54,7 @@ const WINDOW_TITLE: &str = "Glintshot";
 pub(crate) const IMAGE_FILTER: &str = "PNG, JPEG, WebP";
 pub(crate) const IMAGE_EXTENSIONS: [&str; 4] = ["png", "jpg", "jpeg", "webp"];
 const EDITOR_URL: &str = "windows/editor/index.html";
+const PIN_URL: &str = "windows/pin/index.html";
 const SURFACE_CANVAS: Color = Color(0x14, 0x15, 0x19, 0xff);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,9 +78,13 @@ pub trait WindowShell: Send + Sync {
     fn retitle(&self) -> Result<(), UiError>;
     fn pick_folder(&self) -> Result<Option<PathBuf>, UiError>;
     fn pick_image(&self, owner: &str, wanted: StillWanted) -> Result<Option<PathBuf>, UiError>;
+    fn drag_pin(&self, id: PinId) -> Result<(), UiError>;
+    fn zoom_pin(&self, id: PinId, rescale: RescalePin) -> Result<Option<PinEntry>, UiError>;
+    fn show_pin_menu(&self, id: PinId, items: &[PinMenuItem]) -> Result<(), UiError>;
 }
 
 pub type StillWanted = Box<dyn FnOnce() -> bool + Send>;
+pub type RescalePin = Box<dyn FnOnce() -> Option<PinEntry> + Send>;
 
 #[derive(Debug, Default)]
 pub struct OverlayReadiness {
@@ -243,6 +252,7 @@ pub struct WindowManager<R: Runtime> {
     readiness: OverlayReadiness,
     renewal: OverlayRenewal,
     dismiss: DismissWindow<R>,
+    pins: Arc<dyn PinSurface<R>>,
 }
 
 type DismissWindow<R> = Arc<dyn Fn(&WebviewWindow<R>) -> Result<(), UiError> + Send + Sync>;
@@ -346,7 +356,23 @@ impl<R: Runtime> WindowManager<R> {
             readiness: OverlayReadiness::default(),
             renewal: OverlayRenewal::default(),
             dismiss: Arc::new(platform::dismiss_overlay),
+            pins: Arc::new(NativePins),
         }
+    }
+
+    fn pin_window(&self, id: PinId) -> Result<WebviewWindow<R>, UiError> {
+        let label = pin_label(id);
+        self.window(&label).ok_or_else(|| missing(label))
+    }
+
+    fn close_pin_window(&self, window: WebviewWindow<R>) -> Result<(), UiError> {
+        let pins = Arc::clone(&self.pins);
+        self.on_main("close_pin", move || {
+            if let Err(error) = pins.end_sheet(&window) {
+                tracing::warn!(code = "pin_end_sheet_failed", error = %error);
+            }
+            window.destroy().map_err(tauri_failed("destroy_pin"))
+        })
     }
 
     fn card(&self) -> MutexGuard<'_, CardPlacement> {
@@ -394,11 +420,11 @@ impl<R: Runtime> WindowManager<R> {
         }
     }
 
-    fn on_main(
+    fn on_main<T: Send + 'static>(
         &self,
         op: &'static str,
-        f: impl FnOnce() -> Result<(), UiError> + Send + 'static,
-    ) -> Result<(), UiError> {
+        f: impl FnOnce() -> Result<T, UiError> + Send + 'static,
+    ) -> Result<T, UiError> {
         on_main(&self.runner, op, f).map_err(main_failed(op))?
     }
 
@@ -947,6 +973,48 @@ impl<R: Runtime> UiPort for WindowManager<R> {
             window.destroy().map_err(tauri_failed("destroy_editor"))
         })
     }
+
+    fn open_pin(&self, entry: &PinEntry) -> Result<(), UiError> {
+        let PinEntry { id, frame, .. } = *entry;
+        let config = pin_window_config();
+        let window =
+            WebviewWindowBuilder::new(&self.app, pin_label(id), WebviewUrl::App(PIN_URL.into()))
+                .title(self.translate(PIN_TITLE_KEY))
+                .position(frame.x, frame.y)
+                .inner_size(frame.width, frame.height)
+                .decorations(config.decorations)
+                .transparent(config.transparent)
+                .shadow(config.shadow)
+                .resizable(config.resizable)
+                .skip_taskbar(config.skip_taskbar)
+                .always_on_top(config.always_on_top)
+                .content_protected(config.content_protected)
+                .focused(config.focused)
+                .visible(config.visible)
+                .on_navigation(pin_guard)
+                .build()
+                .map_err(tauri_failed("create_pin"))?;
+        let app = self.app.clone();
+        window.on_window_event(move |event| pin_windows::on_window_event(&app, id, event));
+        let pins = Arc::clone(&self.pins);
+        let target = window.clone();
+        self.on_main("present_pin", move || pins.present(&target, frame))
+            .inspect_err(|_| {
+                if let Err(error) = self.close_pin_window(window) {
+                    tracing::warn!(code = "pin_window_left", pin = id.0, error = %error);
+                }
+            })
+    }
+
+    fn close_pin(&self, id: PinId) -> Result<(), UiError> {
+        match self.window(&pin_label(id)) {
+            Some(window) => self.close_pin_window(window),
+            None => {
+                pin_windows::on_destroyed(&self.app, id);
+                Ok(())
+            }
+        }
+    }
 }
 
 impl<R: Runtime> WindowShell for WindowManager<R> {
@@ -991,6 +1059,14 @@ impl<R: Runtime> WindowShell for WindowManager<R> {
                     .map_err(tauri_failed("set_title"))?;
             }
         }
+        let title = self.translate(PIN_TITLE_KEY);
+        for (label, window) in self.app.webview_windows() {
+            if pin_id(&label).is_some() {
+                window
+                    .set_title(&title)
+                    .map_err(tauri_failed("set_title"))?;
+            }
+        }
         Ok(())
     }
 
@@ -1018,6 +1094,29 @@ impl<R: Runtime> WindowShell for WindowManager<R> {
             Ok(())
         })?;
         chosen_path("pick_image", chosen.flatten())
+    }
+
+    fn drag_pin(&self, id: PinId) -> Result<(), UiError> {
+        self.pin_window(id)?
+            .start_dragging()
+            .map_err(tauri_failed("drag_pin"))
+    }
+
+    fn zoom_pin(&self, id: PinId, rescale: RescalePin) -> Result<Option<PinEntry>, UiError> {
+        let window = self.pin_window(id)?;
+        let pins = Arc::clone(&self.pins);
+        self.on_main("zoom_pin", move || {
+            let Some(entry) = rescale() else {
+                return Ok(None);
+            };
+            pins.set_frame(&window, entry.frame)?;
+            Ok(Some(entry))
+        })
+    }
+
+    fn show_pin_menu(&self, id: PinId, items: &[PinMenuItem]) -> Result<(), UiError> {
+        pin_windows::show_menu(&self.app, &self.pin_window(id)?, items)
+            .map_err(tauri_failed("pin_menu"))
     }
 }
 
@@ -1476,12 +1575,197 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "test-harness")]
+    #[derive(Default)]
+    struct RecordingPins {
+        calls: Mutex<Vec<String>>,
+        fails: AtomicBool,
+    }
+
+    #[cfg(feature = "test-harness")]
+    impl RecordingPins {
+        fn record(&self, call: &str, label: &str, frame: Option<LogicalRect>) {
+            let frame = frame.map_or_else(String::new, |r| {
+                format!(" {},{} {}x{}", r.x, r.y, r.width, r.height)
+            });
+            self.calls
+                .lock()
+                .unwrap()
+                .push(format!("{call} {label}{frame}"));
+        }
+
+        fn answer(&self) -> Result<(), UiError> {
+            if self.fails.load(Ordering::SeqCst) {
+                Err(UiError::Tauri { operation: "pin" })
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    #[cfg(feature = "test-harness")]
+    impl PinSurface<tauri::test::MockRuntime> for RecordingPins {
+        fn present(
+            &self,
+            window: &WebviewWindow<tauri::test::MockRuntime>,
+            frame: LogicalRect,
+        ) -> Result<(), UiError> {
+            self.record("present", window.label(), Some(frame));
+            self.answer()
+        }
+
+        fn set_frame(
+            &self,
+            window: &WebviewWindow<tauri::test::MockRuntime>,
+            frame: LogicalRect,
+        ) -> Result<(), UiError> {
+            self.record("frame", window.label(), Some(frame));
+            self.answer()
+        }
+
+        fn end_sheet(
+            &self,
+            window: &WebviewWindow<tauri::test::MockRuntime>,
+        ) -> Result<(), UiError> {
+            self.record("end_sheet", window.label(), None);
+            self.answer()
+        }
+    }
+
+    #[cfg(feature = "test-harness")]
+    fn pin_entry(id: u32) -> PinEntry {
+        PinEntry {
+            id: PinId(id),
+            shot: ShotId(5),
+            base: size(40.0, 20.0),
+            frame: LogicalRect {
+                x: 10.0,
+                y: 20.0,
+                width: 40.0,
+                height: 20.0,
+            },
+            scale: 1.0,
+        }
+    }
+
+    #[cfg(feature = "test-harness")]
+    fn manager_with_pins(
+        app: &tauri::App<tauri::test::MockRuntime>,
+    ) -> (WindowManager<tauri::test::MockRuntime>, Arc<RecordingPins>) {
+        let pins = Arc::new(RecordingPins::default());
+        let mut manager = WindowManager::new(app.handle().clone());
+        manager.pins = Arc::clone(&pins) as Arc<dyn PinSurface<tauri::test::MockRuntime>>;
+        (manager, pins)
+    }
+
+    #[cfg(feature = "test-harness")]
+    #[test]
+    fn a_pin_window_is_presented_at_its_frame_and_follows_a_zoom() {
+        let app = tauri::test::mock_app();
+        let (manager, pins) = manager_with_pins(&app);
+        manager.open_pin(&pin_entry(3)).unwrap();
+        assert!(manager.window("pin-3").is_some());
+        let mut zoomed = pin_entry(3);
+        zoomed.frame.width = 80.0;
+        let answer = manager.zoom_pin(PinId(3), Box::new(move || Some(zoomed)));
+        assert_eq!(answer, Ok(Some(zoomed)));
+        assert_eq!(manager.zoom_pin(PinId(3), Box::new(|| None)), Ok(None));
+        assert_eq!(
+            *pins.calls.lock().unwrap(),
+            ["present pin-3 10,20 40x20", "frame pin-3 10,20 80x20"]
+        );
+    }
+
+    #[cfg(feature = "test-harness")]
+    #[test]
+    fn a_zoom_without_a_window_leaves_the_pin_as_it_is() {
+        let app = tauri::test::mock_app();
+        let (manager, pins) = manager_with_pins(&app);
+        let rescaled = Arc::new(AtomicBool::new(false));
+        let seen = Arc::clone(&rescaled);
+        let answer = manager.zoom_pin(
+            PinId(3),
+            Box::new(move || {
+                seen.store(true, Ordering::SeqCst);
+                Some(pin_entry(3))
+            }),
+        );
+        let gone = || UiError::WindowMissing {
+            label: "pin-3".to_owned(),
+        };
+        assert_eq!(answer, Err(gone()));
+        assert_eq!(manager.drag_pin(PinId(3)), Err(gone()));
+        assert_eq!(manager.show_pin_menu(PinId(3), &[]), Err(gone()));
+        assert!(!rescaled.load(Ordering::SeqCst));
+        assert_eq!(manager.close_pin(PinId(3)), Ok(()));
+        assert!(pins.calls.lock().unwrap().is_empty());
+    }
+
+    #[cfg(feature = "test-harness")]
+    #[test]
+    fn a_pin_window_that_cannot_be_presented_is_destroyed_again() {
+        let app = tauri::test::mock_app();
+        let (manager, pins) = manager_with_pins(&app);
+        pins.fails.store(true, Ordering::SeqCst);
+        assert_eq!(
+            manager.open_pin(&pin_entry(3)),
+            Err(UiError::Tauri { operation: "pin" })
+        );
+        assert_eq!(
+            *pins.calls.lock().unwrap(),
+            ["present pin-3 10,20 40x20", "end_sheet pin-3"]
+        );
+        assert!(ends_with_its_last_window(app));
+    }
+
+    #[cfg(feature = "test-harness")]
+    fn ends_with_its_last_window(app: tauri::App<tauri::test::MockRuntime>) -> bool {
+        let last = WebviewWindowBuilder::new(&app, "last", WebviewUrl::default())
+            .build()
+            .unwrap();
+        let handle = app.handle().clone();
+        let (ready, running) = channel();
+        let (ended, end) = channel();
+        let worker = std::thread::spawn(move || {
+            running.recv().unwrap();
+            last.destroy().unwrap();
+            let alone = end.recv_timeout(Duration::from_secs(5)).is_ok();
+            if !alone {
+                for window in handle.webview_windows().into_values() {
+                    window.destroy().unwrap();
+                }
+            }
+            alone
+        });
+        app.run_return(move |_, event| {
+            if let tauri::RunEvent::Ready = event {
+                ready.send(()).unwrap();
+            }
+        });
+        ended.send(()).unwrap_or_default();
+        worker.join().unwrap()
+    }
+
+    #[cfg(feature = "test-harness")]
+    #[test]
+    fn closing_a_pin_closes_only_its_window() {
+        let app = tauri::test::mock_app();
+        let (manager, pins) = manager_with_pins(&app);
+        manager.open_pin(&pin_entry(1)).unwrap();
+        manager.open_pin(&pin_entry(2)).unwrap();
+        assert_eq!(manager.close_pin(PinId(2)), Ok(()));
+        assert_eq!(pins.calls.lock().unwrap()[2..], ["end_sheet pin-2"]);
+        assert_eq!(manager.close_pin(PinId(1)), Ok(()));
+        assert_eq!(pins.calls.lock().unwrap()[3..], ["end_sheet pin-1"]);
+        assert!(ends_with_its_last_window(app));
+    }
+
     #[test]
     fn the_dock_icon_shows_while_an_editor_settings_or_onboarding_is_open() {
-        let background = ["quick-card", "overlay-1"];
+        let background = ["quick-card", "overlay-1", "pin-1"];
         assert!(!needs_dock(background, ""));
         for label in ["settings", "onboarding", "editor-1", "editor-12"] {
-            let open = [background[0], background[1], label];
+            let open = [background[0], background[1], background[2], label];
             assert!(needs_dock(open, ""), "{label}");
             assert!(needs_dock(open, "quick-card"), "{label}");
             assert!(!needs_dock(open, label), "{label}");

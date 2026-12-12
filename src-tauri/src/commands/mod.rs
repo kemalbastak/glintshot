@@ -3,12 +3,14 @@ pub mod editor;
 pub mod images;
 pub mod overlay;
 pub mod permissions;
+pub mod pin;
 pub mod quick_card;
 pub mod settings;
 
 use std::sync::Arc;
 
 use glintshot_core::geometry::MonitorId;
+use glintshot_core::pin::PinId;
 use glintshot_core::shots::EditorId;
 use serde::de::DeserializeOwned;
 use tauri::ipc::{CommandArg, CommandItem, InvokeBody, InvokeError};
@@ -17,11 +19,12 @@ use tauri::{AppHandle, Manager, Runtime, State, WebviewWindow};
 use crate::app_state::AppState;
 use crate::editor_windows::editor_id;
 use crate::error::CommandError;
+use crate::pin_windows::pin_id;
 use crate::window_manager::{
     ONBOARDING_LABEL, QUICK_CARD_LABEL, SETTINGS_LABEL, WindowShell, overlay_label,
 };
 
-pub const COMMANDS: [&str; 29] = [
+pub const COMMANDS: [&str; 34] = [
     "overlay_ready",
     "overlay_painted",
     "overlay_cancel",
@@ -51,6 +54,11 @@ pub const COMMANDS: [&str; 29] = [
     "editor_dirty",
     "editor_export",
     "editor_close",
+    "pin_open",
+    "pin_drag_start",
+    "pin_zoom",
+    "pin_menu",
+    "pin_action",
 ];
 
 pub type CommandResult<T> = Result<T, CommandError>;
@@ -93,6 +101,7 @@ pub enum WindowKind {
     Settings,
     Onboarding,
     Editor(EditorId),
+    Pin(PinId),
 }
 
 pub fn window_kind(label: &str) -> Option<WindowKind> {
@@ -107,7 +116,15 @@ pub fn window_kind(label: &str) -> Option<WindowKind> {
             .map(MonitorId)
             .filter(|id| overlay_label(*id) == label)
             .map(WindowKind::Overlay)
-            .or_else(|| editor_id(label).map(WindowKind::Editor)),
+            .or_else(|| editor_id(label).map(WindowKind::Editor))
+            .or_else(|| pin_id(label).map(WindowKind::Pin)),
+    }
+}
+
+pub fn require_pin<R: Runtime>(window: &WebviewWindow<R>) -> CommandResult<PinId> {
+    match caller(window)? {
+        WindowKind::Pin(id) => Ok(id),
+        _ => Err(CommandError::invalid_input()),
     }
 }
 
@@ -191,6 +208,11 @@ pub fn handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + 
         editor::editor_dirty,
         editor::editor_export,
         editor::editor_close,
+        pin::pin_open,
+        pin::pin_drag_start,
+        pin::pin_zoom,
+        pin::pin_menu,
+        pin::pin_action,
     ]
 }
 
@@ -215,7 +237,16 @@ mod tests {
             window_kind("editor-12"),
             Some(WindowKind::Editor(EditorId(12)))
         );
+        assert_eq!(window_kind("pin-1"), Some(WindowKind::Pin(PinId(1))));
+        assert_eq!(window_kind("pin-12"), Some(WindowKind::Pin(PinId(12))));
         for label in [
+            "pin-",
+            "pin-x",
+            "pin-01",
+            "pin--1",
+            "pin-4294967296",
+            "pin-1-copy",
+            "pins-1",
             "editor-",
             "editor-x",
             "editor-01",

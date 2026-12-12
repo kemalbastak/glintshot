@@ -22,14 +22,19 @@ pub fn allows(url: &Url, page_opened: bool) -> bool {
     !page_opened && is_app_origin(url)
 }
 
-pub fn editor_guard(page_opened: Arc<AtomicBool>) -> impl Fn(&Url) -> bool + Send + 'static {
-    move |url| {
-        let allowed = allows(url, page_opened.load(Ordering::SeqCst));
-        if !allowed {
-            tracing::warn!(code = "navigation_refused");
-        }
-        allowed
+fn reported(allowed: bool) -> bool {
+    if !allowed {
+        tracing::warn!(code = "navigation_refused");
     }
+    allowed
+}
+
+pub fn editor_guard(page_opened: Arc<AtomicBool>) -> impl Fn(&Url) -> bool + Send + 'static {
+    move |url| reported(allows(url, page_opened.load(Ordering::SeqCst)))
+}
+
+pub fn pin_guard(url: &Url) -> bool {
+    reported(is_app_origin(url))
 }
 
 #[cfg(test)]
@@ -51,6 +56,7 @@ mod tests {
         for origin in origins {
             assert!(is_app_origin(&page(&origin)), "{origin}");
             assert!(is_app_origin(&url(&origin)), "{origin}");
+            assert!(pin_guard(&page(&origin)), "{origin}");
         }
     }
 
@@ -73,6 +79,7 @@ mod tests {
         ] {
             assert!(!is_app_origin(&url(other)), "{other}");
             assert!(!allows(&url(other), false), "{other}");
+            assert!(!pin_guard(&url(other)), "{other}");
         }
     }
 

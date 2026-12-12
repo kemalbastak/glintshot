@@ -2,7 +2,8 @@ use glintshot_core::geometry::LogicalRect;
 use glintshot_core::ui_port::UiError;
 use glintshot_platform::on_main;
 use glintshot_platform::window_native::{
-    NativeWindow, NsWindowHandle, apply_policy, dismiss, overlay_policy, quick_card_policy,
+    NativeWindow, NsWindowHandle, apply_policy, dismiss, overlay_policy, pin_policy,
+    quick_card_policy,
 };
 use std::ffi::CStr;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -68,6 +69,11 @@ pub fn apply_overlay_policy<R: Runtime>(w: &WebviewWindow<R>) -> Result<(), UiEr
 
 pub fn apply_card_policy<R: Runtime>(w: &WebviewWindow<R>) -> Result<(), UiError> {
     apply_policy(&native(w)?, &quick_card_policy());
+    Ok(())
+}
+
+pub fn apply_pin_policy<R: Runtime>(w: &WebviewWindow<R>) -> Result<(), UiError> {
+    apply_policy(&native(w)?, &pin_policy());
     Ok(())
 }
 

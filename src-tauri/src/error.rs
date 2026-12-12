@@ -165,7 +165,10 @@ impl From<PostCaptureError> for CommandError {
                 Self::new(ErrorCode::SaveTargetInvalid)
             }
             PostCaptureError::Save(_) => Self::new(ErrorCode::SaveFailed),
-            PostCaptureError::EditorLimit => Self::new(ErrorCode::LimitReached),
+            PostCaptureError::UnknownPin { .. } => Self::new(ErrorCode::NotFound),
+            PostCaptureError::EditorLimit | PostCaptureError::PinLimit => {
+                Self::new(ErrorCode::LimitReached)
+            }
             PostCaptureError::Encode(_) => Self::new(ErrorCode::CaptureFailed),
             other @ (PostCaptureError::Sound(_)
             | PostCaptureError::Recents(_)
@@ -277,6 +280,14 @@ mod tests {
         assert_eq!(
             CommandError::from(PostCaptureError::EditorLimit),
             CommandError::new(ErrorCode::LimitReached)
+        );
+        assert_eq!(
+            CommandError::from(PostCaptureError::PinLimit),
+            CommandError::new(ErrorCode::LimitReached)
+        );
+        assert_eq!(
+            CommandError::from(PostCaptureError::UnknownPin { id: 9 }),
+            CommandError::new(ErrorCode::NotFound)
         );
         assert_eq!(
             CommandError::from(PostCaptureError::Clipboard(ClipboardError::Unavailable)).code,

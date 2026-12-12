@@ -22,6 +22,8 @@ import type {
   LogicalRectView,
   MonitorView,
   PermissionView,
+  PinView,
+  PinZoomView,
   PixelRectView,
   QuickCardHideEvent,
   QuickCardView,
@@ -223,7 +225,7 @@ export const isFinishMetaView = exact<FinishMetaView>({
   monitor: isUint,
   width: intIn(1, MAX_EXPORT_DIM),
   height: intIn(1, MAX_EXPORT_DIM),
-  action: literal('done', 'copy', 'save'),
+  action: literal('done', 'copy', 'save', 'pin'),
   rect: isPixelRect,
   source: literal('area', 'window'),
 });
@@ -257,6 +259,16 @@ export const isEditorSavedEvent = exact<EditorSavedEvent>({
   clean: isBool,
   close: isBool,
 });
+export const isPinView = exact<PinView>({
+  shotId: isUint,
+  logicalWidth: isPositive,
+  logicalHeight: isPositive,
+  scale: isPositive,
+  minScale: isPositive,
+  maxScale: isPositive,
+  title: isString,
+});
+export const isPinZoomView = exact<PinZoomView>({ scale: isPositive });
 export const isToolStateView = exact<ToolStateView>({
   tool: nullable(isLastTool),
   color: isHexColor,
@@ -286,6 +298,7 @@ const isToastKey = literal<ToastKey>(
   'toast.settingsReset',
   'toast.imageInvalid',
   'toast.tooManyEditors',
+  'toast.tooManyPins',
 );
 export const isToastView = exact<ToastView>({
   id: isUint,
@@ -451,4 +464,9 @@ export const commandResultGuards: { [K in CommandName]: Guard<CommandResult[K]> 
   editor_dirty: isNull,
   editor_export: isEditorExportView,
   editor_close: isNull,
+  pin_open: isPinView,
+  pin_drag_start: isNull,
+  pin_zoom: isPinZoomView,
+  pin_menu: isNull,
+  pin_action: isNull,
 };

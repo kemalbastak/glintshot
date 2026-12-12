@@ -9,6 +9,7 @@ use crate::clipboard::mock::MockClipboard;
 use crate::editor::EditorRegistry;
 use crate::fs_port::mock::MockFs;
 use crate::geometry::MonitorLayout;
+use crate::pin::PinRegistry;
 use crate::recents::RecentsStore;
 use crate::settings::{Platform, SettingsPatch, SettingsStore};
 use crate::system::mock::MockSound;
@@ -42,6 +43,7 @@ impl SavedSink for MockSavedSink {
 
 pub struct PostCaptureMocks {
     pub editors: Arc<EditorRegistry>,
+    pub pins: Arc<PinRegistry>,
     pub saved: Arc<MockSavedSink>,
     pub fs: Arc<MockFs>,
     pub clipboard: Arc<MockClipboard>,
@@ -82,9 +84,11 @@ impl PostCaptureMocks {
         let clipboard = Arc::new(MockClipboard::default());
         let sound = Arc::new(MockSound::default());
         let editors = Arc::new(EditorRegistry::new());
+        let pins = Arc::new(PinRegistry::new(Arc::clone(&driver.shots)));
         let saved = Arc::new(MockSavedSink::default());
         let deps = PostCaptureDeps {
             editors: Arc::clone(&editors),
+            pins: Arc::clone(&pins),
             saved: saved.clone(),
             clipboard: clipboard.clone(),
             sound: sound.clone(),
@@ -103,6 +107,7 @@ impl PostCaptureMocks {
         };
         Self {
             editors,
+            pins,
             saved,
             fs,
             clipboard,

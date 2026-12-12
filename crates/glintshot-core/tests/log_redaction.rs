@@ -383,3 +383,90 @@ fn sentinel_never_logged_by_editors() {
         trace.text
     );
 }
+
+#[cfg(feature = "mock")]
+#[test]
+fn sentinel_never_logged_by_pins() {
+    use std::path::{Path, PathBuf};
+
+    use glintshot_core::capture::CaptureId;
+    use glintshot_core::capture::controller::FinishAction;
+    use glintshot_core::capture::export::{FinishMeta, FinishSource};
+    use glintshot_core::capture::mock::{DriverMocks, layout_of, monitor};
+    use glintshot_core::clipboard::ClipboardError;
+    use glintshot_core::geometry::{MonitorId, PhysRect};
+    use glintshot_core::pin::PinId;
+    use glintshot_core::post_capture::PostCaptureError;
+    use glintshot_core::post_capture::mock::{DEFAULT_FOLDER, PostCaptureMocks};
+    use glintshot_core::system::AppIdentity;
+    use glintshot_core::ui_port::mock::UiMethod;
+
+    const SENTINEL: &str = "SENTINEL-7f3a";
+
+    let folder = PathBuf::from(format!("/Users/{SENTINEL}/{SENTINEL}"));
+    let mut screen = monitor(1, 0.0, 4.0, 3.0, 1.0);
+    screen.name = SENTINEL.to_owned();
+    let layout = layout_of(vec![screen]);
+    let mocks = DriverMocks::new(layout.clone(), 77);
+    let post = PostCaptureMocks::new(&mocks, layout);
+    post.fs.add_dir(&folder);
+    post.settings.set_save_folder(folder.clone()).unwrap();
+    let service = post.service();
+    let finish = FinishMeta {
+        capture: CaptureId(1),
+        monitor: MonitorId(1),
+        width: 2,
+        height: 1,
+        action: FinishAction::Pin,
+        rect: PhysRect {
+            x: 0,
+            y: 0,
+            width: 2,
+            height: 1,
+        },
+        source: FinishSource::Area,
+    };
+    let app = AppIdentity {
+        pid: 412,
+        name: SENTINEL.to_owned(),
+        bundle_id: Some(SENTINEL.to_owned()),
+    };
+
+    let ((), trace) = common::capture_trace(|| {
+        let pin = || {
+            let shot = service
+                .build_shot(&finish, vec![9; 8], Some(app.clone()))
+                .unwrap();
+            service.run(&shot, FinishAction::Pin, None).errors
+        };
+        assert_eq!(pin(), []);
+        let id = PinId(1);
+        tracing::info!(pin = ?post.pins.get(id), shot = ?service.pinned_shot(id), "pin_entry");
+        service.copy_pin(id).unwrap();
+        service.save_pin(id).unwrap();
+        post.clipboard.set_fail(Some(ClipboardError::Unavailable));
+        assert!(service.copy_pin(id).is_err());
+        post.fs.set_writable(&folder, false);
+        post.fs.add_dir(Path::new(DEFAULT_FOLDER));
+        post.fs.set_writable(Path::new(DEFAULT_FOLDER), false);
+        assert!(service.save_pin(id).is_err());
+        service.report_pin_failure(id);
+
+        mocks.ui.set_fail(UiMethod::OpenPin, true);
+        assert_eq!(pin().len(), 1);
+        mocks.ui.set_fail(UiMethod::OpenPin, false);
+        while post.pins.len() < 12 {
+            assert_eq!(pin(), []);
+        }
+        assert_eq!(pin(), [PostCaptureError::PinLimit]);
+        service.pin_closed(id);
+    });
+
+    assert!(trace.text.contains("pin_entry"), "{}", trace.text);
+    assert!(trace.text.contains("pin_limit_reached"), "{}", trace.text);
+    assert!(
+        !trace.text.contains(SENTINEL),
+        "the sentinel leaked into the log:\n{}",
+        trace.text
+    );
+}

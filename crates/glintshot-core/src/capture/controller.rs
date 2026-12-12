@@ -98,6 +98,7 @@ pub enum FinishAction {
     Done,
     Copy,
     Save,
+    Pin,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -169,6 +170,7 @@ pub enum ToastKey {
     SettingsReset,
     ImageInvalid,
     TooManyEditors,
+    TooManyPins,
 }
 
 impl ToastKey {
@@ -183,6 +185,7 @@ impl ToastKey {
             Self::SettingsReset => "toast.settingsReset",
             Self::ImageInvalid => "toast.imageInvalid",
             Self::TooManyEditors => "toast.tooManyEditors",
+            Self::TooManyPins => "toast.tooManyPins",
         }
     }
 }
@@ -1273,7 +1276,12 @@ mod tests {
 
     #[test]
     fn finish_closes_frees_and_reactivates() {
-        for action in [FinishAction::Done, FinishAction::Copy, FinishAction::Save] {
+        for action in [
+            FinishAction::Done,
+            FinishAction::Copy,
+            FinishAction::Save,
+            FinishAction::Pin,
+        ] {
             for mut rig in [Rig::in_presenting(), Rig::in_active()] {
                 assert_eq!(
                     rig.send(ControllerEvent::Finish {
@@ -1579,5 +1587,6 @@ mod tests {
         assert_eq!(ToastKey::TooLarge.i18n_key(), "toast.tooLarge");
         assert_eq!(ToastKey::ImageInvalid.i18n_key(), "toast.imageInvalid");
         assert_eq!(ToastKey::TooManyEditors.i18n_key(), "toast.tooManyEditors");
+        assert_eq!(ToastKey::TooManyPins.i18n_key(), "toast.tooManyPins");
     }
 }

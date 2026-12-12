@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-pin-drag-start"
+description = "Enables the pin_drag_start command without any pre-configured scope."
+commands.allow = ["pin_drag_start"]
+
+[[permission]]
+identifier = "deny-pin-drag-start"
+description = "Denies the pin_drag_start command without any pre-configured scope."
+commands.deny = ["pin_drag_start"]

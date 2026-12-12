@@ -15,6 +15,7 @@ pub mod main_thread;
 pub mod navigation;
 pub mod overlay_renewal;
 pub mod paths;
+pub mod pin_windows;
 pub mod platform;
 pub mod protocol;
 pub mod quit;
@@ -84,6 +85,7 @@ fn with_plugins<R: Runtime>(b: tauri::Builder<R>) -> tauri::Builder<R> {
         ))
         .plugin(tauri_plugin_dialog::init());
     protocol::register(b)
+        .on_menu_event(|app, event| pin_windows::on_menu(app, event.id()))
         .invoke_handler(commands::handler())
         .manage(PermissionTracker::default())
 }

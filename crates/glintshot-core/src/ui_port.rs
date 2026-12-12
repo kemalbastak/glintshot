@@ -6,6 +6,7 @@ use crate::capture::frame_cache::FrameMeta;
 use crate::capture::window_list::WindowTarget;
 use crate::editor::EditorEntry;
 use crate::geometry::{MonitorId, MonitorInfo, MonitorLayout, TopologyDiff};
+use crate::pin::{PinEntry, PinId};
 use crate::quick_card::QuickCardView;
 use crate::shots::{EditorId, Shot, ShotId};
 
@@ -60,6 +61,8 @@ pub trait UiPort: Send + Sync {
     fn open_editor(&self, entry: &EditorEntry, shot: &Shot) -> Result<(), UiError>;
     fn focus_editor(&self, id: EditorId) -> Result<(), UiError>;
     fn close_editor(&self, id: EditorId) -> Result<(), UiError>;
+    fn open_pin(&self, entry: &PinEntry) -> Result<(), UiError>;
+    fn close_pin(&self, id: PinId) -> Result<(), UiError>;
 }
 
 pub fn close_toast_window(ui: &dyn UiPort, id: ToastId) {

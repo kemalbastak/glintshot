@@ -29,6 +29,10 @@ pub fn apply_card_policy<R: Runtime>(w: &WebviewWindow<R>) -> Result<(), UiError
     apply_overlay_policy(w)
 }
 
+pub fn apply_pin_policy<R: Runtime>(w: &WebviewWindow<R>) -> Result<(), UiError> {
+    apply_overlay_policy(w)
+}
+
 pub fn set_alpha<R: Runtime>(_w: &WebviewWindow<R>, _a: f64) -> Result<(), UiError> {
     Ok(())
 }

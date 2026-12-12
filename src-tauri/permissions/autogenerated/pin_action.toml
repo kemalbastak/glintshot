@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-pin-action"
+description = "Enables the pin_action command without any pre-configured scope."
+commands.allow = ["pin_action"]
+
+[[permission]]
+identifier = "deny-pin-action"
+description = "Denies the pin_action command without any pre-configured scope."
+commands.deny = ["pin_action"]

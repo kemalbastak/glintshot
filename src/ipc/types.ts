@@ -97,7 +97,7 @@ export interface SelectionClaimedEvent {
   captureId: number;
   monitorId: number;
 }
-export type FinishAction = 'done' | 'copy' | 'save';
+export type FinishAction = 'done' | 'copy' | 'save' | 'pin';
 export type FinishSource = 'area' | 'window';
 export interface FinishMetaView {
   capture: number;
@@ -141,6 +141,19 @@ export interface EditorSavedEvent {
   clean: boolean;
   close: boolean;
 }
+export interface PinView {
+  shotId: number;
+  logicalWidth: number;
+  logicalHeight: number;
+  scale: number;
+  minScale: number;
+  maxScale: number;
+  title: string;
+}
+export interface PinZoomView {
+  scale: number;
+}
+export type PinAction = 'copy' | 'save' | 'edit' | 'close';
 export interface ToolStateView {
   tool: LastToolId | null;
   color: string;
@@ -163,7 +176,8 @@ export type ToastKey =
   | 'toast.saveFolderFallback'
   | 'toast.settingsReset'
   | 'toast.imageInvalid'
-  | 'toast.tooManyEditors';
+  | 'toast.tooManyEditors'
+  | 'toast.tooManyPins';
 export interface ToastActionView {
   id: 'chooseFolder';
   labelKey: 'toast.action.chooseFolder';
@@ -204,7 +218,8 @@ export interface AppInfoView {
   locale: 'en' | 'tr';
   windowLabel: string;
 }
-export type FrontendContext = 'overlay' | 'quick-card' | 'settings' | 'onboarding' | 'editor';
+export type FrontendContext =
+  'overlay' | 'quick-card' | 'settings' | 'onboarding' | 'editor' | 'pin';
 export interface QuickCardHideEvent {
   shotId: number;
 }
@@ -289,7 +304,7 @@ export interface CommandSpec {
   remember_tool_state: { args: { toolState: ToolStateView }; result: null };
   quick_card_ready: { args: NoArgs; result: null };
   quick_card_action: {
-    args: { shotId: number; action: 'save' | 'copy' | 'close' | 'edit' };
+    args: { shotId: number; action: 'save' | 'copy' | 'close' | 'edit' | 'pin' };
     result: QuickCardView | null;
   };
   quick_card_hover: { args: { shotId: number; hovering: boolean }; result: null };
@@ -312,6 +327,11 @@ export interface CommandSpec {
   editor_dirty: { args: { revision: number; dirty: boolean }; result: null };
   editor_export: { args: never; result: EditorExportView };
   editor_close: { args: NoArgs; result: null };
+  pin_open: { args: NoArgs; result: PinView };
+  pin_drag_start: { args: NoArgs; result: null };
+  pin_zoom: { args: { scale: number; anchorX: number; anchorY: number }; result: PinZoomView };
+  pin_menu: { args: NoArgs; result: null };
+  pin_action: { args: { action: PinAction }; result: null };
 }
 export type CommandName = keyof CommandSpec;
 export type CommandArgs = { [K in CommandName]: CommandSpec[K]['args'] };

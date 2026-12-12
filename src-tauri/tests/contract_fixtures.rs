@@ -5,9 +5,9 @@ use glintshot_app::dto::{
     AppInfoView, CaptureBeginEvent, CaptureEndEvent, CardStatus, EditorExportActionView,
     EditorExportMetaView, EditorExportView, EditorSaveRequestedEvent, EditorSavedEvent, EditorView,
     FinishActionView, FinishMetaView, FinishOutcomeView, FinishSourceView, FrameMetaView,
-    MonitorView, PermissionView, PixelRectView, QuickCardHideEvent, QuickCardView,
-    SelectionClaimedEvent, SettingsPatchView, SettingsView, ToastHideEvent, ToastResultView,
-    ToastView, ToolDefaultsView, ToolStateView, overlay_mode_name, windows_on,
+    MonitorView, PermissionView, PinView, PinZoomView, PixelRectView, QuickCardHideEvent,
+    QuickCardView, SelectionClaimedEvent, SettingsPatchView, SettingsView, ToastHideEvent,
+    ToastResultView, ToastView, ToolDefaultsView, ToolStateView, overlay_mode_name, windows_on,
 };
 use glintshot_app::error::{CommandError, ErrorCode};
 use glintshot_core::capture::CaptureId;
@@ -227,8 +227,22 @@ fn fixtures() -> BTreeMap<&'static str, Value> {
                 finish_meta(FinishActionView::Done, FinishSourceView::Area),
                 finish_meta(FinishActionView::Copy, FinishSourceView::Window),
                 finish_meta(FinishActionView::Save, FinishSourceView::Area),
+                finish_meta(FinishActionView::Pin, FinishSourceView::Window),
             ]),
         ),
+        (
+            "pin_view",
+            samples(&[PinView {
+                shot_id: 7,
+                logical_width: 560.0,
+                logical_height: 340.5,
+                scale: 1.5,
+                min_scale: 0.1,
+                max_scale: 8.0,
+                title: "Pinned screenshot".to_owned(),
+            }]),
+        ),
+        ("pin_zoom_view", samples(&[PinZoomView { scale: 1.25 }])),
         (
             "finish_outcome_view",
             samples(&[FinishOutcomeView { shot_id: 7 }]),
@@ -426,6 +440,7 @@ fn finish_meta_view_is_the_core_export_header() {
         (FinishActionView::Done, FinishAction::Done),
         (FinishActionView::Copy, FinishAction::Copy),
         (FinishActionView::Save, FinishAction::Save),
+        (FinishActionView::Pin, FinishAction::Pin),
     ] {
         for (source, core_source) in [
             (FinishSourceView::Area, FinishSource::Area),

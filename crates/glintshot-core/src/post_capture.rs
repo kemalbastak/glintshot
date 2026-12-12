@@ -15,10 +15,14 @@ use crate::editor::{EditorEntry, EditorExportMeta, EditorRegistry, OpenDecision}
 use crate::errors::PlatformError;
 use crate::filename::FilenameContext;
 use crate::fs_port::FsPort;
-use crate::geometry::{MonitorId, MonitorInfo, PhysRect, PhysSize, clamp_rect, logical_side};
+use crate::geometry::{
+    LogicalRect, MonitorId, MonitorInfo, PhysRect, PhysSize, clamp_rect, logical_side,
+    to_logical_rect,
+};
 use crate::image_ops::{
     ImageOpsError, PngSpeed, crop, decode_png, encode_png, encode_tiff, resize, validate_rgba,
 };
+use crate::pin::{PinId, PinRegistry, place_pin};
 use crate::quick_card::{AUTO_DISMISS_MS, DismissTimer};
 use crate::recents::{RecentsError, RecentsStore};
 use crate::save::{SaveError, SaveOutcome, SaveRequest, SaveTarget, planned_file_name, save_to};
@@ -45,6 +49,7 @@ pub enum PostStep {
     ShowQuickCard,
     RecordRecent,
     RefreshTray,
+    OpenPin,
 }
 
 pub fn plan(action: FinishAction, after: &AfterCapture) -> Vec<PostStep> {
@@ -66,6 +71,7 @@ pub fn plan(action: FinishAction, after: &AfterCapture) -> Vec<PostStep> {
         .into_iter()
         .flatten()
         .collect(),
+        FinishAction::Pin => vec![PostStep::OpenPin],
     };
     steps.extend([PostStep::RecordRecent, PostStep::RefreshTray]);
     steps
@@ -77,6 +83,7 @@ pub enum CardAction {
     Copy,
     Close,
     Edit,
+    Pin,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -125,11 +132,16 @@ pub enum PostCaptureError {
     Encode(ImageOpsError),
     #[error("no editor is free")]
     EditorLimit,
+    #[error("no pin is free")]
+    PinLimit,
+    #[error("pin {id} is unknown")]
+    UnknownPin { id: u32 },
 }
 
 #[derive(Clone)]
 pub struct PostCaptureDeps {
     pub editors: Arc<EditorRegistry>,
+    pub pins: Arc<PinRegistry>,
     pub saved: Arc<dyn SavedSink>,
     pub clipboard: Arc<dyn ClipboardBackend>,
     pub sound: Arc<dyn SoundPlayer>,
@@ -186,6 +198,7 @@ impl PostCaptureService {
         source_app: Option<AppIdentity>,
     ) -> Result<Arc<Shot>, ImageOpsError> {
         let png = encode_png(&rgba, meta.width, meta.height, PngSpeed::Fast)?;
+        let layout = self.deps.layout.get();
         let shot = Shot::new(ShotInit {
             id: self.next_shot_id(),
             width: meta.width,
@@ -198,7 +211,7 @@ impl PostCaptureService {
                 FinishSource::Window => ShotSource::Window,
             },
             scale: self.export_scale(meta.monitor),
-            place: None,
+            place: layout.get(meta.monitor).map(|m| on_desktop(m, meta.rect)),
             rgba,
             png,
         });
@@ -207,6 +220,7 @@ impl PostCaptureService {
 
     fn build_direct_shot(&self, direct: DirectCapture) -> Result<Arc<Shot>, ImageOpsError> {
         let monitor_scale = direct.monitor.scale.get();
+        let place = on_desktop(&direct.monitor, direct.rect);
         let scale = export_density(monitor_scale, self.saves_full_resolution());
         let (pixels, size) = crop_frame(direct.rgba, direct.frame_size, direct.rect)?;
         let (rgba, size) = if scale < monitor_scale {
@@ -228,7 +242,7 @@ impl PostCaptureService {
             source_app: direct.source_app,
             source: direct.source,
             scale,
-            place: None,
+            place: Some(place),
             rgba,
             png,
         });
@@ -280,6 +294,7 @@ impl PostCaptureService {
                     .map(|_evicted| ())
                     .map_err(PostCaptureError::Recents),
                 PostStep::RefreshTray => self.deps.ui.refresh_tray().map_err(PostCaptureError::Ui),
+                PostStep::OpenPin => self.pin(shot).map(|_| ()),
             };
             if let Err(error) = outcome {
                 self.surface(shot, &settings.general.save.folder, &error);
@@ -297,6 +312,10 @@ impl PostCaptureService {
 
     pub fn copy_shot(&self, shot: &Arc<Shot>) -> Result<(), PostCaptureError> {
         let _pipeline = self.pipeline_hold(shot);
+        self.copy_surfaced(shot)
+    }
+
+    fn copy_surfaced(&self, shot: &Shot) -> Result<(), PostCaptureError> {
         let folder = self.deps.settings.get().general.save.folder;
         self.copy(shot)
             .inspect_err(|error| self.surface(shot, &folder, error))
@@ -308,11 +327,19 @@ impl PostCaptureService {
         target: SaveTarget,
     ) -> Result<SaveOutcome, PostCaptureError> {
         let _pipeline = self.pipeline_hold(shot);
+        self.save_surfaced(shot, &target)
+    }
+
+    fn save_surfaced(
+        &self,
+        shot: &Shot,
+        target: &SaveTarget,
+    ) -> Result<SaveOutcome, PostCaptureError> {
         let settings = self.deps.settings.get();
         let configured = &settings.general.save.folder;
-        self.save_into(shot, &settings, configured, &target)
+        self.save_into(shot, &settings, configured, target)
             .inspect_err(|error| {
-                let folder = match &target {
+                let folder = match target {
                     SaveTarget::Configured => None,
                     SaveTarget::Original(original) => original.path.parent(),
                     SaveTarget::Chosen(path) => path.parent(),
@@ -336,6 +363,13 @@ impl PostCaptureService {
             shots: &self.deps.shots,
             shot: shot.id,
         }
+    }
+
+    fn claim_pipeline(&self, shot: &Shot) -> Option<PipelineHold<'_>> {
+        self.deps
+            .shots
+            .claim(shot.id, ShotHolder::Pipeline)
+            .then(|| self.pipeline_hold(shot))
     }
 
     pub fn close_toast(&self, id: ToastId) {
@@ -383,6 +417,10 @@ impl PostCaptureService {
                         self.dismiss_card(shot.id).map(|()| None)
                     }
                 };
+            }
+            CardAction::Pin => {
+                self.pin(&shot)?;
+                return self.dismiss_card(shot.id).map(|()| None);
             }
             CardAction::Copy => self.copy(&shot).map(|()| CardStatus::Copied),
             CardAction::Save => self
@@ -522,6 +560,60 @@ impl PostCaptureService {
                 .release(entry.shot, ShotHolder::EditorLoading);
             self.deps.shots.release(entry.shot, ShotHolder::Editor);
         }
+    }
+
+    pub fn pin(&self, shot: &Shot) -> Result<PinId, PostCaptureError> {
+        let monitor = self.card_monitor(None).map_err(PostCaptureError::Ui)?;
+        let area = monitor.work_area.unwrap_or(monitor.logical);
+        let frame = place_pin(shot, area);
+        let pins = &self.deps.pins;
+        let opened = pins.open(shot.id, shot.logical_size(), frame);
+        let Some(entry) = opened.and_then(|id| pins.get(id)) else {
+            return Err(self.pin_refused(shot));
+        };
+        self.deps
+            .ui
+            .open_pin(&entry)
+            .map(|()| entry.id)
+            .map_err(PostCaptureError::Ui)
+            .inspect_err(|_| self.pin_closed(entry.id))
+    }
+
+    fn pin_refused(&self, shot: &Shot) -> PostCaptureError {
+        if self.deps.shots.get(shot.id).is_none() {
+            return PostCaptureError::UnknownShot { id: shot.id.0 };
+        }
+        self.toast(ToastKey::TooManyPins, BTreeMap::new(), None, shot.monitor);
+        PostCaptureError::PinLimit
+    }
+
+    pub fn pin_closed(&self, id: PinId) {
+        self.deps.pins.remove(id);
+    }
+
+    pub fn pinned_shot(&self, id: PinId) -> Result<Arc<Shot>, PostCaptureError> {
+        self.deps
+            .pins
+            .get(id)
+            .and_then(|pin| self.deps.shots.get(pin.shot))
+            .ok_or(PostCaptureError::UnknownPin { id: id.0 })
+    }
+
+    pub fn copy_pin(&self, id: PinId) -> Result<(), PostCaptureError> {
+        let shot = self.pinned_shot(id)?;
+        let _pipeline = self.claim_pipeline(&shot);
+        self.copy_surfaced(&shot)
+    }
+
+    pub fn save_pin(&self, id: PinId) -> Result<SaveOutcome, PostCaptureError> {
+        let shot = self.pinned_shot(id)?;
+        let _pipeline = self.claim_pipeline(&shot);
+        self.save_surfaced(&shot, &SaveTarget::Configured)
+    }
+
+    pub fn report_pin_failure(&self, id: PinId) {
+        let monitor = self.pinned_shot(id).ok().and_then(|shot| shot.monitor);
+        self.toast(ToastKey::CaptureFailed, BTreeMap::new(), None, monitor);
     }
 
     pub fn load_recent(&self, id: ShotId) -> Result<Arc<Shot>, PostCaptureError> {
@@ -826,7 +918,11 @@ impl PostCaptureService {
             PostCaptureError::EditorLimit => {
                 tracing::warn!(code = "editor_limit_reached");
             }
+            PostCaptureError::PinLimit => {
+                tracing::warn!(code = "pin_limit_reached");
+            }
             PostCaptureError::Ui(_)
+            | PostCaptureError::UnknownPin { .. }
             | PostCaptureError::Encode(_)
             | PostCaptureError::UnknownShot { .. } => {
                 self.toast(ToastKey::CaptureFailed, BTreeMap::new(), None, monitor);
@@ -1000,6 +1096,15 @@ impl DirectSink for PostCaptureService {
     }
 }
 
+fn on_desktop(monitor: &MonitorInfo, rect: PhysRect) -> LogicalRect {
+    let local = to_logical_rect(rect, monitor.scale);
+    LogicalRect {
+        x: monitor.logical.x + local.x,
+        y: monitor.logical.y + local.y,
+        ..local
+    }
+}
+
 fn export_density(monitor_scale: f64, full_resolution: bool) -> f64 {
     if full_resolution {
         monitor_scale
@@ -1040,6 +1145,7 @@ mod tests {
     use crate::fs_port::FsError;
     use crate::fs_port::mock::{FsOp, MockFs};
     use crate::geometry::MonitorId;
+    use crate::pin::PinEntry;
     use crate::settings::{Platform, SettingsPatch};
     use crate::shots::{EditorId, ShotHolder};
     use crate::ui_port::mock::{UiCall, UiMethod};
@@ -1054,10 +1160,14 @@ mod tests {
     }
 
     fn rig() -> Rig {
-        let layout = layout_of(vec![
+        rig_with(vec![
             monitor(1, 0.0, 4.0, 3.0, 2.0),
             monitor(2, 4.0, 5.0, 3.0, 1.0),
-        ]);
+        ])
+    }
+
+    fn rig_with(monitors: Vec<MonitorInfo>) -> Rig {
+        let layout = layout_of(monitors);
         let driver = DriverMocks::new(layout.clone(), 77);
         let post = PostCaptureMocks::new(&driver, layout);
         let service = post.service();
@@ -2722,11 +2832,389 @@ mod tests {
         assert_eq!(rig.driver.ui.count(UiMethod::OpenEditor), 0);
     }
 
+    #[test]
+    fn a_finished_capture_knows_its_place_on_the_desktop() {
+        let rig = rig();
+        let place = |monitor: u32| {
+            let finished = FinishMeta {
+                rect: phys(3, 1, 2, 1),
+                ..meta(monitor, FinishAction::Done)
+            };
+            rig.service
+                .build_shot(&finished, vec![10; 8], None)
+                .unwrap()
+                .place
+        };
+        assert_eq!(place(1), Some(logical(1.5, 0.5, 1.0, 0.5)));
+        assert_eq!(place(2), Some(logical(7.0, 1.0, 2.0, 1.0)));
+        assert_eq!(place(9), None);
+    }
+
+    #[test]
+    fn a_direct_capture_knows_its_place_on_the_desktop() {
+        let rig = rig();
+        let mut left = monitor(1, -4.0, 4.0, 3.0, 2.0);
+        left.logical.y = -3.0;
+        let capture = direct(left, phys(2, 1, 3, 2), ShotSource::Window);
+        assert_eq!(rig.service.deliver(capture), Ok(()));
+        assert_eq!(
+            rig.driver.shots.get(ShotId(1)).unwrap().place,
+            Some(logical(-3.0, -2.5, 1.5, 1.0))
+        );
+    }
+
+    fn logical(x: f64, y: f64, width: f64, height: f64) -> LogicalRect {
+        LogicalRect {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+
+    impl Rig {
+        fn pin_calls(&self) -> Vec<UiCall> {
+            self.driver
+                .ui
+                .calls()
+                .into_iter()
+                .filter(|call| matches!(call.method(), UiMethod::OpenPin | UiMethod::ClosePin))
+                .collect()
+        }
+
+        fn pin_holds(&self, shot: ShotId) -> [bool; 3] {
+            [ShotHolder::Pin, ShotHolder::Card, ShotHolder::Pipeline]
+                .map(|holder| self.driver.shots.is_held_by(shot, holder))
+        }
+
+        fn fill_pins(&self) -> ShotId {
+            let shot = self.shot();
+            for _ in 0..12 {
+                self.service.pin(&shot).unwrap();
+            }
+            self.driver.shots.release(shot.id, ShotHolder::Pipeline);
+            shot.id
+        }
+
+        fn pinned(&self) -> (Arc<Shot>, PinId) {
+            let shot = self.shot();
+            let report = self.service.run(&shot, FinishAction::Pin, None);
+            assert_eq!(report.errors, []);
+            (shot, PinId(1))
+        }
+
+        fn saved_files(&self) -> Vec<PathBuf> {
+            self.post.fs.files_in(Path::new(mock::DEFAULT_FOLDER))
+        }
+    }
+
+    #[test]
+    fn pinning_from_the_overlay_only_opens_the_pin_and_records_the_capture() {
+        let rig = rig();
+        rig.post.set_after(after(true, true, true));
+        let shot = rig
+            .service
+            .build_shot(
+                &FinishMeta {
+                    rect: phys(3, 1, 2, 1),
+                    ..meta(1, FinishAction::Pin)
+                },
+                vec![10; 8],
+                Some(finder()),
+            )
+            .unwrap();
+        let report = rig.service.run(&shot, FinishAction::Pin, None);
+        assert_eq!(report.errors, []);
+        assert!(!report.copied && report.saved.is_none() && !report.card_shown);
+        assert_eq!(
+            rig.pin_calls(),
+            [UiCall::OpenPin {
+                entry: PinEntry {
+                    id: PinId(1),
+                    shot: shot.id,
+                    base: shot.logical_size(),
+                    frame: logical(1.5, 0.5, 1.0, 0.5),
+                    scale: 1.0,
+                }
+            }]
+        );
+        assert_eq!(
+            rig.driver.ui.methods(),
+            [UiMethod::OpenPin, UiMethod::RefreshTray]
+        );
+        assert_eq!(rig.post.clipboard.writes().len(), 0);
+        assert_eq!(rig.post.sound.plays(), 0);
+        assert!(rig.saved_files().is_empty());
+        let recents: Vec<ShotId> = rig.post.recents.list().iter().map(|r| r.id).collect();
+        assert_eq!(recents, [shot.id]);
+        assert_eq!(rig.pin_holds(shot.id), [true, false, false]);
+    }
+
+    #[test]
+    fn a_failed_pin_window_from_the_overlay_shows_a_toast_and_keeps_the_recent() {
+        let rig = rig();
+        rig.driver.ui.set_fail(UiMethod::OpenPin, true);
+        let shot = rig.shot();
+        let report = rig.service.run(&shot, FinishAction::Pin, None);
+        assert_eq!(
+            report.errors,
+            [PostCaptureError::Ui(UiError::Tauri {
+                operation: "open_pin"
+            })]
+        );
+        assert_eq!(rig.toast_keys(), [ToastKey::CaptureFailed]);
+        assert_eq!(rig.post.recents.list().len(), 1);
+        assert!(rig.post.pins.is_empty());
+        assert!(rig.driver.shots.is_empty());
+    }
+
+    #[test]
+    fn the_thirteenth_pin_from_the_overlay_shows_the_limit_and_keeps_the_recent() {
+        let rig = rig();
+        rig.fill_pins();
+        let shot = rig.shot();
+        let report = rig.service.run(&shot, FinishAction::Pin, None);
+        assert_eq!(report.errors, [PostCaptureError::PinLimit]);
+        assert_eq!(rig.toast_keys(), [ToastKey::TooManyPins]);
+        assert_eq!(rig.driver.ui.count(UiMethod::OpenPin), 12);
+        assert_eq!(rig.post.recents.list().len(), 1);
+        assert!(rig.driver.shots.get(shot.id).is_none());
+    }
+
+    #[test]
+    fn pin_hold_before_card_release() {
+        let rig = rig();
+        let shot = rig.shown_card();
+        let copies = rig.post.clipboard.writes().len();
+        let shots = Arc::clone(&rig.driver.shots);
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&seen);
+        let id = shot.id;
+        rig.driver.ui.set_hook(
+            UiMethod::HideQuickCardView,
+            Arc::new(move || {
+                let holds =
+                    [ShotHolder::Pin, ShotHolder::Card].map(|holder| shots.is_held_by(id, holder));
+                sink.lock().unwrap().push(holds);
+            }),
+        );
+        assert_eq!(rig.service.card_action(shot.id, CardAction::Pin), Ok(None));
+        assert_eq!(*seen.lock().unwrap(), [[true, true]]);
+        assert_eq!(rig.pin_holds(shot.id), [true, false, false]);
+        let methods = rig.driver.ui.methods();
+        let position = |method| methods.iter().position(|m| *m == method).unwrap();
+        assert!(position(UiMethod::OpenPin) < position(UiMethod::HideQuickCardView));
+        assert!(!rig.card_is_open(shot.id));
+        assert_eq!(rig.post.clipboard.writes().len(), copies);
+        assert!(rig.saved_files().is_empty());
+        assert!(rig.driver.app_info.reactivated().is_empty());
+        assert_eq!(rig.post.pins.get(PinId(1)).map(|pin| pin.shot), Some(id));
+    }
+
+    #[test]
+    fn failed_pin_window_keeps_card() {
+        let rig = rig();
+        let shot = rig.shown_card();
+        rig.driver.ui.set_fail(UiMethod::OpenPin, true);
+        assert_eq!(
+            rig.service.card_action(shot.id, CardAction::Pin),
+            Err(PostCaptureError::Ui(UiError::Tauri {
+                operation: "open_pin"
+            }))
+        );
+        assert!(rig.post.pins.is_empty());
+        assert_eq!(rig.pin_holds(shot.id), [false, true, false]);
+        assert_eq!(rig.driver.ui.count(UiMethod::HideQuickCardView), 0);
+        assert!(rig.card_is_open(shot.id));
+        assert!(rig.toast_keys().is_empty());
+    }
+
+    #[test]
+    fn the_thirteenth_pin_from_the_card_shows_the_limit_and_keeps_the_card() {
+        let rig = rig();
+        let pinned = rig.fill_pins();
+        let shot = rig.shown_card();
+        assert_eq!(
+            rig.service.card_action(shot.id, CardAction::Pin),
+            Err(PostCaptureError::PinLimit)
+        );
+        assert_eq!(rig.toast_keys(), [ToastKey::TooManyPins]);
+        assert_eq!(rig.driver.ui.count(UiMethod::OpenPin), 12);
+        assert_eq!(rig.pin_holds(shot.id), [false, true, false]);
+        assert!(rig.card_is_open(shot.id));
+
+        rig.service.pin_closed(PinId(4));
+        assert_eq!(rig.pin_holds(pinned), [true, false, false]);
+        assert_eq!(rig.service.card_action(shot.id, CardAction::Pin), Ok(None));
+    }
+
+    #[test]
+    fn a_pin_of_a_shot_that_left_the_store_opens_nothing() {
+        let rig = rig();
+        let shot = rig.shot();
+        rig.driver.shots.release(shot.id, ShotHolder::Pipeline);
+        assert_eq!(
+            rig.service.pin(&shot),
+            Err(PostCaptureError::UnknownShot { id: shot.id.0 })
+        );
+        assert_eq!(rig.pin_calls(), []);
+        assert_eq!(rig.toast_keys(), []);
+    }
+
+    #[test]
+    fn a_pin_without_a_place_is_centred_on_the_work_area_under_the_cursor() {
+        let mut second = monitor(2, 4.0, 5.0, 3.0, 1.0);
+        second.work_area = Some(logical(4.0, 1.0, 5.0, 2.0));
+        let rig = rig_with(vec![monitor(1, 0.0, 4.0, 3.0, 2.0), second]);
+        let recorded = rig.shot();
+        rig.service.run(&recorded, FinishAction::Copy, None);
+        rig.driver.ui.set_cursor_monitor(Some(MonitorId(2)));
+        let shot = rig.service.load_recent(recorded.id).unwrap();
+        let id = rig.service.pin(&shot).unwrap();
+        assert_eq!(
+            rig.post.pins.get(id).map(|pin| pin.frame),
+            Some(logical(5.5, 1.5, 2.0, 1.0))
+        );
+    }
+
+    #[test]
+    fn closing_a_pin_frees_its_capture() {
+        let rig = rig();
+        let (shot, id) = rig.pinned();
+        assert_eq!(rig.service.pinned_shot(id).map(|s| s.id), Ok(shot.id));
+        rig.service.pin_closed(id);
+        assert!(rig.driver.shots.is_empty());
+        let gone = PostCaptureError::UnknownPin { id: id.0 };
+        assert_eq!(rig.service.pinned_shot(id).map(|s| s.id), Err(gone.clone()));
+        assert_eq!(rig.service.copy_pin(id), Err(gone.clone()));
+        assert_eq!(rig.service.save_pin(id).map(|_| ()), Err(gone));
+        assert!(rig.post.clipboard.writes().is_empty());
+        assert!(rig.saved_files().is_empty());
+    }
+
+    #[test]
+    fn a_pin_copies_its_own_image_once() {
+        let rig = rig();
+        let (shot, id) = rig.pinned();
+        assert_eq!(rig.service.copy_pin(id), Ok(()));
+        let writes = rig.post.clipboard.writes();
+        assert_eq!(writes.len(), 1);
+        assert_eq!(
+            writes[0].entries[0],
+            (ClipboardFormat::Png, shot.png().to_vec())
+        );
+        assert_eq!(rig.pin_holds(shot.id), [true, false, false]);
+        assert!(rig.driver.app_info.reactivated().is_empty());
+    }
+
+    #[test]
+    fn a_pin_saves_its_image_to_the_save_folder_and_leaves_the_setting() {
+        let rig = rig();
+        let (shot, id) = rig.pinned();
+        let settings = rig.post.settings.get();
+        let saved = rig.service.save_pin(id).unwrap();
+        assert_eq!(rig.post.settings.get(), settings);
+        assert_eq!(rig.saved_files(), [saved.path().to_owned()]);
+        assert_eq!(
+            rig.driver.shots.saved(shot.id).as_ref(),
+            Some(saved.saved_file())
+        );
+        assert_eq!(rig.pin_holds(shot.id), [true, false, false]);
+        assert!(rig.post.clipboard.writes().is_empty());
+    }
+
+    #[test]
+    fn a_failed_save_of_a_pin_can_be_finished_after_the_pin_is_closed() {
+        let rig = rig();
+        let (shot, id) = rig.pinned();
+        rig.block_default_folder(true);
+        assert_eq!(
+            rig.service.save_pin(id).map(|_| ()),
+            Err(PostCaptureError::Save(SaveError::FolderUnavailable))
+        );
+        assert_eq!(rig.toast_keys(), [ToastKey::SaveFailed]);
+        rig.service.pin_closed(id);
+        let chosen = Path::new("/Users/me/Elsewhere");
+        rig.post.fs.add_dir(chosen);
+        assert!(
+            rig.service
+                .save_after_folder_change(shot.id, chosen)
+                .is_ok()
+        );
+        assert_eq!(rig.post.fs.files_in(chosen).len(), 1);
+    }
+
+    #[test]
+    fn an_action_of_a_pin_holds_the_pipeline_only_when_it_is_free() {
+        for running in [false, true] {
+            let rig = rig();
+            let (shot, id) = rig.pinned();
+            if running {
+                rig.driver.shots.hold(shot.id, ShotHolder::Pipeline);
+            }
+            rig.post
+                .clipboard
+                .set_fail(Some(ClipboardError::Unavailable));
+            let shots = Arc::clone(&rig.driver.shots);
+            let during = Arc::new(Mutex::new(Vec::new()));
+            let sink = Arc::clone(&during);
+            let shot_id = shot.id;
+            rig.driver.ui.set_hook(
+                UiMethod::Toast,
+                Arc::new(move || {
+                    let held = shots.is_held_by(shot_id, ShotHolder::Pipeline);
+                    sink.lock().unwrap().push(held);
+                }),
+            );
+            assert_eq!(
+                rig.service.copy_pin(id),
+                Err(PostCaptureError::Clipboard(ClipboardError::Unavailable))
+            );
+            assert_eq!(*during.lock().unwrap(), [true]);
+            assert_eq!(rig.pin_holds(shot.id), [true, false, running]);
+            assert_eq!(rig.toast_keys(), [ToastKey::ClipboardFailed]);
+        }
+    }
+
+    #[test]
+    fn a_pin_action_without_its_own_error_text_shows_the_general_toast() {
+        let rig = rig();
+        let (_, id) = rig.pinned();
+        rig.service.report_pin_failure(id);
+        let toasts: Vec<_> = rig
+            .driver
+            .ui
+            .calls()
+            .into_iter()
+            .filter_map(|call| match call {
+                UiCall::Toast { spec, monitor } => Some((spec.key, monitor)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(toasts, [(ToastKey::CaptureFailed, Some(MonitorId(2)))]);
+    }
+
     fn after(copy: bool, card: bool, sound: bool) -> AfterCapture {
         AfterCapture {
             copy_to_clipboard: copy,
             show_quick_card: card,
             play_sound: sound,
+        }
+    }
+
+    #[test]
+    fn a_pin_is_neither_copied_nor_saved_nor_shown_on_the_card_whatever_the_settings_say() {
+        for bits in 0..8 {
+            let settings = after(bits & 1 != 0, bits & 2 != 0, bits & 4 != 0);
+            assert_eq!(
+                plan(FinishAction::Pin, &settings),
+                [
+                    PostStep::OpenPin,
+                    PostStep::RecordRecent,
+                    PostStep::RefreshTray
+                ],
+                "{settings:?}"
+            );
         }
     }
 

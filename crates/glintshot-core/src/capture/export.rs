@@ -181,7 +181,11 @@ mod tests {
                 ..meta(1120, 680)
             })
         );
-        for (action, expected) in [("done", FinishAction::Done), ("save", FinishAction::Save)] {
+        for (action, expected) in [
+            ("done", FinishAction::Done),
+            ("save", FinishAction::Save),
+            ("pin", FinishAction::Pin),
+        ] {
             let parsed = parse_finish_meta(&header(&[("action", json!(action))]));
             assert_eq!(parsed.map(|m| m.action), Ok(expected));
         }

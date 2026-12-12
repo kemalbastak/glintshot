@@ -8,6 +8,7 @@ use crate::capture::frame_cache::FrameMeta;
 use crate::capture::window_list::WindowTarget;
 use crate::editor::EditorEntry;
 use crate::geometry::{MonitorId, MonitorInfo, MonitorLayout, TopologyDiff};
+use crate::pin::{PinEntry, PinId};
 use crate::quick_card::QuickCardView;
 use crate::shots::{EditorId, Shot, ShotId};
 use crate::spans::timed_main_thread;
@@ -32,6 +33,8 @@ pub enum UiMethod {
     OpenEditor,
     FocusEditor,
     CloseEditor,
+    OpenPin,
+    ClosePin,
 }
 
 impl UiMethod {
@@ -51,6 +54,8 @@ impl UiMethod {
             Self::OpenEditor => "open_editor",
             Self::FocusEditor => "focus_editor",
             Self::CloseEditor => "close_editor",
+            Self::OpenPin => "open_pin",
+            Self::ClosePin => "close_pin",
         }
     }
 }
@@ -101,6 +106,12 @@ pub enum UiCall {
     CloseEditor {
         id: EditorId,
     },
+    OpenPin {
+        entry: PinEntry,
+    },
+    ClosePin {
+        id: PinId,
+    },
 }
 
 impl UiCall {
@@ -120,6 +131,8 @@ impl UiCall {
             Self::OpenEditor { .. } => UiMethod::OpenEditor,
             Self::FocusEditor { .. } => UiMethod::FocusEditor,
             Self::CloseEditor { .. } => UiMethod::CloseEditor,
+            Self::OpenPin { .. } => UiMethod::OpenPin,
+            Self::ClosePin { .. } => UiMethod::ClosePin,
         }
     }
 }
@@ -311,6 +324,14 @@ impl UiPort for MockUi {
 
     fn close_editor(&self, id: EditorId) -> Result<(), UiError> {
         self.record(UiCall::CloseEditor { id })
+    }
+
+    fn open_pin(&self, entry: &PinEntry) -> Result<(), UiError> {
+        self.record(UiCall::OpenPin { entry: *entry })
+    }
+
+    fn close_pin(&self, id: PinId) -> Result<(), UiError> {
+        self.record(UiCall::ClosePin { id })
     }
 }
 

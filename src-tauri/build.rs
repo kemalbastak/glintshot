@@ -28,6 +28,11 @@ const COMMANDS: &[&str] = &[
     "editor_dirty",
     "editor_export",
     "editor_close",
+    "pin_open",
+    "pin_drag_start",
+    "pin_zoom",
+    "pin_menu",
+    "pin_action",
 ];
 
 fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {

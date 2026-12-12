@@ -9,6 +9,7 @@ use glintshot_core::filename::validate_pattern;
 use glintshot_core::geometry::{LogicalRect, MonitorId, MonitorInfo};
 use glintshot_core::i18n::{Locale, native_name, resolve};
 use glintshot_core::image_ops::ImageFormat;
+use glintshot_core::pin::PinAction;
 use glintshot_core::post_capture::{CardAction, EditorSaved};
 use glintshot_core::settings::{
     HexColor, LanguagePref, Platform, Settings, SettingsPatch, StrokeWidth, encode,
@@ -262,6 +263,7 @@ pub enum FinishActionView {
     Done,
     Copy,
     Save,
+    Pin,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -329,6 +331,7 @@ pub enum CardActionView {
     Copy,
     Close,
     Edit,
+    Pin,
 }
 
 impl From<CardActionView> for CardAction {
@@ -338,6 +341,44 @@ impl From<CardActionView> for CardAction {
             CardActionView::Copy => Self::Copy,
             CardActionView::Close => Self::Close,
             CardActionView::Edit => Self::Edit,
+            CardActionView::Pin => Self::Pin,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PinView {
+    pub shot_id: u64,
+    pub logical_width: f64,
+    pub logical_height: f64,
+    pub scale: f64,
+    pub min_scale: f64,
+    pub max_scale: f64,
+    pub title: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct PinZoomView {
+    pub scale: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PinActionView {
+    Copy,
+    Save,
+    Edit,
+    Close,
+}
+
+impl From<PinActionView> for PinAction {
+    fn from(action: PinActionView) -> Self {
+        match action {
+            PinActionView::Copy => Self::Copy,
+            PinActionView::Save => Self::Save,
+            PinActionView::Edit => Self::Edit,
+            PinActionView::Close => Self::Close,
         }
     }
 }
@@ -588,6 +629,7 @@ pub enum FrontendContext {
     Settings,
     Onboarding,
     Editor,
+    Pin,
 }
 
 #[cfg(test)]

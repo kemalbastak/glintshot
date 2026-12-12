@@ -10,6 +10,8 @@ import {
   isFinishMetaView,
   isFinishOutcomeView,
   isPermissionView,
+  isPinView,
+  isPinZoomView,
   isQuickCardView,
   isSettingsJsonV1,
   isSettingsView,
@@ -174,6 +176,16 @@ const editorExportMeta = {
   thenClose: false,
 };
 
+const pinView = {
+  shotId: 7,
+  logicalWidth: 560,
+  logicalHeight: 340.5,
+  scale: 1.5,
+  minScale: 0.1,
+  maxScale: 8,
+  title: 'Pinned screenshot',
+};
+
 const validResults: Record<CommandName, unknown> = {
   overlay_ready: null,
   overlay_painted: null,
@@ -204,6 +216,11 @@ const validResults: Record<CommandName, unknown> = {
   editor_dirty: null,
   editor_export: editorSaved,
   editor_close: null,
+  pin_open: pinView,
+  pin_drag_start: null,
+  pin_zoom: { scale: 1.25 },
+  pin_menu: null,
+  pin_action: null,
 };
 
 function without(value: Record<string, unknown>, key: string): Record<string, unknown> {
@@ -307,7 +324,9 @@ describe('dto guards', () => {
       const invalid = { ...meta, rect: { ...rect, ...change } };
       expect(isFinishMetaView(invalid), JSON.stringify(change)).toBe(false);
     }
-    expect(isFinishMetaView(meta)).toBe(true);
+    for (const action of ['done', 'copy', 'save', 'pin']) {
+      expect(isFinishMetaView({ ...meta, action }), action).toBe(true);
+    }
     expect(isFinishMetaView({ ...meta, action: 'delete' })).toBe(false);
     expect(isFinishMetaView({ ...meta, path: '../../etc/passwd' })).toBe(false);
     expect(isFinishMetaView({ ...meta, width: 0 })).toBe(false);
@@ -372,6 +391,24 @@ describe('dto guards', () => {
     }
   });
 
+  it('PinView and PinZoomView are exact and take positive sizes and scales only', () => {
+    expect(isPinView(pinView)).toBe(true);
+    expect(isPinView({ ...pinView, path: '/Users/me/a.png' })).toBe(false);
+    for (const key of Object.keys(pinView))
+      expect(isPinView(without(pinView, key)), key).toBe(false);
+    for (const key of ['logicalWidth', 'logicalHeight', 'scale', 'minScale', 'maxScale']) {
+      for (const value of [0, -1, Number.NaN, '1']) {
+        expect(isPinView({ ...pinView, [key]: value }), `${key} ${value}`).toBe(false);
+      }
+    }
+    expect(isPinView({ ...pinView, shotId: 1.5 })).toBe(false);
+    expect(isPinView({ ...pinView, title: 7 })).toBe(false);
+    expect(isPinZoomView({ scale: 0.1 })).toBe(true);
+    for (const invalid of [{ scale: 0 }, { scale: null }, {}, { scale: 1, shotId: 7 }]) {
+      expect(isPinZoomView(invalid), JSON.stringify(invalid)).toBe(false);
+    }
+  });
+
   it('CommandErrorView requires a known code and string params', () => {
     for (const code of ['save-target-invalid', 'limit-reached']) {
       expect(isCommandErrorView({ code, messageKey: `error.${code}`, params: {} })).toBe(true);
@@ -385,7 +422,9 @@ describe('dto guards', () => {
 
   it('ToastView and ToastResultView follow their unions', () => {
     expect(isToastView({ ...toast, action: null })).toBe(true);
-    expect(isToastView({ ...toast, key: 'toast.tooManyEditors', action: null })).toBe(true);
+    for (const key of ['toast.tooManyEditors', 'toast.tooManyPins']) {
+      expect(isToastView({ ...toast, key, action: null }), key).toBe(true);
+    }
     expect(isToastView({ ...toast, key: 'toast.unknown' })).toBe(false);
     expect(isToastView({ ...toast, action: { id: 'chooseFolder' } })).toBe(false);
     expect(isToastResultView({ kind: 'cancelled' })).toBe(true);

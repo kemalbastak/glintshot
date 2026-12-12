@@ -75,6 +75,13 @@ const EXPECTED: Record<string, string[]> = {
     'allow-onboarding-close',
     'allow-onboarding-restart',
   ],
+  pin: [
+    'allow-pin-open',
+    'allow-pin-drag-start',
+    'allow-pin-zoom',
+    'allow-pin-menu',
+    'allow-pin-action',
+  ],
 };
 
 function matches(pattern: string, label: string): boolean {
@@ -118,29 +125,38 @@ describe('capabilities', () => {
     'onboarding',
     'editor-1',
     'editor-42',
+    'pin-1',
+    'pin-42',
   ])('window %s is matched by exactly one capability', (label) => {
     const matched = capabilities.filter((c) => c.windows.some((w) => matches(w, label)));
     expect(matched).toHaveLength(1);
   });
 
-  it('gives a malformed editor label the editor capability only, for Rust to refuse', () => {
+  it.each(['editor', 'pin'])('gives a malformed %s label its own capability only', (kind) => {
     const mod = readFileSync(resolve(tauriDir, 'src/commands/mod.rs'), 'utf8');
-    for (const label of ['editor-x', 'editor-', 'editor-01']) {
+    for (const label of [`${kind}-x`, `${kind}-`, `${kind}-01`]) {
       const matched = capabilities.filter((c) => c.windows.some((w) => matches(w, label)));
-      expect(matched.map((c) => c.identifier)).toEqual(['editor']);
+      expect(matched.map((c) => c.identifier)).toEqual([kind]);
       expect(mod).toContain(`"${label}",`);
     }
   });
 
-  it.each(['main', 'rogue', 'Settings', 'pin-1', 'editor', 'editors-1', 'Editor-1'])(
-    'unknown window %s gets no capability',
-    (label) => {
-      expect(capabilities.filter((c) => c.windows.some((w) => matches(w, label)))).toHaveLength(0);
-    },
-  );
+  it.each([
+    'main',
+    'rogue',
+    'Settings',
+    'editor',
+    'editors-1',
+    'Editor-1',
+    'pin',
+    'pins-1',
+    'Pin-1',
+  ])('unknown window %s gets no capability', (label) => {
+    expect(capabilities.filter((c) => c.windows.some((w) => matches(w, label)))).toHaveLength(0);
+  });
 
   it('maps every app permission to a build.rs command and every command to a window', () => {
-    expect(buildCommands).toHaveLength(29);
+    expect(buildCommands).toHaveLength(34);
     const granted = new Set(
       capabilities.flatMap((c) => c.permissions).filter((p) => p.startsWith('allow-')),
     );

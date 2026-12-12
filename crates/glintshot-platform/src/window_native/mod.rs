@@ -22,6 +22,7 @@ pub struct WindowPolicy {
 
 pub const NS_SCREEN_SAVER_WINDOW_LEVEL: isize = 1000;
 pub const NS_POP_UP_MENU_WINDOW_LEVEL: isize = 101;
+pub const NS_FLOATING_WINDOW_LEVEL: isize = 3;
 pub const CAN_JOIN_ALL_SPACES: u64 = 1 << 0;
 pub const STATIONARY: u64 = 1 << 4;
 pub const IGNORES_CYCLE: u64 = 1 << 6;
@@ -44,6 +45,15 @@ pub fn quick_card_policy() -> WindowPolicy {
         level: NS_POP_UP_MENU_WINDOW_LEVEL,
         collection_behavior: FLOATING_BEHAVIOR,
         order_animation: true,
+        alpha_on_show: 1.0,
+    }
+}
+
+pub fn pin_policy() -> WindowPolicy {
+    WindowPolicy {
+        level: NS_FLOATING_WINDOW_LEVEL,
+        collection_behavior: CAN_JOIN_ALL_SPACES | IGNORES_CYCLE | FULL_SCREEN_AUXILIARY,
+        order_animation: false,
         alpha_on_show: 1.0,
     }
 }
@@ -173,6 +183,21 @@ mod tests {
         assert_eq!(policy.level, NS_POP_UP_MENU_WINDOW_LEVEL);
         assert_eq!(policy.collection_behavior, ALL_SPACES_FULLSCREEN);
         assert_eq!(policy.alpha_on_show, 1.0);
+    }
+
+    #[test]
+    fn pin_policy_floats_above_windows_on_every_space_and_moves_with_them() {
+        assert_eq!(
+            pin_policy(),
+            WindowPolicy {
+                level: 3,
+                collection_behavior: 1 | 64 | 256,
+                order_animation: false,
+                alpha_on_show: 1.0,
+            }
+        );
+        assert_eq!(pin_policy().collection_behavior & STATIONARY, 0);
+        assert!(pin_policy().level < quick_card_policy().level);
     }
 
     #[test]

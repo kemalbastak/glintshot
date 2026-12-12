@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-pin-menu"
+description = "Enables the pin_menu command without any pre-configured scope."
+commands.allow = ["pin_menu"]
+
+[[permission]]
+identifier = "deny-pin-menu"
+description = "Denies the pin_menu command without any pre-configured scope."
+commands.deny = ["pin_menu"]

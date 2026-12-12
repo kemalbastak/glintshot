@@ -261,6 +261,16 @@ impl ShotStore {
         }
     }
 
+    pub fn claim(&self, id: ShotId, holder: ShotHolder) -> bool {
+        match self.lock().iter_mut().find(|entry| entry.shot.id == id) {
+            Some(entry) if !entry.is_held_by(holder) => {
+                entry.holds |= holder.bit();
+                true
+            }
+            _ => false,
+        }
+    }
+
     pub fn is_held_by(&self, id: ShotId, holder: ShotHolder) -> bool {
         self.lock()
             .iter()
@@ -386,6 +396,19 @@ mod tests {
                 height: 0.5
             }
         );
+    }
+
+    #[test]
+    fn a_hold_can_be_claimed_only_while_nobody_has_it() {
+        let store = store_with(&[(1, &[ShotHolder::Pin])]);
+        assert!(store.claim(ShotId(1), ShotHolder::Pipeline));
+        assert!(store.is_held_by(ShotId(1), ShotHolder::Pipeline));
+        assert!(!store.claim(ShotId(1), ShotHolder::Pipeline));
+        assert!(store.is_held_by(ShotId(1), ShotHolder::Pipeline));
+        store.release(ShotId(1), ShotHolder::Pipeline);
+        assert!(store.claim(ShotId(1), ShotHolder::Pipeline));
+        assert!(!store.claim(ShotId(2), ShotHolder::Pipeline));
+        assert!(store.is_held_by(ShotId(1), ShotHolder::Pin));
     }
 
     #[test]

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-pin-zoom"
+description = "Enables the pin_zoom command without any pre-configured scope."
+commands.allow = ["pin_zoom"]
+
+[[permission]]
+identifier = "deny-pin-zoom"
+description = "Denies the pin_zoom command without any pre-configured scope."
+commands.deny = ["pin_zoom"]

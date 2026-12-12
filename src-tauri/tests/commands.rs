@@ -16,10 +16,11 @@ use glintshot_app::dialogs::Dialogs;
 use glintshot_app::editor_windows::{self, EditorOpened, SavedEvents};
 use glintshot_app::error::ErrorCode;
 use glintshot_app::paths::AppPaths;
+use glintshot_app::pin_windows;
 use glintshot_app::protocol::serve;
 use glintshot_app::quit::{QuitShell, may_terminate, may_terminate_with, quit_now};
 use glintshot_app::tray;
-use glintshot_app::window_manager::{StillWanted, WindowShell};
+use glintshot_app::window_manager::{RescalePin, StillWanted, WindowShell};
 use glintshot_app::{TestDeps, build_app};
 use glintshot_core::app_state::LastArea;
 use glintshot_core::capture::CaptureId;
@@ -31,10 +32,13 @@ use glintshot_core::clipboard::mock::MockClipboard;
 use glintshot_core::clock::{LocalDateTime, MockClock};
 use glintshot_core::editor::{CloseChoice, CloseDecision, QuitDecision};
 use glintshot_core::fs_port::{FileStamp, FsError, FsPort};
-use glintshot_core::geometry::{LogicalSize, MonitorId, MonitorLayout, PhysRect, PhysSize};
+use glintshot_core::geometry::{
+    LogicalRect, LogicalSize, MonitorId, MonitorLayout, PhysRect, PhysSize,
+};
 use glintshot_core::i18n::Locale;
 use glintshot_core::image_ops::{ImageFormat, encode};
 use glintshot_core::image_probe::MAX_IMAGE_FILE_BYTES;
+use glintshot_core::pin::{PinEntry, PinId, PinMenuItem};
 use glintshot_core::post_capture::mock::MockSavedSink;
 use glintshot_core::post_capture::{EditorSaved, SavedSink};
 use glintshot_core::settings::Platform;
@@ -56,7 +60,10 @@ use tauri::test::{
     INVOKE_KEY, MockRuntime, get_ipc_response, mock_app, mock_builder, mock_context, noop_assets,
 };
 use tauri::webview::InvokeRequest;
-use tauri::{App, Listener, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::{
+    App, Listener, Manager, PhysicalPosition, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+    WindowEvent,
+};
 use tracing::field::{Field, Visit};
 use tracing::span::{Attributes, Id};
 use tracing_subscriber::layer::{Context, Layer, SubscriberExt};
@@ -69,7 +76,7 @@ const LOCAL: LocalDateTime = LocalDateTime {
     minute: 30,
     second: 0,
 };
-const LABELS: [&str; 9] = [
+const LABELS: [&str; 12] = [
     "overlay-1",
     "overlay-2",
     "quick-card",
@@ -79,6 +86,9 @@ const LABELS: [&str; 9] = [
     "editor-1",
     "editor-2",
     "editor-9",
+    "pin-1",
+    "pin-2",
+    "pin-01",
 ];
 
 #[derive(Default)]
@@ -162,6 +172,7 @@ struct MockShell {
     image: Mutex<Option<PathBuf>>,
     before_dialog: Hook,
     while_picking: Hook,
+    before_zoom: Hook,
     card_page: Arc<Mutex<CardPage>>,
 }
 
@@ -254,6 +265,23 @@ impl WindowShell for MockShell {
         self.record(format!("pick_image:{owner}"));
         self.run_picking_event();
         Ok(self.image.lock().unwrap().clone())
+    }
+
+    fn drag_pin(&self, id: PinId) -> Result<(), UiError> {
+        self.record(format!("drag_pin:{}", id.0));
+        Ok(())
+    }
+
+    fn zoom_pin(&self, id: PinId, rescale: RescalePin) -> Result<Option<PinEntry>, UiError> {
+        run_once(&self.before_zoom);
+        self.record(format!("zoom_pin:{}", id.0));
+        Ok(rescale())
+    }
+
+    fn show_pin_menu(&self, id: PinId, items: &[PinMenuItem]) -> Result<(), UiError> {
+        let labels: Vec<&str> = items.iter().map(|item| item.label.as_str()).collect();
+        self.record(format!("pin_menu:{}:{}", id.0, labels.join("|")));
+        Ok(())
     }
 }
 
@@ -677,7 +705,16 @@ fn capability_acl_scopes_commands_per_window_label() {
         "insert_image_pick",
         "remember_tool_state",
     ];
-    let allowed: [(&str, &[&str]); 8] = [
+    let pin: &[&str] = &[
+        "pin_open",
+        "pin_drag_start",
+        "pin_zoom",
+        "pin_menu",
+        "pin_action",
+    ];
+    let allowed: [(&str, &[&str]); 10] = [
+        ("pin-1", pin),
+        ("pin-2", pin),
         ("editor-1", editor),
         ("editor-2", editor),
         ("editor-9", editor),
@@ -774,7 +811,7 @@ fn capability_acl_scopes_commands_per_window_label() {
 #[test]
 fn every_design_command_is_registered() {
     let h = harness(PermissionState::Granted);
-    assert_eq!(COMMANDS.len(), 29);
+    assert_eq!(COMMANDS.len(), 34);
     for cmd in COMMANDS {
         let error = h.invoke("rogue", cmd, json!({})).unwrap_err();
         assert_eq!(error["code"], json!("invalid-input"), "{cmd}: {error}");
@@ -3389,6 +3426,443 @@ fn a_language_change_reaches_an_editor_window() {
             "editor-1",
             "report_frontend_error",
             json!({"code": "error.internal", "where": "editor"})
+        ),
+        Ok(Value::Null)
+    );
+}
+
+impl Harness {
+    fn card_action(&self, shot: ShotId, action: &str) -> Result<Value, Value> {
+        self.invoke(
+            "quick-card",
+            "quick_card_action",
+            json!({"shotId": shot.0, "action": action}),
+        )
+    }
+
+    fn pin(&self, shot: u64) -> PinId {
+        let (width, height) = IMAGE_SIZE;
+        let image = Shot::new(ShotInit {
+            id: ShotId(shot),
+            width,
+            height,
+            monitor: Some(MonitorId(1)),
+            created_unix_ms: 1_000,
+            source_app: None,
+            source: ShotSource::Area,
+            scale: 1.0,
+            place: None,
+            rgba: vec![200; (width * height * 4) as usize],
+            png: encoded_image(ImageFormat::Png),
+        });
+        let shot = self.state().shots.insert(image, ShotHolder::Card).0.id;
+        let before = self.state().pins.len();
+        assert_eq!(self.card_action(shot, "pin"), Ok(Value::Null));
+        assert_eq!(self.state().pins.len(), before + 1);
+        self.state().shots.release(shot, ShotHolder::Card);
+        PinId(u32::try_from(before + 1).unwrap())
+    }
+
+    fn pin_action(&self, action: &str) -> Result<Value, Value> {
+        self.invoke("pin-1", "pin_action", json!({"action": action}))
+    }
+
+    fn holds(&self, shot: u64) -> [bool; 4] {
+        [
+            ShotHolder::Pin,
+            ShotHolder::Card,
+            ShotHolder::Editor,
+            ShotHolder::Pipeline,
+        ]
+        .map(|holder| self.state().shots.is_held_by(ShotId(shot), holder))
+    }
+
+    fn toasts(&self) -> Vec<ToastKey> {
+        self.ui
+            .calls()
+            .into_iter()
+            .filter_map(|call| match call {
+                UiCall::Toast { spec, .. } => Some(spec.key),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn wait_for(&self, method: UiMethod) -> bool {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < deadline {
+            if self.ui.count(method) > 0 {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        false
+    }
+}
+
+#[test]
+fn pin_commands_reject_other_windows_unknown_pins_and_bad_input() {
+    let h = harness(PermissionState::Granted);
+    let id = h.pin(5);
+    let entry = h.state().pins.get(id);
+    let before = h.files();
+    let zoom = json!({"scale": 2.0, "anchorX": 0.5, "anchorY": 0.5});
+    let edit = json!({"action": "edit"});
+    let mut cases: Vec<(&str, &str, Value, &str)> = vec![
+        ("pin-2", "pin_open", json!({}), "not-found"),
+        ("pin-2", "pin_drag_start", json!({}), "not-found"),
+        ("pin-2", "pin_zoom", zoom.clone(), "not-found"),
+        ("pin-2", "pin_menu", json!({}), "not-found"),
+        ("pin-2", "pin_action", edit.clone(), "not-found"),
+        (
+            "pin-2",
+            "pin_action",
+            json!({"action": "close"}),
+            "not-found",
+        ),
+        ("pin-1", "pin_action", json!({}), "invalid-input"),
+        (
+            "pin-1",
+            "pin_action",
+            json!({"action": "delete"}),
+            "invalid-input",
+        ),
+        ("pin-1", "pin_action", json!({"action": 1}), "invalid-input"),
+        ("pin-1", "editor_open", json!({}), "invalid-input"),
+        ("pin-1", "quick_card_ready", json!({}), "invalid-input"),
+        ("pin-1", "settings_get", json!({}), "invalid-input"),
+    ];
+    for label in [
+        "overlay-1",
+        "quick-card",
+        "settings",
+        "onboarding",
+        "editor-1",
+        "rogue",
+        "pin-01",
+    ] {
+        cases.push((label, "pin_open", json!({}), "invalid-input"));
+        cases.push((label, "pin_drag_start", json!({}), "invalid-input"));
+        cases.push((label, "pin_zoom", zoom.clone(), "invalid-input"));
+        cases.push((label, "pin_menu", json!({}), "invalid-input"));
+        cases.push((label, "pin_action", edit.clone(), "invalid-input"));
+    }
+    for (key, value) in [
+        ("scale", json!(0)),
+        ("scale", json!(-1)),
+        ("scale", json!("2")),
+        ("scale", Value::Null),
+        ("anchorX", json!(-0.01)),
+        ("anchorX", json!(1.01)),
+        ("anchorX", Value::Null),
+        ("anchorY", json!(-0.01)),
+        ("anchorY", json!(1.01)),
+        ("anchorY", json!([])),
+    ] {
+        let args = changed(zoom.clone(), "", key, value);
+        cases.push(("pin-1", "pin_zoom", args, "invalid-input"));
+    }
+    for (label, cmd, args, expected) in cases {
+        assert_eq!(
+            code(h.invoke(label, cmd, args.clone())),
+            expected,
+            "{label} {cmd} {args}"
+        );
+    }
+    assert_eq!(h.state().pins.get(id), entry);
+    assert!(h.shell.calls().is_empty());
+    assert_eq!(h.ui.count(UiMethod::OpenEditor), 0);
+    assert_eq!(h.ui.count(UiMethod::ClosePin), 0);
+    assert!(h.clipboard.writes().is_empty());
+    assert_eq!(h.files(), before);
+}
+
+#[test]
+fn pin_from_the_card_opens_a_pin_that_its_page_loads() {
+    let h = harness(PermissionState::Granted);
+    let id = h.pin(5);
+    let entry = h.state().pins.get(id).unwrap();
+    assert_eq!(
+        (entry.shot, entry.base),
+        (
+            ShotId(5),
+            LogicalSize {
+                width: 3.0,
+                height: 2.0
+            }
+        )
+    );
+    assert!(h.ui.calls().contains(&UiCall::OpenPin { entry }));
+    assert_eq!(h.holds(5), [true, false, false, false]);
+    assert!(h.clipboard.writes().is_empty());
+
+    let expected = json!({
+        "shotId": 5,
+        "logicalWidth": 3.0,
+        "logicalHeight": 2.0,
+        "scale": 1.0,
+        "minScale": 0.1,
+        "maxScale": 8.0,
+        "title": "Pinned screenshot",
+    });
+    assert_eq!(h.invoke("pin-1", "pin_open", json!({})), Ok(expected));
+
+    h.state().shots.release(ShotId(5), ShotHolder::Pin);
+    assert_eq!(code(h.invoke("pin-1", "pin_open", json!({}))), "not-found");
+}
+
+#[test]
+fn a_failed_pin_window_keeps_the_card_and_the_thirteenth_pin_is_refused() {
+    let h = harness(PermissionState::Granted);
+    let shot = h.insert_shot(5);
+    h.ui.set_fail(UiMethod::OpenPin, true);
+    assert_eq!(code(h.card_action(shot, "pin")), "internal");
+    assert_eq!(h.holds(5), [false, true, false, false]);
+    h.ui.set_fail(UiMethod::OpenPin, false);
+    for other in 10..22 {
+        let shot = h.insert_shot(other);
+        assert_eq!(h.card_action(shot, "pin"), Ok(Value::Null));
+    }
+    let refused = h.insert_shot(6);
+    assert_eq!(code(h.card_action(refused, "pin")), "limit-reached");
+    assert_eq!(h.toasts(), [ToastKey::TooManyPins]);
+    assert_eq!(h.holds(6), [false, true, false, false]);
+    assert_eq!(h.state().pins.len(), 12);
+}
+
+#[test]
+fn the_overlay_pins_the_exported_selection_and_copies_and_saves_nothing() {
+    let h = harness(PermissionState::Granted);
+    let capture = h.start_capture();
+    let folder = h.pictures();
+    let mut finish = changed(meta(capture, 1, 8, 4), "", "action", json!("pin"));
+    finish["rect"] = json!({"x": 30, "y": 20, "width": 8, "height": 4});
+    let outcome = h
+        .finish("overlay-1", Some(finish), vec![200; 8 * 4 * 4], None)
+        .unwrap();
+    let shot = outcome["shotId"].as_u64().unwrap();
+    assert_eq!(h.state().driver.active_capture(), None);
+    assert_eq!(h.ui.count(UiMethod::CloseOverlays), 1);
+    let entry = h.state().pins.get(PinId(1)).unwrap();
+    assert_eq!(entry.shot, ShotId(shot));
+    assert_eq!(
+        entry.frame,
+        LogicalRect {
+            x: 15.0,
+            y: 10.0,
+            width: 4.0,
+            height: 2.0
+        }
+    );
+    assert!(h.clipboard.writes().is_empty());
+    assert_eq!(std::fs::read_dir(folder).unwrap().count(), 0);
+    assert_eq!(h.ui.count(UiMethod::ShowQuickCard), 0);
+    let recents = h.state().recents.list();
+    assert_eq!(recents.len(), 1);
+    assert_eq!(recents[0].id, ShotId(shot));
+    assert_eq!(h.holds(shot), [true, false, false, false]);
+}
+
+#[test]
+fn pin_zoom_scales_the_pin_around_the_pointer_and_answers_the_scale_in_use() {
+    let h = harness(PermissionState::Granted);
+    let id = h.pin(5);
+    let frame = h.state().pins.get(id).unwrap().frame;
+    let zoom = |scale: f64, x: f64, y: f64| {
+        h.invoke(
+            "pin-1",
+            "pin_zoom",
+            json!({"scale": scale, "anchorX": x, "anchorY": y}),
+        )
+    };
+    assert_eq!(zoom(3.0, 1.0, 0.0), Ok(json!({"scale": 3.0})));
+    let entry = h.state().pins.get(id).unwrap();
+    assert_eq!(
+        entry.frame,
+        LogicalRect {
+            x: frame.x - 6.0,
+            y: frame.y,
+            width: 9.0,
+            height: 6.0
+        }
+    );
+    assert_eq!(h.shell.calls(), ["zoom_pin:1"]);
+    assert_eq!(zoom(100.0, 0.0, 1.0), Ok(json!({"scale": 8.0})));
+    assert_eq!(zoom(0.01, 0.0, 1.0), Ok(json!({"scale": 0.1})));
+
+    let app = h.app.handle().clone();
+    *h.shell.before_zoom.lock().unwrap() = Some(Box::new(move || {
+        pin_windows::on_destroyed(&app, PinId(1));
+    }));
+    assert_eq!(code(zoom(2.0, 0.5, 0.5)), "not-found");
+}
+
+#[test]
+fn pin_drag_and_menu_reach_the_window_of_the_caller_in_the_current_language() {
+    let h = harness(PermissionState::Granted);
+    h.pin(5);
+    h.pin(6);
+    let run = |label: &str, cmd: &str| h.invoke(label, cmd, json!({}));
+    assert_eq!(run("pin-2", "pin_drag_start"), Ok(Value::Null));
+    assert_eq!(run("pin-1", "pin_menu"), Ok(Value::Null));
+    h.invoke(
+        "settings",
+        "settings_update",
+        json!({"patch": {"op": "setLanguage", "value": "tr"}}),
+    )
+    .unwrap();
+    assert_eq!(run("pin-2", "pin_menu"), Ok(Value::Null));
+    let calls: Vec<String> = h
+        .shell
+        .calls()
+        .into_iter()
+        .filter(|call| call.contains("pin"))
+        .collect();
+    assert_eq!(
+        calls,
+        [
+            "drag_pin:2",
+            "pin_menu:1:Copy|Save|Edit|Close",
+            "pin_menu:2:Kopyala|Kaydet|Düzenle|Kapat",
+        ]
+    );
+}
+
+#[test]
+fn pin_actions_copy_save_edit_and_close_the_pinned_image() {
+    let h = harness(PermissionState::Granted);
+    let id = h.pin(5);
+    assert_eq!(h.pin_action("copy"), Ok(Value::Null));
+    assert_eq!(h.clipboard.writes().len(), 1);
+
+    let folder = h.pictures();
+    let settings = h.state().settings.get();
+    assert_eq!(h.pin_action("save"), Ok(Value::Null));
+    assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1);
+    assert_eq!(h.state().settings.get(), settings);
+    assert_eq!(h.clipboard.writes().len(), 1);
+
+    assert_eq!(h.pin_action("edit"), Ok(Value::Null));
+    assert_eq!(h.holds(5), [true, false, true, false]);
+    assert_eq!(h.pin_action("edit"), Ok(Value::Null));
+    assert_eq!(h.ui.count(UiMethod::OpenEditor), 1);
+    assert_eq!(h.ui.count(UiMethod::FocusEditor), 1);
+    assert_eq!(h.ui.count(UiMethod::ClosePin), 0);
+
+    assert_eq!(h.pin_action("close"), Ok(Value::Null));
+    assert_eq!(h.ui.calls().last(), Some(&UiCall::ClosePin { id }));
+    assert!(h.toasts().is_empty());
+}
+
+#[test]
+fn a_failed_pin_action_answers_its_code_and_shows_one_toast() {
+    let h = harness(PermissionState::Granted);
+    h.pin(5);
+    h.clipboard.set_fail(Some(ClipboardError::Unavailable));
+    assert_eq!(code(h.pin_action("copy")), "clipboard-failed");
+    assert_eq!(h.toasts(), [ToastKey::ClipboardFailed]);
+
+    let folder = h.pictures();
+    std::fs::remove_dir_all(&folder).unwrap();
+    std::fs::write(&folder, b"not a folder").unwrap();
+    assert_eq!(code(h.pin_action("save")), "save-failed");
+    assert_eq!(h.toasts()[1..], [ToastKey::SaveFailed]);
+
+    h.ui.set_fail(UiMethod::OpenEditor, true);
+    assert_eq!(code(h.pin_action("edit")), "internal");
+    assert_eq!(h.toasts()[2..], [ToastKey::CaptureFailed]);
+    h.ui.set_fail(UiMethod::OpenEditor, false);
+
+    h.ui.set_fail(UiMethod::ClosePin, true);
+    assert_eq!(code(h.pin_action("close")), "internal");
+    assert_eq!(h.toasts()[3..], [ToastKey::CaptureFailed]);
+
+    for shot in 1..=4 {
+        h.dirty_editor(shot);
+    }
+    assert_eq!(code(h.pin_action("edit")), "limit-reached");
+    assert_eq!(h.toasts()[4..], [ToastKey::TooManyEditors]);
+    assert_eq!(h.holds(5), [true, false, false, false]);
+}
+
+#[test]
+fn the_pin_menu_acts_on_its_pin_and_the_tray_ignores_it() {
+    let h = harness(PermissionState::Granted);
+    h.pin(5);
+    h.pin(6);
+    let pick = |id: &str| pin_windows::on_menu(h.app.handle(), &MenuId::new(id));
+    let before = h.ui.calls();
+    for id in ["pin-1-close", "pin-1-edit", "pin-2-copy"] {
+        tray::on_menu(h.app.handle(), MenuId::new(id));
+    }
+    for id in ["settings", "recent-5", "pin-1", "pin-01-close"] {
+        pick(id);
+    }
+    pick("pin-2-edit");
+    assert!(h.wait_for(UiMethod::OpenEditor));
+    pick("pin-1-close");
+    assert!(h.wait_for(UiMethod::ClosePin));
+    assert_eq!(
+        h.ui.calls()[before.len()..],
+        [
+            UiCall::OpenEditor {
+                id: EditorId(1),
+                shot: ShotId(6)
+            },
+            UiCall::ClosePin { id: PinId(1) },
+        ]
+    );
+    assert!(h.clipboard.writes().is_empty());
+}
+
+#[test]
+fn a_pin_window_reports_where_it_is_and_frees_its_image_when_it_is_gone() {
+    let h = harness(PermissionState::Granted);
+    let id = h.pin(5);
+    let placed = h.state().pins.get(id).unwrap().frame;
+    assert!(placed.x > 1.0 && placed.y > 1.0, "{placed:?}");
+    let event = |event: WindowEvent| pin_windows::on_window_event(h.app.handle(), id, &event);
+    event(WindowEvent::Focused(true));
+    assert_eq!(h.state().pins.get(id).unwrap().frame, placed);
+    event(WindowEvent::Moved(PhysicalPosition::new(700, 800)));
+    let moved = h.state().pins.get(id).unwrap().frame;
+    assert_eq!(
+        moved,
+        LogicalRect {
+            x: 0.0,
+            y: 0.0,
+            ..placed
+        }
+    );
+    assert!(h.state().shots.get(ShotId(5)).is_some());
+    event(WindowEvent::Destroyed);
+    assert!(h.state().pins.is_empty());
+    assert!(h.state().shots.get(ShotId(5)).is_none());
+    event(WindowEvent::Destroyed);
+}
+
+#[test]
+fn a_language_change_reaches_a_pin_window() {
+    let h = harness(PermissionState::Granted);
+    h.pin(5);
+    let changes = h.window_events("pin-1", "settings:changed");
+    let view = h
+        .invoke(
+            "settings",
+            "settings_update",
+            json!({"patch": {"op": "setLanguage", "value": "tr"}}),
+        )
+        .unwrap();
+    assert_eq!(*changes.lock().unwrap(), [view]);
+    let info = h.invoke("pin-1", "app_info", json!({})).unwrap();
+    assert_eq!(info["locale"], json!("tr"));
+    let pin = h.invoke("pin-1", "pin_open", json!({})).unwrap();
+    assert_eq!(pin["title"], json!("Sabitlenmiş ekran görüntüsü"));
+    assert_eq!(
+        h.invoke(
+            "pin-1",
+            "report_frontend_error",
+            json!({"code": "error.internal", "where": "pin"})
         ),
         Ok(Value::Null)
     );
