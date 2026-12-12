@@ -48,6 +48,7 @@ const rustKeys = [
   'dialog.startupFailed.body',
   ...['title', 'body', 'save', 'discard', 'cancel'].map((k) => `dialog.unsaved.${k}`),
   ...['title', 'body', 'confirm', 'cancel'].map((k) => `dialog.quit.${k}`),
+  ...['copy', 'save', 'edit', 'close', 'image'].map((k) => `pin.${k}`),
 ];
 
 const settingsGeneral = [
@@ -143,6 +144,7 @@ const inventory = [
     'settingsReset',
     'imageInvalid',
     'tooManyEditors',
+    'tooManyPins',
     'action.chooseFolder',
     'dismiss',
   ].map((t) => `toast.${t}`),

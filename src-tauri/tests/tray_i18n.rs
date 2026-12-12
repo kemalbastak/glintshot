@@ -7,7 +7,7 @@ use glintshot_core::system::PermissionState;
 use glintshot_core::tray_model::{MenuEntry, MenuItemId, TrayState, build_menu};
 
 const NOW: u64 = 1_800_000_000_000;
-const RUST_PREFIXES: [&str; 4] = ["tray.", "time.", "window.", "dialog."];
+const RUST_PREFIXES: [&str; 5] = ["tray.", "time.", "window.", "dialog.", "pin."];
 
 fn full_state() -> TrayState {
     let recent = |id: u64, age_ms: u64| RecentEntry {
@@ -55,7 +55,7 @@ fn every_rust_key_exists_in_both_catalogs() {
 }
 
 #[test]
-fn rust_keys_list_every_tray_time_window_and_dialog_key() {
+fn rust_keys_list_every_tray_time_window_dialog_and_pin_key() {
     let en = catalog(Locale::En).unwrap();
     let mut missing: Vec<&str> = en
         .keys()

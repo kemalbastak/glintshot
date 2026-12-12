@@ -13,6 +13,7 @@ pub mod i18n;
 pub mod image_ops;
 pub mod image_probe;
 pub mod ocr;
+pub mod pin;
 pub mod post_capture;
 pub mod quick_card;
 pub mod recents;

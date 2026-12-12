@@ -31,6 +31,11 @@
   "dialog.quit.body": "{n} image has unsaved changes. | {n} images have unsaved changes.",
   "dialog.quit.confirm": "Quit without saving",
   "dialog.quit.cancel": "Cancel",
+  "pin.copy": "Copy",
+  "pin.save": "Save",
+  "pin.edit": "Edit",
+  "pin.close": "Close",
+  "pin.image": "Pinned screenshot",
 
   "overlay.toolbar": "Annotation tools",
   "overlay.cancel": "Cancel",
@@ -118,6 +123,7 @@
   "toast.settingsReset": "Settings couldn't be read and were reset to defaults",
   "toast.imageInvalid": "This image can't be inserted. Use a PNG, JPEG or WebP up to 50 megapixels.",
   "toast.tooManyEditors": "Close an editor first. Up to 4 can be open.",
+  "toast.tooManyPins": "Close a pin first. Up to 12 can be open.",
   "toast.action.chooseFolder": "Choose folder…",
   "toast.dismiss": "Dismiss",
 

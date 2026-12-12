@@ -34,6 +34,11 @@ pub const RUST_KEYS: &[&str] = &[
     "dialog.quit.body",
     "dialog.quit.confirm",
     "dialog.quit.cancel",
+    "pin.copy",
+    "pin.save",
+    "pin.edit",
+    "pin.close",
+    "pin.image",
 ];
 
 pub fn catalog(locale: Locale) -> Result<Catalog, I18nError> {

@@ -31,6 +31,11 @@
   "dialog.quit.body": "{n} görüntüde kaydedilmemiş değişiklik var.",
   "dialog.quit.confirm": "Kaydetmeden çık",
   "dialog.quit.cancel": "İptal",
+  "pin.copy": "Kopyala",
+  "pin.save": "Kaydet",
+  "pin.edit": "Düzenle",
+  "pin.close": "Kapat",
+  "pin.image": "Sabitlenmiş ekran görüntüsü",
 
   "overlay.toolbar": "Not araçları",
   "overlay.cancel": "İptal",
@@ -118,6 +123,7 @@
   "toast.settingsReset": "Ayarlar okunamadı ve varsayılanlara sıfırlandı",
   "toast.imageInvalid": "Bu resim eklenemiyor. En fazla 50 megapiksel PNG, JPEG veya WebP kullan.",
   "toast.tooManyEditors": "Önce bir düzenleyiciyi kapat. En fazla 4 tane açılabilir.",
+  "toast.tooManyPins": "Önce bir sabiti kapat. En fazla 12 tane açılabilir.",
   "toast.action.chooseFolder": "Klasör seç…",
   "toast.dismiss": "Kapat",
 
