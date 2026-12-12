@@ -60,6 +60,7 @@ it('fills the window with the image on a transparent page that cannot scroll', a
 it.each([
   [100.5, 50.5, 1],
   [150.75, 75.75, 1.5],
+  [24.5, 8.5, 1],
 ])('keeps an image of %d × %d at its size in a window that was rounded up', async (...of) => {
   const [width, height, scale] = of;
   opened = { ...view, logicalWidth: width / scale, logicalHeight: height / scale, scale };

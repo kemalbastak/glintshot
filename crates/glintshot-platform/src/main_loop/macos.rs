@@ -38,7 +38,8 @@ mod tests {
     use std::time::Duration;
 
     use objc2_core_foundation::{
-        CFAbsoluteTimeGetCurrent, CFRetained, CFRunLoopTimer, CFString, kCFRunLoopDefaultMode,
+        CFAbsoluteTimeGetCurrent, CFRetained, CFRunLoopActivity, CFRunLoopObserver,
+        CFRunLoopRunResult, CFRunLoopTimer, CFString, kCFRunLoopDefaultMode,
     };
 
     use super::*;
@@ -81,19 +82,27 @@ mod tests {
     #[test]
     fn a_job_that_tracks_in_its_own_mode_lets_jobs_of_other_threads_run() {
         let here = loop_that_stays_open();
-        here.add_common_mode(Some(&CFString::from_static_str("tracking")));
+        let tracking = CFString::from_static_str("tracking");
+        here.add_common_mode(Some(&tracking));
         let steps = Steps::default();
-        let (opened, is_open) = channel();
+        let (sleeps, is_asleep) = channel();
+        let before_sleep =
+            RcBlock::new(move |_: *mut CFRunLoopObserver, _| sleeps.send(()).unwrap());
+        let before_waiting = CFRunLoopActivity::BeforeWaiting.0;
+        let observer = unsafe {
+            CFRunLoopObserver::with_handler(None, before_waiting, false, 0, Some(&before_sleep))
+        };
+        here.add_observer(observer.as_deref(), Some(&tracking));
 
         let seen = Arc::clone(&steps);
         perform_on(
             &here,
             Box::new(move || {
                 step(&seen, "menu opens");
-                opened.send(()).unwrap();
                 let tracking = CFString::from_static_str("tracking");
-                CFRunLoop::run_in_mode(Some(&tracking), LIMIT_S, false);
-                step(&seen, "menu closes");
+                let ended = CFRunLoop::run_in_mode(Some(&tracking), LIMIT_S, false);
+                let in_time = ended == CFRunLoopRunResult::Stopped;
+                step(&seen, if in_time { "menu closes" } else { "time is up" });
                 stop();
             }),
         );
@@ -101,7 +110,7 @@ mod tests {
         let seen = Arc::clone(&steps);
         let shared = Shared(here);
         let other = thread::spawn(move || {
-            is_open
+            is_asleep
                 .recv_timeout(Duration::from_secs_f64(LIMIT_S))
                 .unwrap();
             shared.perform(Box::new(move || {
