@@ -185,11 +185,12 @@ flushed with `getImageData`, over 120 frames at the end of the stroke. WebKit ro
 ## Spike S4: idle memory
 
 Status: **idle after launch passes; memory after captures fails NFR-M1-5**. Decision rule: more than
-150 MB after 5 minutes idle → lazy overlays for the monitors without the cursor. The idle value is
-133.5 MB, so the rule is not triggered.
+150 MB after 5 minutes idle → lazy overlays for the monitors without the cursor. With the quick-card
+page the idle value is 145.5 MB and 140.4 MB in two runs, so the rule is not triggered, but the margin
+is only 4.5 MB in the worse run.
 
-`footprint` (`phys_footprint`) in MB, two overlays and the quick-card window, settings closed. The
-quick-card page did not exist yet, so its window was empty and the total will rise with task 12.
+`footprint` (`phys_footprint`) in MB, two overlays and the quick-card window, settings closed. In runs 1
+and 2 the quick-card page did not exist yet, so its window was empty. Runs 3 and 4 have the page.
 
 | Moment                              | Rust core | GPU | Networking | Quick card | Overlay A | Overlay B | Total |
 | ----------------------------------- | --------- | --- | ---------- | ---------- | --------- | --------- | ----- |
@@ -197,6 +198,18 @@ quick-card page did not exist yet, so its window was empty and the total will ri
 | Run 1: 10 captures, then 30 s       | 22        | 19  | 5.5        | 13         | 144       | 96        | 299.5 |
 | Run 2: 80 captures, then 10 s       | 66        | 19  | 5.5        | 13         | 178       | 87        | 368.5 |
 | Run 2: 80 captures, then 5 min idle | 21        | 19  | 5.5        | 13         | 179       | 102       | 339.5 |
+| Run 3: 5 min idle, no capture yet   | 27        | 13  | 5.5        | 18         | 49        | 33        | 145.5 |
+| Run 4: 5 min idle, no capture yet   | 27        | 8.9 | 5.5        | 18         | 48        | 33        | 140.4 |
+
+Runs 3 and 4 used a harness rebuilt from commit fb32c07. They differ from runs 1 and 2 in more than the
+page, so the 7 to 12 MB difference is not the cost of the page alone:
+
+- Both displays were asleep and the system reported no monitors. The monitor layout was a fixed copy of
+  the two displays under S1. Repeat the idle run with the displays awake: pending (manual).
+- The capturer was the core mock, and the single-instance plugin was left out.
+- `footprint` does not name the pages. The three WebContent processes were matched to the columns by
+  size, in line with runs 1 and 2.
+- Memory after captures was not measured again.
 
 NFR-M1-5 wants memory back within 20 MB of the baseline after 10 captures. It stays 166 MB above.
 
@@ -251,3 +264,20 @@ Security › Screen Recording and start it again:
 | M-EDIT-KEYS | ⌘W, ⌘M and ⌘H do nothing while an overlay is open                                                 | pending |
 | M-EDIT-KEYS | ⌘A outside the text area does not select toolbar or hint text                                     | pending |
 | D-M1-8      | Two or three monitors, mixed scale, a monitor to the left of the primary one                      | pending |
+
+## Manual checks for the quick card, settings and onboarding
+
+Start the app as described above.
+
+| Check             | What to do                                                                                                | Result  |
+| ----------------- | --------------------------------------------------------------------------------------------------------- | ------- |
+| FR-M1-41          | Type in TextEdit while the card appears and disappears: no keystroke is lost and TextEdit stays frontmost | pending |
+| M-CARD-HOVER      | With TextEdit frontmost, hovering the card pauses the 6 s dismiss and leaving resumes it                  | pending |
+| M-PANEL-FRONT     | `Change…` in Settings opens the folder panel in front of all apps                                         | pending |
+| FR-M1-43          | Make the save folder read-only and save; `Choose folder` in the toast opens the panel in front            | pending |
+| FR-M1-44          | Change every setting, quit, start again: the values are kept                                              | pending |
+| FR-M1-9, FR-M1-46 | Switch English, Turkish and System with Settings open: all windows and the tray change without a restart  | pending |
+| FR-M1-47          | Launch at login on creates the plist in `~/Library/LaunchAgents`, off removes it                          | pending |
+| FR-M1-12          | Revoke Screen Recording, press ⌘⇧D: onboarding appears; grant it: the status changes                      | pending |
+| FR-M1-8           | A click on a recent capture in the tray shows the card with that image                                    | pending |
+| M-EDIT-KEYS       | ⌘C, ⌘V, ⌘X, ⌘A and ⌘Z work in the file-name field in Settings                                             | pending |
