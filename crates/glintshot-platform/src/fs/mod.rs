@@ -21,6 +21,10 @@ pub struct StdFs;
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
+pub fn make_file_private(path: &Path) -> io::Result<()> {
+    os::make_file_private(path)
+}
+
 fn sibling_temp(path: &Path, tag: &str) -> Result<PathBuf, FsError> {
     let name = path.file_name().ok_or(FsError::Other {
         kind: ErrorKind::InvalidInput,

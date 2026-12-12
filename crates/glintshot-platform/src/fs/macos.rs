@@ -10,6 +10,10 @@ pub(super) fn make_dir_private(path: &Path) -> io::Result<()> {
     fs::set_permissions(path, Permissions::from_mode(PRIVATE_DIR_MODE))
 }
 
+pub(super) fn make_file_private(path: &Path) -> io::Result<()> {
+    fs::set_permissions(path, Permissions::from_mode(PRIVATE_FILE_MODE))
+}
+
 pub(super) fn private_file(options: &mut OpenOptions) {
     options.mode(PRIVATE_FILE_MODE);
 }

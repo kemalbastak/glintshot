@@ -1,12 +1,18 @@
-use std::path::Path;
+use std::fs::{self, DirEntry};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 
+use glintshot_platform::fs::make_file_private;
 use tracing_appender::non_blocking::WorkerGuard;
 use tracing_appender::rolling::{RollingFileAppender, Rotation};
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::fmt::format::FmtSpan;
 
+const LOG_FILE_PREFIX: &str = "glintshot";
 const MAX_LOG_FILES: usize = 7;
 const DEFAULT_FILTER: &str = "info";
+const SECONDS_PER_DAY: u64 = 86_400;
 
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
@@ -20,14 +26,15 @@ pub enum LoggingError {
 pub fn init(logs_dir: &Path) -> Result<WorkerGuard, LoggingError> {
     let appender = RollingFileAppender::builder()
         .rotation(Rotation::DAILY)
-        .filename_prefix("glintshot")
+        .filename_prefix(LOG_FILE_PREFIX)
         .filename_suffix("log")
         .max_log_files(MAX_LOG_FILES)
         .build(logs_dir)
         .map_err(|_| LoggingError::Appender {
             reason: "rolling_file",
         })?;
-    let (writer, guard) = tracing_appender::non_blocking(appender);
+    let (writer, guard) =
+        tracing_appender::non_blocking(PrivateDailyLog::new(appender, logs_dir, utc_day));
     let filter =
         EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(DEFAULT_FILTER));
     tracing_subscriber::fmt()
@@ -37,7 +44,74 @@ pub fn init(logs_dir: &Path) -> Result<WorkerGuard, LoggingError> {
         .with_ansi(false)
         .try_init()
         .map_err(|_| LoggingError::AlreadyInitialised)?;
+    make_log_files_private(logs_dir);
     Ok(guard)
+}
+
+fn utc_day() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs() / SECONDS_PER_DAY)
+}
+
+struct PrivateDailyLog<W, D> {
+    files: W,
+    logs_dir: PathBuf,
+    day: D,
+    private_since: Option<u64>,
+}
+
+impl<W: Write, D: Fn() -> u64> PrivateDailyLog<W, D> {
+    fn new(files: W, logs_dir: &Path, day: D) -> Self {
+        Self {
+            files,
+            logs_dir: logs_dir.to_path_buf(),
+            day,
+            private_since: None,
+        }
+    }
+}
+
+impl<W: Write, D: Fn() -> u64> Write for PrivateDailyLog<W, D> {
+    fn write(&mut self, line: &[u8]) -> io::Result<usize> {
+        let day_before_write = (self.day)();
+        let written = self.files.write(line)?;
+        if self.private_since != Some((self.day)()) {
+            self.private_since = Some(day_before_write);
+            make_log_files_private(&self.logs_dir);
+        }
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.files.flush()
+    }
+}
+
+fn make_log_files_private(logs_dir: &Path) {
+    let warn = |error: &io::Error| {
+        tracing::warn!(code = "log_file_permissions_failed", kind = ?error.kind());
+    };
+    let entries = match fs::read_dir(logs_dir) {
+        Ok(entries) => entries,
+        Err(error) => return warn(&error),
+    };
+    for entry in entries {
+        if let Err(error) = entry.and_then(|entry| make_log_file_private(&entry)) {
+            warn(&error);
+        }
+    }
+}
+
+fn make_log_file_private(entry: &DirEntry) -> io::Result<()> {
+    let is_log = entry
+        .file_name()
+        .to_string_lossy()
+        .starts_with(LOG_FILE_PREFIX);
+    if is_log && entry.file_type()?.is_file() {
+        make_file_private(&entry.path())?;
+    }
+    Ok(())
 }
 
 pub fn install_panic_hook() {
@@ -57,9 +131,113 @@ pub fn install_panic_hook() {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::{Arc, Mutex};
+
     use glintshot_core::spans::SPAN_HOTKEY;
 
     use super::*;
+
+    #[cfg(unix)]
+    mod private_files {
+        use std::cell::Cell;
+        use std::fs::{OpenOptions, Permissions};
+        use std::os::unix::fs::PermissionsExt;
+
+        use super::*;
+
+        struct PublicDailyFiles<'a> {
+            dir: &'a Path,
+            day: &'a Cell<u64>,
+            day_after_write: Option<u64>,
+        }
+
+        impl Write for PublicDailyFiles<'_> {
+            fn write(&mut self, line: &[u8]) -> io::Result<usize> {
+                let path = self.dir.join(format!("glintshot.{}.log", self.day.get()));
+                if !path.exists() {
+                    fs::write(&path, b"")?;
+                    fs::set_permissions(&path, Permissions::from_mode(0o644))?;
+                }
+                let written = OpenOptions::new().append(true).open(&path)?.write(line)?;
+                if let Some(day) = self.day_after_write.take() {
+                    self.day.set(day);
+                }
+                Ok(written)
+            }
+
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+
+        fn mode(dir: &Path, day: u64) -> u32 {
+            let path = dir.join(format!("glintshot.{day}.log"));
+            fs::metadata(path).unwrap().permissions().mode() & 0o777
+        }
+
+        #[test]
+        fn the_file_of_a_new_day_is_owner_only() {
+            let dir = tempfile::tempdir().unwrap();
+            let day = Cell::new(1);
+            let files = PublicDailyFiles {
+                dir: dir.path(),
+                day: &day,
+                day_after_write: None,
+            };
+            let mut log = PrivateDailyLog::new(files, dir.path(), || day.get());
+            day.set(2);
+            log.write_all(b"after midnight").unwrap();
+            assert_eq!(mode(dir.path(), 2), 0o600);
+        }
+
+        #[test]
+        fn the_file_of_a_new_day_is_owner_only_when_midnight_falls_into_a_write() {
+            let dir = tempfile::tempdir().unwrap();
+            let day = Cell::new(1);
+            let files = PublicDailyFiles {
+                dir: dir.path(),
+                day: &day,
+                day_after_write: Some(2),
+            };
+            let mut log = PrivateDailyLog::new(files, dir.path(), || day.get());
+            log.write_all(b"before midnight").unwrap();
+            log.write_all(b"after midnight").unwrap();
+            assert_eq!(mode(dir.path(), 2), 0o600);
+        }
+    }
+
+    #[derive(Clone, Default)]
+    struct CapturedLog(Arc<Mutex<Vec<u8>>>);
+
+    impl Write for CapturedLog {
+        fn write(&mut self, line: &[u8]) -> io::Result<usize> {
+            self.0.lock().unwrap().write(line)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn log_files_that_cannot_be_made_private_are_reported_without_their_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let captured = CapturedLog::default();
+        let writer = captured.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(move || writer.clone())
+            .with_ansi(false)
+            .finish();
+        tracing::subscriber::with_default(subscriber, || {
+            make_log_files_private(&dir.path().join("missing-logs"));
+        });
+        let log = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
+        assert!(
+            log.contains("WARN") && log.contains("log_file_permissions_failed"),
+            "{log}"
+        );
+        assert!(!log.contains("missing-logs"), "{log}");
+    }
 
     #[test]
     fn init_writes_span_durations_into_the_logs_dir_once() {
