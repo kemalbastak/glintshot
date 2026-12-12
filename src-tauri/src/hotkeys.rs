@@ -6,7 +6,7 @@ use glintshot_core::capture::driver::{CaptureDriver, DriverError, HotkeyService}
 use glintshot_core::settings::{Platform, SettingsStore};
 use glintshot_core::shortcut::{
     Accelerator, HotkeyError, HotkeyReport, ShortcutId, ShortcutRegistrar, UnavailableReason,
-    plugin_string, register_m1,
+    capture_mode, plugin_string, register_captures,
 };
 use glintshot_core::ui_port::UiPort;
 use glintshot_platform::current_platform;
@@ -45,8 +45,8 @@ impl<R: Runtime> ShortcutRegistrar for PluginRegistrar<R> {
         self.app
             .global_shortcut()
             .on_shortcut(combo.as_str(), move |app, _shortcut, event| {
-                if event.state == ShortcutState::Pressed && id == ShortcutId::CaptureArea {
-                    capture_from_hotkey(app);
+                if event.state == ShortcutState::Pressed {
+                    shortcut_pressed(app, id);
                 }
             })
             .map_err(unavailable(combo))
@@ -60,21 +60,19 @@ impl<R: Runtime> ShortcutRegistrar for PluginRegistrar<R> {
     }
 }
 
-fn capture_from_hotkey<R: Runtime>(app: &AppHandle<R>) {
-    if let Some(state) = managed_state(app) {
+pub fn shortcut_pressed<R: Runtime>(app: &AppHandle<R>, id: ShortcutId) {
+    if let Some(mode) = capture_mode(id)
+        && let Some(state) = managed_state(app)
+    {
         let press = state.driver.hotkey_pressed();
-        start_capture(&state, |driver| {
-            driver.dispatch_hotkey(press, CaptureMode::Area)
-        });
+        start_capture(&state, move |driver| driver.dispatch_hotkey(press, mode));
     }
 }
 
-pub fn trigger_capture<R: Runtime>(app: &AppHandle<R>) {
+pub fn trigger_capture<R: Runtime>(app: &AppHandle<R>, mode: CaptureMode) {
     if let Some(state) = managed_state(app) {
-        start_capture(&state, |driver| {
-            driver.dispatch(ControllerEvent::Trigger {
-                mode: CaptureMode::Area,
-            })
+        start_capture(&state, move |driver| {
+            driver.dispatch(ControllerEvent::Trigger { mode })
         });
     }
 }
@@ -106,7 +104,7 @@ pub fn register_with(
     platform: Platform,
     flags: &AppFlags,
 ) -> HotkeyReport {
-    let report = register_m1(registrar, &settings.get().shortcuts, platform);
+    let report = register_captures(registrar, &settings.get().shortcuts, platform);
     flags
         .hotkey_failed
         .store(report.any_failed(), Ordering::SeqCst);
@@ -183,10 +181,19 @@ mod tests {
 
     use glintshot_core::clock::{LocalDateTime, MockClock};
     use glintshot_core::fs_port::mock::MockFs;
+    use glintshot_core::shortcut::CAPTURE_SHORTCUTS;
     use glintshot_core::shortcut::mock::MockRegistrar;
     use glintshot_core::ui_port::mock::{MockUi, UiMethod};
 
     use super::*;
+
+    fn registered_ids(registrar: &MockRegistrar) -> Vec<ShortcutId> {
+        registrar
+            .registered()
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect()
+    }
 
     fn settings() -> Arc<SettingsStore> {
         let clock = MockClock::new(
@@ -213,19 +220,24 @@ mod tests {
     }
 
     #[test]
-    fn startup_registers_only_capture_area() {
+    fn startup_registers_the_four_capture_shortcuts() {
         let registrar = MockRegistrar::new();
         let flags = AppFlags::default();
         flags.hotkey_failed.store(true, Ordering::SeqCst);
         let report = register_with(&registrar, &settings(), Platform::MacOs, &flags);
-        assert_eq!(report.registered, [ShortcutId::CaptureArea]);
-        let registered: Vec<ShortcutId> = registrar
-            .registered()
-            .into_iter()
-            .map(|(id, _)| id)
-            .collect();
-        assert_eq!(registered, [ShortcutId::CaptureArea]);
+        assert_eq!(report.registered, CAPTURE_SHORTCUTS);
+        assert_eq!(registered_ids(&registrar), CAPTURE_SHORTCUTS);
         assert!(!flags.hotkey_failed.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn one_failing_capture_shortcut_sets_hotkey_failed() {
+        let registrar = MockRegistrar::failing_only(&[ShortcutId::CaptureFull]);
+        let flags = AppFlags::default();
+        let report = register_with(&registrar, &settings(), Platform::MacOs, &flags);
+        assert_eq!(report.failed.len(), 1);
+        assert_eq!(registered_ids(&registrar).len(), 3);
+        assert!(flags.hotkey_failed.load(Ordering::SeqCst));
     }
 
     #[test]
@@ -236,13 +248,18 @@ mod tests {
         assert!(flags.hotkey_failed.load(Ordering::SeqCst));
         assert!(matches!(
             report.failed.as_slice(),
-            [(
-                ShortcutId::CaptureArea,
-                HotkeyError::Unavailable {
-                    reason: UnavailableReason::RegistrationFailed,
-                    ..
-                }
-            )]
+            [
+                (
+                    ShortcutId::CaptureArea,
+                    HotkeyError::Unavailable {
+                        reason: UnavailableReason::RegistrationFailed,
+                        ..
+                    }
+                ),
+                _,
+                _,
+                _
+            ]
         ));
     }
 
@@ -262,9 +279,12 @@ mod tests {
         assert!(service.reregister().any_failed());
         assert!(flags.hotkey_failed.load(Ordering::SeqCst));
         registrar.set_fail(None);
-        assert!(!service.reregister().any_failed());
+        for _ in 0..2 {
+            assert_eq!(service.reregister().registered, CAPTURE_SHORTCUTS);
+            assert_eq!(registered_ids(&registrar), CAPTURE_SHORTCUTS);
+        }
         assert!(!flags.hotkey_failed.load(Ordering::SeqCst));
-        assert_eq!(registrar.unregister_calls(), 2);
-        assert_eq!(ui.methods(), [UiMethod::RefreshTray, UiMethod::RefreshTray]);
+        assert_eq!(registrar.unregister_calls(), 3);
+        assert_eq!(ui.methods(), [UiMethod::RefreshTray; 3]);
     }
 }

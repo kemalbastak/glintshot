@@ -1,4 +1,5 @@
-use crate::settings::{Platform, Shortcuts};
+use crate::capture::controller::CaptureMode;
+use crate::settings::{Platform, ShortcutPair, Shortcuts};
 
 #[cfg(any(test, feature = "mock"))]
 pub mod mock;
@@ -172,11 +173,15 @@ pub fn plugin_string(a: &Accelerator) -> String {
     )
 }
 
-pub fn menu_accelerator(a: &Accelerator) -> String {
+pub fn menu_accelerator(a: &Accelerator, platform: Platform) -> String {
     let m = a.modifiers;
+    let cmd = match platform {
+        Platform::MacOs => "CmdOrCtrl",
+        Platform::Windows => "Super",
+    };
     joined(
         [
-            (m.cmd, "CmdOrCtrl"),
+            (m.cmd, cmd),
             (m.ctrl, "Ctrl"),
             (m.alt, "Alt"),
             (m.shift, "Shift"),
@@ -212,20 +217,58 @@ pub trait ShortcutRegistrar: Send + Sync {
     fn unregister_all(&self) -> Result<(), HotkeyError>;
 }
 
-pub fn register_m1(reg: &dyn ShortcutRegistrar, s: &Shortcuts, platform: Platform) -> HotkeyReport {
+pub const CAPTURE_SHORTCUTS: [ShortcutId; 4] = [
+    ShortcutId::CaptureArea,
+    ShortcutId::CaptureWindow,
+    ShortcutId::CaptureFull,
+    ShortcutId::RecaptureLast,
+];
+
+pub fn capture_mode(id: ShortcutId) -> Option<CaptureMode> {
+    match id {
+        ShortcutId::CaptureArea => Some(CaptureMode::Area),
+        ShortcutId::CaptureWindow => Some(CaptureMode::Window),
+        ShortcutId::CaptureFull => Some(CaptureMode::Full),
+        ShortcutId::RecaptureLast => Some(CaptureMode::Recapture),
+        ShortcutId::CaptureText
+        | ShortcutId::ClipboardHistory
+        | ShortcutId::OpenRecent
+        | ShortcutId::PasteNextQueued => None,
+    }
+}
+
+pub fn register_captures(
+    reg: &dyn ShortcutRegistrar,
+    s: &Shortcuts,
+    platform: Platform,
+) -> HotkeyReport {
     let mut report = HotkeyReport::default();
-    let id = ShortcutId::CaptureArea;
-    let Some(raw) = s.capture_area.for_platform(platform) else {
-        return report;
-    };
-    let outcome = parse(raw)
-        .map_err(HotkeyError::from)
-        .and_then(|accel| reg.register(id, &accel));
-    match outcome {
-        Ok(()) => report.registered.push(id),
-        Err(error) => report.failed.push((id, error)),
+    for id in CAPTURE_SHORTCUTS {
+        let Some(raw) = shortcut_pair(s, id).for_platform(platform) else {
+            continue;
+        };
+        let outcome = parse(raw)
+            .map_err(HotkeyError::from)
+            .and_then(|accel| reg.register(id, &accel));
+        match outcome {
+            Ok(()) => report.registered.push(id),
+            Err(error) => report.failed.push((id, error)),
+        }
     }
     report
+}
+
+fn shortcut_pair(s: &Shortcuts, id: ShortcutId) -> &ShortcutPair {
+    match id {
+        ShortcutId::CaptureArea => &s.capture_area,
+        ShortcutId::CaptureWindow => &s.capture_window,
+        ShortcutId::CaptureFull => &s.capture_full,
+        ShortcutId::RecaptureLast => &s.recapture_last,
+        ShortcutId::CaptureText => &s.capture_text,
+        ShortcutId::ClipboardHistory => &s.clipboard_history,
+        ShortcutId::OpenRecent => &s.open_recent,
+        ShortcutId::PasteNextQueued => &s.paste_next_queued,
+    }
 }
 
 #[cfg(test)]
@@ -291,10 +334,51 @@ mod tests {
         for (input, plugin, menu, mac, win) in table {
             let accel = parse(input).unwrap_or_else(|e| panic!("{input}: {e}"));
             assert_eq!(plugin_string(&accel), plugin, "{input}");
-            assert_eq!(menu_accelerator(&accel), menu, "{input}");
+            let mac_menu = menu_accelerator(&accel, Platform::MacOs);
+            assert_eq!(mac_menu, menu, "{input}");
             assert_eq!(display_label(&accel, Platform::MacOs), mac, "{input}");
             assert_eq!(display_label(&accel, Platform::Windows), win, "{input}");
-            assert_eq!(parse(&menu_accelerator(&accel)), Ok(accel), "{input}");
+            for platform in [Platform::MacOs, Platform::Windows] {
+                let text = menu_accelerator(&accel, platform);
+                assert_eq!(parse(&text), Ok(accel), "{input}");
+            }
+        }
+    }
+
+    #[test]
+    fn menu_accelerator_keeps_the_windows_key_on_windows() {
+        let table = [
+            ("Cmd+Shift+D", "CmdOrCtrl+Shift+D", "Super+Shift+D"),
+            ("Ctrl+Shift+D", "Ctrl+Shift+D", "Ctrl+Shift+D"),
+            ("Alt+Cmd+V", "CmdOrCtrl+Alt+V", "Super+Alt+V"),
+        ];
+        for (input, mac, windows) in table {
+            let accel = parse(input).unwrap();
+            assert_eq!(menu_accelerator(&accel, Platform::MacOs), mac, "{input}");
+            assert_eq!(
+                menu_accelerator(&accel, Platform::Windows),
+                windows,
+                "{input}"
+            );
+        }
+    }
+
+    #[test]
+    fn capture_mode_per_shortcut() {
+        use ShortcutId::*;
+        let table = [
+            (CaptureArea, Some(CaptureMode::Area)),
+            (CaptureWindow, Some(CaptureMode::Window)),
+            (CaptureFull, Some(CaptureMode::Full)),
+            (RecaptureLast, Some(CaptureMode::Recapture)),
+            (CaptureText, None),
+            (ClipboardHistory, None),
+            (OpenRecent, None),
+            (PasteNextQueued, None),
+        ];
+        for (id, mode) in table {
+            assert_eq!(capture_mode(id), mode, "{id:?}");
+            assert_eq!(CAPTURE_SHORTCUTS.contains(&id), mode.is_some(), "{id:?}");
         }
     }
 
@@ -318,48 +402,73 @@ mod tests {
     }
 
     #[test]
-    fn register_m1_only_capture_area() {
+    fn register_captures_takes_the_assigned_capture_shortcuts() {
+        let mac = [
+            (ShortcutId::CaptureArea, "Cmd+Shift+D"),
+            (ShortcutId::CaptureWindow, "Alt+Shift+2"),
+            (ShortcutId::CaptureFull, "Alt+Shift+3"),
+            (ShortcutId::RecaptureLast, "Alt+Shift+4"),
+        ];
+        let windows = [(ShortcutId::CaptureArea, "Ctrl+Shift+D")];
         for (platform, expected) in [
-            (Platform::MacOs, "Cmd+Shift+D"),
-            (Platform::Windows, "Ctrl+Shift+D"),
+            (Platform::MacOs, mac.as_slice()),
+            (Platform::Windows, windows.as_slice()),
         ] {
             let reg = MockRegistrar::new();
-            let report = register_m1(&reg, &shortcuts(), platform);
-            assert_eq!(report.registered, vec![ShortcutId::CaptureArea]);
-            assert!(report.failed.is_empty());
+            let report = register_captures(&reg, &shortcuts(), platform);
+            let expected: Vec<(ShortcutId, Accelerator)> = expected
+                .iter()
+                .map(|(id, raw)| (*id, parse(raw).unwrap()))
+                .collect();
+            let ids: Vec<ShortcutId> = expected.iter().map(|(id, _)| *id).collect();
+            assert_eq!(report.registered, ids);
             assert!(!report.any_failed());
-            assert_eq!(
-                reg.registered(),
-                vec![(ShortcutId::CaptureArea, parse(expected).unwrap())]
-            );
+            assert_eq!(reg.registered(), expected);
         }
     }
 
     #[test]
-    fn failing_registrar_sets_failed() {
-        let reg = MockRegistrar::failing(UnavailableReason::RegistrationFailed);
-        let report = register_m1(&reg, &shortcuts(), Platform::MacOs);
+    fn one_failing_shortcut_leaves_the_other_three_registered() {
+        let reg = MockRegistrar::failing_only(&[ShortcutId::CaptureFull]);
+        let report = register_captures(&reg, &shortcuts(), Platform::MacOs);
         assert!(report.any_failed());
-        assert!(report.registered.is_empty());
+        assert_eq!(
+            report.registered,
+            [
+                ShortcutId::CaptureArea,
+                ShortcutId::CaptureWindow,
+                ShortcutId::RecaptureLast
+            ]
+        );
         assert_eq!(
             report.failed,
-            vec![(
-                ShortcutId::CaptureArea,
+            [(
+                ShortcutId::CaptureFull,
                 HotkeyError::Unavailable {
-                    shortcut: "super+shift+KeyD".to_owned(),
+                    shortcut: "alt+shift+Digit3".to_owned(),
                     reason: UnavailableReason::RegistrationFailed,
                 }
             )]
         );
+        assert_eq!(reg.registered().len(), 3);
+    }
+
+    #[test]
+    fn failing_registrar_reports_every_capture_shortcut() {
+        let reg = MockRegistrar::failing(UnavailableReason::RegistrationFailed);
+        let report = register_captures(&reg, &shortcuts(), Platform::MacOs);
+        assert!(report.registered.is_empty());
+        let failed: Vec<ShortcutId> = report.failed.iter().map(|(id, _)| *id).collect();
+        assert_eq!(failed, CAPTURE_SHORTCUTS);
         assert!(reg.registered().is_empty());
     }
 
     #[test]
-    fn invalid_capture_area_reports_typed_error() {
+    fn an_invalid_shortcut_reports_a_typed_error_and_keeps_the_others() {
         let mut s = shortcuts();
         s.capture_area.mac = Some("Cmd+Shift".to_owned());
         let reg = MockRegistrar::new();
-        let report = register_m1(&reg, &s, Platform::MacOs);
+        let report = register_captures(&reg, &s, Platform::MacOs);
         assert_eq!(
             report.failed,
             vec![(
@@ -367,15 +476,16 @@ mod tests {
                 HotkeyError::Invalid(ShortcutError::NoKey)
             )]
         );
-        assert!(reg.registered().is_empty());
+        assert_eq!(report.registered, CAPTURE_SHORTCUTS[1..]);
+        assert_eq!(reg.registered().len(), 3);
     }
 
     #[test]
-    fn unassigned_capture_area_registers_nothing() {
+    fn unassigned_shortcuts_register_nothing() {
         let mut s = shortcuts();
         s.capture_area.win = None;
         let reg = MockRegistrar::new();
-        let report = register_m1(&reg, &s, Platform::Windows);
+        let report = register_captures(&reg, &s, Platform::Windows);
         assert_eq!(report, HotkeyReport::default());
         assert!(reg.registered().is_empty());
     }
@@ -383,7 +493,7 @@ mod tests {
     #[test]
     fn mock_unregister_all_clears() {
         let reg = MockRegistrar::new();
-        register_m1(&reg, &shortcuts(), Platform::MacOs);
+        register_captures(&reg, &shortcuts(), Platform::MacOs);
         assert_eq!(reg.unregister_all(), Ok(()));
         assert!(reg.registered().is_empty());
         assert_eq!(reg.unregister_calls(), 1);

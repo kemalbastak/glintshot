@@ -98,12 +98,12 @@ pub fn rebuild<R: Runtime>(app: &AppHandle<R>) -> Result<(), UiError> {
     tray.set_menu(Some(menu)).map_err(failed("tray_set_menu"))
 }
 
-fn on_menu<R: Runtime>(app: &AppHandle<R>, id: MenuId) {
+pub fn on_menu<R: Runtime>(app: &AppHandle<R>, id: MenuId) {
     let Some(item) = parse_menu_id(id.as_ref()) else {
         return;
     };
     match menu_action(&item) {
-        MenuAction::Trigger => hotkeys::trigger_capture(app),
+        MenuAction::Trigger(mode) => hotkeys::trigger_capture(app, mode),
         MenuAction::OpenSettings => window_manager::open_settings_from(app),
         MenuAction::OpenOnboarding => {
             if let Some(state) = managed_state(app)

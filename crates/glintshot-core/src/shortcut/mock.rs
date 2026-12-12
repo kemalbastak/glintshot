@@ -8,6 +8,7 @@ use super::{
 struct RegistrarState {
     registered: Vec<(ShortcutId, Accelerator)>,
     fail: Option<UnavailableReason>,
+    failing_ids: Vec<ShortcutId>,
     unregister_calls: u32,
 }
 
@@ -24,6 +25,12 @@ impl MockRegistrar {
     pub fn failing(reason: UnavailableReason) -> Self {
         let reg = Self::new();
         reg.set_fail(Some(reason));
+        reg
+    }
+
+    pub fn failing_only(ids: &[ShortcutId]) -> Self {
+        let reg = Self::new();
+        reg.lock().failing_ids = ids.to_vec();
         reg
     }
 
@@ -47,7 +54,11 @@ impl MockRegistrar {
 impl ShortcutRegistrar for MockRegistrar {
     fn register(&self, id: ShortcutId, accel: &Accelerator) -> Result<(), HotkeyError> {
         let mut state = self.lock();
-        if let Some(reason) = state.fail {
+        let scripted = state
+            .failing_ids
+            .contains(&id)
+            .then_some(UnavailableReason::RegistrationFailed);
+        if let Some(reason) = state.fail.or(scripted) {
             return Err(HotkeyError::Unavailable {
                 shortcut: plugin_string(accel),
                 reason,

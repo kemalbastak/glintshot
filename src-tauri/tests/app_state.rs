@@ -4,14 +4,18 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
 
 use glintshot_app::app_state::{AppState, StateParts, assemble_state};
+use glintshot_app::hotkeys::shortcut_pressed;
 use glintshot_app::paths::AppPaths;
 use glintshot_app::scheduler::deliver;
 use glintshot_app::setup::show_settings_reset;
-use glintshot_app::{TestDeps, build_app};
+use glintshot_app::{TestDeps, build_app, tray};
 use glintshot_core::app_state::LastArea;
-use glintshot_core::capture::controller::{CaptureMode, ControllerEvent, FinishAction, ToastKey};
+use glintshot_core::capture::controller::{
+    CaptureMode, ControllerEvent, FinishAction, OverlayMode, ToastKey,
+};
 use glintshot_core::capture::export::FinishMeta;
 use glintshot_core::capture::mock::{MockCapturer, layout_of, monitor};
 use glintshot_core::capture::{CaptureError, CaptureId};
@@ -22,7 +26,9 @@ use glintshot_core::fs_port::mock::{FsOp, MockFs};
 use glintshot_core::geometry::{MonitorId, PhysRect};
 use glintshot_core::i18n::Locale;
 use glintshot_core::settings::Platform;
+use glintshot_core::shortcut::ShortcutId;
 use glintshot_core::shortcut::mock::MockRegistrar;
+use glintshot_core::shots::{ShotId, ShotSource};
 use glintshot_core::system::PermissionState;
 use glintshot_core::system::mock::{
     MockAppInfo, MockAutostart, MockPermissions, MockSound, MockSystemEvents,
@@ -31,8 +37,9 @@ use glintshot_core::ui_port::ScheduledEvent;
 use glintshot_core::ui_port::mock::{MockScheduler, MockUi, UiCall, UiMethod};
 use glintshot_platform::fs::StdFs;
 use glintshot_platform::{MainThreadRunner, PlatformServices, QueuedRunner};
-use tauri::Manager;
-use tauri::test::{mock_builder, mock_context, noop_assets};
+use tauri::menu::MenuId;
+use tauri::test::{MockRuntime, mock_builder, mock_context, noop_assets};
+use tauri::{AppHandle, Manager};
 
 const LOCAL: LocalDateTime = LocalDateTime {
     year: 2026,
@@ -202,6 +209,91 @@ fn a_shot_on_a_monitor_added_after_the_start_gets_its_scale() {
     };
     let shot = state.post.build_shot(&meta, vec![9; 4], None).unwrap();
     assert_eq!(shot.scale.to_bits(), 3.0_f64.to_bits());
+}
+
+#[derive(Debug, PartialEq)]
+enum Outcome {
+    Overlay(OverlayMode),
+    Direct(ShotSource),
+}
+
+#[allow(clippy::unwrap_used)]
+fn outcome_of(start: impl FnOnce(&AppHandle<MockRuntime>)) -> Option<Outcome> {
+    let dir = tempfile::tempdir().unwrap();
+    let ui = Arc::new(MockUi::new());
+    let layout = layout_of(vec![monitor(1, 0.0, 20.0, 10.0, 2.0)]);
+    let area = LastArea {
+        monitor_id: MonitorId(1),
+        monitor_name: "Mock 1".to_owned(),
+        monitor_size: layout.monitors()[0].physical,
+        rect: PhysRect {
+            x: 4,
+            y: 2,
+            width: 12,
+            height: 6,
+        },
+        scale: 2.0,
+    };
+    let mut parts = parts(dir.path(), Arc::clone(&ui), None);
+    parts.services.capturer = Arc::new(MockCapturer::new(layout));
+    let state = assemble_state(parts).unwrap();
+    state
+        .app_state
+        .update(|s| s.last_area = Some(area))
+        .unwrap();
+    let app = build_app(mock_builder(), Some(TestDeps { state }))
+        .build(mock_context(noop_assets()))
+        .unwrap();
+    start(app.handle());
+    let state = app.state::<AppState>();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < deadline {
+        let presented = ui.calls().into_iter().find_map(|call| match call {
+            UiCall::PresentOverlays { mode, .. } => Some(Outcome::Overlay(mode)),
+            _ => None,
+        });
+        let delivered = state
+            .shots
+            .get(ShotId(1))
+            .map(|s| Outcome::Direct(s.source));
+        if let Some(outcome) = presented.or(delivered) {
+            return Some(outcome);
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    None
+}
+
+#[test]
+fn each_tray_capture_row_starts_its_mode() {
+    for (row, outcome) in [
+        ("capture-area", Outcome::Overlay(OverlayMode::Area)),
+        ("capture-window", Outcome::Overlay(OverlayMode::Window)),
+        ("capture-full", Outcome::Direct(ShotSource::Full)),
+        ("recapture-last", Outcome::Direct(ShotSource::Recapture)),
+    ] {
+        let seen = outcome_of(|app| tray::on_menu(app, MenuId::new(row)));
+        assert_eq!(seen, Some(outcome), "{row}");
+    }
+}
+
+#[test]
+fn each_capture_shortcut_starts_its_mode() {
+    for (id, outcome) in [
+        (ShortcutId::CaptureArea, Outcome::Overlay(OverlayMode::Area)),
+        (
+            ShortcutId::CaptureWindow,
+            Outcome::Overlay(OverlayMode::Window),
+        ),
+        (ShortcutId::CaptureFull, Outcome::Direct(ShotSource::Full)),
+        (
+            ShortcutId::RecaptureLast,
+            Outcome::Direct(ShotSource::Recapture),
+        ),
+    ] {
+        let seen = outcome_of(|app| shortcut_pressed(app, id));
+        assert_eq!(seen, Some(outcome), "{id:?}");
+    }
 }
 
 #[test]

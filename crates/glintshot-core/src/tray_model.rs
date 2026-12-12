@@ -1,4 +1,5 @@
 use crate::app_state::RecentEntry;
+use crate::capture::controller::CaptureMode;
 use crate::i18n::Translator;
 use crate::recents::MAX_RECENTS;
 use crate::settings::{Platform, ShortcutPair, Shortcuts};
@@ -45,7 +46,7 @@ pub struct TrayState {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuAction {
-    Trigger,
+    Trigger(CaptureMode),
     OpenSettings,
     OpenOnboarding,
     OpenRecent(ShotId),
@@ -78,7 +79,7 @@ pub fn build_menu(
     let accel = |pair: &ShortcutPair| {
         pair.for_platform(state.platform)
             .and_then(|raw| shortcut::parse(raw).ok())
-            .map(|a| menu_accelerator(&a))
+            .map(|a| menu_accelerator(&a, state.platform))
     };
     let mut menu = vec![item(
         MenuItemId::Header,
@@ -112,19 +113,19 @@ pub fn build_menu(
         (
             MenuItemId::CaptureWindow,
             "tray.captureWindow",
-            false,
+            true,
             &shortcuts.capture_window,
         ),
         (
             MenuItemId::CaptureFull,
             "tray.captureFull",
-            false,
+            true,
             &shortcuts.capture_full,
         ),
         (
             MenuItemId::RecaptureLast,
             "tray.recaptureLast",
-            false,
+            true,
             &shortcuts.recapture_last,
         ),
         (
@@ -174,15 +175,15 @@ pub fn build_menu(
 
 pub fn menu_action(id: &MenuItemId) -> MenuAction {
     match id {
-        MenuItemId::CaptureArea => MenuAction::Trigger,
+        MenuItemId::CaptureArea => MenuAction::Trigger(CaptureMode::Area),
+        MenuItemId::CaptureWindow => MenuAction::Trigger(CaptureMode::Window),
+        MenuItemId::CaptureFull => MenuAction::Trigger(CaptureMode::Full),
+        MenuItemId::RecaptureLast => MenuAction::Trigger(CaptureMode::Recapture),
         MenuItemId::WarnShortcuts | MenuItemId::Settings => MenuAction::OpenSettings,
         MenuItemId::WarnPermission => MenuAction::OpenOnboarding,
         MenuItemId::Recent(shot) => MenuAction::OpenRecent(*shot),
         MenuItemId::Quit => MenuAction::Exit,
         MenuItemId::Header
-        | MenuItemId::CaptureWindow
-        | MenuItemId::CaptureFull
-        | MenuItemId::RecaptureLast
         | MenuItemId::ClipboardHistory
         | MenuItemId::RecentHeader
         | MenuItemId::ShowAll => MenuAction::None,
@@ -337,17 +338,17 @@ mod tests {
             vec![
                 item(Header, "Glintshot 0.1.0", false, None),
                 item(CaptureArea, "Capture area", true, Some("CmdOrCtrl+Shift+D")),
-                item(CaptureWindow, "Capture window", false, Some("Alt+Shift+2")),
+                item(CaptureWindow, "Capture window", true, Some("Alt+Shift+2")),
                 item(
                     CaptureFull,
                     "Capture full screen",
-                    false,
+                    true,
                     Some("Alt+Shift+3")
                 ),
                 item(
                     RecaptureLast,
                     "Recapture last area",
-                    false,
+                    true,
                     Some("Alt+Shift+4")
                 ),
                 item(
@@ -383,11 +384,46 @@ mod tests {
             accel(MenuItemId::CaptureArea),
             Some(Some("Ctrl+Shift+D".to_owned()))
         );
-        assert_eq!(accel(MenuItemId::CaptureWindow), Some(None));
+        for id in [
+            MenuItemId::CaptureWindow,
+            MenuItemId::CaptureFull,
+            MenuItemId::RecaptureLast,
+        ] {
+            assert_eq!(accel(id), Some(None), "{id:?}");
+        }
         assert_eq!(
             accel(MenuItemId::ClipboardHistory),
             Some(Some("Ctrl+Shift+V".to_owned()))
         );
+    }
+
+    #[test]
+    fn every_capture_row_is_enabled_on_both_platforms() {
+        use MenuItemId::*;
+        for platform in [Platform::MacOs, Platform::Windows] {
+            let menu = build_menu(&state(platform), &en(), &shortcuts(), NOW);
+            let rows: Vec<(MenuItemId, bool)> = menu
+                .iter()
+                .filter_map(|e| match e {
+                    MenuEntry::Item { id, enabled, .. } => Some((*id, *enabled)),
+                    MenuEntry::Separator => None,
+                })
+                .filter(|(id, _)| !matches!(id, Header | RecentHeader | Recent(_)))
+                .collect();
+            assert_eq!(
+                rows,
+                [
+                    (CaptureArea, true),
+                    (CaptureWindow, true),
+                    (CaptureFull, true),
+                    (RecaptureLast, true),
+                    (ClipboardHistory, false),
+                    (ShowAll, false),
+                    (Settings, true),
+                    (Quit, true),
+                ]
+            );
+        }
     }
 
     #[test]
@@ -547,10 +583,10 @@ mod tests {
             (Header, MenuAction::None),
             (WarnShortcuts, MenuAction::OpenSettings),
             (WarnPermission, MenuAction::OpenOnboarding),
-            (CaptureArea, MenuAction::Trigger),
-            (CaptureWindow, MenuAction::None),
-            (CaptureFull, MenuAction::None),
-            (RecaptureLast, MenuAction::None),
+            (CaptureArea, MenuAction::Trigger(CaptureMode::Area)),
+            (CaptureWindow, MenuAction::Trigger(CaptureMode::Window)),
+            (CaptureFull, MenuAction::Trigger(CaptureMode::Full)),
+            (RecaptureLast, MenuAction::Trigger(CaptureMode::Recapture)),
             (ClipboardHistory, MenuAction::None),
             (RecentHeader, MenuAction::None),
             (Recent(ShotId(7)), MenuAction::OpenRecent(ShotId(7))),
