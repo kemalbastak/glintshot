@@ -1,0 +1,119 @@
+{
+  "space": "points",
+  "ownPid": 4242,
+  "monitors": [
+    {
+      "id": 1,
+      "name": "Built-in Retina Display",
+      "logical": { "x": 0, "y": 0, "width": 1728, "height": 1117 },
+      "physical": { "width": 3456, "height": 2234 },
+      "scale": 2.0,
+      "workArea": null,
+      "isPrimary": true
+    },
+    {
+      "id": 2,
+      "name": "External QHD",
+      "logical": { "x": 1728, "y": 0, "width": 2560, "height": 1440 },
+      "physical": { "width": 2560, "height": 1440 },
+      "scale": 1.0,
+      "workArea": null,
+      "isPrimary": false
+    }
+  ],
+  "windows": [
+    {
+      "case": "menu bar layer",
+      "id": 101,
+      "pid": 88,
+      "bounds": [0, 0, 1728, 38],
+      "overlayLayer": true
+    },
+    {
+      "case": "own quick card",
+      "id": 102,
+      "pid": 4242,
+      "bounds": [1400, 900, 300, 180]
+    },
+    {
+      "case": "inside the 2x monitor",
+      "id": 103,
+      "pid": 501,
+      "bounds": [100, 80, 1200, 900],
+      "target": { "monitor": 1, "rect": { "x": 200, "y": 160, "width": 2400, "height": 1800 } }
+    },
+    {
+      "case": "minimized",
+      "id": 104,
+      "pid": 502,
+      "bounds": [100, 80, 800, 600],
+      "minimized": true
+    },
+    {
+      "case": "not on screen",
+      "id": 105,
+      "pid": 503,
+      "bounds": [100, 80, 800, 600],
+      "onScreen": false
+    },
+    {
+      "case": "zero size",
+      "id": 106,
+      "pid": 504,
+      "bounds": [400, 300, 0, 0]
+    },
+    {
+      "case": "zero height",
+      "id": 107,
+      "pid": 504,
+      "bounds": [400, 300, 200, 0]
+    },
+    {
+      "case": "outside every monitor",
+      "id": 108,
+      "pid": 505,
+      "bounds": [5000, 5000, 300, 200]
+    },
+    {
+      "case": "partly off the bottom left corner",
+      "id": 109,
+      "pid": 506,
+      "bounds": [-200, 900, 800, 600],
+      "target": { "monitor": 1, "rect": { "x": 0, "y": 1800, "width": 1200, "height": 434 } }
+    },
+    {
+      "case": "spans both monitors, mostly on the 1x one",
+      "id": 110,
+      "pid": 507,
+      "bounds": [1600, 200, 900, 600],
+      "target": { "monitor": 2, "rect": { "x": 0, "y": 200, "width": 772, "height": 600 } }
+    },
+    {
+      "case": "larger part on the 1x monitor although the 2x part has more pixels",
+      "id": 111,
+      "pid": 507,
+      "bounds": [1328, 100, 1000, 500],
+      "target": { "monitor": 2, "rect": { "x": 0, "y": 100, "width": 600, "height": 500 } }
+    },
+    {
+      "case": "equal halves go to the lower monitor id",
+      "id": 112,
+      "pid": 508,
+      "bounds": [1628, 0, 200, 400],
+      "target": { "monitor": 1, "rect": { "x": 3256, "y": 0, "width": 200, "height": 800 } }
+    },
+    {
+      "case": "fractional position",
+      "id": 113,
+      "pid": 509,
+      "bounds": [10.5, 20.25, 300.5, 200.5],
+      "target": { "monitor": 1, "rect": { "x": 21, "y": 41, "width": 601, "height": 401 } }
+    },
+    {
+      "case": "less than half a pixel is visible",
+      "id": 114,
+      "pid": 510,
+      "bounds": [-300, 100, 300.1, 200]
+    }
+  ]
+}

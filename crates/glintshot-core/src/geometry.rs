@@ -1,9 +1,13 @@
+mod desktop;
 mod monitor;
 mod placement;
 mod topology;
 
 use serde::{Deserialize, Serialize};
 
+pub use desktop::{
+    DesktopRect, DesktopSpace, SignedPxRect, monitor_at_desktop, to_desktop, to_monitor_px,
+};
 pub use monitor::{MAX_MONITORS, MonitorInfo, MonitorLayout, apply_work_areas, expected_physical};
 pub use placement::{overlay_window_frame, place_quick_card};
 pub use topology::{TopologyDiff, topology_diff};

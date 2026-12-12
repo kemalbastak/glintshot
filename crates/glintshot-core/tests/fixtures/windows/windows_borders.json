@@ -1,0 +1,110 @@
+{
+  "space": "pixels",
+  "ownPid": 9100,
+  "monitors": [
+    {
+      "id": 1,
+      "name": "DISPLAY1",
+      "logical": { "x": 0, "y": 0, "width": 2560, "height": 1440 },
+      "physical": { "width": 3840, "height": 2160 },
+      "scale": 1.5,
+      "workArea": null,
+      "isPrimary": true
+    },
+    {
+      "id": 2,
+      "name": "DISPLAY2",
+      "logical": { "x": -1920, "y": 0, "width": 1920, "height": 1080 },
+      "physical": { "width": 1920, "height": 1080 },
+      "scale": 1.0,
+      "workArea": null,
+      "isPrimary": false
+    },
+    {
+      "id": 3,
+      "name": "DISPLAY3",
+      "logical": { "x": 3072, "y": 0, "width": 1536, "height": 864 },
+      "physical": { "width": 1920, "height": 1080 },
+      "scale": 1.25,
+      "workArea": null,
+      "isPrimary": false
+    }
+  ],
+  "windows": [
+    {
+      "case": "maximized, 7 px border outside the monitor",
+      "id": 201,
+      "pid": 1200,
+      "title": "Document",
+      "appName": "editor.exe",
+      "bounds": [-7, -7, 3854, 2126],
+      "target": { "monitor": 1, "rect": { "x": 0, "y": 0, "width": 3840, "height": 2119 } }
+    },
+    {
+      "case": "snapped left on the 125 % monitor, border reaches the primary",
+      "id": 202,
+      "pid": 1201,
+      "title": "Browser",
+      "appName": "browser.exe",
+      "bounds": [3833, 0, 974, 1087],
+      "target": { "monitor": 3, "rect": { "x": 0, "y": 0, "width": 967, "height": 1080 } }
+    },
+    {
+      "case": "cloaked UWP window",
+      "id": 203,
+      "pid": 1202,
+      "title": "Settings",
+      "appName": "ApplicationFrameHost.exe",
+      "bounds": [400, 300, 1200, 900],
+      "onScreen": false
+    },
+    {
+      "case": "tool window without a title",
+      "id": 204,
+      "pid": 1203,
+      "appName": "helper.exe",
+      "bounds": [400, 300, 120, 60],
+      "overlayLayer": true
+    },
+    {
+      "case": "own overlay",
+      "id": 205,
+      "pid": 9100,
+      "bounds": [0, 0, 3840, 2160]
+    },
+    {
+      "case": "minimized and parked",
+      "id": 206,
+      "pid": 1204,
+      "title": "Mail",
+      "appName": "mail.exe",
+      "bounds": [-32000, -32000, 160, 28],
+      "minimized": true
+    },
+    {
+      "case": "parked without the minimized flag",
+      "id": 207,
+      "pid": 1205,
+      "title": "Chat",
+      "appName": "chat.exe",
+      "bounds": [-32000, -32000, 160, 28]
+    },
+    {
+      "case": "on the monitor left of the primary",
+      "id": 208,
+      "pid": 1206,
+      "title": "Terminal",
+      "appName": "terminal.exe",
+      "bounds": [-1500, 100, 800, 600],
+      "target": { "monitor": 2, "rect": { "x": 420, "y": 100, "width": 800, "height": 600 } }
+    },
+    {
+      "case": "zero size",
+      "id": 209,
+      "pid": 1207,
+      "title": "Hidden helper",
+      "appName": "helper.exe",
+      "bounds": [100, 100, 0, 0]
+    }
+  ]
+}

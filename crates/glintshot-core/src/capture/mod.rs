@@ -2,9 +2,11 @@ pub mod controller;
 pub mod driver;
 pub mod export;
 pub mod frame_cache;
+pub mod last_area;
 pub mod layout_cell;
 #[cfg(any(test, feature = "mock"))]
 pub mod mock;
+pub mod window_list;
 
 use std::fmt;
 
