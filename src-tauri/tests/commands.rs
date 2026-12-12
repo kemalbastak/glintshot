@@ -1704,11 +1704,77 @@ impl<S: tracing::Subscriber> Layer<S> for ExportTimes {
     }
 }
 
+#[derive(Clone, Default)]
+struct EditorOpenTimes(Arc<Mutex<Vec<u64>>>);
+
+impl Visit for EditorOpenTimes {
+    fn record_u64(&mut self, field: &Field, value: u64) {
+        if field.name() == "editor_open_ms" {
+            self.0.lock().unwrap().push(value);
+        }
+    }
+
+    fn record_debug(&mut self, _: &Field, _: &dyn std::fmt::Debug) {}
+}
+
+impl<S: tracing::Subscriber> Layer<S> for EditorOpenTimes {
+    fn on_new_span(&self, attrs: &Attributes<'_>, _: &Id, _: Context<'_, S>) {
+        attrs.record(&mut self.clone());
+    }
+}
+
+fn editor_spans_are_recorded(times: &ExportTimes, opens: &EditorOpenTimes) {
+    let h = harness(PermissionState::Granted);
+    let id = h.open_editor(5);
+    assert_eq!(h.state().editor_pages.page(id, 0).created_ms, 0);
+    h.clock.advance(4_242);
+    let painted = |opens: &EditorOpenTimes| {
+        let seen = opens.0.lock().unwrap();
+        seen.iter().filter(|ms| **ms == 4_242).count()
+    };
+    assert_eq!(
+        code(h.invoke("editor-2", "editor_painted", json!({}))),
+        "not-found"
+    );
+    assert_eq!(painted(opens), 0);
+    assert_eq!(
+        h.invoke("editor-1", "editor_painted", json!({})),
+        Ok(Value::Null)
+    );
+    assert_eq!(painted(opens), 1);
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        HeaderName::from_static("x-glintshot-meta"),
+        HeaderValue::from_str(&export_meta("copy", 0).to_string()).unwrap(),
+    );
+    headers.insert(
+        HeaderName::from_static("x-glintshot-export-ms"),
+        HeaderValue::from_static("777"),
+    );
+    assert_eq!(
+        h.request(
+            "editor-1",
+            "editor_export",
+            InvokeBody::Raw(vec![3; 8]),
+            headers
+        ),
+        Ok(json!({"kind": "copied"}))
+    );
+    let seen = times.0.lock().unwrap().clone();
+    assert_eq!(seen.iter().filter(|ms| **ms == 777).count(), 1);
+}
+
 #[test]
 fn overlay_finish_records_only_an_in_range_export_time() {
     let times = ExportTimes::default();
-    tracing::subscriber::set_global_default(tracing_subscriber::registry().with(times.clone()))
-        .unwrap();
+    let opens = EditorOpenTimes::default();
+    tracing::subscriber::set_global_default(
+        tracing_subscriber::registry()
+            .with(times.clone())
+            .with(opens.clone()),
+    )
+    .unwrap();
+    editor_spans_are_recorded(&times, &opens);
     for export_ms in ["4321", "60001"] {
         let h = harness(PermissionState::Granted);
         let capture = h.start_capture();
@@ -2719,6 +2785,93 @@ fn quit_prompts_once_with_count() {
     assert_eq!(shell.calls(), ["activate", "exit"]);
     assert!(busy.load(Ordering::SeqCst));
     assert_eq!(h.ui.count(UiMethod::CloseEditor), 0);
+}
+
+#[test]
+fn a_second_quit_behind_an_open_quit_prompt_does_nothing() {
+    let h = harness(PermissionState::Granted);
+    h.dirty_editor(5);
+    let app = h.app.handle().clone();
+    let repeated = Arc::new(MockQuitShell::default());
+    let second = Arc::clone(&repeated);
+    h.dialogs.while_open(move || {
+        quit_now(Some(&app.state::<AppState>()), None, second.as_ref());
+    });
+    let shell = MockQuitShell::default();
+    quit_now(Some(&h.state()), Some(h.dialogs.as_ref()), &shell);
+    assert!(repeated.calls().is_empty());
+    assert_eq!(h.dialogs.calls(), ["quit:1"]);
+    assert_eq!(shell.calls(), ["activate"]);
+
+    h.dialogs.quit.store(true, Ordering::SeqCst);
+    let later = MockQuitShell::default();
+    quit_now(Some(&h.state()), Some(h.dialogs.as_ref()), &later);
+    assert_eq!(later.calls(), ["activate", "exit"]);
+}
+
+#[test]
+fn the_close_button_of_a_dirty_editor_keeps_the_window_and_prompts_once() {
+    let h = harness(PermissionState::Granted);
+    let id = h.dirty_editor(5);
+    let title = h.state().editors.get(id).unwrap().title;
+    let app = h.app.handle().clone();
+    let (prompted, prompt) = std::sync::mpsc::channel();
+    h.dialogs.while_open(move || {
+        prompted.send(editor_windows::keeps_open(&app, id)).unwrap();
+    });
+    assert!(editor_windows::keeps_open(h.app.handle(), id));
+    assert_eq!(
+        prompt.recv_timeout(std::time::Duration::from_secs(10)),
+        Ok(true)
+    );
+    assert_eq!(h.dialogs.calls(), [format!("unsaved:editor-1:{title}")]);
+    assert_eq!(h.ui.count(UiMethod::CloseEditor), 0);
+    assert!(h.state().editors.get(id).unwrap().dirty);
+}
+
+#[test]
+fn an_editor_destroyed_behind_its_close_prompt_ends_the_prompt_quietly() {
+    let h = harness(PermissionState::Granted);
+    let id = h.dirty_editor(5);
+    let other = h.dirty_editor(6);
+    let app = h.app.handle().clone();
+    h.dialogs
+        .while_open(move || editor_windows::on_destroyed(&app, id));
+    h.dialogs.choose(CloseChoice::Discard);
+    assert_eq!(
+        h.invoke("editor-1", "editor_close", json!({})),
+        Ok(Value::Null)
+    );
+    let editors = &h.state().editors;
+    assert_eq!(editors.get(id), None);
+    assert!(h.state().shots.is_held_by(ShotId(6), ShotHolder::Editor));
+    assert!(matches!(
+        editors.request_close(other),
+        CloseDecision::Prompt(_)
+    ));
+    assert!(matches!(
+        editors.request_quit(),
+        QuitDecision::Prompt { dirty: 1, .. }
+    ));
+    assert_eq!(h.dialogs.calls().len(), 1);
+}
+
+#[test]
+fn a_panicking_save_as_dialog_frees_the_export_of_its_editor() {
+    let h = harness(PermissionState::Granted);
+    let id = h.dirty_editor(5);
+    h.dialogs.panics.store(true, Ordering::SeqCst);
+    assert_eq!(
+        code(h.export("editor-1", Some(export_meta("saveAs", 1)), vec![3; 8])),
+        "internal"
+    );
+    h.dialogs.panics.store(false, Ordering::SeqCst);
+    assert_eq!(
+        h.export("editor-1", Some(export_meta("copy", 1)), vec![3; 8]),
+        Ok(json!({"kind": "copied"}))
+    );
+    assert!(h.state().editors.get(id).unwrap().dirty);
+    assert_eq!(h.state().shots.len(), 1);
 }
 
 #[test]

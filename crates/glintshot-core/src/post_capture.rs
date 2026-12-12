@@ -2359,6 +2359,22 @@ mod tests {
     }
 
     #[test]
+    fn the_card_of_a_shot_that_has_an_editor_focuses_it_and_is_dismissed() {
+        let rig = rig();
+        let shot = rig.shown_card();
+        let id = match rig.service.edit(&shot) {
+            Ok(EditOutcome::Created(id)) => id,
+            other => panic!("expected a new editor, got {other:?}"),
+        };
+        assert_eq!(rig.held(shot.id), [true, true, true]);
+        assert_eq!(rig.service.card_action(shot.id, CardAction::Edit), Ok(None));
+        assert_eq!(rig.editor_calls().last(), Some(&UiCall::FocusEditor { id }));
+        assert_eq!(rig.driver.ui.count(UiMethod::OpenEditor), 1);
+        assert_eq!(rig.held(shot.id), [true, true, false]);
+        assert!(!rig.card_is_open(shot.id));
+    }
+
+    #[test]
     fn fifth_editor_focuses_the_oldest_clean_editor_and_keeps_the_card() {
         let rig = rig();
         let ids: Vec<EditorId> = (0..4).map(|_| rig.edited()).collect();
