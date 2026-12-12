@@ -55,6 +55,10 @@ describe('KonvaRenderer.setViewport', () => {
     renderer.setViewport({ zoom: 1, x: 0, y: 0 });
     renderer.setViewport(null);
     expect(placement(layer)).toEqual({ x: 5, y: 6, zoom: { x: 0.5, y: 0.5 } });
+    layer.position({ x: 7, y: 8 });
+    renderer.setViewport(view);
+    renderer.setViewport(null);
+    expect(placement(layer)).toEqual({ x: 7, y: 8, zoom: { x: 0.5, y: 0.5 } });
   });
 
   it('computes no pixels and keeps every node', () => {
@@ -130,6 +134,19 @@ describe('crop chrome', () => {
     expect(outline?.getAttrs()).toMatchObject(box);
     expect(handles.map(centre)).toEqual(HANDLES.map((handle) => handlePoint(box, handle)));
     expect(layer.getChildren().every((node) => !node.listening())).toBe(true);
+  });
+
+  it('brightens only the part of the crop that lies on the image', () => {
+    const dimOf = (crop: Box) => cropOn(crop).layer.findOne<Konva.Path>('Path')?.data();
+    expect(dimOf(boxOf(-50, 60, 100, 900))).toBe('M0 0h400v300h-400ZM0 60h50v240h-50Z');
+    expect(dimOf(boxOf(500, 60, 100, 80))).toBe('M0 0h400v300h-400Z');
+  });
+
+  it('keeps the size of its handles on screen when the zoom changes', () => {
+    const { layer, chrome } = cropOn(box);
+    chrome.setViewport(view);
+    const handle = layer.getChildren()[2] as Konva.Node;
+    expect(handle.width() * view.zoom).toBeCloseTo(SELECTION_CHROME.handleCssPx);
   });
 
   it('follows the crop, leaves the selection alone and goes away', () => {

@@ -25,7 +25,8 @@ const START_OF_FRAME = { first: 0xc0, last: 0xcf };
 const NOT_A_FRAME: ReadonlySet<number> = new Set([0xc4, 0xc8, 0xcc]);
 const TEMPORARY = 0x01;
 const RESTART = { first: 0xd0, last: 0xd7 };
-const PIXELS_OR_END: ReadonlySet<number> = new Set([0xd8, 0xd9, 0xda]);
+const START_OF_PIXELS = 0xda;
+const NEVER_BEFORE_PIXELS: ReadonlySet<number> = new Set([0x00, 0xd8, 0xd9]);
 
 type Size = Omit<ImageHeader, 'format'>;
 
@@ -55,6 +56,7 @@ function within(marker: number, range: { first: number; last: number }): boolean
 
 function jpegSize(view: DataView): Size | null {
   let at = JPEG_START.length;
+  let size: Size | null = null;
   while (at + 4 <= view.byteLength) {
     if (view.getUint8(at) !== 0xff) return null;
     const marker = view.getUint8(at + 1);
@@ -66,16 +68,17 @@ function jpegSize(view: DataView): Size | null {
       at += 2;
       continue;
     }
-    if (marker === 0 || PIXELS_OR_END.has(marker)) return null;
+    if (marker === START_OF_PIXELS) return size;
+    if (NEVER_BEFORE_PIXELS.has(marker)) return null;
     const length = view.getUint16(at + 2);
     if (length < 2) return null;
     if (within(marker, START_OF_FRAME) && !NOT_A_FRAME.has(marker)) {
-      if (length < 8 || at + 9 > view.byteLength) return null;
-      return { width: view.getUint16(at + 7), height: view.getUint16(at + 5) };
+      if (size || length < 8 || at + 9 > view.byteLength) return null;
+      size = { width: view.getUint16(at + 7), height: view.getUint16(at + 5) };
     }
     at += 2 + length;
   }
-  return null;
+  return size;
 }
 
 function uint24(view: DataView, at: number): number {

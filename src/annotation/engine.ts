@@ -2,7 +2,7 @@ import type { AssetStore, ImageAsset } from './assets';
 import { applyCrop, clampCrop } from './crop';
 import { addShape, emptyDoc, removeShape, replaceShape, type AnnotationDoc } from './document';
 import { sameShape } from './fingerprint';
-import { intersect, sameBox } from './geometry';
+import { intersect, isFiniteBox, sameBox } from './geometry';
 import { History } from './history';
 import type { MeasureText } from './hit-test';
 import { measureText } from './renderer/nodes';
@@ -72,9 +72,7 @@ function centredIn(view: Box, { width, height }: ImageAsset): Box {
 
 function assertFinite(box: Box): void {
   const { x, y, width, height } = box;
-  if (![x, y, width, height].every(Number.isFinite)) {
-    throw new RangeError(`box ${x},${y} ${width}x${height}`);
-  }
+  if (!isFiniteBox(box)) throw new RangeError(`box ${x},${y} ${width}x${height}`);
 }
 
 function assertColor(hex: string): void {
@@ -261,6 +259,7 @@ export class AnnotationEngine {
     if (this.disposed) return false;
     if (this.assets?.get(asset.id) !== asset) throw new RangeError(`image asset ${asset.id}`);
     assertFinite(visible);
+    this.insertedAssets.delete(asset.id);
     this.endTextEdit();
     this.cancelDrag();
     const view = intersect(visible, this.bounds) ?? this.bounds;

@@ -100,10 +100,10 @@ describe('zoomAt', () => {
   });
 
   it('keeps a part of the image in view', () => {
-    const v = { zoom: 8, x: -31_900, y: -23_900 };
-    const zoomed = zoomAt(v, 0.1, { x: 1200, y: 800 }, image, view);
-    expect(visible(zoomed, image, view).x).toBeGreaterThanOrEqual(32);
-    expect(visible(zoomed, image, view).y).toBeGreaterThanOrEqual(32);
+    const v = { zoom: 1, x: -3900, y: -2900 };
+    const zoomed = zoomAt(v, 8, { x: 1200, y: 800 }, image, view);
+    expect(zoomed.zoom).toBe(8);
+    expect(visible(zoomed, image, view)).toEqual({ x: 32, y: 32 });
   });
 });
 
@@ -148,6 +148,12 @@ describe('panBy', () => {
     const tiny = { width: 10, height: 20 };
     const v = { zoom: 1, x: 100, y: 100 };
     expect(panBy(v, 9000, -9000, tiny, view)).toEqual({ zoom: 1, x: 1190, y: 0 });
+  });
+
+  it('fills a view that is smaller than that', () => {
+    const narrow = { width: 20, height: 10 };
+    const v = { zoom: 1, x: -100, y: -200 };
+    expect(panBy(v, 9000, -9000, image, narrow)).toEqual({ zoom: 1, x: 0, y: -2990 });
   });
 });
 

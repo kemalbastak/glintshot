@@ -53,7 +53,7 @@ describe('clampCrop', () => {
   });
 
   it('refuses a box without a finite size', () => {
-    for (const bad of [Number.NaN, Number.NEGATIVE_INFINITY]) {
+    for (const bad of [Number.NaN, Number.NEGATIVE_INFINITY, Number.POSITIVE_INFINITY]) {
       for (const key of ['x', 'y', 'width', 'height'] as const) {
         expect(clampCrop({ ...box, [key]: bad }, bounds), `${key} ${bad}`).toBeNull();
       }
@@ -271,6 +271,15 @@ describe('a mosaic at the edge of a crop', () => {
     click(engine, { x: 20, y: 20 });
     drag(engine, { x: 50, y: 10 }, { x: 80, y: 10 });
     expect(shapeById(engine, id)).toMatchObject({ box: boxOf(-50, -50, 130, 100) });
+  });
+
+  it('keeps its hidden part when a side just outside the crop is resized', () => {
+    const engine = engineWith();
+    const id = drawn(engine, 'mosaic', { x: 50, y: 50 }, { x: 156, y: 150 });
+    engine.crop(boxOf(0, 0, 150, 200));
+    click(engine, { x: 100, y: 100 });
+    drag(engine, { x: 148, y: 100 }, { x: 150, y: 100 });
+    expect(shapeById(engine, id)).toMatchObject({ box: boxOf(50, 50, 108, 100) });
   });
 
   it('stops at the edge of the full image', () => {

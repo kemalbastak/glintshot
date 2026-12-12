@@ -55,10 +55,31 @@ describe('readImageHeader', () => {
   it('takes every jpeg frame marker and no other marker for the size', () => {
     const notFrames = new Set([0xc4, 0xc8, 0xcc]);
     for (let marker = 0xc0; marker <= 0xcf; marker += 1) {
-      const header = readImageHeader(jpegOf(jpegFrame(marker, 30, 20), jpegFrame(SOF0, 50, 40)));
-      const size = notFrames.has(marker) ? { width: 50, height: 40 } : { width: 30, height: 20 };
-      expect(header, marker.toString(16)).toEqual({ format: 'jpeg', ...size });
+      const segment = jpegFrame(marker, 30, 20);
+      const isFrame = !notFrames.has(marker);
+      const bytes = isFrame ? jpegOf(segment) : jpegOf(segment, jpegFrame(SOF0, 50, 40));
+      const size = isFrame ? { width: 30, height: 20 } : { width: 50, height: 40 };
+      expect(readImageHeader(bytes), marker.toString(16)).toEqual({ format: 'jpeg', ...size });
     }
+  });
+
+  it('refuses a jpeg that hides a second size behind the first', () => {
+    const small = jpegFrame(SOF0, 5, 5);
+    const large = jpegFrame(SOF0, 9000, 6000);
+    for (const between of [
+      [],
+      jpegSegment(0xe0, [1, 2]),
+      [0x00],
+      [0xff, 0x00],
+      [0xff, 0xd9, 0, 2],
+    ]) {
+      expect(readImageHeader(jpegOf(small, between, large)), `${between}`).toBeNull();
+    }
+    expect(readImageHeader(jpegOf(small, jpegSegment(0xda, [0]), large))).toEqual({
+      format: 'jpeg',
+      width: 5,
+      height: 5,
+    });
   });
 
   it('skips jpeg segments with a thumbnail, fill bytes and markers without a length', () => {
@@ -76,10 +97,13 @@ describe('readImageHeader', () => {
     const frame = jpegFrame(SOF0, 30, 20);
     for (const bytes of [
       jpegOf(jpegSegment(0xda, [0]), frame),
-      jpegOf([0xff, 0xd9], frame),
+      jpegOf([0xff, 0xd8, 0, 2], frame),
+      jpegOf([0xff, 0xd9, 0, 2], frame),
+      jpegOf([0xff, 0x00, 0, 2], frame),
       jpegOf([0xff, 0xe0, 0, 1], frame),
       jpegOf([0x00], frame),
       jpegOf([0xff, 0xff, 0xff]),
+      jpegOf(jpegSegment(SOF0, [8, 0, 20]), [0, 30]),
     ]) {
       expect(readImageHeader(bytes)).toBeNull();
     }
@@ -87,9 +111,15 @@ describe('readImageHeader', () => {
 
   it('refuses other formats and empty sizes', () => {
     const text = (value: string) => new TextEncoder().encode(value);
-    const animated = encodedImages.webpLossy.slice();
-    animated[20] = (animated[20] as number) | 1;
+    const { webpLossy, webpLossless, webpExtended } = encodedImages;
+    const flipped = (source: Uint8Array, at: number, bits: number) =>
+      source.map((byte, i) => (i === at ? byte ^ bits : byte));
     for (const bytes of [
+      flipped(webpExtended, 0, 0xff),
+      flipped(webpLossy, 20, 1),
+      flipped(webpLossy, 23, 0xff),
+      flipped(webpLossless, 20, 0xff),
+      flipped(webpLossless, 24, 0x20),
       new Uint8Array(0),
       text('GIF89a%%%%%%%%%%%%%%%%%%%%%%%%%%%%'),
       text('<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>'),
@@ -99,7 +129,6 @@ describe('readImageHeader', () => {
       pngHeader(5, 0),
       jpegOf(jpegFrame(SOF0, 0, 5)),
       jpegOf(jpegFrame(SOF0, 5, 0)),
-      animated,
     ]) {
       expect(readImageHeader(bytes)).toBeNull();
     }

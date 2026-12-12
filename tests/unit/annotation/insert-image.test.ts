@@ -73,6 +73,8 @@ describe('inserting an image', () => {
     expect(Object.values(lastBox(engine) ?? {}).every(Number.isInteger)).toBe(true);
     engine.insertImage(image(16_000, 1), bounds);
     expect(lastBox(engine)).toEqual(boxOf(40, 150, 320, 1));
+    engine.insertImage(image(1, 16_000), bounds);
+    expect(lastBox(engine)).toEqual(boxOf(200, 30, 1, 240));
   });
 
   it('centres on the part of the image that is in view', () => {
@@ -210,5 +212,19 @@ describe('releasing images', () => {
     drawn(engine, 'rect', { x: 10, y: 10 }, { x: 50, y: 50 });
     expect(engine.insertImage(waiting, bounds)).toBe(true);
     expect(closed(waiting)).toBe(false);
+  });
+
+  it('keeps an undone image that is inserted again while a text is being typed', () => {
+    const { assets, engine, image } = setup();
+    const asset = image(100, 60);
+    engine.insertImage(asset, bounds);
+    engine.undo();
+    engine.setTool('text');
+    click(engine, { x: 10, y: 10 });
+    engine.setTextFlush(() => engine.commitText('typed'));
+    engine.insertImage(asset, bounds);
+    expect(engine.doc.shapes.map((s) => s.kind)).toEqual(['text', 'image']);
+    expect(closed(asset)).toBe(false);
+    expect(assets.get(asset.id)).toBe(asset);
   });
 });

@@ -1,5 +1,5 @@
 import type { AnnotationDoc } from './document';
-import { intersect, roundBox } from './geometry';
+import { intersect, isFiniteBox, roundBox } from './geometry';
 import { expand, shapeBounds, type MeasureText } from './hit-test';
 import { PEN_TENSION } from './style';
 import { moveShape } from './transform';
@@ -8,7 +8,7 @@ import type { Box, Shape } from './types';
 export const MIN_CROP_PX = 8;
 
 export function clampCrop(b: Box, bounds: Box): Box | null {
-  const crop = intersect(roundBox(b), bounds);
+  const crop = isFiniteBox(b) ? intersect(roundBox(b), bounds) : null;
   return crop && crop.width >= MIN_CROP_PX && crop.height >= MIN_CROP_PX ? crop : null;
 }
 

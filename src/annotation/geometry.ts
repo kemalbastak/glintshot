@@ -36,6 +36,10 @@ export function containsPt(box: Box, p: Pt): boolean {
   return p.x >= box.x && p.y >= box.y && p.x <= box.x + box.width && p.y <= box.y + box.height;
 }
 
+export function isFiniteBox({ x, y, width, height }: Box): boolean {
+  return [x, y, width, height].every(Number.isFinite);
+}
+
 export function sameBox(a: Box, b: Box): boolean {
   return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
 }
