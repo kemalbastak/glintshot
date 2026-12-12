@@ -225,7 +225,7 @@ export class EditorWorkspace {
   }
 
   clearSelection(): void {
-    this.endGesture();
+    this.pointerCancel();
     this.engine.deselect();
   }
 

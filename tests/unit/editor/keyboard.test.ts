@@ -66,6 +66,18 @@ describe('editor keys', () => {
       expect(editorKey(withPrimary(other, value, over), context)).toEqual({ kind: 'none' });
     });
 
+    it('has no command on Shift with the close key or an unshifted digit key', () => {
+      const shifted: Array<Partial<KeyLike> & { key: string }> = [
+        { key: 'W' },
+        { key: '!', code: 'Digit1' },
+        { key: ')', code: 'Digit0' },
+      ];
+      for (const { key: value, ...over } of shifted) {
+        const pressed = withPrimary(platform, value, { ...over, shiftKey: true });
+        expect(editorKey(pressed, context), value).toEqual({ kind: 'none' });
+      }
+    });
+
     it('leaves undo, redo and copy to a focused text field', () => {
       const cases: Array<[string, KeyLike]> = [
         ['undo', withPrimary(platform, 'z')],
@@ -105,6 +117,7 @@ describe('editor keys', () => {
     const cropping = { ...idle, cropping: true };
     expect(editorKey(key('Enter'), cropping)).toEqual({ kind: 'crop-apply' });
     expect(editorKey(key('Escape'), cropping)).toEqual({ kind: 'crop-cancel' });
+    expect(editorKey(key('Enter', { shiftKey: true }), cropping)).toEqual({ kind: 'none' });
     expect(editorKey(key('Enter'), idle)).toEqual({ kind: 'none' });
     expect(editorKey(key('Escape'), idle)).toEqual({ kind: 'clear-selection' });
     expect(editorKey(key('Escape'), { ...idle, textFocused: true })).toEqual({ kind: 'none' });

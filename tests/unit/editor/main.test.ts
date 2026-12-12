@@ -66,4 +66,17 @@ describe('editor page', () => {
     window.dispatchEvent(new Event('pagehide'));
     expect(shot.close).toHaveBeenCalledTimes(1);
   });
+
+  it('shows an error instead of an image that it could not save on request', async () => {
+    vi.resetModules();
+    command.mockReset();
+    command.mockImplementation((name) => (name === 'app_info' ? appInfo : null));
+    const refused = Promise.reject(new Error('no listeners'));
+    await expect(refused).rejects.toThrow('no listeners');
+    routeTauriEvents(LABEL, command, refused);
+    stubShot();
+    await import('../../../src/windows/editor/main');
+    await vi.waitFor(() => expect(document.querySelector('[role="alert"]')).not.toBeNull());
+    expect(called('editor_open')).toHaveLength(0);
+  });
 });

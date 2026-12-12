@@ -16,10 +16,11 @@ import { encodedImages } from '../../setup/images';
 import { installKonvaStub } from '../../setup/konva-stub';
 
 let restoreKonva: () => void;
+let shot: ReturnType<typeof stubShot>;
 
 beforeEach(() => {
   restoreKonva = installKonvaStub();
-  stubShot();
+  shot = stubShot();
 });
 
 afterEach(() => {
@@ -58,7 +59,8 @@ describe('inserting an image', () => {
     expect(bridge.dirty).not.toHaveBeenCalled();
   });
 
-  it('reads a file exactly at the limit', async () => {
+  it('reads a file exactly at the limit of 128 MiB', async () => {
+    expect(MAX_IMAGE_FILE_BYTES).toBe(134_217_728);
     const { session } = await openEditor();
     const file = Object.defineProperty(imageFile(), 'size', { value: MAX_IMAGE_FILE_BYTES });
     await session.insertFile(file);
@@ -93,6 +95,32 @@ describe('inserting an image', () => {
     expect(session.view.notice).toMatchObject({ error: { code: 'internal' } });
     await session.insertFile(imageFile());
     expect(session.view.notice).toBeNull();
+    bridge.pickImage.mockRejectedValueOnce(failure('internal'));
+    await session.pickImage();
+    expect(session.view.notice).not.toBeNull();
+    const cancelled = session.pickImage();
+    expect(session.view.notice).toBeNull();
+    await cancelled;
+  });
+
+  it('puts the image into the middle of the part that is on the screen', async () => {
+    const { session } = await openEditor();
+    session.zoomIn();
+    session.zoomIn();
+    session.wheel({ x: 0, y: 0, deltaX: -160, deltaY: -120, deltaMode: 0, zooms: false });
+    await session.insertFile(imageFile());
+    const image = Konva.stages.at(-1)?.find('Image')[1] as Konva.Image;
+    expect(Math.abs(image.x() + image.width() / 2 - 40)).toBeLessThanOrEqual(1);
+    expect(Math.abs(image.y() + image.height() / 2 - 30)).toBeLessThanOrEqual(1);
+  });
+
+  it('is freed with the window', async () => {
+    const { session } = await openEditor();
+    await session.insertFile(imageFile());
+    session.dispose();
+    expect(shot.close).toHaveBeenCalledTimes(2);
+    expect(session.root.childElementCount).toBe(0);
+    expect(Konva.stages).toHaveLength(0);
   });
 
   it('inserts several files one after the other in their order', async () => {
@@ -133,6 +161,40 @@ describe('an image that is still decoding', () => {
     const reported = bridge.dirty.mock.calls.map(([sent]) => sent);
     expect(reported.slice(0, -1).at(-1)).toBe(revision);
     expect(bridge.dirty.mock.calls.at(-1)).toEqual([revision, false]);
+  });
+
+  it('is part of the file also when it arrives while the save waits for a report', async () => {
+    const { session, bridge } = await openEditor();
+    let answer: () => void = () => undefined;
+    bridge.dirty.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+    drawRect(session);
+    const saved = session.exportImage('save');
+    await flush();
+    const slow = heldFile();
+    void session.insertFile(slow.file);
+    answer();
+    await flush();
+    expect(bridge.exportImage).not.toHaveBeenCalled();
+    slow.finish();
+    await saved;
+    expect(session.view.snapshot.shapeCount).toBe(2);
+    expect(bridge.exportImage.mock.calls[0]?.[0].revision).toBe(4);
+    expect(bridge.dirty.mock.calls.at(-1)).toEqual([4, false]);
+  });
+
+  it('keeps a window open while its file is still being chosen', async () => {
+    const { session, bridge } = await openEditor();
+    drawRect(session);
+    let choose: (bytes: ArrayBuffer) => void = () => undefined;
+    bridge.pickImage.mockImplementationOnce(() => new Promise((resolve) => (choose = resolve)));
+    const picked = session.pickImage();
+    bridge.exportImage.mockResolvedValueOnce(savedAs('New.png', { close: true }));
+    await session.exportImage('save');
+    expect(bridge.close).not.toHaveBeenCalled();
+    choose(encodedImages.png.slice().buffer);
+    await picked;
+    expect(session.view.snapshot.shapeCount).toBe(2);
+    expect(bridge.dirty.mock.calls.at(-1)?.[1]).toBe(true);
   });
 
   it('keeps a window open that was about to close after a save', async () => {

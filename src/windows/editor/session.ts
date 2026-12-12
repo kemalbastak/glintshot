@@ -224,6 +224,7 @@ export class EditorSession {
   }
 
   async saveRequested({ thenClose }: EditorSaveRequestedEvent): Promise<void> {
+    if (thenClose) this.cancelCrop();
     do {
       await this.exporting;
       if (!(await this.settle())) return;

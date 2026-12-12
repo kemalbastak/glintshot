@@ -3,14 +3,18 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import Konva from 'konva';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createAppI18n } from '../../../src/i18n';
+import type { EditorExportView } from '../../../src/ipc/types';
 import EditorApp from '../../../src/windows/editor/EditorApp.vue';
+import EditorToolbar from '../../../src/windows/editor/components/EditorToolbar.vue';
 import { accessibleName, missingAccessibleNames } from '../../setup/a11y';
 import {
   ORIGIN,
+  dragOnImage,
   drawRect,
   failure,
   imageFile,
   makeEditor,
+  savedAs,
   stubShot,
   write,
 } from '../../setup/editor';
@@ -34,7 +38,10 @@ afterEach(() => {
   clearMocks();
 });
 
-async function editor(prepare: (made: ReturnType<typeof makeEditor>) => void = () => undefined) {
+async function editor(
+  prepare: (made: ReturnType<typeof makeEditor>) => void = () => undefined,
+  opens = true,
+) {
   const made = makeEditor();
   prepare(made);
   const wrapper = mount(EditorApp, {
@@ -42,7 +49,8 @@ async function editor(prepare: (made: ReturnType<typeof makeEditor>) => void = (
     global: { plugins: [createAppI18n('en')] },
     attachTo: document.body,
   });
-  await made.session.start();
+  const started = made.session.start();
+  if (opens) await started;
   await flushPromises();
   const canvas = () => wrapper.get('[aria-label="Image"]');
   const pointer = (type: string, clientX: number, clientY: number) =>
@@ -129,6 +137,89 @@ describe('editor window', () => {
     expect(wrapper.text()).not.toContain('Apply');
   });
 
+  it('connects the zoom and crop buttons to the session', async () => {
+    const { wrapper, session } = await editor();
+    const click = (name: string) =>
+      wrapper
+        .findAll('button')
+        .find(({ element }) => accessibleName(element) === name)
+        ?.trigger('click');
+    await click('Zoom in');
+    await vi.waitFor(() => expect(wrapper.text()).toContain('200%'));
+    await click('Zoom out');
+    await click('Zoom out');
+    await vi.waitFor(() => expect(wrapper.text()).toContain('50%'));
+    await click('Fit to window');
+    await vi.waitFor(() => expect(wrapper.text()).toContain('100%'));
+    for (const [button, width] of [
+      ['Cancel', 160],
+      ['Apply', 60],
+    ] as const) {
+      session.selectTool('crop');
+      dragOnImage(session, [40, 30], [100, 70]);
+      await wrapper.vm.$nextTick();
+      await click(button);
+      expect(session.view).toMatchObject({ crop: null, size: { width } });
+    }
+  });
+
+  it('offers no export before the image is there and while another one runs', async () => {
+    const { wrapper, session, bridge } = await editor((made) => {
+      made.bridge.open.mockReturnValueOnce(new Promise(() => undefined));
+    }, false);
+    const blocked = () => wrapper.findAll('.bottom-bar button:disabled').length;
+    expect(session.view.phase).toBe('loading');
+    expect(blocked()).toBe(3);
+    const ready = await editor();
+    const running = () => ready.wrapper.findAll('.bottom-bar button:disabled').length;
+    expect(running()).toBe(0);
+    let finish: (view: EditorExportView) => void = () => undefined;
+    ready.bridge.exportImage.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+    const saved = ready.session.exportImage('save');
+    await ready.wrapper.vm.$nextTick();
+    expect(running()).toBe(3);
+    finish(savedAs('New.png'));
+    await saved;
+    await ready.wrapper.vm.$nextTick();
+    expect(running()).toBe(0);
+    expect(bridge.exportImage).not.toHaveBeenCalled();
+  });
+
+  it('keeps the focus where it is when a control is pressed, except in a text field', async () => {
+    const { wrapper, session } = await editor();
+    write(session, 'note');
+    const press = (target: Element): boolean => {
+      const event = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+      target.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    expect(press(wrapper.get('[aria-label="Red"]').element)).toBe(true);
+    expect(press(session.root.querySelector('textarea') as Element)).toBe(false);
+  });
+
+  it('follows the size of the window and the pixel density of its display', async () => {
+    const queries: EventTarget[] = [];
+    vi.stubGlobal('matchMedia', () => {
+      queries.push(new EventTarget());
+      return queries.at(-1);
+    });
+    const { wrapper, session, canvas } = await editor();
+    Object.defineProperties(canvas().element, {
+      clientWidth: { value: 400 },
+      clientHeight: { value: 300 },
+    });
+    const resize = vi.spyOn(session, 'resize');
+    for (const pixelRatio of [1.5, 3]) {
+      vi.stubGlobal('devicePixelRatio', pixelRatio);
+      queries.at(-1)?.dispatchEvent(new Event('change'));
+      expect(resize).toHaveBeenLastCalledWith({ width: 400, height: 300, pixelRatio });
+    }
+    vi.stubGlobal('innerWidth', 777);
+    window.dispatchEvent(new Event('resize'));
+    await wrapper.vm.$nextTick();
+    expect(wrapper.getComponent(EditorToolbar).props('windowBox')).toMatchObject({ width: 777 });
+  });
+
   it('shows why the image did not open, with a way to close', async () => {
     const { wrapper, bridge } = await editor((made) => {
       made.bridge.open.mockRejectedValueOnce(failure('not-found'));
@@ -183,7 +274,97 @@ describe('editor window keys', () => {
   });
 });
 
+describe('editor window pointer input', () => {
+  const at = { clientX: 110, clientY: 96 };
+
+  async function placed() {
+    const made = await editor();
+    const element = made.canvas().element as HTMLElement;
+    element.getBoundingClientRect = () => new DOMRect(10, 56, 320, 240);
+    const send = (type: string, over: object = {}): Event => {
+      const event = Object.assign(new Event(type, { bubbles: true, cancelable: true }), at, over);
+      element.dispatchEvent(event);
+      return event;
+    };
+    return { ...made, element, send };
+  }
+
+  it('counts from the corner of the canvas and keeps a drag that leaves it', async () => {
+    const { session, pointer } = await placed();
+    const down = vi.spyOn(session, 'pointerDown');
+    await pointer('pointerdown', at.clientX, at.clientY);
+    expect(down).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ x: 100, y: 40 }));
+    expect(HTMLElement.prototype.setPointerCapture).toHaveBeenCalledExactlyOnceWith(3);
+  });
+
+  it('drops the drag that the system takes away', async () => {
+    const { session, pointer } = await placed();
+    session.selectTool('rect');
+    await pointer('pointerdown', at.clientX, at.clientY);
+    await pointer('pointercancel', 0, 0);
+    await pointer('pointerup', at.clientX + 40, at.clientY + 40);
+    expect(session.view.snapshot.shapeCount).toBe(0);
+  });
+
+  it('leaves a press into an open text to the text', async () => {
+    const { session } = await placed();
+    write(session, 'note');
+    const area = session.root.querySelector('textarea') as HTMLTextAreaElement;
+    const press = new Event('pointerdown', { bubbles: true, cancelable: true });
+    area.dispatchEvent(Object.assign(press, at, { button: 0, pointerId: 3 }));
+    expect(session.root.querySelector('textarea')).toBe(area);
+    expect(session.view.snapshot.shapeCount).toBe(0);
+  });
+
+  it('zooms with Ctrl or Cmd and the wheel, and never scrolls or zooms the page', async () => {
+    const { session, send } = await placed();
+    const wheel = vi.spyOn(session, 'wheel');
+    const turn = { deltaX: 1, deltaY: 2, deltaMode: 0, ctrlKey: false, metaKey: false };
+    for (const [over, zooms] of [
+      [{}, false],
+      [{ ctrlKey: true }, true],
+      [{ metaKey: true }, true],
+    ] as const) {
+      expect(send('wheel', { ...turn, ...over }).defaultPrevented).toBe(true);
+      expect(wheel).toHaveBeenLastCalledWith({
+        ...{ x: 100, y: 40, deltaX: 1, deltaY: 2, deltaMode: 0 },
+        zooms,
+      });
+    }
+  });
+
+  it('follows a pinch by its change and ignores the wheel events that come with it', async () => {
+    const { session, send } = await placed();
+    const pinch = vi.spyOn(session, 'pinch');
+    const wheel = vi.spyOn(session, 'wheel');
+    const zooming = { deltaX: 0, deltaY: 2, deltaMode: 0, ctrlKey: true, metaKey: false };
+    send('gesturechange', { scale: 3 });
+    expect(pinch).not.toHaveBeenCalled();
+    expect(send('gesturestart', { scale: 1 }).defaultPrevented).toBe(true);
+    for (const scale of [2, 3, 0]) {
+      expect(send('gesturechange', { scale }).defaultPrevented).toBe(true);
+    }
+    expect(pinch.mock.calls).toEqual([
+      [2, { x: 100, y: 40 }],
+      [1.5, { x: 100, y: 40 }],
+    ]);
+    send('wheel', zooming);
+    expect(wheel).not.toHaveBeenCalled();
+    expect(send('gestureend', { scale: 3 }).defaultPrevented).toBe(true);
+    send('wheel', zooming);
+    expect(wheel).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('editor window drop and paste', () => {
+  it('takes no paste after the window went away', async () => {
+    const { wrapper, session } = await editor();
+    const insert = vi.spyOn(session, 'insertFile');
+    wrapper.unmount();
+    document.body.dispatchEvent(pasteEvent([imageFile()]));
+    expect(insert).not.toHaveBeenCalled();
+  });
+
   it('inserts the first image of a drop on the canvas and shows where to drop', async () => {
     const { wrapper, session, canvas } = await editor();
     const hint = () => wrapper.text().includes('Drop an image to insert it');

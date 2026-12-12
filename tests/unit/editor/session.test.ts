@@ -178,6 +178,16 @@ describe('unsaved changes', () => {
     ]);
   });
 
+  it('is clean again when the saved drawing is made a second time', async () => {
+    const made = await openEditor();
+    drawRect(made.session);
+    await made.session.exportImage('save');
+    made.session.undo();
+    drawRect(made.session);
+    await flush();
+    expect(reports(made).at(-1)).toEqual([3, false]);
+  });
+
   it('says nothing about a selection or a colour', async () => {
     const made = await openEditor();
     made.session.setColor('#4C9AFF');
@@ -265,6 +275,44 @@ describe('saving', () => {
     expect(made.session.view.snapshot.shapeCount).toBe(2);
   });
 
+  it('stays open for an edit that is made while the last report is under way', async () => {
+    const made = await openEditor();
+    drawRect(made.session);
+    await flush();
+    const answers = heldDirty(made);
+    made.bridge.exportImage.mockResolvedValueOnce(savedAs('New.png', { close: true }));
+    const saved = made.session.exportImage('save');
+    await vi.waitFor(() => expect(answers).toHaveLength(1));
+    drawRect(made.session);
+    answers[0]?.answer();
+    await flush();
+    answers[1]?.answer();
+    await saved;
+    expect(reports(made).at(-1)).toEqual([2, true]);
+    expect(made.bridge.close).not.toHaveBeenCalled();
+  });
+
+  it.each<[string, () => Promise<EditorExportView>]>([
+    ['works', () => Promise.resolve(savedAs('New.png', { close: true }))],
+    ['fails', () => Promise.reject(failure('save-failed'))],
+  ])('is silent when the page goes away during an export that %s', async (_name, end) => {
+    const made = await openEditor();
+    drawRect(made.session);
+    const listener = vi.fn();
+    made.session.subscribe(listener);
+    made.bridge.exportImage.mockImplementationOnce(() => {
+      made.session.dispose();
+      listener.mockClear();
+      return end();
+    });
+    await made.session.exportImage('save');
+    expect(made.bridge.exportImage).toHaveBeenCalledTimes(1);
+    expect(listener).not.toHaveBeenCalled();
+    expect(reports(made)).toEqual([[1, true]]);
+    expect(made.bridge.close).not.toHaveBeenCalled();
+    expect(made.bridge.report).not.toHaveBeenCalled();
+  });
+
   it('edit_during_export_keeps_window_open', async () => {
     const made = await openEditor();
     drawRect(made.session);
@@ -346,6 +394,9 @@ describe('saving', () => {
       kind: 'error',
       error: { code: 'clipboard-failed' },
     });
+    const again = made.session.exportImage('copy');
+    expect(made.session.view.notice).toBeNull();
+    await again;
     made.session.dismissNotice();
     expect(made.session.view.notice).toBeNull();
   });
@@ -388,6 +439,39 @@ describe('a save that finishes later', () => {
     expect(reports(made).at(-1)).toEqual([3, false]);
   });
 
+  it('is remembered for each failed save and leaves the window open unless told to close', async () => {
+    const made = await withFailedSave();
+    drawRect(made.session);
+    made.bridge.exportImage.mockRejectedValueOnce(failure('save-failed'));
+    await made.session.exportImage('save');
+    await made.session.savedLater({ ...late, clean: false });
+    expect(reports(made).at(-1)).toEqual([2, true]);
+    await made.session.savedLater({ ...late, revision: 2, close: false });
+    expect(reports(made).at(-1)).toEqual([2, false]);
+    expect(made.bridge.close).not.toHaveBeenCalled();
+  });
+
+  it('does not close the window under a running export', async () => {
+    const made = await withFailedSave();
+    const exported = heldExport(made);
+    const copied = made.session.exportImage('copy');
+    await vi.waitFor(() => expect(made.bridge.exportImage).toHaveBeenCalledTimes(2));
+    await made.session.savedLater(late);
+    exported.answer({ kind: 'copied' });
+    await copied;
+    expect(made.bridge.close).not.toHaveBeenCalled();
+  });
+
+  it('repeats its own state when it does not know the saved one', async () => {
+    const made = await withFailedSave();
+    await made.session.savedLater({ ...late, revision: 9 });
+    expect(reports(made)).toEqual([
+      [1, true],
+      [1, true],
+    ]);
+    expect(made.bridge.close).not.toHaveBeenCalled();
+  });
+
   it('changes nothing when a newer state was saved since', async () => {
     const made = await withFailedSave();
     drawRect(made.session);
@@ -424,6 +508,27 @@ describe('closing', () => {
     made.bridge.dirty.mockResolvedValue(undefined);
     await made.session.close();
     expect(reports(made).at(-1)).toEqual([1, true]);
+    expect(made.bridge.close).toHaveBeenCalledTimes(1);
+  });
+
+  it('closes an unchanged image although its last report failed', async () => {
+    const made = await openEditor();
+    made.bridge.dirty.mockRejectedValue(failure('internal'));
+    drawRect(made.session);
+    made.session.undo();
+    await made.session.close();
+    expect(made.bridge.close).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks once when a save that closes the window ends during the request', async () => {
+    const made = await openEditor();
+    drawRect(made.session);
+    const exported = heldExport(made);
+    const saved = made.session.exportImage('save');
+    const closed = made.session.close();
+    await vi.waitFor(() => expect(made.bridge.exportImage).toHaveBeenCalled());
+    exported.answer(savedAs('New.png', { close: true }));
+    await Promise.all([saved, closed]);
     expect(made.bridge.close).toHaveBeenCalledTimes(1);
   });
 
@@ -465,9 +570,47 @@ describe('closing', () => {
     await vi.waitFor(() => expect(made.bridge.exportImage).toHaveBeenCalled());
     made.bridge.exportImage.mockResolvedValueOnce(savedAs('New.png', { close: true }));
     const requested = made.session.saveRequested({ thenClose: true });
+    await flush();
+    expect(made.bridge.exportImage).toHaveBeenCalledTimes(1);
     copied.answer({ kind: 'copied' });
     await Promise.all([copy, requested]);
     expect(exportMeta(made, 1)).toMatchObject({ action: 'save', thenClose: true });
+    expect(made.bridge.close).toHaveBeenCalledTimes(1);
+  });
+
+  it('saves on request after a copy that started while it waited', async () => {
+    const made = await openEditor();
+    const answers = heldDirty(made);
+    drawRect(made.session);
+    const requested = made.session.saveRequested({ thenClose: true });
+    made.bridge.exportImage.mockResolvedValueOnce({ kind: 'copied' });
+    made.bridge.exportImage.mockResolvedValueOnce(savedAs('New.png', { close: true }));
+    const copy = made.session.exportImage('copy');
+    made.bridge.dirty.mockResolvedValue(undefined);
+    answers[0]?.answer();
+    await Promise.all([copy, requested]);
+    expect(made.bridge.exportImage.mock.calls.map(([{ action }]) => action)).toEqual([
+      'copy',
+      'save',
+    ]);
+    expect(made.bridge.close).toHaveBeenCalledTimes(1);
+  });
+
+  it('saves a clean image on request when it stays open', async () => {
+    const made = await openEditor();
+    await made.session.saveRequested({ thenClose: false });
+    expect(exportMeta(made)).toMatchObject({ action: 'save', thenClose: false });
+    expect(made.bridge.close).not.toHaveBeenCalled();
+  });
+
+  it('closes after the requested save although a crop was left open', async () => {
+    const made = await openEditor();
+    drawRect(made.session);
+    made.session.selectTool('crop');
+    dragOnImage(made.session, [40, 30], [100, 70]);
+    made.bridge.exportImage.mockResolvedValueOnce(savedAs('New.png', { close: true }));
+    await made.session.saveRequested({ thenClose: true });
+    expect(exportMeta(made)).toMatchObject({ width: 160, height: 120 });
     expect(made.bridge.close).toHaveBeenCalledTimes(1);
   });
 

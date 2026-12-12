@@ -51,8 +51,7 @@ export const EDITOR_TOOLS = [
   'crop',
 ] as const satisfies readonly ToolId[];
 
-export const SAVE_LETTER = 'S';
-
+const SAVE_LETTER = 'S';
 const CLOSE_LETTER = 'W';
 const NONE: EditorKey = Object.freeze({ kind: 'none' });
 

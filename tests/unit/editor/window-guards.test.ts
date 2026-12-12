@@ -64,7 +64,9 @@ describe('editor window guards', () => {
 
   it('can be released', () => {
     release();
-    expect(prevented(document.body, fired('drop'))).toBe(false);
+    for (const type of ['dragover', 'drop', 'contextmenu']) {
+      expect(prevented(document.body, fired(type)), type).toBe(false);
+    }
     expect(prevented(document.body, key({ key: 'F5' }))).toBe(false);
   });
 });

@@ -171,6 +171,17 @@ describe('the editor screen', () => {
     expect(content(session).data).toEqual(frame.data);
   });
 
+  it('is never empty after a change of the window size', async () => {
+    const session = await opened(frame);
+    await frames(2);
+    for (const pixelRatio of [1, 2]) {
+      session.resize({ width: IMAGE.width, height: IMAGE.height, pixelRatio });
+      const { data } = content(session);
+      expect(data).toHaveLength(frame.data.length * pixelRatio ** 2);
+      expect([data[3], data.at(-1)]).toEqual([255, 255]);
+    }
+  });
+
   it('never differs for two images that differ only under a mosaic', async () => {
     const sessions = [await opened(frame), await opened(reversedCells(frame, hidden))] as const;
     const deltas = (): number => maxDelta(content(sessions[0]), content(sessions[1]));
