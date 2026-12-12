@@ -911,6 +911,11 @@ impl<R: Runtime> UiPort for WindowManager<R> {
         .browser_accelerator_keys(false)
         .on_navigation(editor_guard(page_opened))
         .build()
+        .inspect_err(|_| {
+            if let Some(state) = managed_state(&self.app) {
+                state.editor_pages.remove(id);
+            }
+        })
         .map_err(tauri_failed("create_editor"))?;
         let app = self.app.clone();
         window.on_window_event(move |event| match event {
