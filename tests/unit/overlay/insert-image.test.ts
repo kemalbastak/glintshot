@@ -103,6 +103,25 @@ describe('insert image in the overlay', () => {
     expect(bridge.pickImage).toHaveBeenCalledTimes(2);
   });
 
+  it('opens no second dialog before the chosen image is inserted', async () => {
+    const { session, bridge } = await selected();
+    let deliver: () => void = () => undefined;
+    decode.mockImplementationOnce(
+      () =>
+        new Promise<ImageBitmap>((resolve) => {
+          deliver = () => resolve(bitmapOf(ENCODED_SIZE.width, ENCODED_SIZE.height));
+        }),
+    );
+    bridge.pickImage.mockResolvedValue(png.slice().buffer);
+    session.toggleTool('image');
+    await vi.waitFor(() => expect(decode).toHaveBeenCalledTimes(1));
+    session.toggleTool('image');
+    await settled();
+    expect(bridge.pickImage).toHaveBeenCalledTimes(1);
+    deliver();
+    await vi.waitFor(() => expect(session.view.snapshot.shapeCount).toBe(1));
+  });
+
   it('opens no dialog without a selection', async () => {
     const { session, bridge } = makeSession();
     await session.begin(beginEvent());

@@ -81,6 +81,16 @@ fn require_dir(path: &Path) -> Result<(), FsError> {
     }
 }
 
+fn require_file(metadata: &fs::Metadata) -> Result<(), FsError> {
+    if metadata.is_file() {
+        Ok(())
+    } else {
+        Err(FsError::Other {
+            kind: ErrorKind::InvalidInput,
+        })
+    }
+}
+
 impl FsPort for StdFs {
     fn ensure_dir(&self, path: &Path, private: bool) -> Result<(), FsError> {
         match fs::create_dir_all(path) {
@@ -137,6 +147,7 @@ impl FsPort for StdFs {
     }
 
     fn read(&self, path: &Path, max_len: u64) -> Result<Vec<u8>, FsError> {
+        require_file(&fs::metadata(path)?)?;
         let file = File::open(path)?;
         if file.metadata()?.len() > max_len {
             return Err(FsError::TooLarge);
@@ -164,11 +175,7 @@ impl FsPort for StdFs {
 
     fn stamp(&self, path: &Path) -> Result<FileStamp, FsError> {
         let metadata = fs::symlink_metadata(path)?;
-        if !metadata.is_file() {
-            return Err(FsError::Other {
-                kind: ErrorKind::InvalidInput,
-            });
-        }
+        require_file(&metadata)?;
         Ok(FileStamp {
             len: metadata.len(),
             modified_unix_ms: unix_ms(metadata.modified()?),
@@ -371,6 +378,53 @@ mod tests {
         assert_eq!(
             StdFs.read(&dir.path().join("nope"), 4),
             Err(FsError::NotFound)
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn read_refuses_a_pipe_without_waiting_for_a_writer() {
+        use std::os::unix::fs::symlink;
+        use std::sync::mpsc::channel;
+
+        let dir = tmp();
+        let pipe = dir.path().join("pipe.png");
+        let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+        assert!(made.unwrap().success());
+        let link = dir.path().join("link.png");
+        symlink(&pipe, &link).unwrap();
+        for path in [&pipe, &link] {
+            let (done, read) = channel();
+            let target = path.clone();
+            std::thread::spawn(move || done.send(StdFs.read(&target, 10)));
+            let result = read.recv_timeout(Duration::from_secs(2));
+            if result.is_err() {
+                drop(OpenOptions::new().write(true).open(&pipe).unwrap());
+            }
+            assert_eq!(
+                result,
+                Ok(Err(FsError::Other {
+                    kind: ErrorKind::InvalidInput
+                })),
+                "{path:?}"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn read_follows_a_link_to_a_file_and_refuses_a_directory() {
+        let dir = tmp();
+        let file = dir.path().join("a.png");
+        fs::write(&file, b"12345").unwrap();
+        let link = dir.path().join("link.png");
+        std::os::unix::fs::symlink(&file, &link).unwrap();
+        assert_eq!(StdFs.read(&link, 5).unwrap(), b"12345");
+        assert_eq!(
+            StdFs.read(dir.path(), 5),
+            Err(FsError::Other {
+                kind: ErrorKind::InvalidInput
+            })
         );
     }
 

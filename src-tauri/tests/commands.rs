@@ -24,6 +24,7 @@ use glintshot_core::capture::mock::{MockCapturer, layout_of, monitor};
 use glintshot_core::clipboard::ClipboardError;
 use glintshot_core::clipboard::mock::MockClipboard;
 use glintshot_core::clock::{LocalDateTime, MockClock};
+use glintshot_core::fs_port::{FileStamp, FsError, FsPort};
 use glintshot_core::geometry::{LogicalSize, MonitorId, MonitorLayout, PhysRect, PhysSize};
 use glintshot_core::i18n::Locale;
 use glintshot_core::image_ops::{ImageFormat, encode};
@@ -157,8 +158,74 @@ impl WindowShell for MockShell {
     }
 }
 
+#[derive(Default)]
+struct HookedFs {
+    while_reading: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+}
+
+impl HookedFs {
+    fn while_reading(&self, event: impl FnOnce() + Send + 'static) {
+        *self.while_reading.lock().unwrap() = Some(Box::new(event));
+    }
+}
+
+impl FsPort for HookedFs {
+    fn ensure_dir(&self, path: &Path, private: bool) -> Result<(), FsError> {
+        StdFs.ensure_dir(path, private)
+    }
+
+    fn canonical_dir(&self, path: &Path) -> Result<PathBuf, FsError> {
+        StdFs.canonical_dir(path)
+    }
+
+    fn is_writable_dir(&self, path: &Path) -> Result<bool, FsError> {
+        StdFs.is_writable_dir(path)
+    }
+
+    fn write_new(&self, path: &Path, bytes: &[u8], private: bool) -> Result<(), FsError> {
+        StdFs.write_new(path, bytes, private)
+    }
+
+    fn write_atomic(&self, path: &Path, bytes: &[u8]) -> Result<(), FsError> {
+        StdFs.write_atomic(path, bytes)
+    }
+
+    fn read(&self, path: &Path, max_len: u64) -> Result<Vec<u8>, FsError> {
+        let event = self.while_reading.lock().unwrap().take();
+        if let Some(event) = event {
+            event();
+        }
+        StdFs.read(path, max_len)
+    }
+
+    fn rename(&self, from: &Path, to: &Path) -> Result<(), FsError> {
+        StdFs.rename(from, to)
+    }
+
+    fn remove_file(&self, path: &Path) -> Result<(), FsError> {
+        StdFs.remove_file(path)
+    }
+
+    fn exists(&self, path: &Path) -> Result<bool, FsError> {
+        StdFs.exists(path)
+    }
+
+    fn stamp(&self, path: &Path) -> Result<FileStamp, FsError> {
+        StdFs.stamp(path)
+    }
+
+    fn replace(&self, path: &Path, bytes: &[u8]) -> Result<(), FsError> {
+        StdFs.replace(path, bytes)
+    }
+
+    fn list_files(&self, dir: &Path, max: usize) -> Result<Vec<PathBuf>, FsError> {
+        StdFs.list_files(dir, max)
+    }
+}
+
 struct Harness {
     app: App<MockRuntime>,
+    fs: Arc<HookedFs>,
     windows: BTreeMap<&'static str, WebviewWindow<MockRuntime>>,
     ui: Arc<MockUi>,
     shell: Arc<MockShell>,
@@ -199,6 +266,7 @@ fn harness_seeded(
         monitor(1, 0.0, 200.0, 100.0, 2.0),
         monitor(2, 200.0, 300.0, 200.0, 1.0),
     ]);
+    let fs = Arc::new(HookedFs::default());
     let ui = Arc::new(MockUi::new());
     let permissions = Arc::new(MockPermissions::new(permission));
     let autostart = Arc::new(MockAutostart::default());
@@ -213,7 +281,7 @@ fn harness_seeded(
             system_events: Arc::new(MockSystemEvents::default()),
             sound: Arc::new(MockSound::default()),
             clock: Arc::new(MockClock::new(0, 1_800_000_000_000, LOCAL)),
-            fs: Arc::new(StdFs),
+            fs: fs.clone(),
         },
         runner: inline_runner(),
         ui: ui.clone(),
@@ -242,6 +310,7 @@ fn harness_seeded(
         .collect();
     Harness {
         app,
+        fs,
         windows,
         ui,
         shell,
@@ -1129,6 +1198,44 @@ fn insert_image_pick_opens_one_dialog_at_a_time() {
     h.shell.set_image(None);
     h.pick_image(json!({})).unwrap_err();
     h.shell.set_image(Some(h.dir.path().join("a.png")));
+    assert_eq!(h.pick_image(json!({})), Ok(png));
+}
+
+#[test]
+fn insert_image_pick_can_open_again_while_a_chosen_file_is_still_read() {
+    let h = harness(PermissionState::Granted);
+    h.start_capture();
+    let png = encoded_image(ImageFormat::Png);
+    h.shell.set_image(Some(h.image_file("a.png", &png)));
+    let other = h.windows["overlay-2"].clone();
+    let second = Arc::new(Mutex::new(None));
+    let seen = Arc::clone(&second);
+    h.fs.while_reading(move || {
+        *seen.lock().unwrap() = Some(pick_image(&other, json!({})));
+    });
+    assert_eq!(h.pick_image(json!({})), Ok(png.clone()));
+    assert_eq!(second.lock().unwrap().take(), Some(Ok(png)));
+}
+
+#[test]
+fn insert_image_pick_refuses_a_pipe_and_can_open_again() {
+    let h = harness(PermissionState::Granted);
+    h.start_capture();
+    let pipe = h.dir.path().join("pipe.png");
+    let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+    assert!(made.unwrap().success());
+    h.shell.set_image(Some(pipe.clone()));
+    let window = h.windows["overlay-1"].clone();
+    let (done, answer) = std::sync::mpsc::channel();
+    std::thread::spawn(move || done.send(pick_image(&window, json!({}))));
+    let answer = answer.recv_timeout(std::time::Duration::from_secs(5));
+    if answer.is_err() {
+        drop(std::fs::File::options().write(true).open(&pipe).unwrap());
+    }
+    assert_eq!(answer.unwrap().unwrap_err()["code"], json!("image-invalid"));
+
+    let png = encoded_image(ImageFormat::Png);
+    h.shell.set_image(Some(h.image_file("a.png", &png)));
     assert_eq!(h.pick_image(json!({})), Ok(png));
 }
 
