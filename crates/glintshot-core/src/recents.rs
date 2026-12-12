@@ -1,7 +1,7 @@
 use std::cmp::Reverse;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use crate::app_state::{AppStateStore, RecentEntry, SavedFile};
 use crate::fs_port::{FsError, FsPort};
@@ -28,6 +28,7 @@ pub struct RecentsStore {
     fs: Arc<dyn FsPort>,
     state: Arc<AppStateStore>,
     rebuild_pending: AtomicBool,
+    highest_found_id: AtomicU64,
 }
 
 impl RecentsStore {
@@ -42,6 +43,7 @@ impl RecentsStore {
             fs,
             state,
             rebuild_pending: AtomicBool::new(false),
+            highest_found_id: AtomicU64::new(0),
         })
     }
 
@@ -77,7 +79,8 @@ impl RecentsStore {
         if self.rebuild_pending.load(Ordering::SeqCst) {
             self.rebuild()?;
         }
-        if !self.list().iter().any(|e| e.id == shot.id) {
+        let was_found_at_start = shot.id.0 <= self.highest_found_id.load(Ordering::SeqCst);
+        if !was_found_at_start && !self.list().iter().any(|e| e.id == shot.id) {
             self.remove_quietly_missing(shot.id)?;
         }
         self.fs
@@ -126,32 +129,26 @@ impl RecentsStore {
             return Ok(());
         }
         let was_reset = index_was_reset(report) || self.list().is_empty();
-        if !was_reset {
-            let present = self.entries_with_a_file()?;
-            if !present.is_empty() {
-                self.store_index(present, 0)?;
-                return self.remove_orphans();
-            }
-        }
         self.rebuild_pending.store(true, Ordering::SeqCst);
-        self.rebuild()
+        let files = self.rebuild()?;
+        if !was_reset {
+            self.remove_superseded(&files);
+        }
+        Ok(())
     }
 
-    fn entries_with_a_file(&self) -> Result<Vec<RecentEntry>, FsError> {
+    fn entries_with_a_file(&self) -> Vec<RecentEntry> {
         let mut present = self.list();
         present.truncate(MAX_RECENTS);
-        let mut checked = Ok(());
         present.retain(|entry| {
-            checked.is_ok()
-                && self
-                    .fs
-                    .exists(&self.file_path(entry.id))
-                    .unwrap_or_else(|error| {
-                        checked = Err(error);
-                        false
-                    })
+            self.fs
+                .exists(&self.file_path(entry.id))
+                .unwrap_or_else(|error| {
+                    log_skipped(entry.id, &error);
+                    true
+                })
         });
-        checked.map(|()| present)
+        present
     }
 
     fn store_index(&self, recents: Vec<RecentEntry>, highest_id: u64) -> Result<(), RecentsError> {
@@ -166,56 +163,86 @@ impl RecentsStore {
         Ok(())
     }
 
-    fn remove_orphans(&self) -> Result<(), RecentsError> {
-        let indexed: Vec<PathBuf> = self.list().iter().map(|e| self.file_path(e.id)).collect();
-        for file in self.fs.list_files(&self.dir, MAX_LISTED_FILES)? {
-            if file.extension().is_some_and(|ext| ext == "png") && !indexed.contains(&file) {
-                self.fs.remove_file(&file)?;
+    fn remove_superseded(&self, files: &[PathBuf]) {
+        let recents = self.list();
+        if recents.len() < MAX_RECENTS {
+            return;
+        }
+        for file in files {
+            let superseded = match capture_id(file) {
+                Some(id) => {
+                    recents.iter().all(|e| e.id != id) && recency_slot(&recents, id) >= MAX_RECENTS
+                }
+                None => file.extension().is_some_and(|ext| ext == "png"),
+            };
+            if superseded && let Err(error) = self.fs.remove_file(file) {
+                tracing::warn!(code = "recents_orphan_remove_failed", error = %error);
             }
         }
-        Ok(())
     }
 
-    fn rebuild(&self) -> Result<(), RecentsError> {
-        let mut recents = self.entries_with_a_file()?;
+    fn rebuild(&self) -> Result<Vec<PathBuf>, RecentsError> {
         let files = self.fs.list_files(&self.dir, MAX_LISTED_FILES)?;
-        let mut ids: Vec<u64> = files.iter().filter_map(|file| capture_id(file)).collect();
-        ids.sort_unstable_by_key(|id| Reverse(*id));
-        for id in ids.iter().copied().map(ShotId) {
-            if recents.len() >= MAX_RECENTS {
-                break;
-            }
-            if recents.iter().all(|e| e.id != id) {
-                recents.extend(self.entry_from_file(id)?);
+        let mut ids: Vec<ShotId> = files.iter().filter_map(|file| capture_id(file)).collect();
+        ids.sort_unstable_by_key(|id| Reverse(id.0));
+        let highest_id = ids.first().map_or(0, |id| id.0);
+        self.highest_found_id.store(highest_id, Ordering::SeqCst);
+
+        let mut recents = self.entries_with_a_file();
+        for id in ids {
+            let slot = recency_slot(&recents, id);
+            if slot < MAX_RECENTS
+                && recents.iter().all(|e| e.id != id)
+                && let Some(entry) = self.entry_from_file(id)
+            {
+                recents.insert(slot, entry);
+                recents.truncate(MAX_RECENTS);
             }
         }
-        recents.sort_by_key(|e| Reverse(e.id.0));
-        tracing::info!(code = "recents_rebuilt", count = recents.len());
-        self.store_index(recents, ids.first().copied().unwrap_or(0))?;
+        self.store_index(recents, highest_id)?;
         self.rebuild_pending.store(false, Ordering::SeqCst);
-        Ok(())
+        Ok(files)
     }
 
-    fn entry_from_file(&self, id: ShotId) -> Result<Option<RecentEntry>, FsError> {
+    fn entry_from_file(&self, id: ShotId) -> Option<RecentEntry> {
         let path = self.file_path(id);
-        let png = match self.fs.read(&path, MAX_RECENT_PNG_BYTES) {
-            Ok(png) => png,
-            Err(FsError::TooLarge | FsError::NotFound) => return Ok(None),
-            Err(error) => return Err(error),
+        let readable = self
+            .fs
+            .read(&path, MAX_RECENT_PNG_BYTES)
+            .and_then(|png| Ok((png, self.fs.stamp(&path)?)));
+        let (png, stamp) = match readable {
+            Ok(readable) => readable,
+            Err(error) => {
+                log_skipped(id, &error);
+                return None;
+            }
         };
-        let Ok((width, height)) = png_size(&png) else {
-            tracing::warn!(code = "recents_rebuild_skipped", id = id.0);
-            return Ok(None);
-        };
-        Ok(Some(RecentEntry {
-            id,
-            created_unix_ms: self.fs.stamp(&path)?.modified_unix_ms,
-            width,
-            height,
-            scale: UNSCALED,
-            saved: None,
-        }))
+        match png_size(&png) {
+            Ok((width, height)) => Some(RecentEntry {
+                id,
+                created_unix_ms: stamp.modified_unix_ms,
+                width,
+                height,
+                scale: UNSCALED,
+                saved: None,
+            }),
+            Err(error) => {
+                log_skipped(id, &error);
+                None
+            }
+        }
     }
+}
+
+fn log_skipped(id: ShotId, error: &dyn std::fmt::Display) {
+    tracing::warn!(code = "recents_image_skipped", id = id.0, error = %error);
+}
+
+fn recency_slot(recents: &[RecentEntry], id: ShotId) -> usize {
+    recents
+        .iter()
+        .rposition(|entry| entry.id.0 > id.0)
+        .map_or(0, |newer| newer + 1)
 }
 
 fn index_was_reset(report: &LoadReport) -> bool {
@@ -227,10 +254,10 @@ fn index_was_reset(report: &LoadReport) -> bool {
             .any(|warning| warning.path.starts_with("recents"))
 }
 
-fn capture_id(file: &Path) -> Option<u64> {
+fn capture_id(file: &Path) -> Option<ShotId> {
     let name = file.file_name()?.to_str()?;
-    let id: u64 = name.strip_suffix(".png")?.parse().ok()?;
-    (name == recent_file_name(ShotId(id))).then_some(id)
+    let id = ShotId(name.strip_suffix(".png")?.parse().ok()?);
+    (name == recent_file_name(id)).then_some(id)
 }
 
 fn recent_file_name(id: ShotId) -> String {
@@ -294,6 +321,13 @@ mod tests {
         for id in ids {
             fs.add_file(&png_path(id), &png);
             fs.set_modified(&png_path(id), NOW_MS + id);
+        }
+    }
+
+    fn add_captures(fs: &Arc<MockFs>, ids: impl IntoIterator<Item = u64>) {
+        let store = open(fs);
+        for id in ids {
+            store.add(&shot(id), None).unwrap();
         }
     }
 
@@ -534,14 +568,144 @@ mod tests {
     #[test]
     fn reconcile_removes_orphans() {
         let fs = Arc::new(MockFs::new());
-        open(&fs).add(&shot(5), None).unwrap();
-        store_captures(&fs, [3, 9]);
-        fs.add_file(&Path::new(DIR).join("notes.txt"), b"x");
+        add_captures(&fs, [5, 6, 7]);
+        store_captures(&fs, [3, 4]);
+        for name in ["notes.txt", "x.png"] {
+            fs.add_file(&Path::new(DIR).join(name), b"x");
+        }
         let (store, reconciled) = start(&fs);
         assert_eq!(reconciled, Ok(()));
-        assert_eq!(ids(&store), [5]);
-        assert_eq!(file_ids(&fs), ["5.png", "notes.txt"]);
+        assert_eq!(ids(&store), [7, 6, 5]);
+        assert_eq!(file_ids(&fs), ["5.png", "6.png", "7.png", "notes.txt"]);
         assert_eq!(fs.count(FsOp::ListFiles), 1);
+        assert_eq!(fs.count(FsOp::Read), 2);
+    }
+
+    #[test]
+    fn an_orphan_that_cannot_be_removed_does_not_stop_the_others() {
+        let fs = Arc::new(MockFs::new());
+        add_captures(&fs, [5, 6, 7]);
+        store_captures(&fs, [2, 3, 4]);
+        fs.fail(FsOp::RemoveFile, &png_path(3), FsError::PermissionDenied);
+        let (_, reconciled) = start(&fs);
+        assert_eq!(reconciled, Ok(()));
+        assert_eq!(file_ids(&fs), ["3.png", "5.png", "6.png", "7.png"]);
+    }
+
+    #[test]
+    fn an_image_the_index_does_not_know_is_adopted_again() {
+        let fs = Arc::new(MockFs::new());
+        add_captures(&fs, [5]);
+        store_captures(&fs, [3, 9]);
+        let (store, reconciled) = start(&fs);
+        assert_eq!(reconciled, Ok(()));
+        assert_eq!(ids(&store), [9, 5, 3]);
+        assert_eq!(store.state.snapshot().next_shot_id, 10);
+        assert_eq!(file_ids(&fs), ["3.png", "5.png", "9.png"]);
+
+        store_captures(&fs, [12]);
+        let (full, reconciled) = start(&fs);
+        assert_eq!(reconciled, Ok(()));
+        assert_eq!(ids(&full), [12, 9, 5]);
+        assert_eq!(file_ids(&fs), ["12.png", "5.png", "9.png"]);
+    }
+
+    #[test]
+    fn a_lost_entry_survives_a_failed_rebuild_a_later_write_and_a_restart() {
+        let fs = Arc::new(MockFs::new());
+        let partly_broken = r#"{"version":2,"nextShotId":31,"recents":[
+            {"id":"30","createdUnixMs":1,"width":3,"height":2},
+            {"id":29,"createdUnixMs":1800000000029,"width":3,"height":2},
+            {"id":28,"createdUnixMs":1800000000028,"width":3,"height":2}]}"#;
+        fs.add_file(&state_path(), partly_broken.as_bytes());
+        store_captures(&fs, [28, 29, 30]);
+        fs.fail(FsOp::ListFiles, Path::new(DIR), FsError::PermissionDenied);
+        let (store, reconciled) = start(&fs);
+        assert!(reconciled.is_err());
+        assert_eq!(ids(&store), [29, 28]);
+        store.state.update(|s| s.save_counter = 9).unwrap();
+
+        fs.clear_faults();
+        let (restarted, report) = load(&fs);
+        assert_eq!(report, LoadReport::default());
+        assert_eq!(restarted.reconcile(&report), Ok(()));
+        assert_eq!(restarted.list(), [rebuilt(30), rebuilt(29), rebuilt(28)]);
+        assert_eq!(file_ids(&fs), ["28.png", "29.png", "30.png"]);
+    }
+
+    #[test]
+    fn an_unreadable_image_does_not_block_new_captures() {
+        for op in [FsOp::Read, FsOp::Stamp] {
+            let fs = Arc::new(MockFs::new());
+            fs.add_file(&state_path(), b"{");
+            store_captures(&fs, [28, 29, 30]);
+            fs.fail(op, &png_path(30), FsError::PermissionDenied);
+            let ((store, reconciled), trace) =
+                crate::spans::trace_capture::capture_trace(|| start(&fs));
+            assert_eq!(reconciled, Ok(()), "{op:?}");
+            assert!(trace.contains("recents_image_skipped"), "{trace}");
+            assert!(!trace.contains(".png"), "{trace}");
+            assert_eq!(ids(&store), [29, 28], "{op:?}");
+            assert_eq!(store.state.snapshot().next_shot_id, 31, "{op:?}");
+
+            assert_eq!(store.add(&shot(31), None), Ok(None), "{op:?}");
+            assert_eq!(ids(&store), [31, 29, 28], "{op:?}");
+            let kept = ["28.png", "29.png", "30.png", "31.png"];
+            assert_eq!(file_ids(&fs), kept, "{op:?}");
+            assert_eq!(start(&fs).1, Ok(()), "{op:?}");
+            assert_eq!(file_ids(&fs), kept, "{op:?}");
+
+            fs.clear_faults();
+            let (readable, _) = start(&fs);
+            assert_eq!(ids(&readable), [31, 30, 29], "{op:?}");
+        }
+    }
+
+    #[test]
+    fn an_unreadable_image_is_removed_after_three_newer_captures() {
+        let fs = Arc::new(MockFs::new());
+        store_captures(&fs, [30]);
+        fs.fail(FsOp::Read, &png_path(30), FsError::PermissionDenied);
+        let (store, _) = start(&fs);
+        for id in 31..=33 {
+            store.add(&shot(id), None).unwrap();
+        }
+        assert_eq!(file_ids(&fs).len(), 4);
+        assert_eq!(start(&fs).1, Ok(()));
+        assert_eq!(file_ids(&fs), ["31.png", "32.png", "33.png"]);
+    }
+
+    #[test]
+    fn a_new_capture_never_replaces_an_image_found_at_start() {
+        let fs = Arc::new(MockFs::new());
+        store_captures(&fs, [1, 2]);
+        let stored = fs.file(&png_path(1));
+        fs.fail(FsOp::ListFiles, Path::new(DIR), FsError::PermissionDenied);
+        let (store, _) = start(&fs);
+        fs.clear_faults();
+        fs.fail(FsOp::Read, &png_path(1), FsError::PermissionDenied);
+        assert_eq!(
+            store.add(&shot(1), None),
+            Err(RecentsError::Io(FsError::AlreadyExists))
+        );
+        assert_eq!(fs.file(&png_path(1)), stored);
+        assert_eq!(store.add(&shot(3), None), Ok(None));
+        assert_eq!(ids(&store), [3, 2]);
+    }
+
+    #[test]
+    fn a_newer_capture_with_a_low_id_keeps_its_place() {
+        let fs = Arc::new(MockFs::new());
+        store_captures(&fs, [28, 29, 30]);
+        fs.fail(FsOp::ListFiles, Path::new(DIR), FsError::PermissionDenied);
+        let (store, _) = start(&fs);
+        fs.clear_faults();
+        assert_eq!(store.add(&shot(1), None), Ok(Some(ShotId(28))));
+        store_captures(&fs, [28]);
+        let (restarted, reconciled) = start(&fs);
+        assert_eq!(reconciled, Ok(()));
+        assert_eq!(ids(&restarted), [1, 30, 29]);
+        assert_eq!(file_ids(&fs), ["1.png", "29.png", "30.png"]);
     }
 
     #[test]
@@ -603,28 +767,24 @@ mod tests {
 
     #[test]
     fn failed_rebuild_keeps_images_on_next_start() {
-        for (op, path, error) in [
+        let error = FsError::PermissionDenied;
+        for (op, path, expected) in [
+            (FsOp::ListFiles, PathBuf::from(DIR), RecentsError::Io(error)),
             (
-                FsOp::ListFiles,
-                PathBuf::from(DIR),
-                FsError::PermissionDenied,
+                FsOp::WriteAtomic,
+                state_path(),
+                RecentsError::State(SettingsError::Io(error)),
             ),
-            (FsOp::Read, png_path(2), FsError::PermissionDenied),
-            (FsOp::Stamp, png_path(2), FsError::PermissionDenied),
         ] {
             let fs = Arc::new(MockFs::new());
             store_captures(&fs, [1, 2]);
+            let (store, report) = load(&fs);
             fs.fail(op, &path, error);
-            let (store, reconciled) = start(&fs);
-            assert_eq!(reconciled, Err(RecentsError::Io(error)), "{op:?}");
+            assert_eq!(store.reconcile(&report), Err(expected), "{op:?}");
             assert!(store.list().is_empty());
 
             let capture = shot(1);
-            assert_eq!(
-                store.add(&capture, None),
-                Err(RecentsError::Io(error)),
-                "{op:?}"
-            );
+            assert_eq!(store.add(&capture, None), Err(expected), "{op:?}");
             assert_eq!(file_ids(&fs), ["1.png", "2.png"], "{op:?}");
 
             fs.clear_faults();
@@ -648,14 +808,14 @@ mod tests {
     }
 
     #[test]
-    fn an_unknown_file_state_removes_no_orphan() {
+    fn an_entry_whose_file_cannot_be_checked_is_kept() {
         let fs = Arc::new(MockFs::new());
-        open(&fs).add(&shot(5), None).unwrap();
+        add_captures(&fs, [5]);
         store_captures(&fs, [3]);
         fs.fail(FsOp::Exists, &png_path(5), FsError::PermissionDenied);
         let (store, reconciled) = start(&fs);
-        assert_eq!(reconciled, Err(RecentsError::Io(FsError::PermissionDenied)));
-        assert_eq!(ids(&store), [5]);
+        assert_eq!(reconciled, Ok(()));
+        assert_eq!(ids(&store), [5, 3]);
         assert_eq!(file_ids(&fs), ["3.png", "5.png"]);
     }
 
