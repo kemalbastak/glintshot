@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use glintshot_core::geometry::LogicalSize;
 use glintshot_core::shots::ShotId;
-use glintshot_core::ui_port::{ToastAction, ToastId};
+use glintshot_core::ui_port::ToastId;
 use tauri::{AppHandle, Manager, Runtime, WebviewWindow};
 
 use super::settings::{publish_settings, writable_folder};
@@ -114,17 +114,14 @@ pub async fn toast_action<R: Runtime>(
     let toast = ToastId(toast_id.get()?);
     let ToastActionId::ChooseFolder = action.get()?;
     let app = window.app_handle().clone();
-    let shot = {
-        let state = app_state(&app)?;
-        let Some(ToastAction::ChooseFolder { shot }) = state.toasts.action(toast) else {
-            return Err(CommandError::not_found());
-        };
-        existing_shot(&state, shot.0)?
-    };
     let shell = shell(&app)?;
+    let lease = app_state(&app)?
+        .toasts
+        .lease_shot(toast)
+        .ok_or_else(CommandError::not_found)?;
     blocking("toast_action", move || match shell.pick_folder()? {
         None => Ok(ToastResultView::Cancelled),
-        Some(folder) => save_into_chosen(&app, toast, shot, &folder),
+        Some(folder) => save_into_chosen(&app, toast, lease.shot(), &folder),
     })
     .await?
 }

@@ -340,7 +340,10 @@ describe('toasts', () => {
     expect(wrapper.find('[data-test="toast-action"]').exists()).toBe(retry);
   });
 
-  it('shows the folder action error even when the toast expired behind the dialog', async () => {
+  it.each<[ErrorCode, string]>([
+    ['not-found', 'This item is no longer available.'],
+    ['save-failed', "Couldn't save the image."],
+  ])('shows %s without a retry when the toast expired behind the dialog', async (code, message) => {
     let fail: (error: unknown) => void = () => undefined;
     await send('toast:show', saveFailed);
     command.mockReturnValueOnce(new Promise((_resolve, reject) => (fail = reject)));
@@ -348,9 +351,10 @@ describe('toasts', () => {
     await send('toast:hide', { id: 7 });
     await vi.advanceTimersByTimeAsync(200);
     const before = callsTo('quick_card_layout').length;
-    fail(failure('not-found'));
+    fail(failure(code));
     await flushPromises();
-    expect(wrapper.get('[role="alert"]').text()).toBe('This item is no longer available.');
+    expect(wrapper.get('[role="alert"]').text()).toBe(message);
+    expect(wrapper.find('[data-test="toast-action"]').exists()).toBe(false);
     expect(callsTo('quick_card_layout').length).toBe(before + 1);
     await vi.advanceTimersByTimeAsync(8_000);
     expect(toastText()).toEqual([]);

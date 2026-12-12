@@ -64,6 +64,7 @@ const LABELS: [&str; 6] = [
 struct MockShell {
     calls: Mutex<Vec<String>>,
     folder: Mutex<Option<PathBuf>>,
+    while_picking: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 impl MockShell {
@@ -77,6 +78,10 @@ impl MockShell {
 
     fn set_folder(&self, folder: Option<PathBuf>) {
         *self.folder.lock().unwrap() = folder;
+    }
+
+    fn while_picking(&self, event: impl FnOnce() + Send + 'static) {
+        *self.while_picking.lock().unwrap() = Some(Box::new(event));
     }
 }
 
@@ -107,6 +112,9 @@ impl WindowShell for MockShell {
 
     fn pick_folder(&self) -> Result<Option<PathBuf>, UiError> {
         self.record("pick_folder".to_owned());
+        if let Some(event) = self.while_picking.lock().unwrap().take() {
+            event();
+        }
         Ok(self.folder.lock().unwrap().clone())
     }
 }
@@ -1288,6 +1296,39 @@ fn toast_action_saves_into_the_chosen_folder_and_persists_it() {
     assert_eq!(h.state().toasts.action(toast.id), None);
     assert!(h.ui.calls().contains(&UiCall::CloseToast { id: toast.id }));
     assert_eq!(h.ui.count(UiMethod::Toast), 0);
+}
+
+#[test]
+fn a_toast_that_expires_behind_the_folder_dialog_keeps_the_shot_until_it_closes() {
+    let h = harness(PermissionState::Granted);
+    let chosen = h.dir.path().join("chosen");
+    std::fs::create_dir_all(&chosen).unwrap();
+    let cases = [
+        (Some(chosen), Ok("saved")),
+        (None, Ok("cancelled")),
+        (Some(PathBuf::from("/etc")), Err("save-folder-invalid")),
+    ];
+    for (folder, expected) in cases {
+        let shot = h.insert_shot(5);
+        let action = Some(ToastAction::ChooseFolder { shot });
+        let toast = h
+            .state()
+            .toasts
+            .open(ToastKey::SaveFailed, BTreeMap::new(), action)
+            .0;
+        h.state().shots.release(shot, ShotHolder::Card);
+        h.shell.set_folder(folder);
+        let post = Arc::clone(&h.state().post);
+        h.shell.while_picking(move || post.toast_expired(toast.id));
+
+        let args = json!({"toastId": toast.id.0, "action": "chooseFolder"});
+        let outcome = h.invoke("quick-card", "toast_action", args);
+        match expected {
+            Ok(kind) => assert_eq!(outcome.unwrap()["kind"], json!(kind)),
+            Err(error) => assert_eq!(code(outcome), error),
+        }
+        assert!(h.state().shots.is_empty(), "{expected:?}");
+    }
 }
 
 #[test]

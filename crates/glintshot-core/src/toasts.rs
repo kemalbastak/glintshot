@@ -16,18 +16,49 @@ pub struct ToastEntry {
     pub action: Option<ToastAction>,
 }
 
+#[derive(Debug, Default)]
+struct OpenToasts {
+    entries: VecDeque<ToastEntry>,
+    leased: Vec<ShotId>,
+}
+
+impl OpenToasts {
+    fn need(&self, shot: ShotId) -> bool {
+        let action = Some(ToastAction::ChooseFolder { shot });
+        self.leased.contains(&shot) || self.entries.iter().any(|entry| entry.action == action)
+    }
+}
+
 #[derive(Debug)]
 pub struct ToastRegistry {
     shots: Arc<ShotStore>,
-    entries: Mutex<VecDeque<ToastEntry>>,
+    open: Mutex<OpenToasts>,
     next_id: AtomicU64,
+}
+
+#[derive(Debug)]
+pub struct ShotLease {
+    toasts: Arc<ToastRegistry>,
+    shot: ShotId,
+}
+
+impl ShotLease {
+    pub fn shot(&self) -> ShotId {
+        self.shot
+    }
+}
+
+impl Drop for ShotLease {
+    fn drop(&mut self) {
+        self.toasts.end_lease(self.shot);
+    }
 }
 
 impl ToastRegistry {
     pub fn new(shots: Arc<ShotStore>) -> Self {
         Self {
             shots,
-            entries: Mutex::new(VecDeque::new()),
+            open: Mutex::new(OpenToasts::default()),
             next_id: AtomicU64::new(1),
         }
     }
@@ -40,18 +71,18 @@ impl ToastRegistry {
     ) -> (ToastSpec, Option<ToastEntry>) {
         let id = ToastId(self.next_id.fetch_add(1, Ordering::Relaxed));
         let evicted = {
-            let mut entries = self.lock();
+            let mut open = self.lock();
             if let Some(ToastAction::ChooseFolder { shot }) = action {
                 self.shots.hold(shot, ShotHolder::Toast);
             }
-            entries.push_back(ToastEntry { id, key, action });
-            let evicted = if entries.len() > MAX_TOASTS {
-                entries.pop_front()
+            open.entries.push_back(ToastEntry { id, key, action });
+            let evicted = if open.entries.len() > MAX_TOASTS {
+                open.entries.pop_front()
             } else {
                 None
             };
             if let Some(entry) = &evicted {
-                self.release_unneeded_hold(&entries, entry);
+                self.release_closed(&open, entry);
             }
             evicted
         };
@@ -65,36 +96,63 @@ impl ToastRegistry {
     }
 
     pub fn action(&self, id: ToastId) -> Option<ToastAction> {
-        self.lock().iter().find(|e| e.id == id)?.action
+        self.lock().entries.iter().find(|e| e.id == id)?.action
+    }
+
+    pub fn lease_shot(self: &Arc<Self>, id: ToastId) -> Option<ShotLease> {
+        let mut open = self.lock();
+        let entry = open.entries.iter().find(|e| e.id == id)?;
+        let ToastAction::ChooseFolder { shot } = entry.action?;
+        if !self.shots.hold(shot, ShotHolder::Toast) {
+            return None;
+        }
+        open.leased.push(shot);
+        Some(ShotLease {
+            toasts: Arc::clone(self),
+            shot,
+        })
     }
 
     pub fn close(&self, id: ToastId) -> Option<ToastEntry> {
-        let mut entries = self.lock();
-        let index = entries.iter().position(|e| e.id == id)?;
-        let closed = entries.remove(index)?;
-        self.release_unneeded_hold(&entries, &closed);
+        let mut open = self.lock();
+        let index = open.entries.iter().position(|e| e.id == id)?;
+        let closed = open.entries.remove(index)?;
+        self.release_closed(&open, &closed);
         Some(closed)
     }
 
     pub fn clear_action_for_shot(&self, shot: ShotId) -> Option<ToastId> {
-        let mut entries = self.lock();
-        let entry = entries
+        let mut open = self.lock();
+        let entry = open
+            .entries
             .iter_mut()
             .find(|e| e.action == Some(ToastAction::ChooseFolder { shot }))?;
         entry.action = None;
         Some(entry.id)
     }
 
-    fn release_unneeded_hold(&self, open: &VecDeque<ToastEntry>, closed: &ToastEntry) {
-        if let Some(ToastAction::ChooseFolder { shot }) = closed.action
-            && !open.iter().any(|entry| entry.action == closed.action)
-        {
+    fn end_lease(&self, shot: ShotId) {
+        let mut open = self.lock();
+        if let Some(index) = open.leased.iter().position(|leased| *leased == shot) {
+            open.leased.swap_remove(index);
+        }
+        self.release_unneeded(&open, shot);
+    }
+
+    fn release_closed(&self, open: &OpenToasts, closed: &ToastEntry) {
+        if let Some(ToastAction::ChooseFolder { shot }) = closed.action {
+            self.release_unneeded(open, shot);
+        }
+    }
+
+    fn release_unneeded(&self, open: &OpenToasts, shot: ShotId) {
+        if !open.need(shot) {
             self.shots.release(shot, ShotHolder::Toast);
         }
     }
 
-    fn lock(&self) -> MutexGuard<'_, VecDeque<ToastEntry>> {
-        self.entries.lock().unwrap_or_else(PoisonError::into_inner)
+    fn lock(&self) -> MutexGuard<'_, OpenToasts> {
+        self.open.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -206,6 +264,20 @@ mod tests {
         toasts.close(first.id);
         assert!(shots.get(ShotId(4)).is_some());
         toasts.close(second.id);
+        assert!(shots.get(ShotId(4)).is_none());
+    }
+
+    #[test]
+    fn ending_a_lease_keeps_the_shot_of_an_open_toast() {
+        let (toasts, shots) = registry();
+        let toasts = Arc::new(toasts);
+        shots.insert(shot(4), ShotHolder::Toast);
+        let (spec, _) = toasts.open(ToastKey::SaveFailed, BTreeMap::new(), choose_folder(4));
+        let lease = toasts.lease_shot(spec.id).unwrap();
+        assert_eq!(lease.shot(), ShotId(4));
+        drop(lease);
+        assert!(shots.get(ShotId(4)).is_some());
+        toasts.close(spec.id);
         assert!(shots.get(ShotId(4)).is_none());
     }
 

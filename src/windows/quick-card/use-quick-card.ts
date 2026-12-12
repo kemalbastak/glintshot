@@ -164,7 +164,9 @@ export function useQuickCard(content: Readonly<Ref<HTMLElement | null>>): QuickC
       if (result.kind === 'saved') removeToast(id);
     } catch (e) {
       const error = report(e);
-      showToast(error.code === 'not-found' ? { ...toast, action: null } : toast, error);
+      const open = toasts.value.some((shown) => shown.toast.id === id);
+      const canRetry = open && error.code !== 'not-found';
+      showToast(canRetry ? toast : { ...toast, action: null }, error);
     } finally {
       running.delete(key);
     }
