@@ -107,7 +107,11 @@ impl ShotStore {
     pub fn insert(&self, shot: Shot, holder: ShotHolder) -> (Arc<Shot>, Option<ShotId>) {
         let shot = Arc::new(shot);
         let mut entries = self.lock();
-        entries.retain(|(s, _)| s.id != shot.id);
+        let earlier_holds = entries
+            .iter()
+            .position(|(s, _)| s.id == shot.id)
+            .and_then(|index| entries.remove(index))
+            .map_or(0, |(_, holds)| holds);
         let mut evicted = None;
         if entries.len() >= MAX_SHOTS {
             let victim = entries
@@ -116,7 +120,7 @@ impl ShotStore {
                 .unwrap_or(0);
             evicted = entries.remove(victim).map(|(s, _)| s.id);
         }
-        entries.push_back((Arc::clone(&shot), holder.bit()));
+        entries.push_back((Arc::clone(&shot), earlier_holds | holder.bit()));
         (shot, evicted)
     }
 
@@ -280,6 +284,16 @@ mod tests {
         assert_eq!(store.len(), 2);
         assert!(!store.release(ShotId(2), ShotHolder::Pipeline));
         assert!(store.release(ShotId(2), ShotHolder::Card));
+    }
+
+    #[test]
+    fn reinserting_an_id_keeps_its_earlier_holds() {
+        let store = ShotStore::new();
+        store.insert(shot(1), ShotHolder::Toast);
+        store.insert(shot(1), ShotHolder::Card);
+        assert!(!store.release(ShotId(1), ShotHolder::Card));
+        assert!(store.get(ShotId(1)).is_some());
+        assert!(store.release(ShotId(1), ShotHolder::Toast));
     }
 
     #[test]
