@@ -44,6 +44,7 @@ impl OverlayRenewal {
 mod tests {
     use std::sync::Arc;
     use std::sync::mpsc::channel;
+    use std::time::Instant;
 
     use super::*;
 
@@ -117,5 +118,29 @@ mod tests {
         drop(held);
         renewed.recv_timeout(Duration::from_secs(2)).unwrap();
         assert!(worker.join().unwrap());
+    }
+
+    #[test]
+    fn a_capture_that_starts_while_a_renewal_waits_keeps_its_overlays() {
+        let renewal = Arc::new(OverlayRenewal::default());
+        let ticket = captured(&renewal);
+        let held = renewal.hold_windows();
+        let waiting = {
+            let renewal = Arc::clone(&renewal);
+            std::thread::spawn(move || renewal.redeem(ticket, || ()))
+        };
+        std::thread::sleep(Duration::from_millis(50));
+        let capture = {
+            let renewal = Arc::clone(&renewal);
+            std::thread::spawn(move || drop(renewal.begin_capture()))
+        };
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while renewal.ticket() == Some(ticket) && Instant::now() < deadline {
+            std::thread::yield_now();
+        }
+        assert_ne!(renewal.ticket(), Some(ticket));
+        drop(held);
+        assert!(!waiting.join().unwrap());
+        capture.join().unwrap();
     }
 }

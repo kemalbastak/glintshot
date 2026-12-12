@@ -185,8 +185,8 @@ flushed with `getImageData`, over 120 frames at the end of the stroke. WebKit ro
 ## Spike S4: idle memory
 
 Status: **idle after launch passes; memory 5 minutes after 10 captures passes NFR-M1-5 in the harness
-(limit +20 MB): +2.0 MB after cancelled captures, +14.9, +2.0 and +14.1 MB in three runs after finished
-captures. Not measured yet with the displays awake and the real clipboard.** The current numbers are
+(limit +20 MB): +14.9, +2.0 and +14.1 MB in three runs after finished captures, and +2.0 MB in one run
+after cancelled captures, measured before the card renewal (de8e858). Not measured yet with the displays awake and the real clipboard.** The current numbers are
 under "After the card renewal"; the sections before it are older. Decision rule: more than
 150 MB after 5 minutes idle → lazy overlays for the monitors without the cursor. With the quick-card
 page the idle value is 145.5 MB and 140.4 MB in two runs, so the rule is not triggered, but the margin
@@ -344,6 +344,8 @@ Security › Screen Recording and start it again:
 | M-EDIT-KEYS | ⌘W, ⌘M and ⌘H do nothing while an overlay is open                                                 | pending |
 | M-EDIT-KEYS | ⌘A outside the text area does not select toolbar or hint text                                     | pending |
 | D-M1-8      | Two or three monitors, mixed scale, a monitor to the left of the primary one                      | pending |
+| NFR-M1-5    | 2 s after a capture, and after its card is gone, nothing flickers and the focus does not change   | pending |
+| NFR-M1-11   | Tab reaches every toolbar and popover control in the app's own overlay                            | pending |
 
 ## Manual checks for the quick card, settings and onboarding
 

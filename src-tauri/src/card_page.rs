@@ -302,4 +302,19 @@ mod tests {
         assert_eq!(page.open(), []);
         assert_eq!(page.emptied(), None);
     }
+
+    #[test]
+    fn a_restarted_page_is_not_ready_and_keeps_the_waiting_events() {
+        let mut page = used_page([card(1), toast(1)]);
+        page.restart();
+        assert_eq!(page.post(card(2)), None);
+        assert_eq!(page.post(toast(2)), None);
+        page.restart();
+        assert_eq!(page.open(), [card(2), toast(2)]);
+        page.restart();
+        assert_eq!(page.post(toast(3)), None);
+        assert_eq!(page.open(), [toast(3)]);
+        page.post(HideToast(ToastId(3)));
+        assert!(page.emptied().is_some());
+    }
 }
