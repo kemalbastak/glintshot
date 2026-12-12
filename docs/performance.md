@@ -528,6 +528,17 @@ How to finish S13:
 6. Open the capture from the recents and insert two images of 8000 × 6250 pixels (50 MP each) with the
    image tool. Run `measure`. Close the editor without saving, wait 60 s and run `measure`.
 
+Pin menu open for 10 s while a card is showing (status: **pending (manual)**, needs no measurement):
+
+1. Open 12 pins. Capture an area with `Done`, so that its card shows, and right-click a pin at once. Leave
+   the menu open for 10 s and keep the pointer off the card. The card must go after its 6 s, while the menu
+   is still open.
+2. Right-click the pin again and press ⌘⇧D while the menu is open. Write down whether the overlay opens at
+   once or only after the menu is closed. Close the menu, capture an area and press Pin: the overlay must
+   work as always, and the toast "Close a pin first. Up to 12 can be open." must show.
+3. Right-click another pin while a menu is open: at most one menu is open, and every item of the last menu
+   still works.
+
 ## NFR-M1-1: hotkey to painted overlay
 
 Status: **pending (manual)**. The target is p95 ≤ 150 ms over 100 runs. The instrumentation exists: the
