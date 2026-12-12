@@ -51,6 +51,10 @@ async function open(locale: AppLocale = 'en') {
 }
 
 const image = () => wrapper.get('img');
+const size = () => {
+  const { width, height } = (image().element as HTMLImageElement).style;
+  return [width, height];
+};
 const opacity = () => Number((image().element as HTMLImageElement).style.opacity);
 
 async function send(type: string, init: Record<string, unknown> = {}): Promise<Event> {
@@ -69,6 +73,13 @@ async function press(key: string, init: KeyboardEventInit = {}): Promise<Keyboar
   window.dispatchEvent(event);
   await flushPromises();
   return event;
+}
+
+function openAs(changes: Partial<PinView>) {
+  command.mockImplementation((name, args) => {
+    if (name === 'pin_open') return { ...view, ...changes };
+    return name === 'pin_zoom' ? { scale: args.scale } : null;
+  });
 }
 
 function answerZooms() {
@@ -98,6 +109,16 @@ describe('pin image', () => {
     });
     expect(opacity()).toBe(1);
     expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+  });
+
+  it.each([
+    [{}, ['400px', '200px']],
+    [{ logicalWidth: 100.5, logicalHeight: 50.5 }, ['100.5px', '50.5px']],
+    [{ logicalWidth: 100.5, logicalHeight: 50.5, scale: 1.5 }, ['150.75px', '75.75px']],
+  ])('gives the image its own size times the scale with %j', async (changes, expected) => {
+    openAs(changes);
+    await open();
+    expect(size()).toEqual(expected);
   });
 
   it('says what is wrong when the pin cannot be opened, and can still be closed', async () => {
@@ -183,6 +204,32 @@ describe('pin zoom', () => {
     const calls = callsTo('pin_zoom');
     expect(calls.at(-1)?.scale).toBe(limit);
     expect(calls.filter(({ scale }) => scale === limit)).toHaveLength(1);
+  });
+
+  it('stops at the limit of a thin pin', async () => {
+    openAs({ logicalHeight: 20, minScale: 0.4 });
+    await open();
+    for (let turn = 0; turn < 20; turn += 1) await wheel(100);
+    expect(callsTo('pin_zoom').at(-1)?.scale).toBe(0.4);
+    expect(size()).toEqual(['160px', '8px']);
+  });
+
+  it('keeps the image on the window while it changes and then at the answered scale', async () => {
+    const { answers, refusals } = answerZooms();
+    await open();
+    await wheel(-10);
+    await wheel(-10);
+    expect(size()).toEqual(['100%', '100%']);
+    answers[0]?.(1.5);
+    await flushPromises();
+    expect(size()).toEqual(['100%', '100%']);
+    answers[1]?.(2);
+    await flushPromises();
+    expect(size()).toEqual(['800px', '400px']);
+    await wheel(-10);
+    refusals[2]?.(failure('internal'));
+    await flushPromises();
+    expect(size()).toEqual(['800px', '400px']);
   });
 
   it('asks for nothing when the wheel turns sideways', async () => {

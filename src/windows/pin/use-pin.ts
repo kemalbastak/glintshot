@@ -1,4 +1,12 @@
-import { onBeforeUnmount, onMounted, shallowRef, type Ref, type ShallowRef } from 'vue';
+import {
+  computed,
+  onBeforeUnmount,
+  onMounted,
+  shallowRef,
+  type ComputedRef,
+  type Ref,
+  type ShallowRef,
+} from 'vue';
 import { pressesLetter } from '../../annotation-ui/keys';
 import { Pinch } from '../../annotation-ui/pinch';
 import { wheelPan, wheelZoomFactor } from '../../annotation-ui/wheel';
@@ -16,9 +24,15 @@ interface Anchor {
   anchorY: number;
 }
 
+interface ImageSize {
+  readonly width: string;
+  readonly height: string;
+}
+
 export interface PinBindings {
   view: ShallowRef<PinView | null>;
   failure: ShallowRef<GlintError | null>;
+  size: ComputedRef<ImageSize>;
   opacity: ShallowRef<number>;
   imageFailed: () => void;
   wheel: (event: WheelEvent) => void;
@@ -29,6 +43,7 @@ export interface PinBindings {
   act: (action: PinAction) => void;
 }
 
+const WINDOW_SIZE: ImageSize = { width: '100%', height: '100%' };
 const DRAG_PX = 3;
 const MIN_OPACITY = 10;
 const MAX_OPACITY = 100;
@@ -66,9 +81,13 @@ class PinZoom {
   private waiting: Anchor | null = null;
   private sending = false;
 
-  constructor(private readonly pin: PinView) {
+  constructor(
+    private readonly pin: PinView,
+    private readonly shown: (scale: number | null) => void,
+  ) {
     this.confirmed = pin.scale;
     this.wanted = pin.scale;
+    shown(pin.scale);
   }
 
   by(factor: number, at: ClientPoint): void {
@@ -81,6 +100,7 @@ class PinZoom {
 
   private async send(): Promise<void> {
     this.sending = true;
+    this.shown(null);
     try {
       while (this.waiting) {
         const anchor = this.waiting;
@@ -94,6 +114,7 @@ class PinZoom {
     } finally {
       this.wanted = this.confirmed;
       this.sending = false;
+      this.shown(this.confirmed);
     }
   }
 }
@@ -102,6 +123,13 @@ export function usePin(root: Readonly<Ref<HTMLElement | null>>): PinBindings {
   const view = shallowRef<PinView | null>(null);
   const failure = shallowRef<GlintError | null>(null);
   const opacity = shallowRef(MAX_OPACITY);
+  const settledScale = shallowRef<number | null>(null);
+  const size = computed(() => {
+    const pin = view.value;
+    const scale = settledScale.value;
+    if (!pin || scale === null) return WINDOW_SIZE;
+    return { width: `${pin.logicalWidth * scale}px`, height: `${pin.logicalHeight * scale}px` };
+  });
   const running = new Set<PinAction>();
   let zoom: PinZoom | null = null;
   let pressed: ClientPoint | null = null;
@@ -112,7 +140,9 @@ export function usePin(root: Readonly<Ref<HTMLElement | null>>): PinBindings {
   async function open(): Promise<void> {
     try {
       const pin = await invokeCommand('pin_open', {});
-      zoom = new PinZoom(pin);
+      zoom = new PinZoom(pin, (scale) => {
+        settledScale.value = scale;
+      });
       view.value = pin;
     } catch (error) {
       failure.value = report(error);
@@ -181,6 +211,7 @@ export function usePin(root: Readonly<Ref<HTMLElement | null>>): PinBindings {
   return {
     view,
     failure,
+    size,
     opacity,
     imageFailed,
     wheel,

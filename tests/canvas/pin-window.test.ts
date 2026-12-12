@@ -22,6 +22,7 @@ const svg = encodeURIComponent(
 );
 
 const zoom = vi.fn((args: unknown) => args);
+let opened = view;
 
 async function pin(): Promise<HTMLImageElement> {
   const host = mountInBrowser(PinApp, {}, [createAppI18n('en')]);
@@ -30,13 +31,14 @@ async function pin(): Promise<HTMLImageElement> {
 }
 
 beforeEach(async () => {
+  opened = view;
   await page.viewport(PIN.width, PIN.height);
   mockConvertFileSrc('macos');
   Object.assign(window.__TAURI_INTERNALS__, {
     convertFileSrc: () => `data:image/svg+xml,${svg}#`,
   });
   mockIPC((name, args) => {
-    if (name === 'pin_open') return view;
+    if (name === 'pin_open') return opened;
     return name === 'pin_zoom' ? { scale: (zoom(args) as { scale: number }).scale } : null;
   });
   zoom.mockClear();
@@ -56,13 +58,22 @@ it('fills the window with the image on a transparent page that cannot scroll', a
 });
 
 it.each([
-  [480, 321],
-  [24, 10],
-])('fills a window of %i × %i that was rounded to whole points', async (width, height) => {
+  [100.5, 50.5, 1],
+  [150.75, 75.75, 1.5],
+])('keeps an image of %d × %d at its size in a window that was rounded up', async (...of) => {
+  const [width, height, scale] = of;
+  opened = { ...view, logicalWidth: width / scale, logicalHeight: height / scale, scale };
+  await page.viewport(Math.ceil(width), Math.ceil(height));
   const image = await pin();
-  await page.viewport(width, height);
-  await expect.poll(() => image.getBoundingClientRect().width).toBe(width);
-  expect(image.getBoundingClientRect()).toMatchObject({ left: 0, top: 0, height });
+  expect(image.getBoundingClientRect()).toMatchObject({ left: 0, top: 0, width, height });
+  for (let behind = image.parentElement; behind; behind = behind.parentElement) {
+    const { backgroundColor, backgroundImage, borderWidth } = getComputedStyle(behind);
+    expect([backgroundColor, backgroundImage, borderWidth]).toEqual([
+      'rgba(0, 0, 0, 0)',
+      'none',
+      '0px',
+    ]);
+  }
 });
 
 it('sends the place of the pointer as a part of the window', async () => {

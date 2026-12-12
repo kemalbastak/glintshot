@@ -9,6 +9,7 @@ const root = useTemplateRef<HTMLElement>('root');
 const {
   view,
   failure,
+  size,
   opacity,
   imageFailed,
   wheel,
@@ -40,7 +41,7 @@ const {
       class="pin__image"
       :src="shotUrl(view.shotId, false)"
       :alt="t('pin.image')"
-      :style="{ opacity: opacity / 100 }"
+      :style="{ ...size, opacity: opacity / 100 }"
       draggable="false"
       @error="imageFailed"
     />
@@ -66,8 +67,6 @@ body {
 
 .pin__image {
   display: block;
-  inline-size: 100%;
-  block-size: 100%;
 }
 
 .pin__failure {
