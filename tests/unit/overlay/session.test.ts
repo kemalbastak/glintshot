@@ -144,11 +144,50 @@ describe('overlay session', () => {
     expect(left.session.view.selection.rect).toEqual(selection);
   });
 
+  it('drops an open text edit when another monitor claims the selection', async () => {
+    const { session } = await withSelection(beginEvent({ toolState: { tool: 'text' } }));
+    drag(session, [20, 25], [20, 25]);
+    expect(session.root.querySelector('textarea')).not.toBeNull();
+    session.selectionClaimed({ captureId: 4, monitorId: 2 });
+    expect(session.root.querySelector('textarea')).toBeNull();
+    expect(session.view.snapshot.shapeCount).toBe(0);
+  });
+
   it('cancels the overlay on a click without a drag', async () => {
     const { session, bridge } = await started();
     session.pointerDown(at(10, 10));
     session.pointerUp(at(10, 10));
     expect(bridge.cancel).toHaveBeenCalledExactlyOnceWith(4);
+  });
+
+  it('sends one cancel while the first is pending and allows another after a rejection', async () => {
+    const { session, bridge } = await started();
+    bridge.cancel.mockRejectedValueOnce(new GlintError('internal', 'error.internal', {}));
+    await Promise.all([session.cancel(), session.cancel()]);
+    expect(bridge.cancel).toHaveBeenCalledTimes(1);
+    expect(session.view.error?.code).toBe('internal');
+    await session.cancel();
+    expect(bridge.cancel).toHaveBeenCalledTimes(2);
+    expect(session.view.capture).toBeNull();
+  });
+
+  it('maps the pointer to whole image pixels inside the frame', async () => {
+    frames.fetchFrame.mockResolvedValueOnce(new Response(new Uint8Array(120 * 90 * 4)));
+    const { session } = await started(beginEvent({ scale: 1.5 }));
+    session.pointerDown(at(11, 7));
+    expect(session.view.pointer).toEqual({ x: 17, y: 11 });
+    session.pointerMove(at(500, -20));
+    expect(session.view.pointer).toEqual({ x: 120, y: 0 });
+    expect(session.view.selection.rect).toEqual({ x: 17, y: 0, width: 103, height: 11 });
+  });
+
+  it('grabs a handle within 9 css pixels at the monitor scale', async () => {
+    const { session } = await withSelection();
+    session.pointerDown(at(69, 49));
+    expect(session.view.selection).toMatchObject({ phase: 'resizing', handle: 'se' });
+    session.pointerCancel();
+    session.pointerDown(at(70, 49));
+    expect(session.view.selection.phase).toBe('creating');
   });
 
   it('draws with an active tool, resizes on a handle and moves without a tool', async () => {
@@ -267,6 +306,16 @@ describe('overlay session', () => {
     expect(bridge.finish).toHaveBeenCalledTimes(1);
   });
 
+  it('commits open text when the tool changes', async () => {
+    const { session } = await withSelection(beginEvent({ toolState: { tool: 'text' } }));
+    drag(session, [20, 25], [20, 25]);
+    const area = session.root.querySelector('textarea') as HTMLTextAreaElement;
+    area.value = 'Merhaba';
+    session.toggleTool('rect');
+    expect(session.view.snapshot).toMatchObject({ tool: 'rect', shapeCount: 1 });
+    expect(session.root.querySelector('textarea')).toBeNull();
+  });
+
   it('remembers the last used tool, colour and stroke when the setting is on', async () => {
     const { session, bridge } = await withSelection();
     expect(bridge.rememberTool).not.toHaveBeenCalled();
@@ -304,6 +353,67 @@ describe('overlay session', () => {
     expect(session.view.selection.rect).toBeNull();
     expect(session.root.querySelector('canvas')).toBeNull();
     expect(Konva.stages).toHaveLength(0);
+  });
+
+  it('claims again after a rejected claim', async () => {
+    const { session, bridge } = await started();
+    bridge.claim.mockRejectedValueOnce(new GlintError('internal', 'error.internal', {}));
+    drag(session, [10, 10], [60, 40]);
+    await vi.waitFor(() => expect(bridge.report).toHaveBeenCalledTimes(1));
+    drag(session, [70, 50], [79, 59]);
+    expect(bridge.claim).toHaveBeenCalledTimes(2);
+  });
+
+  it('reports a tool state that could not be remembered', async () => {
+    const { session, bridge } = await withSelection();
+    bridge.rememberTool.mockRejectedValueOnce(new GlintError('internal', 'error.internal', {}));
+    session.toggleTool('arrow');
+    await vi.waitFor(() => expect(bridge.report.mock.calls[0]?.[0].code).toBe('internal'));
+  });
+
+  it('sends nothing when the capture ends during the export', async () => {
+    const { session, bridge } = await withSelection();
+    const done = session.finish('done');
+    session.captureEnded({ captureId: 4, reason: 'displayChanged' });
+    await done;
+    expect(bridge.finish).not.toHaveBeenCalled();
+  });
+
+  it('can retry after a failed export', async () => {
+    const { session, bridge } = await withSelection();
+    const render = vi.spyOn(Konva.Stage.prototype, 'toCanvas').mockImplementationOnce(() => {
+      throw new Error('no canvas memory');
+    });
+    await session.finish('done');
+    expect(session.view.error?.code).toBe('internal');
+    expect(bridge.finish).not.toHaveBeenCalled();
+    await session.finish('done');
+    expect(bridge.finish).toHaveBeenCalledTimes(1);
+    render.mockRestore();
+  });
+
+  it('ignores commands during a drag and keys of an input method', async () => {
+    const { session, bridge } = await withSelection();
+    expect(press(session, 'Enter', { isComposing: true }).defaultPrevented).toBe(false);
+    session.pointerDown(at(60, 40));
+    press(session, 'ArrowRight');
+    press(session, 'Enter');
+    expect(session.view.selection).toMatchObject({ phase: 'resizing', rect: selection });
+    session.pointerUp(at(60, 40));
+    await session.finish('copy');
+    expect(bridge.finish.mock.calls.map(([meta]) => meta.action)).toEqual(['copy']);
+  });
+
+  it('removes the preview of a drawing the system cancels', async () => {
+    const { session } = await withSelection(beginEvent({ toolState: { tool: 'rect' } }));
+    const nodes = () => Konva.stages[0]?.find('Shape').length;
+    const before = nodes();
+    session.pointerDown(at(25, 20));
+    session.pointerMove(at(45, 30));
+    expect(nodes()).toBeGreaterThan(before ?? Number.NaN);
+    session.pointerCancel();
+    expect(nodes()).toBe(before);
+    expect(session.view.snapshot).toMatchObject({ tool: 'rect', shapeCount: 0 });
   });
 
   it('tells subscribers only about visible changes while drawing', async () => {

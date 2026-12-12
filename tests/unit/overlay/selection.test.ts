@@ -71,6 +71,14 @@ describe('selection machine', () => {
       expect(got.width, handle).toBeGreaterThan(rect.width);
       expect(Math.abs(got.width - got.height * ratio), handle).toBeLessThanOrEqual(1);
     }
+
+    const wide = { x: 202, y: 200, width: 300, height: 60 };
+    expect(resize(wide, 'se', { x: 502, y: 260 }, { x: 4000, y: 260 }, shift).rect).toEqual({
+      x: 202,
+      y: 200,
+      width: 795,
+      height: 159,
+    });
   });
 
   it('keeps the ratio of the rect at pointer down through a long shift drag', () => {

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { mount } from '@vue/test-utils';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PALETTE } from '../../../src/annotation';
 import { createAppI18n } from '../../../src/i18n';
 import ColorStrokePopover from '../../../src/windows/overlay/components/ColorStrokePopover.vue';
@@ -31,6 +31,7 @@ function popover(color: string = PALETTE.gold) {
 }
 
 afterEach(() => {
+  vi.restoreAllMocks();
   document.body.replaceChildren();
 });
 
@@ -65,6 +66,37 @@ describe('colour and stroke popover', () => {
     for (const key of ['ArrowRight', 'Enter', 'r', 'Escape']) await press(key);
     window.removeEventListener('keydown', listen);
     expect(leaked).toEqual([]);
+  });
+
+  it('closes on Escape from its own trigger without reaching the overlay', async () => {
+    const leaked: string[] = [];
+    const listen = (event: KeyboardEvent): void => void leaked.push(event.key);
+    window.addEventListener('keydown', listen);
+    const { trigger, open, press } = popover();
+    await open();
+    (trigger.element as HTMLElement).focus();
+    await press('Escape');
+    expect(trigger.attributes('aria-expanded')).toBe('false');
+    expect(leaked).toEqual([]);
+    await press('Escape');
+    window.removeEventListener('keydown', listen);
+    expect(leaked).toEqual(['Escape']);
+  });
+
+  it('stops watching for outside presses when it unmounts open', async () => {
+    const watchers = new Set<unknown>();
+    const add = vi.spyOn(document, 'addEventListener');
+    const remove = vi.spyOn(document, 'removeEventListener');
+    const { wrapper, open } = popover();
+    await open();
+    for (const [type, listener] of add.mock.calls)
+      if (type === 'pointerdown') watchers.add(listener);
+    expect(watchers.size).toBe(1);
+    wrapper.unmount();
+    for (const [type, listener] of remove.mock.calls) {
+      if (type === 'pointerdown') watchers.delete(listener);
+    }
+    expect(watchers.size).toBe(0);
   });
 
   it('offers the palette and the three strokes and marks the current ones', async () => {

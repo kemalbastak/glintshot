@@ -93,10 +93,12 @@ function moveFocus(event: KeyboardEvent): void {
   event.preventDefault();
   const items = controls();
   const index = items.findIndex((item) => item === event.target);
+  if (index < 0) return;
   items[(index + step + items.length) % items.length]?.focus({ preventScroll: true });
 }
 
 function onKeydown(event: KeyboardEvent): void {
+  if (!open.value) return;
   event.stopPropagation();
   if (event.isComposing) return;
   if (event.key === 'Escape') {
@@ -111,7 +113,7 @@ onBeforeUnmount(close);
 </script>
 
 <template>
-  <div ref="root" class="color-stroke">
+  <div ref="root" class="color-stroke" @keydown="onKeydown">
     <button
       ref="trigger"
       type="button"
@@ -123,7 +125,7 @@ onBeforeUnmount(close);
     >
       <span class="dot" :style="{ background: color }" />
     </button>
-    <div v-if="open" ref="panel" class="panel" :style="position" @keydown="onKeydown">
+    <div v-if="open" ref="panel" class="panel" :style="position">
       <div class="row" role="group" :aria-label="t('popover.colors')">
         <button
           v-for="name in colorNames"

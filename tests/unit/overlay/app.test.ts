@@ -4,7 +4,9 @@ import { mount } from '@vue/test-utils';
 import Konva from 'konva';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createAppI18n } from '../../../src/i18n';
+import { GlintError } from '../../../src/ipc/errors';
 import OverlayApp from '../../../src/windows/overlay/OverlayApp.vue';
+import Loupe from '../../../src/windows/overlay/components/Loupe.vue';
 import { connectOverlayEvents } from '../../../src/windows/overlay/session';
 import { installKonvaStub, stubCanvas } from '../../setup/konva-stub';
 import { beginEvent, makeSession, stubFrames } from '../../setup/overlay';
@@ -55,19 +57,57 @@ async function overlay() {
 
 describe('OverlayApp', () => {
   it('shows the loupe while dragging and the toolbar once selected', async () => {
-    const { wrapper, pointer, select } = await overlay();
+    const { wrapper, pointer } = await overlay();
     expect(wrapper.find('[role="toolbar"]').exists()).toBe(false);
     await pointer('pointerdown', 10, 10);
     await pointer('pointermove', 60, 40);
     expect(HTMLElement.prototype.setPointerCapture).toHaveBeenCalledWith(7);
-    expect(wrapper.find('.loupe').exists()).toBe(true);
+    expect(wrapper.get('.loupe__coords').text()).toBe('120, 80');
+    expect(wrapper.findComponent(Loupe).props('scale')).toBe(2);
+    const { left, top, width, height } = wrapper.get<HTMLElement>('.outline').element.style;
+    expect([left, top, width, height]).toEqual(['10px', '10px', '50px', '30px']);
     expect(wrapper.get('.size-label').text()).toBe('100 × 60 px');
     expect(wrapper.find('[role="toolbar"]').exists()).toBe(false);
     await pointer('pointerup', 60, 40);
     expect(wrapper.find('.loupe').exists()).toBe(false);
     expect(wrapper.find('[role="toolbar"]').exists()).toBe(true);
     expect(wrapper.get('[data-segment] b').text()).toBe('Enter');
+  });
+
+  it('connects every toolbar control to the session', async () => {
+    const { session, bridge, wrapper, pointer, select } = await overlay();
     await select();
+    const click = (name: string) => wrapper.get(`[aria-label="${name}"]`).trigger('click');
+    await click('Rectangle');
+    await click('Color and stroke');
+    await click('Red');
+    await click('Thick');
+    expect(session.view.snapshot).toMatchObject({
+      tool: 'rect',
+      style: { color: '#FF5A5F', stroke: 'thick' },
+    });
+    await pointer('pointerdown', 25, 20);
+    await pointer('pointermove', 45, 30);
+    await pointer('pointerup', 45, 30);
+    expect(session.view.snapshot.shapeCount).toBe(1);
+    await click('Undo');
+    expect(session.view.snapshot.shapeCount).toBe(0);
+    bridge.finish.mockRejectedValueOnce(new GlintError('too-large', 'error.too-large', {}));
+    await wrapper.get('.done').trigger('click');
+    await vi.waitFor(() => expect(wrapper.find('[role="alert"]').exists()).toBe(true));
+    expect(bridge.finish.mock.calls[0]?.[0].action).toBe('done');
+    await click('Cancel');
+    expect(bridge.cancel).toHaveBeenCalledExactlyOnceWith(4);
+  });
+
+  it('keeps the selection when the system cancels the pointer', async () => {
+    const { session, pointer, select } = await overlay();
+    await select();
+    await pointer('pointerdown', 60, 40);
+    await pointer('pointermove', 70, 50);
+    await pointer('pointercancel', 70, 50);
+    const rect = { x: 20, y: 20, width: 100, height: 60 };
+    expect(session.view.selection).toMatchObject({ phase: 'selected', rect });
   });
 
   it('ignores secondary buttons and the native context menu', async () => {
@@ -95,6 +135,32 @@ describe('OverlayApp', () => {
     press('Escape');
     press('Escape');
     expect(bridge.cancel).not.toHaveBeenCalled();
+  });
+
+  it('keeps the keyboard focus when chrome is pressed, but not in a text field', async () => {
+    const { wrapper, select } = await overlay();
+    await select();
+    const pressed = (target: Element): boolean => {
+      const event = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+      target.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    expect(pressed(wrapper.get('[aria-label="Arrow"]').element)).toBe(true);
+    await wrapper.get('[aria-label="Color and stroke"]').trigger('click');
+    expect(pressed(wrapper.get('input').element)).toBe(false);
+  });
+
+  it('stops listening to the session after unmount', () => {
+    const { session } = makeSession();
+    const stop = vi.fn();
+    vi.spyOn(session, 'subscribe').mockReturnValue(stop);
+    const wrapper = mount(OverlayApp, {
+      props: { session },
+      global: { plugins: [createAppI18n('en')] },
+    });
+    expect(stop).not.toHaveBeenCalled();
+    wrapper.unmount();
+    expect(stop).toHaveBeenCalledTimes(1);
   });
 
   it('drives the session from the three capture events', async () => {
