@@ -1,4 +1,3 @@
-use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use glintshot_core::tray_model::{
@@ -13,7 +12,7 @@ use tauri::{AppHandle, Runtime};
 
 use crate::app_state::AppState;
 use crate::scheduler::run_blocking;
-use crate::{hotkeys, managed_state, quit, window_manager};
+use crate::{editor_windows, hotkeys, managed_state, quit, window_manager};
 
 pub const TRAY_ID: &str = "main";
 const TEMPLATE_ICON: &[u8] = include_bytes!("../icons/tray-template@2x.png");
@@ -113,14 +112,12 @@ pub fn on_menu<R: Runtime>(app: &AppHandle<R>, id: MenuId) {
             }
         }
         MenuAction::OpenRecent(shot) => {
-            if let Some(state) = managed_state(app) {
-                let post = Arc::clone(&state.post);
-                run_blocking("open_recent", move || {
-                    if let Err(error) = post.open_recent(shot) {
-                        tracing::warn!(code = "open_recent_failed", error = %error);
-                    }
-                });
-            }
+            let app = app.clone();
+            run_blocking("open_recent", move || {
+                if let Err(error) = editor_windows::open_recent(&app, shot) {
+                    tracing::warn!(code = "open_recent_failed", error = ?error.code);
+                }
+            });
         }
         MenuAction::Exit => quit::request_quit(app),
         MenuAction::None => {}

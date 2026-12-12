@@ -289,7 +289,7 @@ export interface CommandSpec {
   remember_tool_state: { args: { toolState: ToolStateView }; result: null };
   quick_card_ready: { args: NoArgs; result: null };
   quick_card_action: {
-    args: { shotId: number; action: 'save' | 'copy' | 'close' };
+    args: { shotId: number; action: 'save' | 'copy' | 'close' | 'edit' };
     result: QuickCardView | null;
   };
   quick_card_hover: { args: { shotId: number; hovering: boolean }; result: null };

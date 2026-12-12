@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use glintshot_core::editor::{CloseChoice, CloseDecision, PromptGuard};
 use glintshot_core::geometry::{LogicalRect, LogicalSize};
 use glintshot_core::post_capture::{EditOutcome, EditorSaved, SavedSink};
-use glintshot_core::shots::{EditorId, Shot};
+use glintshot_core::shots::{EditorId, Shot, ShotId};
 use tauri::{AppHandle, CloseRequestApi, Manager, Runtime};
 
 use crate::commands::app_state;
@@ -138,6 +138,14 @@ pub fn open_from<R: Runtime>(
         EditOutcome::FocusedSame(id) => Ok(EditorOpened::FocusedSame(id)),
         EditOutcome::LimitReached => Err(CommandError::new(ErrorCode::LimitReached)),
     }
+}
+
+pub fn open_recent<R: Runtime>(
+    app: &AppHandle<R>,
+    id: ShotId,
+) -> Result<EditorOpened, CommandError> {
+    let shot = app_state(app)?.post.load_recent(id)?;
+    open_from(app, shot)
 }
 
 pub fn retitle<R: Runtime>(app: &AppHandle<R>, id: EditorId) {

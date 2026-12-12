@@ -26,7 +26,11 @@ export interface QuickCardBindings {
 
 const TOAST_MS = 8_000;
 const ACTION_TOAST_MS = 15_000;
-const TOASTED_BY_RUST: ReadonlySet<ErrorCode> = new Set(['clipboard-failed', 'save-failed']);
+const TOASTED_BY_RUST: ReadonlySet<ErrorCode> = new Set([
+  'clipboard-failed',
+  'save-failed',
+  'limit-reached',
+]);
 
 const toastKey = (id: number): string => `toast:${id}`;
 

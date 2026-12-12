@@ -97,16 +97,27 @@ describe('quick card', () => {
     expect(wrapper.get('[data-test="dimensions"]').text()).toBe('1120 × 680');
   });
 
-  it('disabled-edit-pin', async () => {
+  it('offers the editor and keeps only the pin disabled', async () => {
     await send('quick-card:show', copied);
-    for (const name of ['Edit', 'Pin']) {
-      expect(button(name).attributes()).toMatchObject({
-        disabled: '',
-        'aria-disabled': 'true',
-        title: 'Available in a later version',
-      });
-    }
+    expect(button('Pin').attributes()).toMatchObject({
+      disabled: '',
+      'aria-disabled': 'true',
+      title: 'Available in a later version',
+    });
+    const edit = button('Edit').attributes();
+    expect([edit.disabled, edit['aria-disabled'], edit.title]).toEqual([
+      undefined,
+      undefined,
+      undefined,
+    ]);
     expect(missingAccessibleNames(wrapper.element as Element)).toEqual([]);
+  });
+
+  it('opens the editor with Edit and leaves the card', async () => {
+    await send('quick-card:show', copied);
+    await press('Edit');
+    expect(callsTo('quick_card_action')).toEqual([{ shotId: 12, action: 'edit' }]);
+    expect(wrapper.find('[data-test="card"]').exists()).toBe(false);
   });
 
   it('thumb-uses-shot-url', async () => {
@@ -167,6 +178,7 @@ describe('quick card actions', () => {
   it.each<[string, ErrorCode]>([
     ['Copy', 'clipboard-failed'],
     ['Save', 'save-failed'],
+    ['Edit', 'limit-reached'],
   ])('keeps the status when %s fails, because Rust shows the toast', async (name, code) => {
     await send('quick-card:show', copied);
     command.mockImplementationOnce(() => {

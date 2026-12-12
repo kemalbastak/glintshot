@@ -6,6 +6,7 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use glintshot_app::app_state::{AppState, StateParts, assemble_state};
 use glintshot_app::card_page::{CardPage, CardPageEvent, CardPageHold};
@@ -17,6 +18,7 @@ use glintshot_app::error::ErrorCode;
 use glintshot_app::paths::AppPaths;
 use glintshot_app::protocol::serve;
 use glintshot_app::quit::{QuitShell, may_terminate, may_terminate_with, quit_now};
+use glintshot_app::tray;
 use glintshot_app::window_manager::{StillWanted, WindowShell};
 use glintshot_app::{TestDeps, build_app};
 use glintshot_core::app_state::LastArea;
@@ -49,6 +51,7 @@ use glintshot_platform::{MainThreadRunner, PlatformServices, QueuedRunner};
 use serde_json::{Value, json};
 use tauri::http::{HeaderMap, HeaderName, HeaderValue, Method, Request, StatusCode};
 use tauri::ipc::{CallbackFn, InvokeBody, InvokeResponseBody};
+use tauri::menu::MenuId;
 use tauri::test::{
     INVOKE_KEY, MockRuntime, get_ipc_response, mock_app, mock_builder, mock_context, noop_assets,
 };
@@ -2602,6 +2605,70 @@ fn fifth_editor_is_refused_with_limit_reached_and_keeps_the_card() {
             .filter(|call| call.method() == UiMethod::Toast)
             .collect();
     assert_eq!(toasts.len(), 1, "{toasts:?}");
+}
+
+fn click_recent(h: &Harness, id: u64, answered_by: &[UiMethod]) -> Option<UiCall> {
+    let (width, height) = IMAGE_SIZE;
+    let shot = Shot::new(ShotInit {
+        id: ShotId(id),
+        width,
+        height,
+        monitor: None,
+        created_unix_ms: 1_000,
+        source_app: None,
+        source: ShotSource::Area,
+        scale: 2.0,
+        place: None,
+        rgba: vec![200; (width * height * 4) as usize],
+        png: encoded_image(ImageFormat::Png),
+    });
+    h.state().recents.add(&shot, None).unwrap();
+    let before = h.ui.calls().len();
+    tray::on_menu(h.app.handle(), MenuId::new(format!("recent-{id}")));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < deadline {
+        let answer =
+            h.ui.calls()
+                .into_iter()
+                .skip(before)
+                .find(|call| answered_by.contains(&call.method()));
+        if answer.is_some() {
+            return answer;
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    None
+}
+
+#[test]
+fn a_recent_row_opens_the_image_in_an_editor_and_not_the_card() {
+    let h = harness(PermissionState::Granted);
+    let answers = [UiMethod::OpenEditor, UiMethod::ShowQuickCard];
+    let shot = ShotId(5);
+    let id = EditorId(1);
+    assert_eq!(
+        click_recent(&h, shot.0, &answers),
+        Some(UiCall::OpenEditor { id, shot })
+    );
+    assert_eq!(h.ui.count(UiMethod::ShowQuickCard), 0);
+    let opened = h.state().shots.get(shot).unwrap();
+    assert_eq!((opened.width, opened.height), IMAGE_SIZE);
+    assert_eq!(opened.source, ShotSource::Recent);
+    assert!(h.state().shots.is_held_by(shot, ShotHolder::Editor));
+    assert!(!h.state().shots.is_held_by(shot, ShotHolder::Card));
+}
+
+#[test]
+fn a_recent_row_without_a_free_editor_shows_the_limit_and_keeps_no_pixels() {
+    let h = harness(PermissionState::Granted);
+    for shot in 1..=4 {
+        h.dirty_editor(shot);
+    }
+    let answers = [UiMethod::Toast, UiMethod::ShowQuickCard];
+    let answer = click_recent(&h, 5, &answers);
+    assert!(matches!(answer, Some(UiCall::Toast { .. })), "{answer:?}");
+    assert_eq!(h.ui.count(UiMethod::OpenEditor), 4);
+    assert!(h.state().shots.get(ShotId(5)).is_none());
 }
 
 #[test]

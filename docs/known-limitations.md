@@ -79,12 +79,6 @@ Target: v0.2
 A click with less than 2 px of movement cancels the capture. Picking the window under the cursor
 arrives with window capture.
 
-### E14.2-6 — Unsaved changes when quitting
-
-Target: v0.2
-
-There is no separate editor window in 0.1, so there is no unsaved-changes prompt.
-
 ### E14.4-1 — Starting a second copy with command-line arguments
 
 Target: after v1

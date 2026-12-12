@@ -12,7 +12,6 @@ const requiredIds = [
   'E14.1-11',
   'E14.1-12',
   'E14.2-4',
-  'E14.2-6',
   ...Array.from({ length: 21 }, (_, index) => `E14.3-${index + 1}`),
   'E14.4-1',
   'E14.4-3',

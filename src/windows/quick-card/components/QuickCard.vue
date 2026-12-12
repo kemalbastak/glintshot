@@ -64,14 +64,7 @@ const statusText = computed(() => {
       {{ t(error.messageKey, { ...error.params }) }}
     </p>
     <div class="card__actions">
-      <Button
-        class="card__action"
-        variant="primary"
-        size="lg"
-        disabled
-        aria-disabled="true"
-        :title="t('quickCard.unavailable')"
-      >
+      <Button class="card__action" variant="primary" size="lg" @click="$emit('action', 'edit')">
         {{ t('quickCard.edit') }}
       </Button>
       <Button class="card__action" size="lg" @click="$emit('action', 'save')">
