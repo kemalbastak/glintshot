@@ -3,6 +3,7 @@ use std::ptr::NonNull;
 
 use glintshot_core::geometry::LogicalRect;
 use objc2::MainThreadMarker;
+use objc2::rc::Retained;
 use objc2_app_kit::{NSScreen, NSWindow, NSWindowAnimationBehavior, NSWindowCollectionBehavior};
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 
@@ -16,6 +17,11 @@ impl NsWindowHandle {
     #[allow(clippy::missing_safety_doc)]
     pub unsafe fn from_raw(ns_window: *mut c_void) -> Option<Self> {
         NonNull::new(ns_window.cast::<NSWindow>()).map(|window| Self { window })
+    }
+
+    pub(crate) fn window(&self) -> Option<Retained<NSWindow>> {
+        MainThreadMarker::new()?;
+        unsafe { Retained::retain(self.window.as_ptr()) }
     }
 
     fn with_window(&self, op: &'static str, f: impl FnOnce(&NSWindow, MainThreadMarker)) {

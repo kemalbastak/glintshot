@@ -9,13 +9,19 @@ description = "Glintshot OS-specific implementations"
 [features]
 contract = []
 
+[[test]]
+name = "drag_session"
+path = "tests/drag_session/macos.rs"
+harness = false
+required-features = ["contract"]
+
 [dependencies]
 glintshot-core = { path = "../glintshot-core" }
 tracing = "0.1.44"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 xcap = "=0.9.11"
-objc2 = { version = "0.6.5", default-features = false, features = ["std"] }
+objc2 = { version = "0.6.5", default-features = false, features = ["std", "exception"] }
 block2 = { version = "0.6.2", default-features = false, features = ["std"] }
 objc2-foundation = { version = "0.3.2", default-features = false, features = [
     "std",
@@ -29,6 +35,7 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = [
     "NSNotification",
     "NSObject",
     "NSOperation",
+    "NSProcessInfo",
     "NSString",
     "NSURL",
 ] }
@@ -36,12 +43,19 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = [
     "std",
     "libc",
     "objc2-core-foundation",
+    "NSDragging",
+    "NSDraggingItem",
+    "NSDraggingSession",
+    "NSEvent",
     "NSGraphics",
+    "NSGraphicsContext",
+    "NSImage",
     "NSPasteboard",
     "NSResponder",
     "NSRunningApplication",
     "NSScreen",
     "NSSound",
+    "NSView",
     "NSWindow",
     "NSWorkspace",
 ] }
@@ -55,6 +69,8 @@ objc2-core-graphics = { version = "0.3.2", default-features = false, features = 
     "CGDirectDisplay",
     "CGDisplayConfiguration",
     "CGError",
+    "CGEventSource",
+    "CGEventTypes",
     "CGGeometry",
     "CGImage",
     "CGSession",
@@ -79,6 +95,7 @@ tempfile = "3.23.0"
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt", "std"] }
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSApplication"] }
 objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["CFDate"] }
 
 [lints]
