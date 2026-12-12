@@ -230,6 +230,7 @@ export interface CommandSpec {
   };
   quick_card_hover: { args: { shotId: number; hovering: boolean }; result: null };
   quick_card_layout: { args: { width: number; height: number }; result: null };
+  quick_card_hide: { args: NoArgs; result: null };
   toast_action: { args: { toastId: number; action: 'chooseFolder' }; result: ToastResultView };
   toast_dismiss: { args: { toastId: number }; result: null };
   settings_get: { args: NoArgs; result: SettingsView };

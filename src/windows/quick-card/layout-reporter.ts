@@ -16,8 +16,9 @@ export class LayoutReporter {
   private frame: { animation: number; fallback: number } | null = null;
 
   constructor(
-    private readonly measure: () => LayoutSize,
+    private readonly measure: () => LayoutSize | null,
     private readonly send: (size: LayoutSize) => void,
+    private readonly hide: () => void,
   ) {}
 
   present(): void {
@@ -30,19 +31,22 @@ export class LayoutReporter {
     this.flush();
   }
 
-  cancel(): void {
-    this.pending = null;
-  }
-
   dispose(): void {
-    this.cancel();
+    this.pending = null;
     this.endFrame();
   }
 
   private flush(): void {
     if (this.frame || !this.pending) return;
-    const { width, height } = this.measure();
-    const size = { width: commandExtent(width), height: commandExtent(height) };
+    const measured = this.measure();
+    if (!measured) {
+      this.pending = null;
+      this.sent = null;
+      this.startFrame();
+      this.hide();
+      return;
+    }
+    const size = { width: commandExtent(measured.width), height: commandExtent(measured.height) };
     const unchanged = this.sent?.width === size.width && this.sent.height === size.height;
     const redundant = this.pending === 'resize' && unchanged;
     this.pending = null;

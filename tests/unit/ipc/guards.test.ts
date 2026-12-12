@@ -154,6 +154,7 @@ const validResults: Record<CommandName, unknown> = {
   quick_card_action: null,
   quick_card_hover: null,
   quick_card_layout: null,
+  quick_card_hide: null,
   toast_action: { kind: 'saved', fileName: 'a.png' },
   toast_dismiss: null,
   settings_get: settingsView,

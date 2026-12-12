@@ -3,7 +3,7 @@ import { invokeCommand } from '../../ipc/commands';
 import { reportError, toGlintError, type GlintError } from '../../ipc/errors';
 import type { CommandArgs, ErrorCode, QuickCardView, ToastView } from '../../ipc/types';
 import { useEvent } from '../../ipc/use-event';
-import { LayoutReporter, type LayoutSize } from './layout-reporter';
+import { LayoutReporter } from './layout-reporter';
 import { PausableTimer } from './pausable-timer';
 
 export type CardAction = CommandArgs['quick_card_action']['action'];
@@ -26,7 +26,6 @@ export interface QuickCardBindings {
 
 const TOAST_MS = 8_000;
 const ACTION_TOAST_MS = 15_000;
-const EMPTY_WINDOW: LayoutSize = { width: 1, height: 1 };
 const TOASTED_BY_RUST: ReadonlySet<ErrorCode> = new Set(['clipboard-failed', 'save-failed']);
 
 function report(error: unknown): GlintError {
@@ -49,11 +48,10 @@ export function useQuickCard(content: Readonly<Ref<HTMLElement | null>>): QuickC
   const layout = new LayoutReporter(
     () => {
       const node = content.value;
-      return isEmpty() || !node
-        ? EMPTY_WINDOW
-        : { width: node.offsetWidth, height: node.offsetHeight };
+      return isEmpty() || !node ? null : { width: node.offsetWidth, height: node.offsetHeight };
     },
     (size) => void invokeCommand('quick_card_layout', { ...size }).catch(report),
+    () => void invokeCommand('quick_card_hide', {}).catch(report),
   );
 
   async function present(): Promise<void> {
@@ -83,8 +81,7 @@ export function useQuickCard(content: Readonly<Ref<HTMLElement | null>>): QuickC
   function cardHidden(shotId: number): void {
     if (card.value?.shotId !== shotId) return;
     clearCard();
-    if (isEmpty()) layout.cancel();
-    else void present();
+    void present();
   }
 
   async function act(action: CardAction): Promise<void> {

@@ -180,6 +180,29 @@ const ONBOARDING_WINDOW: DockWindow = DockWindow {
 struct CardPlacement {
     shot: Option<ShotId>,
     area: Option<LogicalRect>,
+    requested: Option<LogicalRect>,
+}
+
+impl CardPlacement {
+    fn move_to(&mut self, area: LogicalRect) {
+        self.area = Some(area);
+        self.requested = Some(area);
+    }
+
+    fn request(&mut self, area: Option<LogicalRect>) {
+        if area.is_some() || self.area.is_none() {
+            self.requested = area;
+        }
+    }
+
+    fn present(&mut self, primary: Option<LogicalRect>) -> Option<LogicalRect> {
+        self.area = self.area.or(self.requested).or(primary);
+        self.area
+    }
+
+    fn hidden(&mut self) {
+        self.area = None;
+    }
 }
 
 pub struct WindowManager<R: Runtime> {
@@ -214,7 +237,7 @@ fn primary_area(layout: &MonitorLayout) -> Option<LogicalRect> {
         .iter()
         .find(|m| m.is_primary)
         .or_else(|| monitors.first())
-        .map(|m| m.work_area.unwrap_or(m.logical))
+        .map(usable_area)
 }
 
 impl<R: Runtime> WindowManager<R> {
@@ -448,11 +471,6 @@ impl<R: Runtime> WindowManager<R> {
         managed_state(&self.app).and_then(|state| primary_area(&state.driver.layout()))
     }
 
-    fn card_area(&self) -> Option<LogicalRect> {
-        let stored = self.card().area;
-        stored.or_else(|| self.primary_work_area())
-    }
-
     fn frame_card(&self, rect: LogicalRect, order_front: bool) -> Result<(), UiError> {
         let window = self.quick_card()?;
         self.on_main("frame_quick_card", move || {
@@ -465,17 +483,24 @@ impl<R: Runtime> WindowManager<R> {
     }
 
     pub fn resize_quick_card(&self, size: LogicalSize) -> Result<(), UiError> {
+        let primary = self.primary_work_area();
         let area = self
-            .card_area()
+            .card()
+            .present(primary)
             .ok_or_else(|| missing(QUICK_CARD_LABEL.to_owned()))?;
         self.frame_card(place_quick_card(area, size, CARD_MARGIN), true)
     }
 
-    fn remember_card_monitor(&self, monitor: &MonitorInfo) -> LogicalRect {
-        let area = monitor.work_area.unwrap_or(monitor.logical);
-        self.card().area = Some(area);
-        area
+    fn hide_card_window(&self, op: &'static str, window: WebviewWindow<R>) -> Result<(), UiError> {
+        self.card().hidden();
+        self.on_main(op, move || {
+            window.hide().map_err(tauri_failed("hide_quick_card"))
+        })
     }
+}
+
+fn usable_area(monitor: &MonitorInfo) -> LogicalRect {
+    monitor.work_area.unwrap_or(monitor.logical)
 }
 
 fn sync_dock<R: Runtime>(app: &AppHandle<R>, closing: &str) {
@@ -507,12 +532,10 @@ impl<R: Runtime> UiPort for WindowManager<R> {
     }
 
     fn hide_quick_card(&self) -> Result<(), UiError> {
-        let Some(window) = self.window(QUICK_CARD_LABEL) else {
-            return Ok(());
-        };
-        self.on_main("hide_quick_card", move || {
-            window.hide().map_err(tauri_failed("hide_quick_card"))
-        })
+        match self.window(QUICK_CARD_LABEL) {
+            Some(window) => self.hide_card_window("hide_quick_card", window),
+            None => Ok(()),
+        }
     }
 
     fn present_overlays(
@@ -636,8 +659,12 @@ impl<R: Runtime> UiPort for WindowManager<R> {
     }
 
     fn show_quick_card(&self, view: &QuickCardView, monitor: &MonitorInfo) -> Result<(), UiError> {
-        let area = self.remember_card_monitor(monitor);
-        self.card().shot = Some(view.shot_id);
+        let area = usable_area(monitor);
+        {
+            let mut placement = self.card();
+            placement.move_to(area);
+            placement.shot = Some(view.shot_id);
+        }
         self.frame_card(place_quick_card(area, CARD_SIZE, CARD_MARGIN), false)?;
         self.post_to_card_page(CardPageEvent::ShowCard(view.clone()))
     }
@@ -650,18 +677,12 @@ impl<R: Runtime> UiPort for WindowManager<R> {
         if let Some(shot) = shot {
             self.post_to_card_page(CardPageEvent::HideCard(shot))?;
         }
-        self.on_main("hide_quick_card_view", move || {
-            window.hide().map_err(tauri_failed("hide_quick_card"))
-        })
+        self.hide_card_window("hide_quick_card_view", window)
     }
 
     fn toast(&self, spec: &ToastSpec, monitor: Option<&MonitorInfo>) -> Result<(), UiError> {
         self.ensure_quick_card()?;
-        if let Some(monitor) = monitor
-            && !self.quick_card_visible()
-        {
-            self.remember_card_monitor(monitor);
-        }
+        self.card().request(monitor.map(usable_area));
         self.post_to_card_page(CardPageEvent::ShowToast(spec.clone()))
     }
 
@@ -823,6 +844,41 @@ mod tests {
                 assert_eq!(opened.width, spec.size.width);
             }
         }
+    }
+
+    #[test]
+    fn a_hidden_card_window_chooses_its_monitor_again() {
+        let (first, second) = (work_area(1440.0, 860.0), work_area(1920.0, 1040.0));
+        let mut placement = CardPlacement::default();
+        placement.move_to(first.unwrap());
+        placement.hidden();
+        placement.request(second);
+        assert_eq!(placement.present(first), second);
+        placement.hidden();
+        placement.request(None);
+        assert_eq!(placement.present(first), first);
+    }
+
+    #[test]
+    fn a_visible_card_window_stays_on_its_monitor_until_it_is_hidden() {
+        let (first, second) = (work_area(1440.0, 860.0), work_area(1920.0, 1040.0));
+        let mut placement = CardPlacement::default();
+        placement.request(first);
+        assert_eq!(placement.present(None), first);
+        placement.request(second);
+        placement.request(None);
+        assert_eq!(placement.present(None), first);
+        placement.hidden();
+        assert_eq!(placement.present(None), second);
+    }
+
+    #[test]
+    fn a_card_that_arrives_during_a_hide_keeps_its_monitor() {
+        let (first, second) = (work_area(1440.0, 860.0), work_area(1920.0, 1040.0));
+        let mut placement = CardPlacement::default();
+        placement.move_to(second.unwrap());
+        placement.hidden();
+        assert_eq!(placement.present(first), second);
     }
 
     #[test]

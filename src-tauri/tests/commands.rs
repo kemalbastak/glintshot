@@ -28,7 +28,7 @@ use glintshot_core::system::mock::{
 };
 use glintshot_core::system::{Autostart, AutostartError, PermissionState};
 use glintshot_core::ui_port::mock::{MockScheduler, MockUi, UiCall, UiMethod};
-use glintshot_core::ui_port::{ToastAction, UiError};
+use glintshot_core::ui_port::{ToastAction, UiError, UiPort};
 use glintshot_platform::fs::StdFs;
 use glintshot_platform::{MainThreadRunner, PlatformServices, QueuedRunner};
 use serde_json::{Value, json};
@@ -383,6 +383,7 @@ fn capability_acl_scopes_commands_per_window_label() {
                 "quick_card_action",
                 "quick_card_hover",
                 "quick_card_layout",
+                "quick_card_hide",
                 "toast_action",
                 "toast_dismiss",
             ],
@@ -444,7 +445,7 @@ fn capability_acl_scopes_commands_per_window_label() {
 #[test]
 fn every_design_command_is_registered() {
     let h = harness(PermissionState::Granted);
-    assert_eq!(COMMANDS.len(), 22);
+    assert_eq!(COMMANDS.len(), 23);
     for cmd in COMMANDS {
         let error = h.invoke("rogue", cmd, json!({})).unwrap_err();
         assert_eq!(error["code"], json!("invalid-input"), "{cmd}: {error}");
@@ -1159,6 +1160,22 @@ fn only_the_quick_card_page_announces_itself_ready() {
         Ok(Value::Null)
     );
     assert_eq!(h.shell.calls(), ["quick_card_ready"]);
+}
+
+#[test]
+fn only_the_quick_card_page_hides_its_window() {
+    let h = harness(PermissionState::Granted);
+    h.ui.set_quick_card_visible(true);
+    for label in ["overlay-1", "settings", "onboarding", "rogue"] {
+        let error = h.invoke(label, "quick_card_hide", json!({})).unwrap_err();
+        assert_eq!(error["code"], json!("invalid-input"), "{label}: {error}");
+    }
+    assert!(h.ui.quick_card_visible());
+    assert_eq!(
+        h.invoke("quick-card", "quick_card_hide", json!({})),
+        Ok(Value::Null)
+    );
+    assert!(!h.ui.quick_card_visible());
 }
 
 #[test]

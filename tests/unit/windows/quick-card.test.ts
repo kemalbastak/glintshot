@@ -200,7 +200,8 @@ describe('quick card actions', () => {
     expect(callsTo('quick_card_action')).toEqual([{ shotId: 12, action: 'close' }]);
     expect(wrapper.find('[data-test="card"]').exists()).toBe(false);
     await vi.advanceTimersByTimeAsync(200);
-    expect(callsTo('quick_card_layout').at(-1)).toEqual({ width: 1, height: 1 });
+    expect(callsTo('quick_card_hide')).toHaveLength(1);
+    expect(callsTo('quick_card_layout')).toHaveLength(1);
   });
 });
 
@@ -260,13 +261,14 @@ describe('quick card window layout', () => {
     expect(callsTo('quick_card_layout')).toEqual([{ width: 380, height: 800 }]);
   });
 
-  it('leaves the window hidden when the card goes and no toast remains', async () => {
+  it('hides the window when the card goes and no toast remains', async () => {
     await send('quick-card:show', copied);
     notifyResize();
     await send('quick-card:hide', { shotId: 12 });
     notifyResize();
     await vi.advanceTimersByTimeAsync(200);
     expect(callsTo('quick_card_layout')).toHaveLength(1);
+    expect(callsTo('quick_card_hide')).toHaveLength(1);
     expect(wrapper.find('[data-test="card"]').exists()).toBe(false);
   });
 
@@ -278,13 +280,20 @@ describe('quick card window layout', () => {
     contentHeight = 54;
     await send('quick-card:hide', { shotId: 12 });
     expect(callsTo('quick_card_layout').slice(before)).toEqual([{ width: 380, height: 54 }]);
+    expect(callsTo('quick_card_hide')).toEqual([]);
   });
 
-  it('shrinks the window away when the last toast goes', async () => {
+  it('hides the window when the last toast goes and shows it again for the next one', async () => {
     await send('toast:show', captureFailed);
     await vi.advanceTimersByTimeAsync(200);
     await send('toast:hide', { id: 8 });
-    expect(callsTo('quick_card_layout').at(-1)).toEqual({ width: 1, height: 1 });
+    expect(callsTo('quick_card_hide')).toHaveLength(1);
+    expect(callsTo('quick_card_layout')).toHaveLength(1);
+    await send('toast:show', { ...captureFailed, id: 9 });
+    expect(callsTo('quick_card_layout')).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(callsTo('quick_card_layout')).toHaveLength(2);
+    expect(callsTo('quick_card_hide')).toHaveLength(1);
   });
 });
 

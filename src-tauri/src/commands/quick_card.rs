@@ -94,6 +94,15 @@ pub async fn quick_card_layout<R: Runtime>(
         .map_err(CommandError::from)
 }
 
+#[tauri::command]
+pub async fn quick_card_hide<R: Runtime>(window: WebviewWindow<R>) -> CommandResult<()> {
+    require(&window, &[WindowKind::QuickCard])?;
+    let ui = Arc::clone(&app_state(window.app_handle())?.ui);
+    blocking("quick_card_hide", move || ui.hide_quick_card())
+        .await?
+        .map_err(CommandError::from)
+}
+
 fn save_into_chosen<R: Runtime>(
     app: &AppHandle<R>,
     toast: ToastId,
