@@ -1,11 +1,14 @@
+import type { AssetStore, ImageAsset } from './assets';
 import { addShape, emptyDoc, removeShape, replaceShape, type AnnotationDoc } from './document';
 import { sameShape } from './fingerprint';
+import { intersect } from './geometry';
 import { History } from './history';
 import type { MeasureText } from './hit-test';
 import { measureText } from './renderer/nodes';
 import { HIT_TOLERANCE_CSS_PX, MAX_TEXT_LENGTH, STROKE_PX, isHexColor, textFontPx } from './style';
 import { createTool, type ToolContext, type ToolController, type ToolOutcome } from './tools/tool';
 import type {
+  AssetId,
   Box,
   Modifiers,
   Pt,
@@ -44,6 +47,33 @@ export interface EngineOptions {
   style: ToolStyle;
   tool: ToolId | null;
   measure?: MeasureText;
+  assets?: AssetStore;
+}
+
+const INSERTED_SHARE_OF_VIEW = 0.8;
+
+function centredIn(view: Box, { width, height }: ImageAsset): Box {
+  const scale = Math.min(
+    1,
+    (INSERTED_SHARE_OF_VIEW * view.width) / width,
+    (INSERTED_SHARE_OF_VIEW * view.height) / height,
+  );
+  const size = {
+    width: Math.max(1, Math.round(width * scale)),
+    height: Math.max(1, Math.round(height * scale)),
+  };
+  return {
+    x: Math.round(view.x + (view.width - size.width) / 2),
+    y: Math.round(view.y + (view.height - size.height) / 2),
+    ...size,
+  };
+}
+
+function assertFinite(box: Box): void {
+  const { x, y, width, height } = box;
+  if (![x, y, width, height].every(Number.isFinite)) {
+    throw new RangeError(`box ${x},${y} ${width}x${height}`);
+  }
 }
 
 function assertColor(hex: string): void {
@@ -73,6 +103,8 @@ export class AnnotationEngine {
   private readonly scale: number;
   private readonly area: Box;
   private readonly measure: MeasureText;
+  private readonly assets: AssetStore | null;
+  private readonly insertedAssets = new Set<AssetId>();
   private readonly history = new History<AnnotationDoc>(emptyDoc);
   private readonly listeners = new Set<EngineListener>();
   private style: ToolStyle;
@@ -96,6 +128,7 @@ export class AnnotationEngine {
     this.scale = opts.scale;
     this.area = { ...opts.bounds };
     this.measure = opts.measure ?? measureText;
+    this.assets = opts.assets ?? null;
     this.style = { ...opts.style };
     this.tool = opts.tool === null ? null : createTool(opts.tool);
     this.tolerance = HIT_TOLERANCE_CSS_PX * opts.scale;
@@ -217,9 +250,28 @@ export class AnnotationEngine {
   deleteSelected(): void {
     if (this.disposed || this.selected === null) return;
     this.cancelDrag();
-    this.history.push(removeShape(this.doc, this.selected));
+    this.record(removeShape(this.doc, this.selected));
     this.selected = null;
     this.emit();
+  }
+
+  insertImage(asset: ImageAsset, visible: Box): boolean {
+    if (this.disposed) return false;
+    if (this.assets?.get(asset.id) !== asset) throw new RangeError(`image asset ${asset.id}`);
+    assertFinite(visible);
+    this.endTextEdit();
+    this.cancelDrag();
+    const view = intersect(visible, this.area) ?? this.area;
+    const before = this.doc;
+    this.insertedAssets.add(asset.id);
+    this.record(addShape(before, { kind: 'image', box: centredIn(view, asset), asset: asset.id }));
+    const inserted = this.doc !== before;
+    if (inserted) {
+      this.tool = createTool('select');
+      this.selected = before.nextId;
+    }
+    this.emit();
+    return inserted;
   }
 
   undo(): void {
@@ -295,13 +347,30 @@ export class AnnotationEngine {
   }
 
   private commit(draft: ShapeDraft): void {
-    const next = addShape(this.doc, draft);
-    if (next !== this.doc) this.history.push(next);
+    this.record(addShape(this.doc, draft));
   }
 
   private commitTransform(shape: Shape): void {
     const current = this.doc.shapes.find((s) => s.id === shape.id);
-    if (current && !sameShape(current, shape)) this.history.push(replaceShape(this.doc, shape));
+    if (current && !sameShape(current, shape)) this.record(replaceShape(this.doc, shape));
+  }
+
+  private record(next: AnnotationDoc): void {
+    if (next !== this.doc) this.history.push(next);
+    this.releaseForgottenAssets();
+  }
+
+  private releaseForgottenAssets(): void {
+    if (!this.assets || this.insertedAssets.size === 0) return;
+    const reachable = new Set<AssetId>();
+    for (const { shapes } of this.history.reachable) {
+      for (const shape of shapes) if (shape.kind === 'image') reachable.add(shape.asset);
+    }
+    for (const id of this.insertedAssets) {
+      if (reachable.has(id)) continue;
+      this.assets.release(id);
+      this.insertedAssets.delete(id);
+    }
   }
 
   private cancelDrag(): void {

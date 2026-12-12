@@ -26,6 +26,10 @@ export class History<T> {
     return this.past.length;
   }
 
+  get reachable(): readonly T[] {
+    return [...this.past, this.value, ...this.future];
+  }
+
   push(next: T): void {
     this.past.push(this.value);
     if (this.past.length > this.cap) this.past.shift();

@@ -1,12 +1,30 @@
 import { AnnotationEngine } from '../../src/annotation';
-import type { Modifiers, Pt, Shape, ShapeId, ToolId, ToolStyle } from '../../src/annotation';
+import type {
+  AssetStore,
+  Modifiers,
+  Pt,
+  Shape,
+  ShapeId,
+  ToolId,
+  ToolStyle,
+} from '../../src/annotation';
 import { measure, noMods } from './shapes';
 
 export const bounds = { x: 0, y: 0, width: 400, height: 300 };
 const style: ToolStyle = { color: '#FF5A5F', stroke: 'medium', fontSizePt: 10, mosaicIntensity: 2 };
 
-export function engineWith(tool: ToolId | null = 'select'): AnnotationEngine {
-  return new AnnotationEngine({ scale: 2, bounds, style, tool, measure });
+export function engineWith(
+  tool: ToolId | null = 'select',
+  assets: AssetStore | undefined = undefined,
+): AnnotationEngine {
+  return new AnnotationEngine({
+    scale: 2,
+    bounds,
+    style,
+    tool,
+    measure,
+    ...(assets && { assets }),
+  });
 }
 
 export function drag(engine: AnnotationEngine, from: Pt, to: Pt, mods: Modifiers = noMods): void {

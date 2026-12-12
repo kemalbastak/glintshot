@@ -35,6 +35,15 @@ describe('History', () => {
     expect(h.undo()).toBe('b');
   });
 
+  it('lists every value that undo or redo can reach', () => {
+    const h = new History('a', 2);
+    for (const value of ['b', 'c', 'd']) h.push(value);
+    h.undo();
+    expect([...h.reachable].sort()).toEqual(['b', 'c', 'd']);
+    h.push('e');
+    expect([...h.reachable].sort()).toEqual(['b', 'c', 'e']);
+  });
+
   it('reset clears both stacks', () => {
     const h = new History(1, 3);
     h.push(2);
