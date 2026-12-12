@@ -154,11 +154,9 @@ describe('a cropped document on screen', () => {
     const frame = layer.getChildren()[0] as Konva.Image;
     expect(frame.crop()).toEqual(crop);
     expect({ ...frame.position(), ...frame.size() }).toEqual(boxOf(0, 0, 200, 150));
-    expect(layer.clip()).toEqual(boxOf(0, 0, 200, 150));
     renderer.render(doc, null);
     expect(frame.size()).toEqual({ width: 400, height: 300 });
     expect(frame.crop().width * frame.crop().height).toBe(0);
-    expect([layer.clipWidth(), layer.clipHeight()]).toEqual([undefined, undefined]);
   });
 
   it('computes a patch again when the region changes around a mosaic that stays the same', () => {

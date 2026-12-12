@@ -9,6 +9,7 @@ import type { Box, FramePixels, Shape, ShapeDraft, ShapeId, ShapePreview } from 
 import type { Viewport } from '../viewport';
 import { LayerPlacement } from './layer-placement';
 import { createNode, imageConfig, nodeSpec, updateNode } from './nodes';
+import { wholePixelClip } from './whole-pixel-clip';
 
 export type { FramePixels } from '../types';
 
@@ -139,14 +140,13 @@ export class KonvaRenderer {
     this.frameNode?.destroy();
     this.frameNode = null;
     this.frame = null;
-    if (this.region) this.clipTo(null);
+    this.layer.setAttr('clipFunc', undefined);
     this.region = null;
     this.base = [];
   }
 
   private staleFrom(doc: AnnotationDoc, base: readonly Shape[]): number {
     if (doc.region !== this.region) {
-      if (doc.region || this.region) this.clipTo(doc.region);
       this.region = doc.region;
       this.showRegion();
       return 0;
@@ -156,20 +156,11 @@ export class KonvaRenderer {
     return same;
   }
 
-  private clipTo(region: Box | null): void {
-    const size = region ? roundBox(region) : null;
-    this.layer.setAttrs({
-      clipX: size ? 0 : undefined,
-      clipY: size ? 0 : undefined,
-      clipWidth: size?.width,
-      clipHeight: size?.height,
-    });
-  }
-
   private showRegion(): void {
     if (!this.frameNode || !this.frame) return;
     const shown = documentArea(this.frame, { region: this.region });
     this.frameNode.visible(shown !== null);
+    this.layer.clipFunc(wholePixelClip(shown?.width ?? 0, shown?.height ?? 0));
     if (!shown) return;
     this.frameNode.size({ width: shown.width, height: shown.height });
     this.frameNode.crop(this.region ? shown : { x: 0, y: 0, width: 0, height: 0 });

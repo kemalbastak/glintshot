@@ -42,17 +42,17 @@ async function redacted(): Promise<AnnotationEngine> {
   return engine;
 }
 
-function screenOf(pixels: FramePixels, width = 300, height = 200) {
+function screenOf(pixels: FramePixels, pixelRatio = 1) {
   const layer = new Konva.Layer({ listening: false });
-  layer.getCanvas().setPixelRatio(1);
-  stageFactory(width, height).add(layer);
+  layer.getCanvas().setPixelRatio(pixelRatio);
+  stageFactory(300, 200).add(layer);
   const renderer = new KonvaRenderer(layer, { scale: 2, assets: store });
   renderer.setFrame(frameCanvas(pixels), pixels);
   const shown = (): ImageData => {
     layer.draw();
     const ctx = layer.getCanvas()._canvas.getContext('2d');
     if (!ctx) throw new Error('2d canvas context unavailable');
-    return ctx.getImageData(0, 0, width, height);
+    return ctx.getImageData(0, 0, 300 * pixelRatio, 200 * pixelRatio);
   };
   return { renderer, shown };
 }
@@ -173,17 +173,22 @@ describe('zoom', () => {
     expect(maxDelta(shown().data, before.data)).toBe(0);
   });
 
-  it.fails(
-    'shows the same screen for two frames that differ only under a mosaic at the frame edge and at the crop edge',
-    () => {
+  it.each([1, 2])(
+    'shows the same screen for two frames that differ only under a mosaic at the frame edge and at the crop edge at pixel ratio %i',
+    (ratio) => {
       const hidden = boxOf(0, 0, 48, 48);
       const engine = editing(frame);
       place(engine, 'mosaic', { x: 0, y: 0 }, { x: 48, y: 48 });
       expect(engine.doc.shapes[0]).toMatchObject({ box: hidden, block: 12 });
-      const screens = [screenOf(frame), screenOf(reversedCells(frame, hidden, 12))] as const;
+      const screens = [
+        screenOf(frame, ratio),
+        screenOf(reversedCells(frame, hidden, 12), ratio),
+      ] as const;
       const between: Viewport[] = [
         { zoom: 1, x: 0.5, y: 0.5 },
+        { zoom: 1, x: 10.3, y: 20.7 },
         { zoom: 8, x: 4.5, y: 4.5 },
+        { zoom: 8, x: 4.2, y: 4.9 },
         { zoom: 0.37, x: 11.4, y: 6.2 },
       ];
       const deltas = (): number[] => {
@@ -193,11 +198,31 @@ describe('zoom', () => {
           return maxDelta(screens[0].shown().data, screens[1].shown().data);
         });
       };
-      expect(deltas()).toEqual([0, 0, 0]);
+      expect(deltas()).toEqual([0, 0, 0, 0, 0]);
       engine.crop(boxOf(24, 24, 150, 100));
-      expect(deltas()).toEqual([0, 0, 0]);
+      expect(deltas()).toEqual([0, 0, 0, 0, 0]);
+      engine.crop(boxOf(0, 0, 11, 11));
+      expect(deltas()).toEqual([0, 0, 0, 0, 0]);
     },
   );
+
+  it('keeps every whole screen pixel of the frame and draws nothing on a cut one', () => {
+    const { renderer, shown } = screenOf(frame);
+    const engine = editing(frame);
+    renderer.render(engine.doc, null);
+    const alphas = (y: number, ...xs: number[]): number[] =>
+      xs.map((x) => pixel(shown(), x, y)[3] as number);
+    renderer.setViewport({ zoom: 0.5, x: 10, y: 20 });
+    expect(alphas(50, 9, 10, 159, 160)).toEqual([0, 255, 255, 0]);
+    renderer.setViewport({ zoom: 0.5, x: 10.5, y: 20.5 });
+    expect(alphas(50, 10, 11, 159, 160)).toEqual([0, 255, 255, 0]);
+    renderer.setViewport({ zoom: 0.1, x: 0.3, y: 0.7 });
+    expect(alphas(10, 0, 1, 29, 30)).toEqual([0, 255, 255, 0]);
+    for (const x of [10.000001, 9.999999]) {
+      renderer.setViewport({ zoom: 0.5, x, y: 20 });
+      expect(alphas(50, 9, 10, 159, 160), `offset ${x}`).toEqual([0, 255, 255, 0]);
+    }
+  });
 
   it('lets no pixel under a mosaic through at its edges at any zoom', async () => {
     const engine = await redacted();

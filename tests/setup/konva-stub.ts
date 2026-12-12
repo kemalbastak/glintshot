@@ -4,6 +4,7 @@ function stubContext(canvas: HTMLCanvasElement): CanvasRenderingContext2D {
   const state: Record<PropertyKey, unknown> = {
     canvas,
     getImageData: (_x: number, _y: number, w: number, h: number) => new ImageData(w, h),
+    getTransform: () => ({ a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 }),
     measureText: (text: string) => ({
       width: text.length * 8,
       actualBoundingBoxAscent: 8,

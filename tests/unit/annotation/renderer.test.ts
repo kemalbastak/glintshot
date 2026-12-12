@@ -10,6 +10,7 @@ function stubContext(canvas: HTMLCanvasElement): CanvasRenderingContext2D {
     canvas,
     drawImage,
     getImageData: (_x: number, _y: number, w: number, h: number) => new ImageData(w, h),
+    getTransform: () => ({ a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 }),
     measureText: (text: string) => ({
       width: text.length * 8,
       actualBoundingBoxAscent: 8,
@@ -153,8 +154,10 @@ describe('KonvaRenderer', () => {
     } as ShapeDraft;
     renderer.render(addShape(addShape(emptyDoc, outside), rect), rect);
     expect(classes(layer)).toEqual(['Image', 'Rect', 'Rect']);
+    expect(layer.clipFunc()).toBeTypeOf('function');
     renderer.destroy();
     expect(layer.getChildren()).toHaveLength(0);
+    expect(layer.clipFunc()).toBeUndefined();
   });
 
   it('rejects a bad scale or frame', () => {
