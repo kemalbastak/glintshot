@@ -16,6 +16,7 @@ pub use windows::UnsupportedWindow;
 pub struct WindowPolicy {
     pub level: isize,
     pub collection_behavior: u64,
+    pub order_animation: bool,
     pub alpha_on_show: f64,
 }
 
@@ -33,6 +34,7 @@ pub fn overlay_policy() -> WindowPolicy {
     WindowPolicy {
         level: NS_SCREEN_SAVER_WINDOW_LEVEL,
         collection_behavior: FLOATING_BEHAVIOR,
+        order_animation: false,
         alpha_on_show: 0.0,
     }
 }
@@ -41,6 +43,7 @@ pub fn quick_card_policy() -> WindowPolicy {
     WindowPolicy {
         level: NS_POP_UP_MENU_WINDOW_LEVEL,
         collection_behavior: FLOATING_BEHAVIOR,
+        order_animation: true,
         alpha_on_show: 1.0,
     }
 }
@@ -48,6 +51,7 @@ pub fn quick_card_policy() -> WindowPolicy {
 pub trait NativeWindow {
     fn set_level(&self, level: isize);
     fn set_collection_behavior(&self, bits: u64);
+    fn set_order_animation(&self, on: bool);
     fn set_alpha(&self, a: f64);
     fn order_front_regardless(&self);
     fn set_frame_exact(&self, r: LogicalRect);
@@ -56,6 +60,7 @@ pub trait NativeWindow {
 pub fn apply_policy(w: &dyn NativeWindow, p: &WindowPolicy) {
     w.set_level(p.level);
     w.set_collection_behavior(p.collection_behavior);
+    w.set_order_animation(p.order_animation);
     w.set_alpha(p.alpha_on_show);
 }
 
@@ -70,6 +75,7 @@ pub fn appkit_frame(r: LogicalRect, primary_height: f64) -> LogicalRect {
 pub enum WindowCall {
     Level(isize),
     CollectionBehavior(u64),
+    OrderAnimation(bool),
     Alpha(f64),
     OrderFrontRegardless,
     FrameExact(LogicalRect),
@@ -107,6 +113,10 @@ impl NativeWindow for RecordingWindow {
 
     fn set_collection_behavior(&self, bits: u64) {
         self.record(WindowCall::CollectionBehavior(bits));
+    }
+
+    fn set_order_animation(&self, on: bool) {
+        self.record(WindowCall::OrderAnimation(on));
     }
 
     fn set_alpha(&self, a: f64) {
@@ -171,9 +181,16 @@ mod tests {
             vec![
                 WindowCall::Level(NS_SCREEN_SAVER_WINDOW_LEVEL),
                 WindowCall::CollectionBehavior(ALL_SPACES_FULLSCREEN),
+                WindowCall::OrderAnimation(false),
                 WindowCall::Alpha(0.0),
             ]
         );
+    }
+
+    #[test]
+    fn only_the_card_keeps_the_system_order_animation() {
+        assert!(!overlay_policy().order_animation);
+        assert!(quick_card_policy().order_animation);
     }
 
     #[test]

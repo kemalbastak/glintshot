@@ -3,7 +3,7 @@ use std::ptr::NonNull;
 
 use glintshot_core::geometry::LogicalRect;
 use objc2::MainThreadMarker;
-use objc2_app_kit::{NSScreen, NSWindow, NSWindowCollectionBehavior};
+use objc2_app_kit::{NSScreen, NSWindow, NSWindowAnimationBehavior, NSWindowCollectionBehavior};
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 
 use super::{NativeWindow, appkit_frame};
@@ -34,6 +34,16 @@ impl NativeWindow for NsWindowHandle {
     fn set_collection_behavior(&self, bits: u64) {
         self.with_window("set_collection_behavior", |window, _| {
             window.setCollectionBehavior(NSWindowCollectionBehavior(bits as usize));
+        });
+    }
+
+    fn set_order_animation(&self, on: bool) {
+        self.with_window("set_order_animation", |window, _| {
+            window.setAnimationBehavior(if on {
+                NSWindowAnimationBehavior::Default
+            } else {
+                NSWindowAnimationBehavior::None
+            });
         });
     }
 

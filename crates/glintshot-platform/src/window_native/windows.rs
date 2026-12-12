@@ -10,6 +10,8 @@ impl NativeWindow for UnsupportedWindow {
 
     fn set_collection_behavior(&self, _bits: u64) {}
 
+    fn set_order_animation(&self, _on: bool) {}
+
     fn set_alpha(&self, _a: f64) {}
 
     fn order_front_regardless(&self) {}
