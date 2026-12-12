@@ -6,6 +6,8 @@ use crate::app_state::AppStateStore;
 use crate::capture::layout_cell::LayoutCell;
 use crate::capture::mock::DriverMocks;
 use crate::clipboard::mock::MockClipboard;
+use crate::drag_out::mock::MockDragSource;
+use crate::drag_out::{DragOut, DragOutDeps};
 use crate::editor::EditorRegistry;
 use crate::fs_port::mock::MockFs;
 use crate::geometry::MonitorLayout;
@@ -17,6 +19,7 @@ use crate::system::mock::MockSound;
 pub const PICTURES_DIR: &str = "/Users/me/Pictures";
 pub const DEFAULT_FOLDER: &str = "/Users/me/Pictures/Glintshot";
 pub const RECENTS_DIR: &str = "/data/recents";
+pub const DRAG_DIR: &str = "/data/drag";
 
 #[derive(Debug, Default)]
 pub struct MockSavedSink {
@@ -44,6 +47,8 @@ impl SavedSink for MockSavedSink {
 pub struct PostCaptureMocks {
     pub editors: Arc<EditorRegistry>,
     pub pins: Arc<PinRegistry>,
+    pub drag: Arc<DragOut>,
+    pub drag_source: Arc<MockDragSource>,
     pub saved: Arc<MockSavedSink>,
     pub fs: Arc<MockFs>,
     pub clipboard: Arc<MockClipboard>,
@@ -86,9 +91,21 @@ impl PostCaptureMocks {
         let editors = Arc::new(EditorRegistry::new());
         let pins = Arc::new(PinRegistry::new(Arc::clone(&driver.shots)));
         let saved = Arc::new(MockSavedSink::default());
+        let drag_source = Arc::new(MockDragSource::default());
+        let drag = Arc::new(DragOut::new(DragOutDeps {
+            fs: fs.clone(),
+            dir: PathBuf::from(DRAG_DIR),
+            clock: driver.clock.clone(),
+            scheduler: driver.scheduler.clone(),
+            source: drag_source.clone(),
+            shots: Arc::clone(&driver.shots),
+            settings: Arc::clone(&settings),
+            state: Arc::clone(&state),
+        }));
         let deps = PostCaptureDeps {
             editors: Arc::clone(&editors),
             pins: Arc::clone(&pins),
+            drag: Arc::clone(&drag),
             saved: saved.clone(),
             clipboard: clipboard.clone(),
             sound: sound.clone(),
@@ -108,6 +125,8 @@ impl PostCaptureMocks {
         Self {
             editors,
             pins,
+            drag,
+            drag_source,
             saved,
             fs,
             clipboard,

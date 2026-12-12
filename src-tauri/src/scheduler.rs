@@ -13,6 +13,7 @@ pub enum ScheduledTarget {
     Driver(ControllerEvent),
     CardTick { shot: ShotId, generation: u64 },
     ToastExpire(ToastId),
+    DragCleanup(u64),
 }
 
 pub fn route(ev: ScheduledEvent) -> ScheduledTarget {
@@ -27,6 +28,7 @@ pub fn route(ev: ScheduledEvent) -> ScheduledTarget {
             ScheduledTarget::CardTick { shot, generation }
         }
         ScheduledEvent::ToastExpire { id } => ScheduledTarget::ToastExpire(id),
+        ScheduledEvent::DragCleanup { token } => ScheduledTarget::DragCleanup(token),
     }
 }
 
@@ -44,6 +46,7 @@ pub fn deliver(state: &AppState, ev: ScheduledEvent) {
             }
         }
         ScheduledTarget::ToastExpire(id) => state.post.toast_expired(id),
+        ScheduledTarget::DragCleanup(token) => state.drag.cleanup_due(token),
     }
 }
 
@@ -118,6 +121,10 @@ mod tests {
         assert_eq!(
             route(ScheduledEvent::ToastExpire { id: ToastId(5) }),
             ScheduledTarget::ToastExpire(ToastId(5))
+        );
+        assert_eq!(
+            route(ScheduledEvent::DragCleanup { token: 6 }),
+            ScheduledTarget::DragCleanup(6)
         );
     }
 }

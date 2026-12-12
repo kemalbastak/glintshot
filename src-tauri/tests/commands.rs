@@ -30,6 +30,7 @@ use glintshot_core::capture::mock::{MockCapturer, layout_of, monitor};
 use glintshot_core::clipboard::ClipboardError;
 use glintshot_core::clipboard::mock::MockClipboard;
 use glintshot_core::clock::{LocalDateTime, MockClock};
+use glintshot_core::drag_out::mock::MockDragSource;
 use glintshot_core::editor::{CloseChoice, CloseDecision, QuitDecision};
 use glintshot_core::fs_port::{FileStamp, FsError, FsPort};
 use glintshot_core::geometry::{
@@ -401,6 +402,7 @@ fn harness_seeded(
     let clipboard = Arc::new(MockClipboard::default());
     let scheduler = Arc::new(MockScheduler::new());
     let saved = Arc::new(MockSavedSink::default());
+    let drag = Arc::new(MockDragSource::default());
     let state = assemble_state(StateParts {
         services: PlatformServices {
             capturer: Arc::new(MockCapturer::new(layout)),
@@ -415,6 +417,7 @@ fn harness_seeded(
         runner: inline_runner(),
         ui: ui.clone(),
         saved: saved.clone(),
+        drag: drag.clone(),
         scheduler: scheduler.clone(),
         registrar: Arc::new(MockRegistrar::new()),
         autostart: autostart.clone(),

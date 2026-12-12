@@ -9,6 +9,7 @@ use glintshot_core::capture::driver::LayoutEnricher;
 use glintshot_core::geometry::{LogicalRect, MonitorLayout, apply_work_areas};
 use glintshot_core::system::{Autostart, PermissionState, SystemEvent};
 use glintshot_core::ui_port::{UiPort, close_toast_window};
+use glintshot_platform::drag::UnsupportedDragSource;
 use glintshot_platform::{MainThreadRunner, current_platform};
 use tauri::{App, AppHandle, Manager, Runtime};
 use tokio::sync::mpsc;
@@ -54,6 +55,7 @@ pub fn setup<R: Runtime>(app: &mut App<R>, started: Instant) -> anyhow::Result<(
         runner,
         ui: Arc::clone(&windows) as Arc<dyn UiPort>,
         saved: Arc::new(SavedEvents::new(handle.clone())),
+        drag: Arc::new(UnsupportedDragSource),
         scheduler: Arc::new(TauriScheduler::new(handle.clone())),
         registrar: Arc::new(PluginRegistrar::new(handle.clone())),
         autostart: Arc::new(PluginAutostart::new(handle.clone())),
@@ -257,6 +259,7 @@ pub fn show_settings_reset(state: &AppState) {
 pub fn on_exit<R: Runtime>(app: &AppHandle<R>) {
     if let Some(state) = app.try_state::<AppState>() {
         state.frames.clear();
+        state.drag.sweep();
     }
     if let Some(guard) = app.try_state::<LogGuard>() {
         drop(

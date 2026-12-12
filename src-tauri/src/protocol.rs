@@ -2,8 +2,7 @@ use std::sync::Arc;
 
 use glintshot_core::capture::CaptureId;
 use glintshot_core::capture::frame_cache::{FrameCache, FrameCacheError, FrameEncoding};
-use glintshot_core::geometry::{MonitorId, PhysSize};
-use glintshot_core::image_ops::thumbnail;
+use glintshot_core::geometry::MonitorId;
 use glintshot_core::recents::{RecentsError, RecentsStore};
 use glintshot_core::shots::{ShotId, ShotStore};
 use tauri::http::header::{
@@ -16,10 +15,6 @@ use tauri::{Builder, Manager, Runtime, UriSchemeResponder};
 use crate::app_state::AppState;
 
 pub const SCHEME: &str = "glintshot";
-pub const THUMB_MAX: PhysSize = PhysSize {
-    width: 760,
-    height: 340,
-};
 const EXPOSED_HEADERS: &str = "X-Glintshot-Width, X-Glintshot-Height, X-Glintshot-Encoding";
 const ALLOWED_METHODS: &str = "GET, OPTIONS";
 const MAX_ID_DIGITS: usize = 19;
@@ -206,11 +201,7 @@ fn shot_thumb(id: ShotId, origin: Option<&str>, ctx: &ProtocolCtx) -> Response<V
     let Some(shot) = ctx.shots.get(id) else {
         return empty(StatusCode::NOT_FOUND, origin, ctx);
     };
-    let made = shot.thumbnail_png(|| {
-        let rgba = shot.pixels()?;
-        thumbnail(&rgba, shot.width, shot.height, THUMB_MAX).map(|(bytes, _)| bytes)
-    });
-    match made {
+    match shot.card_thumbnail() {
         Ok(bytes) => png(bytes.to_vec(), origin, ctx),
         Err(error) => {
             tracing::warn!(code = "thumbnail_failed", error = %error);

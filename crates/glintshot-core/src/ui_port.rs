@@ -77,6 +77,7 @@ pub enum ScheduledEvent {
     StageTimeout { capture: CaptureId },
     CardTick { shot: ShotId, generation: u64 },
     ToastExpire { id: ToastId },
+    DragCleanup { token: u64 },
 }
 
 pub trait Scheduler: Send + Sync {

@@ -10,7 +10,8 @@ use crate::capture::layout_cell::LayoutCell;
 use crate::clipboard::{
     ClipboardBackend, ClipboardError, ClipboardFormat, ClipboardWrite, PrivacyMarkers,
 };
-use crate::clock::{Clock, LocalDateTime};
+use crate::clock::{Clock, LocalDateTime, local_or_epoch};
+use crate::drag_out::{CardTimer, DragOut};
 use crate::editor::{EditorEntry, EditorExportMeta, EditorRegistry, OpenDecision};
 use crate::errors::PlatformError;
 use crate::filename::FilenameContext;
@@ -23,7 +24,7 @@ use crate::image_ops::{
     ImageOpsError, PngSpeed, crop, decode_png, encode_png, encode_tiff, resize, validate_rgba,
 };
 use crate::pin::{PinId, PinRegistry, place_pin};
-use crate::quick_card::{AUTO_DISMISS_MS, DismissTimer};
+use crate::quick_card::{AUTO_DISMISS_MS, DismissTimer, PauseReason};
 use crate::recents::{RecentsError, RecentsStore};
 use crate::save::{SaveError, SaveOutcome, SaveRequest, SaveTarget, planned_file_name, save_to};
 use crate::settings::{Settings, SettingsStore};
@@ -142,6 +143,7 @@ pub enum PostCaptureError {
 pub struct PostCaptureDeps {
     pub editors: Arc<EditorRegistry>,
     pub pins: Arc<PinRegistry>,
+    pub drag: Arc<DragOut>,
     pub saved: Arc<dyn SavedSink>,
     pub clipboard: Arc<dyn ClipboardBackend>,
     pub sound: Arc<dyn SoundPlayer>,
@@ -442,14 +444,25 @@ impl PostCaptureService {
     }
 
     pub fn card_hover(&self, shot: ShotId, hovering: bool, now_ms: u64) -> Option<u64> {
+        if hovering {
+            self.pause_card(shot, now_ms, PauseReason::Hover);
+            return None;
+        }
+        self.resume_card(shot, now_ms, PauseReason::Hover)
+    }
+
+    fn pause_card(&self, shot: ShotId, now_ms: u64, reason: PauseReason) {
+        let mut card = locked(&self.card);
+        if let Some((_, timer)) = card.as_mut().filter(|(id, _)| *id == shot) {
+            timer.pause(now_ms, reason);
+        }
+    }
+
+    fn resume_card(&self, shot: ShotId, now_ms: u64, reason: PauseReason) -> Option<u64> {
         let (remaining, generation) = {
             let mut card = locked(&self.card);
             let (_, timer) = card.as_mut().filter(|(id, _)| *id == shot)?;
-            if hovering {
-                timer.pause(now_ms);
-                return None;
-            }
-            (timer.resume(now_ms), timer.generation())
+            (timer.resume(now_ms, reason)?, timer.generation())
         };
         self.deps
             .scheduler
@@ -787,8 +800,13 @@ impl PostCaptureService {
             .ui
             .hide_quick_card_view()
             .map_err(PostCaptureError::Ui);
-        self.deps.shots.release(shot, ShotHolder::Card);
+        self.release_card(shot);
         hidden
+    }
+
+    fn release_card(&self, shot: ShotId) {
+        self.deps.shots.release(shot, ShotHolder::Card);
+        self.deps.drag.card_dismissed(shot);
     }
 
     fn surface_card_error(&self, shot: ShotId, error: &PostCaptureError) {
@@ -966,10 +984,7 @@ impl PostCaptureService {
     }
 
     fn local_now(&self) -> LocalDateTime {
-        self.deps.clock.local_now().unwrap_or_else(|error| {
-            tracing::warn!(code = "local_time_failed", error = %error);
-            EPOCH
-        })
+        local_or_epoch(self.deps.clock.as_ref())
     }
 
     fn peek_save_counter(&self) -> u64 {
@@ -1034,7 +1049,7 @@ impl PostCaptureService {
         let timer = DismissTimer::start(self.deps.clock.monotonic_ms());
         let replaced = locked(&self.card).replace((shot.id, timer));
         if let Some((previous, _)) = replaced.filter(|(previous, _)| *previous != shot.id) {
-            self.deps.shots.release(previous, ShotHolder::Card);
+            self.release_card(previous);
         }
         self.deps.scheduler.schedule(
             AUTO_DISMISS_MS,
@@ -1057,15 +1072,6 @@ fn folder_display(folder: &Path) -> String {
         .unwrap_or_default()
 }
 
-const EPOCH: LocalDateTime = LocalDateTime {
-    year: 1970,
-    month: 1,
-    day: 1,
-    hour: 0,
-    minute: 0,
-    second: 0,
-};
-
 fn card_status(report: &PostCaptureReport) -> CardStatus {
     match &report.saved {
         Some(outcome) => CardStatus::Saved {
@@ -1073,6 +1079,16 @@ fn card_status(report: &PostCaptureReport) -> CardStatus {
         },
         None if report.copied => CardStatus::Copied,
         None => CardStatus::Plain,
+    }
+}
+
+impl CardTimer for PostCaptureService {
+    fn drag_started(&self, shot: ShotId) {
+        self.pause_card(shot, self.deps.clock.monotonic_ms(), PauseReason::Drag);
+    }
+
+    fn drag_ended(&self, shot: ShotId) {
+        self.resume_card(shot, self.deps.clock.monotonic_ms(), PauseReason::Drag);
     }
 }
 
@@ -1140,11 +1156,12 @@ mod tests {
     use crate::capture::controller::ToastKey;
     use crate::capture::mock::{DriverMocks, layout_of, monitor};
     use crate::clipboard::ClipboardFormat;
-    use crate::clock::MockClock;
+    use crate::clock::{EPOCH, MockClock};
+    use crate::drag_out::{DRAG_CLEANUP_MS, DragEnd, DragError, DragOutError};
     use crate::editor::{EditorEntry, EditorExportAction, EditorExportMeta};
     use crate::fs_port::FsError;
     use crate::fs_port::mock::{FsOp, MockFs};
-    use crate::geometry::MonitorId;
+    use crate::geometry::{LogicalPoint, MonitorId};
     use crate::pin::PinEntry;
     use crate::settings::{Platform, SettingsPatch};
     use crate::shots::{EditorId, ShotHolder};
@@ -1156,7 +1173,7 @@ mod tests {
     struct Rig {
         driver: DriverMocks,
         post: PostCaptureMocks,
-        service: PostCaptureService,
+        service: Arc<PostCaptureService>,
     }
 
     fn rig() -> Rig {
@@ -1170,7 +1187,7 @@ mod tests {
         let layout = layout_of(monitors);
         let driver = DriverMocks::new(layout.clone(), 77);
         let post = PostCaptureMocks::new(&driver, layout);
-        let service = post.service();
+        let service = Arc::new(post.service());
         Rig {
             driver,
             post,
@@ -2214,6 +2231,120 @@ mod tests {
         );
         assert!(!rig.service.card_tick(shot.id, 2, 19_999));
         assert!(rig.service.card_tick(shot.id, 2, 20_000));
+    }
+
+    impl Rig {
+        fn drag(&self, shot: ShotId) {
+            let at = LogicalPoint { x: 9.0, y: 9.0 };
+            let card = Arc::clone(&self.service) as Arc<dyn CardTimer>;
+            assert_eq!(self.post.drag.start(shot, at, card), Ok(()));
+        }
+
+        fn ticks(&self, shot: ShotId) -> Vec<(u64, u64)> {
+            self.driver
+                .scheduler
+                .scheduled()
+                .into_iter()
+                .filter_map(|(after, ev)| match ev {
+                    ScheduledEvent::CardTick {
+                        shot: id,
+                        generation,
+                    } if id == shot => Some((after, generation)),
+                    _ => None,
+                })
+                .collect()
+        }
+    }
+
+    #[test]
+    fn drag_end_schedules_a_new_card_tick() {
+        for end in [DragEnd::Dropped, DragEnd::Cancelled] {
+            let rig = rig();
+            let shot = rig.shown_card();
+            rig.driver.clock.advance(2_000);
+            rig.drag(shot.id);
+            rig.driver.clock.advance(60_000);
+            assert!(!rig.service.card_tick(shot.id, 0, 72_000));
+            assert_eq!(rig.ticks(shot.id), [(6_000, 0)]);
+
+            rig.post.drag_source.end(0, end);
+            assert_eq!(rig.ticks(shot.id), [(6_000, 0), (4_000, 2)]);
+            assert!(!rig.service.card_tick(shot.id, 2, 75_999));
+            assert!(rig.service.card_tick(shot.id, 2, 76_000));
+            assert!(rig.driver.shots.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_drag_of_a_hovered_card_waits_for_the_pointer_and_for_the_drag() {
+        let rig = rig();
+        let shot = rig.shown_card();
+        rig.service.card_hover(shot.id, true, 11_000);
+        rig.drag(shot.id);
+        assert_eq!(rig.service.card_hover(shot.id, false, 12_000), None);
+        assert_eq!(rig.ticks(shot.id).len(), 1);
+        rig.post.drag_source.end(0, DragEnd::Dropped);
+        assert_eq!(rig.ticks(shot.id), [(6_000, 0), (5_000, 2)]);
+
+        rig.drag(shot.id);
+        rig.service.card_hover(shot.id, true, 12_000);
+        rig.post.drag_source.end(1, DragEnd::Dropped);
+        assert_eq!(rig.ticks(shot.id).len(), 2);
+        assert!(!rig.service.card_tick(shot.id, 3, 1_000_000));
+        assert!(rig.service.card_hover(shot.id, false, 13_000).is_some());
+    }
+
+    #[test]
+    fn a_failed_drag_leaves_the_card_running() {
+        let rig = rig();
+        let shot = rig.shown_card();
+        rig.post.drag_source.set_fail(Some(DragError::NotPressed));
+        let card = Arc::clone(&rig.service) as Arc<dyn CardTimer>;
+        let at = LogicalPoint { x: 9.0, y: 9.0 };
+        assert_eq!(
+            rig.post.drag.start(shot.id, at, card),
+            Err(DragOutError::Drag(DragError::NotPressed))
+        );
+        assert_eq!(rig.ticks(shot.id), [(6_000, 0), (6_000, 2)]);
+        assert!(rig.service.card_tick(shot.id, 2, 16_000));
+    }
+
+    #[test]
+    fn a_card_that_is_gone_is_not_started_again_by_its_drag() {
+        let close = |rig: &Rig, shot: ShotId| {
+            rig.service.card_action(shot, CardAction::Close).unwrap();
+        };
+        let replace = |rig: &Rig, _: ShotId| {
+            rig.shown_card();
+        };
+        for leave in [close as fn(&Rig, ShotId), replace] {
+            let rig = rig();
+            let shot = rig.shown_card();
+            rig.drag(shot.id);
+            leave(&rig, shot.id);
+            assert!(!rig.driver.shots.is_held_by(shot.id, ShotHolder::Card));
+            assert!(rig.driver.shots.get(shot.id).is_some());
+
+            rig.service.open_recent(shot.id).unwrap();
+            let ticks = rig.ticks(shot.id);
+            rig.post.drag_source.end(0, DragEnd::Dropped);
+            assert_eq!(rig.ticks(shot.id), ticks);
+            assert_eq!(
+                rig.driver.scheduler.scheduled().last().map(|(ms, _)| *ms),
+                Some(DRAG_CLEANUP_MS)
+            );
+        }
+    }
+
+    #[test]
+    fn a_drag_of_a_dismissed_card_frees_its_shot_at_the_end() {
+        let rig = rig();
+        let shot = rig.shown_card();
+        rig.drag(shot.id);
+        rig.service.card_action(shot.id, CardAction::Close).unwrap();
+        assert!(rig.driver.shots.get(shot.id).is_some());
+        rig.post.drag_source.end(0, DragEnd::Dropped);
+        assert!(rig.driver.shots.is_empty());
     }
 
     #[test]

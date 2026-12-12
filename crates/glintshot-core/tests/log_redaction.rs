@@ -470,3 +470,89 @@ fn sentinel_never_logged_by_pins() {
         trace.text
     );
 }
+
+#[cfg(feature = "mock")]
+#[test]
+fn sentinel_never_logged_by_drags() {
+    use std::path::Path;
+    use std::sync::Arc;
+
+    use glintshot_core::capture::CaptureId;
+    use glintshot_core::capture::controller::FinishAction;
+    use glintshot_core::capture::export::{FinishMeta, FinishSource};
+    use glintshot_core::capture::mock::{DriverMocks, layout_of, monitor};
+    use glintshot_core::drag_out::{CardTimer, DragEnd, DragError};
+    use glintshot_core::fs_port::FsError;
+    use glintshot_core::fs_port::mock::FsOp;
+    use glintshot_core::geometry::{LogicalPoint, MonitorId, PhysRect};
+    use glintshot_core::post_capture::mock::{DRAG_DIR, PostCaptureMocks};
+    use glintshot_core::settings::SettingsPatch;
+    use glintshot_core::system::AppIdentity;
+
+    const SENTINEL: &str = "SENTINEL-7f3a";
+
+    let layout = layout_of(vec![monitor(1, 0.0, 4.0, 3.0, 1.0)]);
+    let mocks = DriverMocks::new(layout.clone(), 77);
+    let post = PostCaptureMocks::new(&mocks, layout);
+    let pattern = format!("{SENTINEL} {{app}}");
+    post.settings
+        .apply(SettingsPatch::SetFilenamePattern(pattern))
+        .unwrap();
+    let service = Arc::new(post.service());
+    let finish = FinishMeta {
+        capture: CaptureId(1),
+        monitor: MonitorId(1),
+        width: 2,
+        height: 1,
+        action: FinishAction::Done,
+        rect: PhysRect {
+            x: 0,
+            y: 0,
+            width: 2,
+            height: 1,
+        },
+        source: FinishSource::Area,
+    };
+    let app = AppIdentity {
+        pid: 412,
+        name: SENTINEL.to_owned(),
+        bundle_id: None,
+    };
+
+    let ((), trace) = common::capture_trace(|| {
+        let shot = service.build_shot(&finish, vec![9; 8], Some(app)).unwrap();
+        assert!(service.run(&shot, FinishAction::Done, None).card_shown);
+        let drag = || {
+            let card = Arc::clone(&service) as Arc<dyn CardTimer>;
+            let started = post
+                .drag
+                .start(shot.id, LogicalPoint { x: 1.0, y: 1.0 }, card);
+            tracing::info!(started = ?started, begun = ?post.drag_source.begun().len(), "drag");
+            started.is_ok()
+        };
+        let files = || post.fs.files_in(Path::new(DRAG_DIR));
+        assert!(drag());
+        assert!(files()[0].to_string_lossy().contains(SENTINEL));
+        post.drag_source.end(0, DragEnd::Dropped);
+        assert!(drag());
+        post.drag_source.release_button();
+        post.drag_source.set_fail(Some(DragError::NotPressed));
+        assert!(!drag());
+        for file in files() {
+            post.fs.fail(FsOp::RemoveFile, &file, FsError::NoSpace);
+        }
+        post.drag.sweep();
+        post.fs
+            .fail(FsOp::EnsureDir, Path::new(DRAG_DIR), FsError::NoSpace);
+        assert!(!drag());
+    });
+
+    for code in ["drag_end_lost", "drag_begin_failed", "drag_cleanup_failed"] {
+        assert!(trace.text.contains(code), "{code}: {}", trace.text);
+    }
+    assert!(
+        !trace.text.contains(SENTINEL),
+        "the sentinel leaked into the log:\n{}",
+        trace.text
+    );
+}

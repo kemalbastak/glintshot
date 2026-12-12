@@ -16,6 +16,22 @@ pub trait Clock: Send + Sync {
     fn local_now(&self) -> Result<LocalDateTime, PlatformError>;
 }
 
+pub const EPOCH: LocalDateTime = LocalDateTime {
+    year: 1970,
+    month: 1,
+    day: 1,
+    hour: 0,
+    minute: 0,
+    second: 0,
+};
+
+pub fn local_or_epoch(clock: &dyn Clock) -> LocalDateTime {
+    clock.local_now().unwrap_or_else(|error| {
+        tracing::warn!(code = "local_time_failed", error = %error);
+        EPOCH
+    })
+}
+
 #[cfg(any(test, feature = "mock"))]
 pub use mock::MockClock;
 

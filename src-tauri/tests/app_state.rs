@@ -1,7 +1,7 @@
 #![cfg(feature = "test-harness")]
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
@@ -10,7 +10,7 @@ use glintshot_app::app_state::{AppState, StateParts, assemble_state};
 use glintshot_app::hotkeys::shortcut_pressed;
 use glintshot_app::paths::AppPaths;
 use glintshot_app::scheduler::deliver;
-use glintshot_app::setup::show_settings_reset;
+use glintshot_app::setup::{on_exit, show_settings_reset};
 use glintshot_app::{TestDeps, build_app, tray};
 use glintshot_core::app_state::LastArea;
 use glintshot_core::capture::controller::{
@@ -21,9 +21,11 @@ use glintshot_core::capture::mock::{MockCapturer, layout_of, monitor};
 use glintshot_core::capture::{CaptureError, CaptureId};
 use glintshot_core::clipboard::mock::MockClipboard;
 use glintshot_core::clock::{LocalDateTime, MockClock};
+use glintshot_core::drag_out::mock::MockDragSource;
+use glintshot_core::drag_out::{CardTimer, DragEnd};
 use glintshot_core::fs_port::FsError;
 use glintshot_core::fs_port::mock::{FsOp, MockFs};
-use glintshot_core::geometry::{MonitorId, PhysRect};
+use glintshot_core::geometry::{LogicalPoint, MonitorId, PhysRect};
 use glintshot_core::i18n::Locale;
 use glintshot_core::post_capture::mock::MockSavedSink;
 use glintshot_core::settings::Platform;
@@ -77,6 +79,7 @@ fn parts(dir: &Path, ui: Arc<MockUi>, system_locale: Option<&str>) -> StateParts
         runner: inline_runner(),
         ui,
         saved: Arc::new(MockSavedSink::default()),
+        drag: Arc::new(MockDragSource::default()),
         scheduler: Arc::new(MockScheduler::new()),
         registrar: Arc::new(MockRegistrar::new()),
         autostart: Arc::new(MockAutostart::default()),
@@ -187,8 +190,14 @@ fn an_unwritable_state_file_leaves_the_recent_images_alone() {
         FsError::PermissionDenied,
     );
     parts.services.fs = fs.clone();
+    let drag = parts.paths.drag.clone();
     assemble_state(parts).unwrap();
-    assert_eq!(fs.count(FsOp::ListFiles), 0);
+    let listed: Vec<PathBuf> = fs
+        .calls()
+        .into_iter()
+        .filter_map(|(op, path)| (op == FsOp::ListFiles).then_some(path))
+        .collect();
+    assert_eq!(listed, [drag]);
 }
 
 #[test]
@@ -348,6 +357,101 @@ fn direct_captures_use_the_stored_area_and_the_post_capture_service() {
     assert_eq!(sizes, [(12, 6), (40, 20)]);
     assert_eq!(ui.count(UiMethod::PresentOverlays), 0);
     assert_eq!(state.app_state.snapshot().last_area, Some(area));
+}
+
+#[allow(clippy::unwrap_used)]
+fn files_in(dir: &Path) -> Vec<PathBuf> {
+    std::fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect()
+}
+
+#[allow(clippy::unwrap_used)]
+fn card_shot(state: &AppState) -> ShotId {
+    let meta = FinishMeta {
+        capture: CaptureId(1),
+        monitor: MonitorId(1),
+        width: 2,
+        height: 1,
+        action: FinishAction::Done,
+        rect: PhysRect {
+            x: 0,
+            y: 0,
+            width: 2,
+            height: 1,
+        },
+        source: FinishSource::Area,
+    };
+    let shot = state.post.build_shot(&meta, vec![9; 8], None).unwrap();
+    assert!(state.post.run(&shot, FinishAction::Done, None).card_shown);
+    shot.id
+}
+
+#[allow(clippy::unwrap_used)]
+fn drag(state: &AppState, shot: ShotId) {
+    let card = Arc::clone(&state.post) as Arc<dyn CardTimer>;
+    let at = LogicalPoint { x: 10.0, y: 10.0 };
+    state.drag.start(shot, at, card).unwrap();
+}
+
+#[test]
+fn drag_files_of_an_earlier_run_are_removed_at_startup() {
+    let dir = tempfile::tempdir().unwrap();
+    let parts = parts(dir.path(), Arc::new(MockUi::new()), None);
+    let folder = parts.paths.drag.clone();
+    std::fs::create_dir_all(&folder).unwrap();
+    for name in ["Glintshot.png", "Glintshot (2).png"] {
+        std::fs::write(folder.join(name), b"x").unwrap();
+    }
+    let _state = assemble_state(parts).unwrap();
+    assert_eq!(files_in(&folder), [] as [PathBuf; 0]);
+}
+
+#[test]
+fn a_dropped_file_is_private_and_removed_by_its_scheduled_cleanup() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = Arc::new(MockDragSource::default());
+    let scheduler = Arc::new(MockScheduler::new());
+    let state = assemble_state(StateParts {
+        drag: source.clone(),
+        scheduler: scheduler.clone(),
+        ..parts(dir.path(), Arc::new(MockUi::new()), None)
+    })
+    .unwrap();
+    drag(&state, card_shot(&state));
+    let [file] = files_in(&state.paths.drag).try_into().unwrap();
+    assert_eq!(source.begun()[0].file, file);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&file), 0o600);
+        assert_eq!(mode(&state.paths.drag), 0o700);
+    }
+    source.end(0, DragEnd::Dropped);
+    assert!(file.exists());
+    let cleanup = scheduler
+        .scheduled()
+        .into_iter()
+        .find_map(|(_, ev)| matches!(ev, ScheduledEvent::DragCleanup { .. }).then_some(ev))
+        .unwrap();
+    deliver(&state, cleanup);
+    assert!(!file.exists());
+}
+
+#[test]
+fn the_app_removes_the_file_of_an_open_drag_when_it_exits() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = assemble_state(parts(dir.path(), Arc::new(MockUi::new()), None)).unwrap();
+    drag(&state, card_shot(&state));
+    let folder = state.paths.drag.clone();
+    assert_eq!(files_in(&folder).len(), 1);
+    let app = build_app(mock_builder(), Some(TestDeps { state }))
+        .build(mock_context(noop_assets()))
+        .unwrap();
+    on_exit(app.handle());
+    assert_eq!(files_in(&folder), [] as [PathBuf; 0]);
 }
 
 #[test]

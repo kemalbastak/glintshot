@@ -4,6 +4,7 @@ pub mod app_state;
 pub mod capture;
 pub mod clipboard;
 pub mod clock;
+pub mod drag_out;
 pub mod editor;
 pub mod errors;
 pub mod filename;

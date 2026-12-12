@@ -4,14 +4,18 @@ use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use crate::app_state::SavedFile;
-use crate::geometry::{LogicalRect, LogicalSize, MonitorId};
-use crate::image_ops::{ImageOpsError, decode_png};
+use crate::geometry::{LogicalRect, LogicalSize, MonitorId, PhysSize};
+use crate::image_ops::{ImageOpsError, decode_png, thumbnail};
 use crate::system::AppIdentity;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ShotId(pub u64);
 
 pub const UNSCALED: f64 = 1.0;
+pub const THUMB_MAX: PhysSize = PhysSize {
+    width: 760,
+    height: 340,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct EditorId(pub u32);
@@ -83,6 +87,13 @@ impl Shot {
         }
         let made = make()?;
         Ok(self.thumb.get_or_init(|| made))
+    }
+
+    pub fn card_thumbnail(&self) -> Result<&[u8], ImageOpsError> {
+        self.thumbnail_png(|| {
+            let rgba = self.pixels()?;
+            thumbnail(&rgba, self.width, self.height, THUMB_MAX).map(|(bytes, _)| bytes)
+        })
     }
 
     pub fn pixels(&self) -> Result<Cow<'_, [u8]>, ImageOpsError> {

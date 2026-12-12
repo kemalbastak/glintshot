@@ -37,10 +37,17 @@ fn shot_id_number<S: Serializer>(id: &ShotId, serializer: S) -> Result<S::Ok, S:
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PauseReason {
+    Hover = 1,
+    Drag = 2,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DismissTimer {
     deadline: Option<u64>,
     remaining: u64,
     generation: u64,
+    paused_by: u8,
 }
 
 impl DismissTimer {
@@ -49,25 +56,31 @@ impl DismissTimer {
             deadline: Some(now_ms.saturating_add(AUTO_DISMISS_MS)),
             remaining: AUTO_DISMISS_MS,
             generation: 0,
+            paused_by: 0,
         }
     }
 
-    pub fn pause(&mut self, now_ms: u64) {
+    pub fn pause(&mut self, now_ms: u64, reason: PauseReason) {
+        self.paused_by |= reason as u8;
         if let Some(deadline) = self.deadline.take() {
             self.remaining = deadline.saturating_sub(now_ms);
             self.generation += 1;
         }
     }
 
-    pub fn resume(&mut self, now_ms: u64) -> u64 {
-        match self.deadline {
+    pub fn resume(&mut self, now_ms: u64, reason: PauseReason) -> Option<u64> {
+        self.paused_by &= !(reason as u8);
+        if self.paused_by != 0 {
+            return None;
+        }
+        Some(match self.deadline {
             Some(deadline) => deadline.saturating_sub(now_ms),
             None => {
                 self.deadline = Some(now_ms.saturating_add(self.remaining));
                 self.generation += 1;
                 self.remaining
             }
-        }
+        })
     }
 
     pub fn is_due(&self, now_ms: u64) -> bool {
@@ -96,24 +109,26 @@ mod tests {
 
     #[test]
     fn dismiss_timer_pause_keeps_remaining_until_resume() {
-        let mut timer = DismissTimer::start(1_000);
-        timer.pause(3_000);
-        assert_eq!(timer.generation(), 1);
-        assert!(!timer.is_due(1_000_000));
-        assert_eq!(timer.resume(10_000), 4_000);
-        assert_eq!(timer.generation(), 2);
-        assert!(!timer.is_due(13_999));
-        assert!(timer.is_due(14_000));
+        for reason in [PauseReason::Hover, PauseReason::Drag] {
+            let mut timer = DismissTimer::start(1_000);
+            timer.pause(3_000, reason);
+            assert_eq!(timer.generation(), 1);
+            assert!(!timer.is_due(1_000_000));
+            assert_eq!(timer.resume(10_000, reason), Some(4_000));
+            assert_eq!(timer.generation(), 2);
+            assert!(!timer.is_due(13_999));
+            assert!(timer.is_due(14_000));
+        }
     }
 
     #[test]
     fn dismiss_timer_repeated_pause_and_resume_are_idempotent() {
         let mut timer = DismissTimer::start(0);
-        timer.pause(1_000);
-        timer.pause(4_000);
+        timer.pause(1_000, PauseReason::Hover);
+        timer.pause(4_000, PauseReason::Hover);
         assert_eq!(timer.generation(), 1);
-        assert_eq!(timer.resume(5_000), 5_000);
-        assert_eq!(timer.resume(7_000), 3_000);
+        assert_eq!(timer.resume(5_000, PauseReason::Hover), Some(5_000));
+        assert_eq!(timer.resume(7_000, PauseReason::Hover), Some(3_000));
         assert_eq!(timer.generation(), 2);
         assert!(timer.is_due(10_000));
     }
@@ -121,10 +136,26 @@ mod tests {
     #[test]
     fn dismiss_timer_paused_past_the_deadline_is_due_on_resume() {
         let mut timer = DismissTimer::start(0);
-        timer.pause(9_000);
+        timer.pause(9_000, PauseReason::Hover);
         assert!(!timer.is_due(9_000));
-        assert_eq!(timer.resume(9_500), 0);
+        assert_eq!(timer.resume(9_500, PauseReason::Hover), Some(0));
         assert!(timer.is_due(9_500));
+    }
+
+    #[test]
+    fn dismiss_timer_runs_only_when_no_reason_is_left() {
+        use PauseReason::{Drag, Hover};
+        for (first, last) in [(Hover, Drag), (Drag, Hover)] {
+            let mut timer = DismissTimer::start(0);
+            timer.pause(1_000, Hover);
+            timer.pause(2_000, Drag);
+            assert_eq!(timer.resume(3_000, first), None);
+            assert_eq!(timer.resume(4_000, first), None);
+            assert!(!timer.is_due(1_000_000));
+            assert_eq!(timer.resume(5_000, last), Some(5_000));
+            assert!(!timer.is_due(9_999));
+            assert!(timer.is_due(10_000));
+        }
     }
 
     #[test]

@@ -2,6 +2,7 @@ pub mod app_info;
 pub mod capture;
 pub mod clipboard;
 pub mod clock;
+pub mod drag;
 pub mod fs;
 pub mod main_loop;
 pub mod main_thread;

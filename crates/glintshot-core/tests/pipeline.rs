@@ -155,7 +155,9 @@ impl Rig {
             ScheduledEvent::StageTimeout { capture } => {
                 Some(ControllerEvent::StageTimeout { capture })
             }
-            ScheduledEvent::CardTick { .. } | ScheduledEvent::ToastExpire { .. } => None,
+            ScheduledEvent::CardTick { .. }
+            | ScheduledEvent::ToastExpire { .. }
+            | ScheduledEvent::DragCleanup { .. } => None,
         }
     }
 

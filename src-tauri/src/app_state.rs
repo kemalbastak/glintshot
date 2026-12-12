@@ -8,6 +8,7 @@ use glintshot_core::capture::driver::{CaptureDriver, DriverDeps, LayoutEnricher}
 use glintshot_core::capture::frame_cache::{FrameCache, FrameEncoding};
 use glintshot_core::capture::last_area::LastAreaSource;
 use glintshot_core::capture::layout_cell::LayoutCell;
+use glintshot_core::drag_out::{DragOut, DragOutDeps, DragSource};
 use glintshot_core::editor::EditorRegistry;
 use glintshot_core::geometry::MonitorLayout;
 use glintshot_core::i18n::{self as core_i18n, I18nError, Translator};
@@ -39,6 +40,7 @@ pub struct AppState {
     pub editors: Arc<EditorRegistry>,
     pub editor_pages: Arc<EditorPages>,
     pub pins: Arc<PinRegistry>,
+    pub drag: Arc<DragOut>,
     pub platform: PlatformServices,
     pub ui: Arc<dyn UiPort>,
     pub autostart: Arc<dyn Autostart>,
@@ -60,6 +62,7 @@ pub struct StateParts {
     pub runner: Arc<dyn MainThreadRunner>,
     pub ui: Arc<dyn UiPort>,
     pub saved: Arc<dyn SavedSink>,
+    pub drag: Arc<dyn DragSource>,
     pub scheduler: Arc<dyn Scheduler>,
     pub registrar: Arc<dyn ShortcutRegistrar>,
     pub autostart: Arc<dyn Autostart>,
@@ -102,6 +105,7 @@ pub fn assemble_state(parts: StateParts) -> Result<AppState, SetupError> {
         runner: _,
         ui,
         saved,
+        drag,
         scheduler,
         registrar,
         autostart,
@@ -167,9 +171,21 @@ pub fn assemble_state(parts: StateParts) -> Result<AppState, SetupError> {
     let layout = LayoutCell::new(layout);
     let editors = Arc::new(EditorRegistry::new());
     let pins = Arc::new(PinRegistry::new(Arc::clone(&shots)));
+    let drag = Arc::new(DragOut::new(DragOutDeps {
+        fs: Arc::clone(&fs),
+        dir: paths.drag.clone(),
+        clock: Arc::clone(&clock),
+        scheduler: Arc::clone(&scheduler),
+        source: drag,
+        shots: Arc::clone(&shots),
+        settings: Arc::clone(&settings),
+        state: Arc::clone(&app_state),
+    }));
+    drag.sweep();
     let post = Arc::new(PostCaptureService::new(PostCaptureDeps {
         editors: Arc::clone(&editors),
         pins: Arc::clone(&pins),
+        drag: Arc::clone(&drag),
         saved,
         clipboard: Arc::clone(&services.clipboard),
         sound: Arc::clone(&services.sound),
@@ -221,6 +237,7 @@ pub fn assemble_state(parts: StateParts) -> Result<AppState, SetupError> {
         editors,
         editor_pages: Arc::new(EditorPages::default()),
         pins,
+        drag,
         platform: services,
         ui,
         autostart,

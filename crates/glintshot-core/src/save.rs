@@ -153,7 +153,7 @@ pub fn save_image(fs: &dyn FsPort, req: &SaveRequest<'_>) -> Result<SaveOutcome,
     save_to(fs, req, &SaveTarget::Configured)
 }
 
-fn pattern_stem(pattern: &str, ctx: &FilenameContext<'_>, ext: &str) -> String {
+pub fn pattern_stem(pattern: &str, ctx: &FilenameContext<'_>, ext: &str) -> String {
     let reserve = format!(" ({MAX_COLLISION_SUFFIX}).{ext}").chars().count();
     sanitize_stem(&render_pattern(pattern, ctx), reserve)
 }
