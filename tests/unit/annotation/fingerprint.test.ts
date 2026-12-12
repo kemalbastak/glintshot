@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { AnnotationDoc } from '../../../src/annotation/document';
 import { sameContent } from '../../../src/annotation/fingerprint';
 import type { Shape, ShapeDraft } from '../../../src/annotation/types';
+import { drawn, engineWith } from '../../setup/engine';
 import { boxOf, docOf, draft } from '../../setup/shapes';
 
 const box = boxOf(10, 20, 50, 30);
@@ -83,6 +84,33 @@ describe('sameContent', () => {
       const changed = { ...region, [key]: region[key] + 1 };
       expect(sameContent(withRegion(doc, region), withRegion(doc, changed)), key).toBe(false);
     }
+  });
+
+  it('crop_without_shapes_is_dirty', () => {
+    const engine = engineWith();
+    const saved = engine.doc;
+    engine.crop(boxOf(50, 40, 200, 100));
+    expect(sameContent(engine.doc, saved)).toBe(false);
+  });
+
+  it('crop_right_edge_only_is_dirty', () => {
+    const engine = engineWith();
+    drawn(engine, 'rect', { x: 50, y: 50 }, { x: 100, y: 100 });
+    const saved = engine.doc;
+    engine.crop(boxOf(0, 0, 399, 300));
+    expect(engine.doc.shapes).toEqual(saved.shapes);
+    expect(sameContent(engine.doc, saved)).toBe(false);
+  });
+
+  it('undo_crop_is_clean', () => {
+    const engine = engineWith();
+    drawn(engine, 'rect', { x: 50.3, y: 50.7 }, { x: 100.1, y: 100.9 });
+    const saved = structuredClone(engine.doc);
+    engine.crop(boxOf(20, 30, 200, 100));
+    engine.undo();
+    expect(sameContent(engine.doc, saved)).toBe(true);
+    engine.redo();
+    expect(sameContent(engine.doc, saved)).toBe(false);
   });
 
   it('reads each shape once, however often it is compared', () => {
