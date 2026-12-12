@@ -410,7 +410,6 @@ impl CaptureController {
                 rect,
                 source,
             }) => {
-                self.phase = Phase::Idle;
                 return vec![
                     Effect::DeliverDirect {
                         capture,

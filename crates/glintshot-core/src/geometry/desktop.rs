@@ -99,6 +99,8 @@ mod tests {
     fn points_are_moved_to_the_monitor_origin_and_scaled() {
         let retina = monitor(1, 0.0, 1728.0, 1117.0, 2.0);
         let left = monitor(2, -1920.0, 1920.0, 1080.0, 1.0);
+        let mut above_left = monitor(3, -1512.0, 1512.0, 982.0, 2.0);
+        above_left.logical.y = -982.0;
         let cases = [
             (
                 &retina,
@@ -112,6 +114,11 @@ mod tests {
             ),
             (&left, rect(-1900.0, 5.0, 100.0, 50.0), px(20, 5, 100, 50)),
             (&left, rect(0.0, 0.0, 10.0, 10.0), px(1920, 0, 10, 10)),
+            (
+                &above_left,
+                rect(-1500.0, -972.0, 100.0, 50.0),
+                px(24, 20, 200, 100),
+            ),
         ];
         for (monitor, bounds, expected) in cases {
             assert_eq!(

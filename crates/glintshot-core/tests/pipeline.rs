@@ -1586,12 +1586,17 @@ fn a_direct_hotkey_capture_closes_its_span_without_a_paint_time() {
 #[test]
 fn full_and_window_captures_keep_the_stored_area() {
     let direct = DirectRig::new(two_monitors(), true);
-    let before = direct.post.state.snapshot().last_area;
+    let stored = Some(area_on(2, (5, 3), px(1, 1, 3, 2)));
+    direct
+        .post
+        .state
+        .update(|state| state.last_area = stored.clone())
+        .unwrap();
     run_mode(&direct.rig, CaptureMode::Full);
     direct.rig.mocks.clock.advance(301);
     run_mode(&direct.rig, CaptureMode::Window);
     assert_eq!(direct.rig.count(UiMethod::PresentOverlays), 1);
-    assert_eq!(direct.post.state.snapshot().last_area, before);
+    assert_eq!(direct.post.state.snapshot().last_area, stored);
 }
 
 #[test]
