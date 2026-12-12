@@ -18,6 +18,7 @@ defineEmits<{ click: [event: MouseEvent] }>();
 <template>
   <button
     type="button"
+    tabindex="0"
     class="icon-button"
     :aria-label="label"
     :aria-pressed="pressed"

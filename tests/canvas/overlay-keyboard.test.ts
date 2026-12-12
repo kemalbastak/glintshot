@@ -1,0 +1,121 @@
+import { userEvent } from 'vitest/browser';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { clearMocks } from '@tauri-apps/api/mocks';
+import '../../src/styles/base.css';
+import { createAppI18n } from '../../src/i18n';
+import OverlayApp from '../../src/windows/overlay/OverlayApp.vue';
+import type { OverlaySession } from '../../src/windows/overlay/session';
+import { accessibleName } from '../setup/a11y';
+import { mountInBrowser } from '../setup/browser-mount';
+import { beginEvent, makeSession, stubFrames } from '../setup/overlay';
+
+const at = (clientX: number, clientY: number) => ({
+  clientX,
+  clientY,
+  shiftKey: false,
+  altKey: false,
+  metaKey: false,
+  ctrlKey: false,
+});
+
+const TOOL_NAMES = [
+  'Rectangle',
+  'Ellipse',
+  'Line',
+  'Arrow',
+  'Pen',
+  'Highlighter',
+  'Mosaic',
+  'Text',
+  'Numbered step',
+];
+
+let session: OverlaySession;
+let bridge: ReturnType<typeof makeSession>['bridge'];
+
+const focusedName = (): string => accessibleName(document.activeElement ?? document.body);
+
+async function tabTo(name: string): Promise<void> {
+  for (let step = 0; step < 30 && focusedName() !== name; step += 1) await userEvent.tab();
+  expect(focusedName()).toBe(name);
+}
+
+beforeEach(async () => {
+  stubFrames();
+  ({ session, bridge } = makeSession());
+  mountInBrowser(OverlayApp, { session }, [createAppI18n('en')]);
+  await session.begin(beginEvent());
+  session.pointerDown(at(20, 20));
+  session.pointerUp(at(50, 40));
+  await expect.poll(() => document.querySelector('[role="toolbar"]')).not.toBeNull();
+});
+
+afterEach(() => {
+  session.end();
+  clearMocks();
+});
+
+describe('overlay keyboard path', () => {
+  it('reaches every enabled toolbar control with Tab and shows the focus ring', async () => {
+    const reached: string[] = [];
+    const withoutRing: string[] = [];
+    for (let step = 0; step < 14; step += 1) {
+      await userEvent.tab();
+      reached.push(focusedName());
+      const { outlineStyle, outlineWidth } = getComputedStyle(document.activeElement as Element);
+      if (outlineStyle !== 'solid' || outlineWidth !== '2px') withoutRing.push(focusedName());
+    }
+    expect(reached).toEqual(['Cancel', ...TOOL_NAMES, 'Color and stroke', 'Save', 'Copy', 'Done']);
+    expect(withoutRing).toEqual([]);
+  });
+
+  it('reaches every popover control with Tab and closes the popover behind the focus', async () => {
+    await tabTo('Color and stroke');
+    await userEvent.keyboard('{Enter}');
+    const panel = document.querySelector('.panel') as HTMLElement;
+    const names = [...panel.querySelectorAll('button, input')].map(accessibleName);
+    expect(names).toHaveLength(9);
+    const reached = [focusedName()];
+    for (let step = 1; step < names.length; step += 1) {
+      await userEvent.tab();
+      reached.push(focusedName());
+    }
+    expect(reached).toEqual(names);
+    await userEvent.tab();
+    expect(focusedName()).toBe('Save');
+    expect(document.querySelector('.panel')).toBeNull();
+    expect(session.view.selection.rect).not.toBeNull();
+  });
+
+  it('keeps the overlay keys working while a toolbar button has the focus', async () => {
+    const { rect } = session.view.selection;
+    await tabTo('Arrow');
+    expect(session.view.selection.rect).toEqual(rect);
+    await userEvent.keyboard('{ArrowRight}');
+    expect(session.view.selection.rect).toEqual({ ...rect, x: (rect?.x ?? 0) + 2 });
+    await userEvent.keyboard('{Enter}');
+    expect(session.view.snapshot.tool).toBe('arrow');
+    expect(bridge.finish).not.toHaveBeenCalled();
+    await userEvent.keyboard('r');
+    expect(session.view.snapshot.tool).toBe('rect');
+    await userEvent.keyboard('{Escape}');
+    expect(session.view.snapshot.tool).toBeNull();
+    expect(session.view.selection.rect).not.toBeNull();
+    await userEvent.keyboard('{Escape}');
+    expect(session.view.selection.rect).toBeNull();
+    await userEvent.keyboard('{Escape}');
+    await expect.poll(() => bridge.cancel.mock.calls).toEqual([[4]]);
+  });
+
+  it('keeps the typed text when Tab leaves the text field', async () => {
+    await userEvent.keyboard('t');
+    session.pointerDown(at(30, 30));
+    session.pointerUp(at(30, 30));
+    await expect.poll(() => document.activeElement?.tagName).toBe('TEXTAREA');
+    await userEvent.keyboard('note');
+    await userEvent.tab();
+    expect(document.activeElement?.tagName).toBe('BUTTON');
+    await userEvent.keyboard('r');
+    expect(session.view.snapshot).toMatchObject({ tool: 'rect', shapeCount: 1 });
+  });
+});

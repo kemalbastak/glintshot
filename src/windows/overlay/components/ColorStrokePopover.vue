@@ -50,6 +50,10 @@ function pressedOutside(event: PointerEvent): void {
   close();
 }
 
+function focusLeft(event: FocusEvent): void {
+  if (event.relatedTarget instanceof Node && !root.value?.contains(event.relatedTarget)) close();
+}
+
 async function show(): Promise<void> {
   draft.value = props.color;
   invalid.value = false;
@@ -113,10 +117,11 @@ onBeforeUnmount(close);
 </script>
 
 <template>
-  <div ref="root" class="color-stroke" @keydown="onKeydown">
+  <div ref="root" class="color-stroke" @keydown="onKeydown" @focusout="focusLeft">
     <button
       ref="trigger"
       type="button"
+      tabindex="0"
       class="trigger"
       :aria-label="t('overlay.colorStroke')"
       :aria-expanded="open"
@@ -131,6 +136,7 @@ onBeforeUnmount(close);
           v-for="name in colorNames"
           :key="name"
           type="button"
+          tabindex="0"
           class="option swatch"
           data-color
           :aria-label="t(`color.${name}`)"
@@ -159,6 +165,7 @@ onBeforeUnmount(close);
           v-for="level in strokes"
           :key="level"
           type="button"
+          tabindex="0"
           class="option"
           :aria-label="t(`stroke.${level}`)"
           :aria-pressed="stroke === level"
