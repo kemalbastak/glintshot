@@ -54,7 +54,9 @@ pub async fn insert_image_pick<R: Runtime>(window: WebviewWindow<R>) -> CommandR
     let fs = Arc::clone(&state.platform.fs);
     let owner = window.label().to_owned();
     blocking("insert_image_pick", move || {
-        let chosen = shell.pick_image(&owner);
+        let still = Arc::clone(&driver);
+        let wanted = move || still.active_capture() == Some(capture);
+        let chosen = shell.pick_image(&owner, Box::new(wanted));
         drop(dialog);
         let chosen = chosen?;
         if driver.active_capture() != Some(capture) {

@@ -325,8 +325,11 @@ again after the panel closes.
 Implemented path, read from the sources: `WindowManager::pick_image` calls
 `FileDialogBuilder::set_parent` with the overlay (`tauri-plugin-dialog` 2.9.0, `src/lib.rs:479`), and
 `rfd` 0.18.0 attaches the panel to that window with `begin_modal`
-(`src/backend/macos/modal_future.rs`). When the capture ends while the panel is open, the overlay ends
-its sheet, `rfd` reports a cancelled dialog, and the command answers `capture-inactive`.
+(`src/backend/macos/modal_future.rs`). The panel opens on the main thread, and only if the same capture is
+still active there. When the capture ends while the panel is open, the overlay ends its sheet, `rfd`
+reports a cancelled dialog, and the command answers `capture-inactive`. An overlay also ends its sheet
+before the renewal or the removal of a display destroys it. The tests cover these calls without a real
+window. They do not show that AppKit closes the panel and answers the dialog: steps 5 to 7 check that.
 
 Decision rule: if the panel is hidden or unusable, set the overlay to level 0 while the dialog is open
 and restore it afterwards.
@@ -340,7 +343,10 @@ and restore it afterwards.
 5. With two displays, open the panel on one, click the other overlay and press Esc. The panel and both
    overlays must close, and clicks and typing must reach the app below at once. Start a new capture: I
    must open the panel again.
-6. Open the panel and unplug the second display. The result must be the same as in step 5.
+6. Open the panel and unplug the second display. The result must be the same as in step 5. Repeat with the
+   panel open on the overlay of the display that is unplugged.
+7. Press I and Esc as close together as possible, ten times, each time in a new capture. No panel may stay
+   on the screen. Wait three seconds, start a new capture, select an area and press I: the panel must open.
 
 | Case              | Panel visible | Panel usable | Keyboard back in the overlay | Panel closes with the capture |
 | ----------------- | ------------- | ------------ | ---------------------------- | ----------------------------- |

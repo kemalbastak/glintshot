@@ -14,7 +14,7 @@ use glintshot_app::commands::overlay::build_finished_shot;
 use glintshot_app::error::ErrorCode;
 use glintshot_app::paths::AppPaths;
 use glintshot_app::protocol::serve;
-use glintshot_app::window_manager::WindowShell;
+use glintshot_app::window_manager::{StillWanted, WindowShell};
 use glintshot_app::{TestDeps, build_app};
 use glintshot_core::app_state::LastArea;
 use glintshot_core::capture::CaptureId;
@@ -69,12 +69,15 @@ const LABELS: [&str; 6] = [
     "rogue",
 ];
 
+type Hook = Mutex<Option<Box<dyn FnOnce() + Send>>>;
+
 #[derive(Default)]
 struct MockShell {
     calls: Mutex<Vec<String>>,
     folder: Mutex<Option<PathBuf>>,
     image: Mutex<Option<PathBuf>>,
-    while_picking: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    before_dialog: Hook,
+    while_picking: Hook,
     card_page: Arc<Mutex<CardPage>>,
 }
 
@@ -99,11 +102,19 @@ impl MockShell {
         *self.while_picking.lock().unwrap() = Some(Box::new(event));
     }
 
+    fn before_dialog(&self, event: impl FnOnce() + Send + 'static) {
+        *self.before_dialog.lock().unwrap() = Some(Box::new(event));
+    }
+
     fn run_picking_event(&self) {
-        let event = self.while_picking.lock().unwrap().take();
-        if let Some(event) = event {
-            event();
-        }
+        run_once(&self.while_picking);
+    }
+}
+
+fn run_once(hook: &Hook) {
+    let event = hook.lock().unwrap().take();
+    if let Some(event) = event {
+        event();
     }
 }
 
@@ -151,7 +162,11 @@ impl WindowShell for MockShell {
         Ok(self.folder.lock().unwrap().clone())
     }
 
-    fn pick_image(&self, owner: &str) -> Result<Option<PathBuf>, UiError> {
+    fn pick_image(&self, owner: &str, wanted: StillWanted) -> Result<Option<PathBuf>, UiError> {
+        run_once(&self.before_dialog);
+        if !wanted() {
+            return Ok(None);
+        }
         self.record(format!("pick_image:{owner}"));
         self.run_picking_event();
         Ok(self.image.lock().unwrap().clone())
@@ -160,7 +175,7 @@ impl WindowShell for MockShell {
 
 #[derive(Default)]
 struct HookedFs {
-    while_reading: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    while_reading: Hook,
 }
 
 impl HookedFs {
@@ -191,10 +206,7 @@ impl FsPort for HookedFs {
     }
 
     fn read(&self, path: &Path, max_len: u64) -> Result<Vec<u8>, FsError> {
-        let event = self.while_reading.lock().unwrap().take();
-        if let Some(event) = event {
-            event();
-        }
+        run_once(&self.while_reading);
         StdFs.read(path, max_len)
     }
 
@@ -1174,6 +1186,23 @@ fn insert_image_pick_needs_an_active_capture() {
     });
     assert_eq!(inactive(&h), json!("capture-inactive"));
     assert_eq!(h.shell.calls(), ["pick_image:overlay-1"]);
+    let open = &h.state().flags.image_dialog_open;
+    assert!(!open.load(Ordering::SeqCst));
+}
+
+#[test]
+fn insert_image_pick_opens_no_dialog_when_the_capture_ends_just_before() {
+    let h = harness(PermissionState::Granted);
+    let capture = CaptureId(h.start_capture());
+    let driver = Arc::clone(&h.state().driver);
+    h.shell.before_dialog(move || {
+        driver
+            .dispatch(ControllerEvent::Cancel { capture })
+            .unwrap();
+    });
+    let refused = h.pick_image(json!({})).unwrap_err();
+    assert_eq!(refused["code"], json!("capture-inactive"));
+    assert!(h.shell.calls().is_empty());
     let open = &h.state().flags.image_dialog_open;
     assert!(!open.load(Ordering::SeqCst));
 }

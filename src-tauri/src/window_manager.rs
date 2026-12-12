@@ -17,7 +17,7 @@ use glintshot_core::quick_card::{CARD_MARGIN, CARD_SIZE, QuickCardView};
 use glintshot_core::settings::{Platform, Settings};
 use glintshot_core::shots::ShotId;
 use glintshot_core::ui_port::{ToastId, ToastSpec, UiError, UiPort};
-use glintshot_platform::{current_platform, on_main};
+use glintshot_platform::{MainThreadRunner, current_platform, on_main};
 use tauri::{
     AppHandle, Manager, Runtime, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
@@ -64,8 +64,10 @@ pub trait WindowShell: Send + Sync {
     fn close_onboarding(&self) -> Result<(), UiError>;
     fn retitle(&self) -> Result<(), UiError>;
     fn pick_folder(&self) -> Result<Option<PathBuf>, UiError>;
-    fn pick_image(&self, owner: &str) -> Result<Option<PathBuf>, UiError>;
+    fn pick_image(&self, owner: &str, wanted: StillWanted) -> Result<Option<PathBuf>, UiError>;
 }
+
+pub type StillWanted = Box<dyn FnOnce() -> bool + Send>;
 
 #[derive(Debug, Default)]
 pub struct OverlayReadiness {
@@ -232,7 +234,10 @@ pub struct WindowManager<R: Runtime> {
     card_page: Arc<Mutex<CardPage>>,
     readiness: OverlayReadiness,
     renewal: OverlayRenewal,
+    dismiss: DismissWindow<R>,
 }
+
+type DismissWindow<R> = Arc<dyn Fn(&WebviewWindow<R>) -> Result<(), UiError> + Send + Sync>;
 
 fn tauri_failed(operation: &'static str) -> impl FnOnce(tauri::Error) -> UiError {
     move |error| {
@@ -263,6 +268,36 @@ fn chosen_path(
             tracing::warn!(code = "file_dialog_failed", operation, error = %error);
             UiError::Tauri { operation }
         })
+}
+
+type Answer<T> = Box<dyn FnOnce(T) + Send>;
+
+fn ask_on_main<T: Send + 'static>(
+    runner: &dyn MainThreadRunner,
+    operation: &'static str,
+    wanted: StillWanted,
+    ask: impl FnOnce(Answer<T>) -> Result<(), UiError> + Send + 'static,
+) -> Result<Option<T>, UiError> {
+    let (answered, answer) = channel();
+    let asked = on_main(runner, operation, move || {
+        if !wanted() {
+            return Ok(false);
+        }
+        ask(Box::new(move |value| {
+            if answered.send(value).is_err() {
+                tracing::warn!(code = "dialog_answered_late", operation);
+            }
+        }))?;
+        Ok(true)
+    })
+    .map_err(main_failed(operation))??;
+    if !asked {
+        return Ok(None);
+    }
+    answer.recv().map(Some).map_err(|error| {
+        tracing::warn!(code = "dialog_unanswered", operation, error = %error);
+        UiError::Tauri { operation }
+    })
 }
 
 fn destroy_and_wait<R: Runtime>(window: &WebviewWindow<R>) -> Result<(), UiError> {
@@ -302,6 +337,7 @@ impl<R: Runtime> WindowManager<R> {
             card_page: Arc::default(),
             readiness: OverlayReadiness::default(),
             renewal: OverlayRenewal::default(),
+            dismiss: Arc::new(platform::dismiss_overlay),
         }
     }
 
@@ -433,6 +469,17 @@ impl<R: Runtime> WindowManager<R> {
             .collect()
     }
 
+    fn put_away(&self, op: &'static str, overlays: Vec<WebviewWindow<R>>) -> Result<(), UiError> {
+        let dismiss = Arc::clone(&self.dismiss);
+        self.on_main(op, move || {
+            for window in &overlays {
+                dismiss(window)?;
+                window.hide().map_err(tauri_failed("hide_overlay"))?;
+            }
+            Ok(())
+        })
+    }
+
     pub fn ensure_overlays(&self, layout: &MonitorLayout) -> Result<(), UiError> {
         let _windows = self.renewal.hold_windows();
         for monitor in layout.monitors() {
@@ -505,6 +552,7 @@ impl<R: Runtime> WindowManager<R> {
     fn renew_overlay(&self, monitor: &MonitorInfo) -> Result<(), UiError> {
         self.ensure_quick_card()?;
         if let Some(window) = self.window(&overlay_label(monitor.id)) {
+            self.put_away("renew_overlay", vec![window.clone()])?;
             destroy_and_wait(&window)?;
         }
         self.create_overlay(monitor).map(|_| ())
@@ -740,13 +788,7 @@ impl<R: Runtime> UiPort for WindowManager<R> {
         self.schedule_overlay_renewal();
         let overlays = self.overlays();
         let labels: Vec<String> = overlays.iter().map(|w| w.label().to_owned()).collect();
-        self.on_main("close_overlays", move || {
-            for window in &overlays {
-                platform::dismiss_overlay(window)?;
-                window.hide().map_err(tauri_failed("hide_overlay"))?;
-            }
-            Ok(())
-        })?;
+        self.put_away("close_overlays", overlays)?;
         let end = CaptureEndEvent {
             capture_id: capture.0,
             reason: close_reason_name(reason),
@@ -761,6 +803,7 @@ impl<R: Runtime> UiPort for WindowManager<R> {
         let _windows = self.renewal.hold_windows();
         for id in &diff.removed {
             if let Some(window) = self.window(&overlay_label(*id)) {
+                self.put_away("remove_overlay", vec![window.clone()])?;
                 window.destroy().map_err(tauri_failed("destroy_overlay"))?;
             }
         }
@@ -887,23 +930,30 @@ impl<R: Runtime> WindowShell for WindowManager<R> {
         )
     }
 
-    fn pick_image(&self, owner: &str) -> Result<Option<PathBuf>, UiError> {
-        let parent = self
-            .window(owner)
-            .ok_or_else(|| missing(owner.to_owned()))?;
-        let dialog = self
-            .app
-            .dialog()
-            .file()
-            .set_parent(&parent)
-            .add_filter(IMAGE_FILTER, &IMAGE_EXTENSIONS);
-        chosen_path("pick_image", dialog.blocking_pick_file())
+    fn pick_image(&self, owner: &str, wanted: StillWanted) -> Result<Option<PathBuf>, UiError> {
+        let app = self.app.clone();
+        let label = owner.to_owned();
+        let chosen = ask_on_main(&self.runner, "pick_image", wanted, move |answer| {
+            let parent = app
+                .get_webview_window(&label)
+                .ok_or_else(|| missing(label))?;
+            app.dialog()
+                .file()
+                .set_parent(&parent)
+                .add_filter(IMAGE_FILTER, &IMAGE_EXTENSIONS)
+                .pick_file(answer);
+            Ok(())
+        })?;
+        chosen_path("pick_image", chosen.flatten())
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
     use glintshot_core::capture::mock::{layout_of, monitor};
+    use glintshot_platform::QueuedRunner;
 
     use super::*;
 
@@ -1179,6 +1229,139 @@ mod tests {
         assert_eq!(used(), None);
         drop(hold);
         assert!(used().is_some());
+    }
+
+    fn runner_after(event: impl Fn() + Send + Sync + 'static) -> QueuedRunner {
+        QueuedRunner::new(
+            Arc::new(move |job| {
+                event();
+                job();
+                Ok(())
+            }),
+            Arc::new(|| false),
+        )
+    }
+
+    #[test]
+    fn a_dialog_that_is_unwanted_once_the_main_thread_is_free_stays_closed() {
+        let active = Arc::new(AtomicBool::new(true));
+        let (ends, still) = (Arc::clone(&active), Arc::clone(&active));
+        let runner = runner_after(move || ends.store(false, Ordering::SeqCst));
+        let opened = Arc::new(AtomicBool::new(false));
+        let opens = Arc::clone(&opened);
+        let wanted = Box::new(move || still.load(Ordering::SeqCst));
+        let answer = ask_on_main(&runner, "pick_image", wanted, move |answer: Answer<u8>| {
+            opens.store(true, Ordering::SeqCst);
+            answer(1);
+            Ok(())
+        });
+        assert_eq!(answer, Ok(None));
+        assert!(!opened.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn a_wanted_dialog_answers_once_and_a_lost_one_is_an_error() {
+        let runner = runner_after(|| ());
+        let late = ask_on_main(
+            &runner,
+            "pick_image",
+            Box::new(|| true),
+            |answer: Answer<u8>| {
+                std::thread::spawn(move || answer(7));
+                Ok(())
+            },
+        );
+        assert_eq!(late, Ok(Some(7)));
+        let lost = ask_on_main(
+            &runner,
+            "pick_image",
+            Box::new(|| true),
+            |answer: Answer<u8>| {
+                drop(answer);
+                Ok(())
+            },
+        );
+        assert_eq!(
+            lost,
+            Err(UiError::Tauri {
+                operation: "pick_image"
+            })
+        );
+    }
+
+    #[cfg(feature = "test-harness")]
+    type Dismissed = Arc<Mutex<Vec<String>>>;
+
+    #[cfg(feature = "test-harness")]
+    fn manager_with_overlays(
+        app: &tauri::App<tauri::test::MockRuntime>,
+    ) -> (WindowManager<tauri::test::MockRuntime>, Dismissed) {
+        for label in ["overlay-1", "overlay-2", QUICK_CARD_LABEL] {
+            WebviewWindowBuilder::new(app, label, WebviewUrl::default())
+                .build()
+                .unwrap();
+        }
+        let dismissed = Dismissed::default();
+        let seen = Arc::clone(&dismissed);
+        let mut manager = WindowManager::new(app.handle().clone());
+        manager.dismiss = Arc::new(move |window| {
+            seen.lock().unwrap().push(window.label().to_owned());
+            Ok(())
+        });
+        (manager, dismissed)
+    }
+
+    #[cfg(feature = "test-harness")]
+    #[test]
+    fn closing_the_overlays_ends_the_sheet_of_each_of_them() {
+        let app = tauri::test::mock_app();
+        let (manager, dismissed) = manager_with_overlays(&app);
+        manager
+            .close_overlays(CaptureId(1), &CloseReason::Cancelled)
+            .unwrap();
+        let mut dismissed = dismissed.lock().unwrap().clone();
+        dismissed.sort();
+        assert_eq!(dismissed, ["overlay-1", "overlay-2"]);
+    }
+
+    #[cfg(feature = "test-harness")]
+    #[test]
+    fn the_overlay_of_a_removed_display_ends_its_sheet() {
+        let app = tauri::test::mock_app();
+        let (manager, dismissed) = manager_with_overlays(&app);
+        let diff = TopologyDiff {
+            removed: vec![MonitorId(2)],
+            ..TopologyDiff::default()
+        };
+        let left = layout_of(vec![monitor(1, 0.0, 800.0, 600.0, 1.0)]);
+        manager.rebuild_overlays(&left, &diff).unwrap();
+        assert_eq!(*dismissed.lock().unwrap(), ["overlay-2"]);
+    }
+
+    #[cfg(feature = "test-harness")]
+    #[test]
+    fn a_renewed_overlay_ends_its_sheet() {
+        let app = tauri::test::mock_app();
+        let (manager, dismissed) = manager_with_overlays(&app);
+        let renewed = manager.renew_overlay(&monitor(1, 0.0, 800.0, 600.0, 1.0));
+        assert_eq!(
+            renewed,
+            Err(UiError::Tauri {
+                operation: "destroy_window"
+            })
+        );
+        assert_eq!(*dismissed.lock().unwrap(), ["overlay-1"]);
+    }
+
+    #[cfg(feature = "test-harness")]
+    #[test]
+    fn no_image_dialog_opens_for_a_capture_that_has_ended() {
+        let app = tauri::test::mock_app();
+        let (manager, _) = manager_with_overlays(&app);
+        assert_eq!(
+            manager.pick_image("overlay-1", Box::new(|| false)),
+            Ok(None)
+        );
     }
 
     #[test]
