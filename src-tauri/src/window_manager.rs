@@ -919,7 +919,10 @@ impl<R: Runtime> UiPort for WindowManager<R> {
             _ => {}
         });
         platform::set_dock_visible(&self.app, true);
-        window.set_focus().map_err(tauri_failed("focus_editor"))
+        if let Err(error) = window.set_focus() {
+            tracing::warn!(code = "focus_editor_failed", editor = id.0, error = %error);
+        }
+        Ok(())
     }
 
     fn focus_editor(&self, id: EditorId) -> Result<(), UiError> {
