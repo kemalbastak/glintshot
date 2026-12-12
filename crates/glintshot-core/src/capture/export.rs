@@ -2,10 +2,27 @@ use serde::Deserialize;
 
 use super::CaptureId;
 use super::controller::FinishAction;
-use crate::geometry::{MonitorId, MonitorInfo};
+use crate::app_state::LastArea;
+use crate::geometry::{MonitorId, MonitorInfo, PhysRect, lies_within, logical_side};
 
 pub const MAX_EXPORT_DIM: u32 = 16_384;
 pub const MAX_FINISH_META_BYTES: usize = 1_024;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum FinishSource {
+    Area,
+    Window,
+}
+
+#[derive(Deserialize)]
+#[serde(remote = "PhysRect", deny_unknown_fields)]
+struct StrictRect {
+    x: i32,
+    y: i32,
+    width: u32,
+    height: u32,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -15,6 +32,9 @@ pub struct FinishMeta {
     pub width: u32,
     pub height: u32,
     pub action: FinishAction,
+    #[serde(with = "StrictRect")]
+    pub rect: PhysRect,
+    pub source: FinishSource,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -31,6 +51,23 @@ pub enum ExportError {
     LengthMismatch { expected: usize, actual: usize },
     #[error("export is larger than its monitor")]
     LargerThanMonitor,
+    #[error("selection is not inside its monitor")]
+    RectOutsideMonitor,
+    #[error("export size does not match its selection")]
+    RectSizeMismatch,
+}
+
+pub fn confirmed_area(meta: &FinishMeta, monitor: &MonitorInfo) -> Option<LastArea> {
+    match meta.source {
+        FinishSource::Area => Some(LastArea {
+            monitor_id: monitor.id,
+            monitor_name: monitor.name.clone(),
+            monitor_size: monitor.physical,
+            rect: meta.rect,
+            scale: monitor.scale.get(),
+        }),
+        FinishSource::Window => None,
+    }
 }
 
 pub fn parse_finish_meta(header: &str) -> Result<FinishMeta, ExportError> {
@@ -62,6 +99,17 @@ pub fn validate_export(
     if meta.width > monitor.physical.width || meta.height > monitor.physical.height {
         return Err(ExportError::LargerThanMonitor);
     }
+    let rect = meta.rect;
+    if !lies_within(rect, monitor.physical) {
+        return Err(ExportError::RectOutsideMonitor);
+    }
+    let logical = |side: u32| logical_side(side, monitor.scale);
+    let exported = (meta.width, meta.height);
+    if exported != (rect.width, rect.height)
+        && exported != (logical(rect.width), logical(rect.height))
+    {
+        return Err(ExportError::RectSizeMismatch);
+    }
     let expected = meta.width as usize * meta.height as usize * 4;
     if body_len != expected {
         return Err(ExportError::LengthMismatch {
@@ -74,8 +122,19 @@ pub fn validate_export(
 
 #[cfg(test)]
 mod tests {
+    use serde_json::{Value, json};
+
     use super::*;
     use crate::capture::mock::monitor;
+
+    fn rect(x: i32, y: i32, width: u32, height: u32) -> PhysRect {
+        PhysRect {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
 
     fn meta(width: u32, height: u32) -> FinishMeta {
         FinishMeta {
@@ -84,52 +143,163 @@ mod tests {
             width,
             height,
             action: FinishAction::Done,
+            rect: rect(0, 0, width, height),
+            source: FinishSource::Area,
         }
+    }
+
+    fn header(changes: &[(&str, Value)]) -> String {
+        let mut header = json!({
+            "capture": 4,
+            "monitor": 1,
+            "width": 1120,
+            "height": 680,
+            "action": "copy",
+            "rect": {"x": 400, "y": 210, "width": 1120, "height": 680},
+            "source": "window",
+        });
+        for (key, value) in changes {
+            header[*key] = value.clone();
+        }
+        header.to_string()
     }
 
     #[test]
     fn parse_finish_meta_reads_strict_json() {
-        let header = r#"{"capture":4,"monitor":1,"width":1120,"height":680,"action":"copy"}"#;
         assert_eq!(
-            parse_finish_meta(header),
+            parse_finish_meta(&header(&[])),
             Ok(FinishMeta {
                 action: FinishAction::Copy,
+                rect: rect(400, 210, 1120, 680),
+                source: FinishSource::Window,
                 ..meta(1120, 680)
             })
         );
         for (action, expected) in [("done", FinishAction::Done), ("save", FinishAction::Save)] {
-            let header =
-                format!(r#"{{"capture":4,"monitor":1,"width":1,"height":1,"action":"{action}"}}"#);
-            assert_eq!(parse_finish_meta(&header).map(|m| m.action), Ok(expected));
+            let parsed = parse_finish_meta(&header(&[("action", json!(action))]));
+            assert_eq!(parsed.map(|m| m.action), Ok(expected));
         }
+        let parsed = parse_finish_meta(&header(&[("source", json!("area"))]));
+        assert_eq!(parsed.map(|m| m.source), Ok(FinishSource::Area));
     }
 
     #[test]
     fn parse_finish_meta_rejects_invalid_input_table() {
-        let oversized = format!(
-            r#"{{"capture":4,"monitor":1,"width":1,"height":1,"action":"done"{}}}"#,
-            " ".repeat(MAX_FINISH_META_BYTES)
-        );
-        let cases = [
-            "",
-            "not json",
-            r#"{"capture":-1,"monitor":1,"width":1,"height":1,"action":"done"}"#,
-            r#"{"capture":4,"monitor":1.5,"width":1,"height":1,"action":"done"}"#,
-            r#"{"capture":"4","monitor":1,"width":1,"height":1,"action":"done"}"#,
-            r#"{"capture":4,"monitor":1,"width":1,"height":1,"action":"delete"}"#,
-            r#"{"capture":4,"monitor":1,"width":1,"height":1}"#,
-            r#"{"capture":4,"monitor":1,"width":1,"height":1,"action":"done","path":"../../etc/passwd"}"#,
-            r#"{"capture":4,"monitor":1,"width":4294967296,"height":1,"action":"done"}"#,
-            oversized.as_str(),
-        ];
-        for case in cases {
+        let oversized = format!("{}{}", header(&[]), " ".repeat(MAX_FINISH_META_BYTES));
+        for case in [String::new(), "not json".to_owned(), oversized] {
             assert_eq!(
-                parse_finish_meta(case),
+                parse_finish_meta(&case),
                 Err(ExportError::InvalidMeta),
                 "{}",
                 &case[..case.len().min(80)]
             );
         }
+        let rect_with = |key: &str, value: Value| {
+            let mut rect = json!({"x": 400, "y": 210, "width": 1120, "height": 680});
+            rect[key] = value;
+            rect
+        };
+        for change in [
+            ("capture", json!(-1)),
+            ("capture", json!("4")),
+            ("monitor", json!(1.5)),
+            ("width", json!(4_294_967_296_u64)),
+            ("action", json!("delete")),
+            ("action", Value::Null),
+            ("path", json!("../../etc/passwd")),
+            ("source", json!("full")),
+            ("source", Value::Null),
+            ("rect", Value::Null),
+            ("rect", json!({"x": 0, "y": 0, "width": 1})),
+            ("rect", rect_with("x", json!(0.5))),
+            ("rect", rect_with("x", json!(2_147_483_648_u64))),
+            ("rect", rect_with("width", json!(-1))),
+            ("rect", rect_with("title", json!("Inbox"))),
+        ] {
+            assert_eq!(
+                parse_finish_meta(&header(std::slice::from_ref(&change))),
+                Err(ExportError::InvalidMeta),
+                "{change:?}"
+            );
+        }
+        for key in ["action", "rect", "source"] {
+            let mut incomplete: Value = serde_json::from_str(&header(&[])).unwrap();
+            incomplete.as_object_mut().unwrap().remove(key);
+            assert_eq!(
+                parse_finish_meta(&incomplete.to_string()),
+                Err(ExportError::InvalidMeta),
+                "{key}"
+            );
+        }
+    }
+
+    #[test]
+    fn validate_export_rect_table() {
+        let retina = monitor(1, 0.0, 1728.0, 1117.0, 2.0);
+        let fractional = monitor(1, 0.0, 1707.0, 960.0, 1.5);
+        let standard = monitor(1, 0.0, 1920.0, 1080.0, 1.0);
+        let outside = Err(ExportError::RectOutsideMonitor);
+        let mismatch = Err(ExportError::RectSizeMismatch);
+        let cases = [
+            (&retina, rect(400, 210, 1120, 680), (1120, 680), Ok(())),
+            (&retina, rect(400, 210, 1120, 680), (560, 340), Ok(())),
+            (&retina, rect(400, 210, 1121, 681), (561, 341), Ok(())),
+            (&retina, rect(0, 0, 3456, 2234), (3456, 2234), Ok(())),
+            (&retina, rect(3455, 2233, 1, 1), (1, 1), Ok(())),
+            (&fractional, rect(0, 0, 100, 101), (67, 67), Ok(())),
+            (&standard, rect(1820, 980, 100, 100), (100, 100), Ok(())),
+            (&retina, rect(-1, 0, 10, 10), (10, 10), outside),
+            (&retina, rect(0, -1, 10, 10), (10, 10), outside),
+            (&retina, rect(3447, 0, 10, 10), (10, 10), outside),
+            (&retina, rect(0, 2225, 10, 10), (10, 10), outside),
+            (&retina, rect(i32::MAX, 0, 10, 10), (10, 10), outside),
+            (&retina, rect(0, 0, u32::MAX, 10), (10, 10), outside),
+            (&retina, rect(5, 5, 0, 0), (1, 1), outside),
+            (&retina, rect(5, 5, 0, 10), (1, 5), outside),
+            (&retina, rect(400, 210, 1120, 680), (1121, 680), mismatch),
+            (&retina, rect(400, 210, 1120, 680), (1120, 340), mismatch),
+            (&retina, rect(400, 210, 1120, 680), (559, 340), mismatch),
+            (&retina, rect(400, 210, 1120, 680), (680, 1120), mismatch),
+            (&fractional, rect(0, 0, 100, 101), (66, 67), mismatch),
+            (&standard, rect(0, 0, 100, 100), (50, 50), mismatch),
+        ];
+        for (info, rect, (width, height), expected) in cases {
+            let meta = FinishMeta {
+                rect,
+                ..meta(width, height)
+            };
+            let body_len = width as usize * height as usize * 4;
+            assert_eq!(
+                validate_export(&meta, Some(CaptureId(4)), Some(info), body_len),
+                expected,
+                "{rect:?} as {width}x{height} at {}",
+                info.scale.get()
+            );
+        }
+    }
+
+    #[test]
+    fn only_an_area_finish_gives_a_last_area() {
+        let info = monitor(1, 0.0, 1728.0, 1117.0, 2.0);
+        let finish = FinishMeta {
+            rect: rect(400, 210, 1120, 680),
+            ..meta(560, 340)
+        };
+        assert_eq!(
+            confirmed_area(&finish, &info),
+            Some(LastArea {
+                monitor_id: MonitorId(1),
+                monitor_name: "Mock 1".to_owned(),
+                monitor_size: info.physical,
+                rect: finish.rect,
+                scale: 2.0,
+            })
+        );
+        let picked = FinishMeta {
+            source: FinishSource::Window,
+            ..finish
+        };
+        assert_eq!(confirmed_area(&picked, &info), None);
     }
 
     #[test]

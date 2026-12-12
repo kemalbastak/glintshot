@@ -128,7 +128,9 @@ impl From<ExportError> for CommandError {
             ExportError::InvalidMeta
             | ExportError::UnknownMonitor
             | ExportError::DimensionsOutOfRange { .. }
-            | ExportError::LengthMismatch { .. } => ErrorCode::InvalidInput,
+            | ExportError::LengthMismatch { .. }
+            | ExportError::RectOutsideMonitor
+            | ExportError::RectSizeMismatch => ErrorCode::InvalidInput,
         })
     }
 }
@@ -232,6 +234,8 @@ mod tests {
                 ErrorCode::InvalidInput,
             ),
             (ExportError::LargerThanMonitor, ErrorCode::TooLarge),
+            (ExportError::RectOutsideMonitor, ErrorCode::InvalidInput),
+            (ExportError::RectSizeMismatch, ErrorCode::InvalidInput),
         ];
         for (error, code) in cases {
             assert_eq!(CommandError::from(error).code, code, "{error:?}");

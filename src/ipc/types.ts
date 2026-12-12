@@ -52,6 +52,16 @@ export interface ToolDefaultsView {
   rememberLastTool: boolean;
   saveRetina2x: boolean;
 }
+export type OverlayMode = 'area' | 'window';
+export interface PixelRectView {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+export interface WindowRectView extends PixelRectView {
+  id: number;
+}
 export interface CaptureBeginEvent {
   captureId: number;
   monitor: MonitorView;
@@ -59,6 +69,8 @@ export interface CaptureBeginEvent {
   tools: ToolDefaultsView;
   platform: Platform;
   cursorHere: boolean;
+  mode: OverlayMode;
+  windows: WindowRectView[];
 }
 export type CloseReasonView =
   'finished' | 'cancelled' | 'displayChanged' | 'failed' | 'paintTimeout';
@@ -71,12 +83,15 @@ export interface SelectionClaimedEvent {
   monitorId: number;
 }
 export type FinishAction = 'done' | 'copy' | 'save';
+export type FinishSource = 'area' | 'window';
 export interface FinishMetaView {
   capture: number;
   monitor: number;
   width: number;
   height: number;
   action: FinishAction;
+  rect: PixelRectView;
+  source: FinishSource;
 }
 export interface FinishOutcomeView {
   shotId: number;

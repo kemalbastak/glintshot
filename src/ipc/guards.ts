@@ -16,6 +16,7 @@ import type {
   LogicalRectView,
   MonitorView,
   PermissionView,
+  PixelRectView,
   QuickCardHideEvent,
   QuickCardView,
   SelectionClaimedEvent,
@@ -30,12 +31,14 @@ import type {
   ToolDefaultsView,
   ToolId,
   ToolStateView,
+  WindowRectView,
 } from './types';
 
 export type Guard<T> = (value: unknown) => value is T;
 type Shape<T> = { [K in keyof T]-?: Guard<T[K]> };
 
 const MAX_EXPORT_DIM = 16_384;
+const MAX_WINDOWS = 256;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -93,6 +96,7 @@ const isFiniteNumber: Guard<number> = (value): value is number => Number.isFinit
 const isPositive: Guard<number> = (value): value is number =>
   Number.isFinite(value) && (value as number) > 0;
 const isUint = intIn(0, Number.MAX_SAFE_INTEGER);
+const isPixelCount = intIn(1, Number.MAX_SAFE_INTEGER);
 const isHexColor = matching(/^#[0-9A-Fa-f]{6}$/);
 const isToolKey = matching(/^[A-Z]$/);
 
@@ -177,6 +181,10 @@ const isToolDefaults = exact<ToolDefaultsView>({
   saveRetina2x: isBool,
 });
 
+const pixelRect = { x: isUint, y: isUint, width: isPixelCount, height: isPixelCount };
+const isPixelRect = exact<PixelRectView>(pixelRect);
+const isWindowRect = exact<WindowRectView>({ id: isUint, ...pixelRect });
+
 export const isCaptureBeginEvent = exact<CaptureBeginEvent>({
   captureId: isUint,
   monitor: isMonitorView,
@@ -184,6 +192,8 @@ export const isCaptureBeginEvent = exact<CaptureBeginEvent>({
   tools: isToolDefaults,
   platform: isPlatform,
   cursorHere: isBool,
+  mode: literal('area', 'window'),
+  windows: arrayOf(isWindowRect, MAX_WINDOWS),
 });
 export const isCaptureEndEvent = exact<CaptureEndEvent>({
   captureId: isUint,
@@ -199,6 +209,8 @@ export const isFinishMetaView = exact<FinishMetaView>({
   width: intIn(1, MAX_EXPORT_DIM),
   height: intIn(1, MAX_EXPORT_DIM),
   action: literal('done', 'copy', 'save'),
+  rect: isPixelRect,
+  source: literal('area', 'window'),
 });
 export const isFinishOutcomeView = exact<FinishOutcomeView>({ shotId: isUint });
 export const isToolStateView = exact<ToolStateView>({

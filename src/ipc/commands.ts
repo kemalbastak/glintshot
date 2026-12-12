@@ -43,12 +43,15 @@ export async function finishCapture(
   if (!isFinishMetaView(meta) || rgba.length !== meta.width * meta.height * 4) {
     throw new GlintError('invalid-input', 'error.invalid-input', {});
   }
+  const { x, y, width, height } = meta.rect;
   const header = JSON.stringify({
     capture: meta.capture,
     monitor: meta.monitor,
     width: meta.width,
     height: meta.height,
     action: meta.action,
+    rect: { x, y, width, height },
+    source: meta.source,
   });
   const headers: Record<string, string> = { 'x-glintshot-meta': header };
   const ms = exportMs === undefined ? Number.NaN : Math.round(exportMs);

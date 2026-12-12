@@ -2,10 +2,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use crate::app_state::{AppStateStore, SavedFile};
+use crate::app_state::{AppStateStore, LastArea, SavedFile};
 use crate::capture::controller::{FinishAction, ToastKey};
 use crate::capture::direct::{DirectCapture, DirectError, DirectSink};
-use crate::capture::export::FinishMeta;
+use crate::capture::export::{FinishMeta, FinishSource};
 use crate::capture::layout_cell::LayoutCell;
 use crate::clipboard::{
     ClipboardBackend, ClipboardError, ClipboardFormat, ClipboardWrite, PrivacyMarkers,
@@ -14,7 +14,7 @@ use crate::clock::{Clock, LocalDateTime};
 use crate::errors::PlatformError;
 use crate::filename::FilenameContext;
 use crate::fs_port::FsPort;
-use crate::geometry::{MonitorId, MonitorInfo, PhysRect, PhysSize, clamp_rect};
+use crate::geometry::{MonitorId, MonitorInfo, PhysRect, PhysSize, clamp_rect, logical_side};
 use crate::image_ops::{
     ImageOpsError, PngSpeed, crop, decode_png, encode_png, encode_tiff, resize, validate_rgba,
 };
@@ -167,7 +167,10 @@ impl PostCaptureService {
             monitor: Some(meta.monitor),
             created_unix_ms: self.deps.clock.unix_ms(),
             source_app,
-            source: ShotSource::Area,
+            source: match meta.source {
+                FinishSource::Area => ShotSource::Area,
+                FinishSource::Window => ShotSource::Window,
+            },
             scale: self.export_scale(meta.monitor),
             place: None,
             rgba,
@@ -182,8 +185,8 @@ impl PostCaptureService {
         let (pixels, size) = crop_frame(direct.rgba, direct.frame_size, direct.rect)?;
         let (rgba, size) = if scale < monitor_scale {
             let target = PhysSize {
-                width: logical_side(size.width, monitor_scale),
-                height: logical_side(size.height, monitor_scale),
+                width: logical_side(size.width, direct.monitor.scale),
+                height: logical_side(size.height, direct.monitor.scale),
             };
             (resize(&pixels, size.width, size.height, target)?, target)
         } else {
@@ -258,6 +261,12 @@ impl PostCaptureService {
             }
         }
         report
+    }
+
+    pub fn remember_area(&self, area: LastArea) {
+        if let Err(error) = self.deps.state.update(|s| s.last_area = Some(area)) {
+            tracing::warn!(code = "last_area_store_failed", error = %error);
+        }
     }
 
     pub fn copy_shot(&self, shot: &Arc<Shot>) -> Result<(), PostCaptureError> {
@@ -780,10 +789,6 @@ fn export_density(monitor_scale: f64, full_resolution: bool) -> f64 {
     }
 }
 
-fn logical_side(pixels: u32, scale: f64) -> u32 {
-    ((f64::from(pixels) / scale).round() as u32).max(1)
-}
-
 fn crop_frame(
     rgba: Vec<u8>,
     frame: PhysSize,
@@ -858,6 +863,13 @@ mod tests {
             width: 2,
             height: 1,
             action,
+            rect: PhysRect {
+                x: 0,
+                y: 0,
+                width: 2,
+                height: 1,
+            },
+            source: FinishSource::Area,
         }
     }
 
@@ -908,6 +920,17 @@ mod tests {
         assert_eq!(rig.post.state.snapshot().next_shot_id, 2);
         assert_eq!(rig.shot().id, ShotId(2));
         assert!(rig.driver.shots.release(ShotId(1), ShotHolder::Pipeline));
+    }
+
+    #[test]
+    fn a_finished_window_keeps_its_source_on_the_shot() {
+        let rig = rig();
+        let picked = FinishMeta {
+            source: FinishSource::Window,
+            ..meta(1, FinishAction::Done)
+        };
+        let shot = rig.service.build_shot(&picked, vec![10; 8], None).unwrap();
+        assert_eq!(shot.source, ShotSource::Window);
     }
 
     fn settings_from(raw: &str) -> Arc<SettingsStore> {

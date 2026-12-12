@@ -127,12 +127,12 @@ fn sentinel_never_logged() {
         CaptureMode, ControllerConfig, ControllerEvent, FinishAction,
     };
     use glintshot_core::capture::driver::CaptureDriver;
-    use glintshot_core::capture::export::FinishMeta;
+    use glintshot_core::capture::export::{FinishMeta, FinishSource};
     use glintshot_core::capture::layout_cell::LayoutCell;
     use glintshot_core::capture::mock::{
         CaptureScript, DriverMocks, FrameFill, layout_of, monitor,
     };
-    use glintshot_core::geometry::MonitorId;
+    use glintshot_core::geometry::{MonitorId, PhysRect};
     use glintshot_core::post_capture::mock::{DEFAULT_FOLDER, PostCaptureMocks};
     use glintshot_core::post_capture::{AfterCapture, CardAction};
     use glintshot_core::save::SaveTarget;
@@ -194,6 +194,13 @@ fn sentinel_never_logged() {
             width: width as u32,
             height: height as u32,
             action: FinishAction::Save,
+            rect: PhysRect {
+                x: 0,
+                y: 0,
+                width: width as u32,
+                height: height as u32,
+            },
+            source: FinishSource::Area,
         };
         let shot = service
             .build_shot(&meta, pixels, driver.previous_app())

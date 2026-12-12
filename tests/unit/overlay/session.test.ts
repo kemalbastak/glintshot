@@ -272,7 +272,15 @@ describe('overlay session', () => {
     await vi.waitFor(() => expect(bridge.finish).toHaveBeenCalled());
     expect(bridge.finish).toHaveBeenCalledTimes(1);
     const [meta, rgba, exportMs] = bridge.finish.mock.calls[0] ?? [];
-    expect(meta).toEqual({ capture: 4, monitor: 1, width: 100, height: 60, action: 'done' });
+    expect(meta).toEqual({
+      capture: 4,
+      monitor: 1,
+      width: 100,
+      height: 60,
+      action: 'done',
+      rect: selection,
+      source: 'area',
+    });
     expect(rgba).toHaveLength(100 * 60 * 4);
     expect(exportMs).toBeGreaterThanOrEqual(0);
   });
@@ -282,7 +290,11 @@ describe('overlay session', () => {
       beginEvent({ toolState: { saveRetina2x: false } }),
     );
     await session.finish('save');
-    expect(bridge.finish.mock.calls[0]?.[0]).toMatchObject({ width: 50, height: 30 });
+    expect(bridge.finish.mock.calls[0]?.[0]).toMatchObject({
+      width: 50,
+      height: 30,
+      rect: selection,
+    });
   });
 
   it('shows a rejected finish, never resends it and can still be cancelled', async () => {

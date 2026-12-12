@@ -49,6 +49,8 @@ const captureBegin = {
   },
   platform: 'macos',
   cursorHere: true,
+  mode: 'window',
+  windows: [{ id: 42, x: 0, y: 50, width: 1600, height: 1200 }],
 };
 const pair = (mac: string | null, win: string | null = null) => ({ mac, win });
 const settingsJson = {
@@ -207,6 +209,20 @@ describe('event guards', () => {
     expect(guard({ ...captureBegin, monitor: { ...monitor, scale: 0 } })).toBe(false);
     expect(guard({ ...captureBegin, monitor: without(monitor, 'logical') })).toBe(false);
   });
+
+  it('capture:begin accepts up to 256 window rects and nothing but rects', () => {
+    const guard = eventGuards['capture:begin'];
+    const [window = {}] = captureBegin.windows;
+    expect(guard({ ...captureBegin, mode: 'area', windows: [] })).toBe(true);
+    expect(guard({ ...captureBegin, windows: Array(256).fill(window) })).toBe(true);
+    expect(guard({ ...captureBegin, windows: Array(257).fill(window) })).toBe(false);
+    expect(guard({ ...captureBegin, mode: 'full' })).toBe(false);
+    for (const key of ['mode', 'windows']) expect(guard(without(captureBegin, key))).toBe(false);
+    for (const change of [{ title: 'Inbox' }, { x: -1 }, { y: 0.5 }, { width: 0 }, { height: 0 }]) {
+      const windows = [{ ...window, ...change }];
+      expect(guard({ ...captureBegin, windows }), JSON.stringify(change)).toBe(false);
+    }
+  });
 });
 
 describe('command result guards', () => {
@@ -239,7 +255,24 @@ describe('dto guards', () => {
   });
 
   it('FinishMetaView matches the strict Rust header shape', () => {
-    const meta = { capture: 4, monitor: 1, width: 1120, height: 680, action: 'copy' };
+    const rect = { x: 400, y: 210, width: 1120, height: 680 };
+    const meta = {
+      capture: 4,
+      monitor: 1,
+      width: 1120,
+      height: 680,
+      action: 'copy',
+      rect,
+      source: 'area',
+    };
+    expect(isFinishMetaView({ ...meta, source: 'window' })).toBe(true);
+    expect(isFinishMetaView({ ...meta, source: 'full' })).toBe(false);
+    expect(isFinishMetaView(without(meta, 'source'))).toBe(false);
+    expect(isFinishMetaView(without(meta, 'rect'))).toBe(false);
+    for (const change of [{ x: -1 }, { y: 0.5 }, { width: 0 }, { title: 'Inbox' }]) {
+      const invalid = { ...meta, rect: { ...rect, ...change } };
+      expect(isFinishMetaView(invalid), JSON.stringify(change)).toBe(false);
+    }
     expect(isFinishMetaView(meta)).toBe(true);
     expect(isFinishMetaView({ ...meta, action: 'delete' })).toBe(false);
     expect(isFinishMetaView({ ...meta, path: '../../etc/passwd' })).toBe(false);

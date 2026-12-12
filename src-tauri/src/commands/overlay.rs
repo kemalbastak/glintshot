@@ -2,7 +2,9 @@ use std::sync::Arc;
 
 use glintshot_core::capture::CaptureId;
 use glintshot_core::capture::controller::ControllerEvent;
-use glintshot_core::capture::export::{FinishMeta, parse_finish_meta, validate_export};
+use glintshot_core::capture::export::{
+    FinishMeta, confirmed_area, parse_finish_meta, validate_export,
+};
 use glintshot_core::geometry::MonitorId;
 use glintshot_core::post_capture::PostCaptureService;
 use glintshot_core::shots::Shot;
@@ -154,12 +156,9 @@ pub async fn overlay_finish<R: Runtime>(
     let (meta, len) = finish_meta(caller, &request)?;
     let state = app_state(window.app_handle())?;
     let layout = state.driver.layout();
-    validate_export(
-        &meta,
-        state.driver.active_capture(),
-        layout.get(meta.monitor),
-        len,
-    )?;
+    let monitor = layout.get(meta.monitor);
+    validate_export(&meta, state.driver.active_capture(), monitor, len)?;
+    let area = monitor.and_then(|monitor| confirmed_area(&meta, monitor));
     let export_ms = parse_export_ms(header(&request, EXPORT_MS_HEADER));
     let rgba = match request.body() {
         InvokeBody::Raw(body) => body.clone(),
@@ -175,6 +174,9 @@ pub async fn overlay_finish<R: Runtime>(
         })?;
         let shot = build_finished_shot(&post, &meta, rgba, driver.previous_app())?;
         let report = post.run(&shot, meta.action, export_ms);
+        if let Some(area) = area {
+            post.remember_area(area);
+        }
         tracing::debug!(
             copied = report.copied,
             card = report.card_shown,

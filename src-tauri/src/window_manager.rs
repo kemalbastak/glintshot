@@ -26,7 +26,8 @@ use tauri_plugin_dialog::DialogExt;
 use crate::card_page::{CardPage, CardPageEvent, CardPageHold, EmptyPage};
 use crate::dto::{
     CaptureBeginEvent, CaptureEndEvent, FrameMetaView, MonitorView, QuickCardHideEvent,
-    ToastHideEvent, ToastView, ToolDefaultsView, close_reason_name, platform_name,
+    ToastHideEvent, ToastView, ToolDefaultsView, close_reason_name, overlay_mode_name,
+    platform_name, windows_on,
 };
 use crate::events::{EventName, emit_to};
 use crate::main_thread::TauriMainThread;
@@ -660,9 +661,9 @@ impl<R: Runtime> UiPort for WindowManager<R> {
     fn present_overlays(
         &self,
         capture: CaptureId,
-        _mode: OverlayMode,
+        mode: OverlayMode,
         frames: &[FrameMeta],
-        _windows: &[WindowTarget],
+        windows: &[WindowTarget],
         layout: &MonitorLayout,
     ) -> Result<(), UiError> {
         let cursor = self.cursor_monitor(layout);
@@ -696,6 +697,8 @@ impl<R: Runtime> UiPort for WindowManager<R> {
                 tools: tools.clone(),
                 platform: platform_label,
                 cursor_here: cursor == Some(monitor.id),
+                mode: overlay_mode_name(mode),
+                windows: windows_on(monitor.id, windows),
             };
             emit_to(&self.app, window.label(), EventName::CaptureBegin, &event)?;
         }

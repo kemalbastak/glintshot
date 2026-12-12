@@ -39,6 +39,8 @@ export function beginEvent(
     },
     platform: 'macos',
     cursorHere: true,
+    mode: 'area',
+    windows: [],
     ...rest,
   };
 }

@@ -3,17 +3,21 @@ use std::path::{Path, PathBuf};
 
 use glintshot_app::dto::{
     AppInfoView, CaptureBeginEvent, CaptureEndEvent, CardStatus, FinishActionView, FinishMetaView,
-    FinishOutcomeView, FrameMetaView, MonitorView, PermissionView, QuickCardHideEvent,
-    QuickCardView, SelectionClaimedEvent, SettingsPatchView, SettingsView, ToastHideEvent,
-    ToastResultView, ToastView, ToolDefaultsView, ToolStateView,
+    FinishOutcomeView, FinishSourceView, FrameMetaView, MonitorView, PermissionView, PixelRectView,
+    QuickCardHideEvent, QuickCardView, SelectionClaimedEvent, SettingsPatchView, SettingsView,
+    ToastHideEvent, ToastResultView, ToastView, ToolDefaultsView, ToolStateView, overlay_mode_name,
+    windows_on,
 };
 use glintshot_app::error::{CommandError, ErrorCode};
 use glintshot_core::capture::CaptureId;
-use glintshot_core::capture::controller::{FinishAction, ToastKey};
-use glintshot_core::capture::export::{MAX_FINISH_META_BYTES, parse_finish_meta};
+use glintshot_core::capture::controller::{FinishAction, OverlayMode, ToastKey};
+use glintshot_core::capture::export::{
+    FinishMeta, FinishSource, MAX_FINISH_META_BYTES, parse_finish_meta,
+};
 use glintshot_core::capture::frame_cache::{FrameEncoding, FrameMeta};
 use glintshot_core::capture::mock::monitor;
-use glintshot_core::geometry::MonitorId;
+use glintshot_core::capture::window_list::WindowTarget;
+use glintshot_core::geometry::{MonitorId, PhysRect};
 use glintshot_core::i18n::Locale;
 use glintshot_core::settings::{Platform, Settings};
 use glintshot_core::shots::ShotId;
@@ -58,13 +62,33 @@ fn settings() -> Settings {
     Settings::defaults(Platform::MacOs, Path::new("/Users/me/Pictures"))
 }
 
-fn finish_meta(action: FinishActionView) -> FinishMetaView {
+fn finish_meta(action: FinishActionView, source: FinishSourceView) -> FinishMetaView {
     FinishMetaView {
         capture: 4,
         monitor: 1,
         width: 1120,
         height: 680,
         action,
+        rect: PixelRectView {
+            x: 400,
+            y: 210,
+            width: 1120,
+            height: 680,
+        },
+        source,
+    }
+}
+
+fn window(id: u32, x: i32) -> WindowTarget {
+    WindowTarget {
+        id,
+        monitor: MonitorId(1),
+        rect: PhysRect {
+            x,
+            y: 50,
+            width: 1600,
+            height: 1200,
+        },
     }
 }
 
@@ -177,9 +201,9 @@ fn fixtures() -> BTreeMap<&'static str, Value> {
         (
             "finish_meta_view",
             samples(&[
-                finish_meta(FinishActionView::Done),
-                finish_meta(FinishActionView::Copy),
-                finish_meta(FinishActionView::Save),
+                finish_meta(FinishActionView::Done, FinishSourceView::Area),
+                finish_meta(FinishActionView::Copy, FinishSourceView::Window),
+                finish_meta(FinishActionView::Save, FinishSourceView::Area),
             ]),
         ),
         (
@@ -188,14 +212,22 @@ fn fixtures() -> BTreeMap<&'static str, Value> {
         ),
         (
             "capture_begin_event",
-            samples(&[CaptureBeginEvent {
-                capture_id: 4,
-                monitor: MonitorView::from(&display),
-                frame: FrameMetaView::from(&frame),
-                tools: ToolDefaultsView::new(&settings, None),
-                platform: "macos",
-                cursor_here: true,
-            }]),
+            samples(
+                &[
+                    (OverlayMode::Area, Vec::new()),
+                    (OverlayMode::Window, vec![window(42, 0), window(17, 400)]),
+                ]
+                .map(|(mode, windows)| CaptureBeginEvent {
+                    capture_id: 4,
+                    monitor: MonitorView::from(&display),
+                    frame: FrameMetaView::from(&frame),
+                    tools: ToolDefaultsView::new(&settings, None),
+                    platform: "macos",
+                    cursor_here: true,
+                    mode: overlay_mode_name(mode),
+                    windows: windows_on(MonitorId(1), &windows),
+                }),
+            ),
         ),
         (
             "capture_end_event",
@@ -324,29 +356,47 @@ fn error_code_15_kebab() {
 
 #[test]
 fn finish_meta_view_is_the_core_export_header() {
-    for action in [
+    for (action, core_action) in [
         (FinishActionView::Done, FinishAction::Done),
         (FinishActionView::Copy, FinishAction::Copy),
         (FinishActionView::Save, FinishAction::Save),
     ] {
-        let header = serde_json::to_string(&finish_meta(action.0)).unwrap();
-        assert!(header.len() <= MAX_FINISH_META_BYTES);
-        let meta = parse_finish_meta(&header).unwrap();
-        assert_eq!(
-            (
-                meta.capture,
-                meta.monitor,
-                meta.width,
-                meta.height,
-                meta.action
-            ),
-            (CaptureId(4), MonitorId(1), 1120, 680, action.1)
+        for (source, core_source) in [
+            (FinishSourceView::Area, FinishSource::Area),
+            (FinishSourceView::Window, FinishSource::Window),
+        ] {
+            let header = serde_json::to_string(&finish_meta(action, source)).unwrap();
+            assert!(header.len() <= MAX_FINISH_META_BYTES);
+            assert_eq!(
+                parse_finish_meta(&header),
+                Ok(FinishMeta {
+                    capture: CaptureId(4),
+                    monitor: MonitorId(1),
+                    width: 1120,
+                    height: 680,
+                    action: core_action,
+                    rect: PhysRect {
+                        x: 400,
+                        y: 210,
+                        width: 1120,
+                        height: 680,
+                    },
+                    source: core_source,
+                })
+            );
+        }
+    }
+    let meta = finish_meta(FinishActionView::Done, FinishSourceView::Area);
+    let valid = serde_json::to_value(meta).unwrap();
+    assert!(serde_json::from_value::<FinishMetaView>(valid.clone()).is_ok());
+    for pointer in ["", "/rect"] {
+        let mut extended = valid.clone();
+        extended.pointer_mut(pointer).unwrap()["extra"] = json!(1);
+        assert!(
+            serde_json::from_value::<FinishMetaView>(extended).is_err(),
+            "{pointer}"
         );
     }
-    let strict: Result<FinishMetaView, _> = serde_json::from_value(
-        json!({"capture": 4, "monitor": 1, "width": 1, "height": 1, "action": "done", "extra": 1}),
-    );
-    assert!(strict.is_err());
 }
 
 #[test]

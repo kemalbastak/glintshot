@@ -16,13 +16,14 @@ use glintshot_app::paths::AppPaths;
 use glintshot_app::protocol::serve;
 use glintshot_app::window_manager::WindowShell;
 use glintshot_app::{TestDeps, build_app};
+use glintshot_core::app_state::LastArea;
 use glintshot_core::capture::controller::{CaptureMode, ControllerEvent, ToastKey};
 use glintshot_core::capture::export::parse_finish_meta;
 use glintshot_core::capture::mock::{MockCapturer, layout_of, monitor};
 use glintshot_core::clipboard::ClipboardError;
 use glintshot_core::clipboard::mock::MockClipboard;
 use glintshot_core::clock::{LocalDateTime, MockClock};
-use glintshot_core::geometry::{LogicalSize, MonitorId, MonitorLayout};
+use glintshot_core::geometry::{LogicalSize, MonitorId, MonitorLayout, PhysRect, PhysSize};
 use glintshot_core::i18n::Locale;
 use glintshot_core::settings::Platform;
 use glintshot_core::shortcut::mock::MockRegistrar;
@@ -357,7 +358,20 @@ fn code(result: Result<Value, Value>) -> String {
 }
 
 fn meta(capture: u64, monitor: u32, width: u32, height: u32) -> Value {
-    json!({"capture": capture, "monitor": monitor, "width": width, "height": height, "action": "copy"})
+    json!({
+        "capture": capture,
+        "monitor": monitor,
+        "width": width,
+        "height": height,
+        "action": "copy",
+        "rect": {"x": 0, "y": 0, "width": width, "height": height},
+        "source": "area",
+    })
+}
+
+fn changed(mut value: Value, pointer: &str, key: &str, to: Value) -> Value {
+    value.pointer_mut(pointer).unwrap()[key] = to;
+    value
 }
 
 #[test]
@@ -862,16 +876,48 @@ fn invalid_inputs_table_per_command() {
         ),
         (
             "overlay-1",
-            Some(json!({"capture": -1, "monitor": 1, "width": 1, "height": 1, "action": "copy"})),
+            Some(changed(meta(capture, 1, 1, 1), "", "capture", json!(-1))),
             rgba(1, 1),
             "invalid-input",
         ),
         (
             "overlay-1",
-            Some(
-                json!({"capture": capture, "monitor": 1, "width": 1, "height": 1, "action": "copy", "path": "../../etc/passwd"}),
-            ),
+            Some(changed(
+                meta(capture, 1, 1, 1),
+                "",
+                "path",
+                json!("../../etc/passwd"),
+            )),
             rgba(1, 1),
+            "invalid-input",
+        ),
+        (
+            "overlay-1",
+            Some(changed(meta(capture, 1, 2, 2), "/rect", "x", json!(399))),
+            rgba(2, 2),
+            "invalid-input",
+        ),
+        (
+            "overlay-1",
+            Some(changed(meta(capture, 1, 2, 2), "/rect", "width", json!(9))),
+            rgba(2, 2),
+            "invalid-input",
+        ),
+        (
+            "overlay-1",
+            Some(changed(
+                meta(capture, 1, 2, 2),
+                "/rect",
+                "title",
+                json!("Inbox"),
+            )),
+            rgba(2, 2),
+            "invalid-input",
+        ),
+        (
+            "overlay-1",
+            Some(changed(meta(capture, 1, 2, 2), "", "source", json!("full"))),
+            rgba(2, 2),
             "invalid-input",
         ),
         (
@@ -1046,6 +1092,79 @@ fn overlay_finish_runs_post_capture_once_and_accepts_export_ms() {
         )),
         "capture-inactive"
     );
+}
+
+fn finish_area(h: &Harness, source: &str) -> Option<LastArea> {
+    let capture = h.start_capture();
+    let app = h.app.handle().clone();
+    let during_run = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&during_run);
+    h.ui.set_hook(
+        UiMethod::RefreshTray,
+        Arc::new(move || {
+            let state = app.state::<AppState>();
+            seen.lock()
+                .unwrap()
+                .push(state.app_state.snapshot().last_area);
+        }),
+    );
+    let before = h.state().app_state.snapshot().last_area;
+    let mut finish = meta(capture, 1, 4, 2);
+    finish["rect"] = json!({"x": 30, "y": 20, "width": 8, "height": 4});
+    finish["source"] = json!(source);
+    let outcome = h.finish("overlay-1", Some(finish), vec![200; 32], None);
+    assert!(outcome.is_ok(), "{outcome:?}");
+    assert_eq!(*during_run.lock().unwrap(), [before]);
+    h.state().app_state.snapshot().last_area
+}
+
+fn area_on_the_first_monitor(rect: PhysRect) -> LastArea {
+    LastArea {
+        monitor_id: MonitorId(1),
+        monitor_name: "Mock 1".to_owned(),
+        monitor_size: PhysSize {
+            width: 400,
+            height: 200,
+        },
+        rect,
+        scale: 2.0,
+    }
+}
+
+const FINISHED_RECT: PhysRect = PhysRect {
+    x: 30,
+    y: 20,
+    width: 8,
+    height: 4,
+};
+
+#[test]
+fn area_finish_stores_last_area() {
+    let h = harness(PermissionState::Granted);
+    let stored = area_on_the_first_monitor(FINISHED_RECT);
+    assert_eq!(finish_area(&h, "area"), Some(stored));
+    let state = h.files().remove(&h.dir.path().join("data/state.json"));
+    let state: Value = serde_json::from_slice(&state.unwrap()).unwrap();
+    assert_eq!(
+        state["lastArea"]["rect"],
+        json!({"x": 30, "y": 20, "width": 8, "height": 4})
+    );
+}
+
+#[test]
+fn window_finish_keeps_last_area() {
+    let h = harness(PermissionState::Granted);
+    assert_eq!(finish_area(&h, "window"), None);
+    let h = harness(PermissionState::Granted);
+    let earlier = area_on_the_first_monitor(PhysRect {
+        x: 1,
+        ..FINISHED_RECT
+    });
+    h.state()
+        .app_state
+        .update(|s| s.last_area = Some(earlier.clone()))
+        .unwrap();
+    assert_eq!(finish_area(&h, "window"), Some(earlier));
 }
 
 #[test]

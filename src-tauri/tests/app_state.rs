@@ -16,7 +16,7 @@ use glintshot_core::app_state::LastArea;
 use glintshot_core::capture::controller::{
     CaptureMode, ControllerEvent, FinishAction, OverlayMode, ToastKey,
 };
-use glintshot_core::capture::export::FinishMeta;
+use glintshot_core::capture::export::{FinishMeta, FinishSource};
 use glintshot_core::capture::mock::{MockCapturer, layout_of, monitor};
 use glintshot_core::capture::{CaptureError, CaptureId};
 use glintshot_core::clipboard::mock::MockClipboard;
@@ -206,6 +206,13 @@ fn a_shot_on_a_monitor_added_after_the_start_gets_its_scale() {
         width: 1,
         height: 1,
         action: FinishAction::Done,
+        rect: PhysRect {
+            x: 0,
+            y: 0,
+            width: 1,
+            height: 1,
+        },
+        source: FinishSource::Area,
     };
     let shot = state.post.build_shot(&meta, vec![9; 4], None).unwrap();
     assert_eq!(shot.scale.to_bits(), 3.0_f64.to_bits());

@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use crate::clock::Clock;
 use crate::fs_port::{FileStamp, FsError, FsPort};
-use crate::geometry::{MonitorId, PhysRect, PhysSize, ScaleFactor, clamp_rect};
+use crate::geometry::{MonitorId, PhysRect, PhysSize, ScaleFactor, lies_within};
 use crate::recents::MAX_RECENTS;
 use crate::settings::{
     DefaultsCause, HexColor, LoadReport, Obj, RawFile, Reader, SettingsError, StrokeWidth,
@@ -113,10 +113,7 @@ impl Default for AppStateFile {
 
 impl LastArea {
     fn is_valid(&self) -> bool {
-        self.rect.width > 0
-            && self.rect.height > 0
-            && clamp_rect(self.rect, self.monitor_size) == self.rect
-            && ScaleFactor::new(self.scale).is_ok()
+        lies_within(self.rect, self.monitor_size) && ScaleFactor::new(self.scale).is_ok()
     }
 }
 

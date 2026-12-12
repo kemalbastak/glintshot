@@ -8,13 +8,13 @@ use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use glintshot_core::app_state::LastArea;
+use glintshot_core::app_state::{AppStateStore, LastArea};
 use glintshot_core::capture::controller::{
     CaptureMode, CloseReason, ControllerConfig, ControllerEvent, FinishAction, OverlayMode,
     ToastKey,
 };
 use glintshot_core::capture::driver::{CaptureDriver, DriverDeps, DriverError, LayoutEnricher};
-use glintshot_core::capture::export::FinishMeta;
+use glintshot_core::capture::export::{FinishMeta, FinishSource};
 use glintshot_core::capture::layout_cell::LayoutCell;
 use glintshot_core::capture::mock::{
     CaptureScript, DriverMocks, FrameFill, WindowScript, layout_of, monitor,
@@ -25,6 +25,7 @@ use glintshot_core::clipboard::PasteInjector;
 use glintshot_core::clipboard::PasteMode;
 use glintshot_core::clipboard::mock::MockPasteInjector;
 use glintshot_core::clock::Clock;
+use glintshot_core::fs_port::FsError;
 use glintshot_core::fs_port::mock::FsOp;
 use glintshot_core::geometry::{
     DesktopRect, LogicalRect, MonitorId, MonitorLayout, PhysRect, PhysSize, TopologyDiff,
@@ -888,6 +889,8 @@ impl Pipeline {
             width: 2,
             height: 2,
             action,
+            rect: px(0, 0, 2, 2),
+            source: FinishSource::Area,
         };
         let shot = self
             .service
@@ -1581,6 +1584,31 @@ fn a_direct_hotkey_capture_closes_its_span_without_a_paint_time() {
     assert_eq!(rig.mocks.direct.delivered().len(), 1);
     assert!(closed.is_some() && closed < presented, "{}", trace.text);
     assert_eq!(painted_times(&trace), [] as [&str; 0]);
+}
+
+#[test]
+fn a_remembered_area_survives_a_reload_and_a_failed_write_keeps_the_old_one() {
+    let direct = DirectRig::new(two_monitors(), true);
+    let PostCaptureMocks { fs, state, .. } = &direct.post;
+    let service = direct.post.service();
+    let first = area_on(2, (5, 3), px(1, 1, 3, 2));
+    service.remember_area(first.clone());
+    let path = Path::new("/data/state.json");
+    let (reloaded, _) =
+        AppStateStore::load(path.to_owned(), fs.clone(), direct.rig.mocks.clock.clone()).unwrap();
+    assert_eq!(reloaded.snapshot().last_area, Some(first.clone()));
+
+    fs.fail(FsOp::WriteAtomic, path, FsError::NoSpace);
+    let second = area_on(2, (5, 3), px(0, 0, 5, 3));
+    let ((), trace) = common::capture_trace(|| service.remember_area(second));
+    assert_eq!(state.snapshot().last_area, Some(first));
+    assert!(
+        trace.text.contains("last_area_store_failed"),
+        "{}",
+        trace.text
+    );
+    assert!(!trace.text.contains("SENTINEL"), "{}", trace.text);
+    assert_eq!(direct.rig.toast_keys(), []);
 }
 
 #[test]

@@ -321,7 +321,7 @@ export class OverlaySession {
       const { data, width, height } = exported;
       const { captureId, monitor } = run.event;
       await this.bridge.finish(
-        { capture: captureId, monitor: monitor.id, width, height, action },
+        { capture: captureId, monitor: monitor.id, width, height, action, rect, source: 'area' },
         data,
         exportMs,
       );

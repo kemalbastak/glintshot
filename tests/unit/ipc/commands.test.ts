@@ -59,7 +59,15 @@ describe('invokeCommand', () => {
 });
 
 describe('finishCapture', () => {
-  const meta: FinishMetaView = { capture: 4, monitor: 1, width: 2, height: 1, action: 'copy' };
+  const meta: FinishMetaView = {
+    capture: 4,
+    monitor: 1,
+    width: 2,
+    height: 1,
+    action: 'copy',
+    rect: { x: 40, y: 21, width: 4, height: 2 },
+    source: 'window',
+  };
 
   it('sends raw rgba with the strict camelCase meta header', async () => {
     mockIPC(() => ({ shotId: 11 }));
@@ -71,7 +79,10 @@ describe('finishCapture', () => {
     expect(cmd).toBe('overlay_finish');
     expect(body).toBe(rgba);
     const header = (options as { headers: Record<string, string> }).headers['x-glintshot-meta'];
-    expect(header).toBe('{"capture":4,"monitor":1,"width":2,"height":1,"action":"copy"}');
+    expect(header).toBe(
+      '{"capture":4,"monitor":1,"width":2,"height":1,"action":"copy",' +
+        '"rect":{"x":40,"y":21,"width":4,"height":2},"source":"window"}',
+    );
     expect(new TextEncoder().encode(header).length).toBeLessThanOrEqual(1024);
   });
 

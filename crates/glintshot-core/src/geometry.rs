@@ -176,6 +176,14 @@ pub fn clamp_rect(r: PhysRect, bounds: PhysSize) -> PhysRect {
     }
 }
 
+pub fn lies_within(r: PhysRect, bounds: PhysSize) -> bool {
+    r.width > 0 && r.height > 0 && clamp_rect(r, bounds) == r
+}
+
+pub fn logical_side(pixels: u32, s: ScaleFactor) -> u32 {
+    ((f64::from(pixels) / s.0).round() as u32).max(1)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

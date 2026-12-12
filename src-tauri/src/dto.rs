@@ -2,10 +2,11 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use glintshot_core::app_state::{ToolId, ToolState};
-use glintshot_core::capture::controller::CloseReason;
+use glintshot_core::capture::controller::{CloseReason, OverlayMode};
 use glintshot_core::capture::frame_cache::{FrameEncoding, FrameMeta};
+use glintshot_core::capture::window_list::WindowTarget;
 use glintshot_core::filename::validate_pattern;
-use glintshot_core::geometry::{LogicalRect, MonitorInfo};
+use glintshot_core::geometry::{LogicalRect, MonitorId, MonitorInfo};
 use glintshot_core::i18n::{Locale, native_name, resolve};
 use glintshot_core::image_ops::ImageFormat;
 use glintshot_core::post_capture::CardAction;
@@ -134,6 +135,42 @@ pub fn platform_name(platform: Platform) -> &'static str {
     }
 }
 
+pub fn overlay_mode_name(mode: OverlayMode) -> &'static str {
+    match mode {
+        OverlayMode::Area => "area",
+        OverlayMode::Window => "window",
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct WindowRectView {
+    pub id: u32,
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+}
+
+impl From<&WindowTarget> for WindowRectView {
+    fn from(window: &WindowTarget) -> Self {
+        Self {
+            id: window.id,
+            x: window.rect.x,
+            y: window.rect.y,
+            width: window.rect.width,
+            height: window.rect.height,
+        }
+    }
+}
+
+pub fn windows_on(monitor: MonitorId, windows: &[WindowTarget]) -> Vec<WindowRectView> {
+    windows
+        .iter()
+        .filter(|window| window.monitor == monitor)
+        .map(WindowRectView::from)
+        .collect()
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CaptureBeginEvent {
@@ -143,6 +180,8 @@ pub struct CaptureBeginEvent {
     pub tools: ToolDefaultsView,
     pub platform: &'static str,
     pub cursor_here: bool,
+    pub mode: &'static str,
+    pub windows: Vec<WindowRectView>,
 }
 
 pub fn close_reason_name(reason: &CloseReason) -> &'static str {
@@ -219,6 +258,22 @@ pub enum FinishActionView {
     Save,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum FinishSourceView {
+    Area,
+    Window,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PixelRectView {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct FinishMetaView {
@@ -227,6 +282,8 @@ pub struct FinishMetaView {
     pub width: u32,
     pub height: u32,
     pub action: FinishActionView,
+    pub rect: PixelRectView,
+    pub source: FinishSourceView,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -445,6 +502,7 @@ pub enum FrontendContext {
 #[cfg(test)]
 mod tests {
     use glintshot_core::capture::controller::ToastKey;
+    use glintshot_core::geometry::PhysRect;
     use glintshot_core::settings::HexColor;
     use glintshot_core::settings::StrokeWidth;
     use glintshot_core::shots::ShotId;
@@ -564,6 +622,30 @@ mod tests {
             fresh["color"],
             json!(settings.editor.default_color.as_str())
         );
+    }
+
+    #[test]
+    fn each_overlay_gets_the_windows_of_its_own_monitor_front_to_back() {
+        let target = |id, monitor, x| WindowTarget {
+            id,
+            monitor: MonitorId(monitor),
+            rect: PhysRect {
+                x,
+                y: 20,
+                width: 300,
+                height: 200,
+            },
+        };
+        let windows = [target(9, 1, 5), target(3, 2, 0), target(7, 1, 40)];
+        let view = |id, x| json!({"id": id, "x": x, "y": 20, "width": 300, "height": 200});
+        for (monitor, expected) in [
+            (1, json!([view(9, 5), view(7, 40)])),
+            (2, json!([view(3, 0)])),
+            (3, json!([])),
+        ] {
+            let sent = windows_on(MonitorId(monitor), &windows);
+            assert_eq!(serde_json::to_value(sent).unwrap(), expected, "{monitor}");
+        }
     }
 
     #[test]
