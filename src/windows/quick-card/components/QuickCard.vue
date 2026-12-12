@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, type ObjectDirective } from 'vue';
 import { useI18n } from 'vue-i18n';
 import Button from '../../../components/Button.vue';
 import Icon from '../../../components/Icon.vue';
@@ -13,6 +13,10 @@ const props = defineProps<{ card: QuickCardView; error: GlintError | null }>();
 defineEmits<{ action: [action: CardAction] }>();
 
 const { t } = useI18n();
+
+const vReleaseImage: ObjectDirective<HTMLImageElement> = {
+  unmounted: (image) => image.removeAttribute('src'),
+};
 
 const statusText = computed(() => {
   const { status } = props.card;
@@ -28,6 +32,7 @@ const statusText = computed(() => {
     <div class="card__preview">
       <img
         :key="card.shotId"
+        v-release-image
         class="card__image"
         :src="shotUrl(card.shotId, true)"
         alt=""

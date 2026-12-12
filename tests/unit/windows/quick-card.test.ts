@@ -114,6 +114,17 @@ describe('quick card', () => {
     expect(wrapper.get('img').attributes('src')).toBe('glintshot://localhost/shot/12/thumb');
   });
 
+  it('releases the thumbnail of a replaced and of a hidden card', async () => {
+    await send('quick-card:show', copied);
+    const replaced = wrapper.get('img').element;
+    await send('quick-card:show', { ...copied, shotId: 13 });
+    const hidden = wrapper.get('img').element;
+    expect(replaced.hasAttribute('src')).toBe(false);
+    expect(hidden.getAttribute('src')).toBe('glintshot://localhost/shot/13/thumb');
+    await send('quick-card:hide', { shotId: 13 });
+    expect(hidden.hasAttribute('src')).toBe(false);
+  });
+
   it('hover-calls-command', async () => {
     await send('quick-card:show', copied);
     const card = wrapper.get('[data-test="card"]');
