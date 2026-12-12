@@ -47,15 +47,43 @@ function contains(rect: Box, p: Pt): boolean {
   );
 }
 
-export function hitTest(s: SelState, p: Pt, handleRadius: number): Hit {
+export interface HandleTarget {
+  size: number;
+  maxReachInside: number;
+}
+
+function withinTarget(
+  pointer: number,
+  centre: number,
+  outward: Direction,
+  side: number,
+  target: HandleTarget,
+  frame: { start: number; end: number },
+): boolean {
+  const { size, maxReachInside } = target;
+  if (outward === 0) return Math.abs(pointer - centre) <= size / 2;
+  const roomOutside = outward < 0 ? centre - frame.start : frame.end - centre;
+  const reachInside = Math.min(side / 3, maxReachInside, Math.max(size / 2, size - roomOutside));
+  const depth = (centre - pointer) * outward;
+  return depth < reachInside && depth >= reachInside - size;
+}
+
+export function hitTest(s: SelState, p: Pt, handleTarget: HandleTarget, bounds: Box): Hit {
   const rect = s.rect;
   if (!rect) return { kind: 'outside' };
+  const columns = { start: bounds.x, end: bounds.x + bounds.width };
+  const rows = { start: bounds.y, end: bounds.y + bounds.height };
   let nearest: Handle | null = null;
   let best = Number.POSITIVE_INFINITY;
   for (const handle of HANDLES) {
     const at = handlePoint(rect, handle);
-    const distance = Math.max(Math.abs(p.x - at.x), Math.abs(p.y - at.y));
-    if (distance <= handleRadius && distance < best) {
+    const outward = directions(handle);
+    const distance = Math.hypot(p.x - at.x, p.y - at.y);
+    if (
+      distance < best &&
+      withinTarget(p.x, at.x, outward.x, rect.width, handleTarget, columns) &&
+      withinTarget(p.y, at.y, outward.y, rect.height, handleTarget, rows)
+    ) {
       nearest = handle;
       best = distance;
     }

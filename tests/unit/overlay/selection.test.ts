@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { Box, Modifiers, Pt } from '../../../src/annotation';
 import {
+  HANDLES,
   clearSel,
+  handlePoint,
   hitTest,
   initialSel,
   selDown,
@@ -147,15 +149,103 @@ describe('selection machine', () => {
     expect(clearSel()).toEqual(initialSel);
   });
 
-  it('hit-tests handles before inside, the nearest handle first', () => {
-    const state = selected({ x: 100, y: 100, width: 200, height: 100 });
+  describe('hit test', () => {
+    const TARGET = 36;
+    const centred = { size: TARGET, maxReachInside: TARGET };
+    const at = (rect: Box, x: number, y: number, target = centred) =>
+      hitTest(selected(rect), { x, y }, target, bounds);
     const handle = (h: Handle) => ({ kind: 'handle', handle: h });
-    expect(hitTest(initialSel, { x: 100, y: 100 }, 8)).toEqual(outside);
-    expect(hitTest(state, { x: 94, y: 107 }, 8)).toEqual(handle('nw'));
-    expect(hitTest(state, { x: 200, y: 208 }, 8)).toEqual(handle('s'));
-    expect(hitTest(state, { x: 200, y: 209 }, 8)).toEqual(outside);
-    expect(hitTest(state, { x: 150, y: 150 }, 8)).toEqual({ kind: 'inside' });
-    const tiny = selected({ x: 100, y: 100, width: 6, height: 6 });
-    expect(hitTest(tiny, { x: 106, y: 106 }, 8)).toEqual(handle('se'));
+    const inside = { kind: 'inside' };
+
+    function targetSize(rect: Box, h: Handle): { width: number; height: number } {
+      const centre = handlePoint(rect, h);
+      const grabs = (x: number, y: number): boolean => {
+        const hit = at(rect, x, y);
+        return hit.kind === 'handle' && hit.handle === h;
+      };
+      const reach = (dx: number, dy: number): number => {
+        let steps = 0;
+        while (grabs(centre.x + dx * (steps + 1), centre.y + dy * (steps + 1))) steps += 1;
+        return steps;
+      };
+      return { width: reach(-1, 0) + reach(1, 0), height: reach(0, -1) + reach(0, 1) };
+    }
+
+    it('gives every handle a target of 36 around its centre', () => {
+      const rect = { x: 300, y: 300, width: 200, height: 100 };
+      expect(hitTest(initialSel, { x: 300, y: 300 }, centred, bounds)).toEqual(outside);
+      for (const h of HANDLES) {
+        const { width, height } = targetSize(rect, h);
+        expect(Math.min(width, height), h).toBeGreaterThanOrEqual(TARGET - 1);
+      }
+      expect(at(rect, 282, 282)).toEqual(handle('nw'));
+      expect(at(rect, 281, 300)).toEqual(outside);
+      expect(at(rect, 400, 418)).toEqual(handle('s'));
+      expect(at(rect, 400, 419)).toEqual(outside);
+      expect(at(rect, 400, 382)).toEqual(inside);
+      expect(at(rect, 340, 310)).toEqual(inside);
+    });
+
+    it('gives the size that a smaller inner reach frees to the outside', () => {
+      const rect = { x: 300, y: 300, width: 200, height: 200 };
+      const shallow = { size: TARGET, maxReachInside: 9 };
+      expect(at(rect, 308, 400, shallow)).toEqual(handle('w'));
+      expect(at(rect, 309, 400, shallow)).toEqual(inside);
+      expect(at(rect, 273, 400, shallow)).toEqual(handle('w'));
+      expect(at(rect, 272, 400, shallow)).toEqual(outside);
+    });
+
+    it('moves the target inwards where the frame leaves no room outside', () => {
+      const full = { ...bounds };
+      for (const h of HANDLES) {
+        const { width, height } = targetSize(full, h);
+        expect(Math.min(width, height), h).toBeGreaterThanOrEqual(TARGET - 1);
+      }
+      expect(at(full, 35, 35)).toEqual(handle('nw'));
+      expect(at(full, 36, 36)).toEqual(inside);
+      expect(at({ x: 10, y: 300, width: 200, height: 200 }, 35, 400)).toEqual(handle('w'));
+      expect(at({ x: 10, y: 300, width: 200, height: 200 }, 36, 400)).toEqual(inside);
+    });
+
+    it('keeps the middle third for moving and returns the lost room outside', () => {
+      const small = { x: 300, y: 300, width: 30, height: 30 };
+      expect(at(small, 315, 309)).toEqual(handle('n'));
+      for (const p of [310, 315, 320]) expect(at(small, p, p), `${p}`).toEqual(inside);
+      expect(at(small, 315, 274)).toEqual(handle('n'));
+      expect(at(small, 315, 273)).toEqual(outside);
+      expect(at(small, 356, 356)).toEqual(handle('se'));
+      expect(at(small, 357, 356)).toEqual(outside);
+    });
+
+    it('can move a selection of any size and reach each of its handles', () => {
+      const origins = [0, 1, 17, 400];
+      const unreachable: string[] = [];
+      for (const origin of origins) {
+        for (let width = 2; width <= 120; width += 1) {
+          for (const height of [2, 3, 9, 30, 54, 120]) {
+            const rect = { x: origin, y: origin, width, height };
+            const middle = { x: origin + width / 2, y: origin + height / 2 };
+            const centre = at(rect, Math.round(middle.x), Math.round(middle.y));
+            if (centre.kind !== 'inside') unreachable.push(`move ${JSON.stringify(rect)}`);
+            for (const h of HANDLES) {
+              const point = handlePoint(rect, h);
+              const hit = at(rect, point.x, point.y);
+              if (hit.kind !== 'handle' || hit.handle !== h) {
+                unreachable.push(`${h} ${JSON.stringify(rect)}`);
+              }
+            }
+          }
+        }
+      }
+      expect(unreachable.slice(0, 5)).toEqual([]);
+    });
+
+    it('chooses the handle nearest to the pointer where targets overlap', () => {
+      const narrow = { x: 300, y: 300, width: 24, height: 200 };
+      expect(at(narrow, 312, 285)).toEqual(handle('n'));
+      expect(at(narrow, 304, 285)).toEqual(handle('nw'));
+      expect(at(narrow, 320, 285)).toEqual(handle('ne'));
+      expect(at(narrow, 290, 400)).toEqual(handle('w'));
+    });
   });
 });

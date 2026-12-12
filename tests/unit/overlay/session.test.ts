@@ -181,13 +181,29 @@ describe('overlay session', () => {
     expect(session.view.selection.rect).toEqual({ x: 17, y: 0, width: 103, height: 11 });
   });
 
-  it('grabs a handle within 9 css pixels at the monitor scale', async () => {
+  it('grabs a handle in a target of 36 css pixels at the monitor scale', async () => {
     const { session } = await withSelection();
-    session.pointerDown(at(69, 49));
-    expect(session.view.selection).toMatchObject({ phase: 'resizing', handle: 'se' });
-    session.pointerCancel();
-    session.pointerDown(at(70, 49));
+    for (const x of [50, 79]) {
+      session.pointerDown(at(x, 40));
+      expect(session.view.selection, `${x}`).toMatchObject({ phase: 'resizing', handle: 'se' });
+      session.pointerCancel();
+    }
+    session.pointerDown(at(79.5, 40));
     expect(session.view.selection.phase).toBe('creating');
+  });
+
+  it('keeps the area for drawing: handles reach 9 css pixels inside while a tool is active', async () => {
+    const { session } = await withSelection();
+    session.pointerDown(at(20, 25));
+    expect(session.view.selection).toMatchObject({ phase: 'resizing', handle: 'w' });
+    session.pointerCancel();
+    session.toggleTool('rect');
+    session.pointerDown(at(18.5, 25));
+    expect(session.view.selection).toMatchObject({ phase: 'resizing', handle: 'w' });
+    session.pointerCancel();
+    drag(session, [19, 25], [40, 30]);
+    expect(session.view.selection.rect).toEqual(selection);
+    expect(session.view.snapshot.shapeCount).toBe(1);
   });
 
   it('draws with an active tool, resizes on a handle and moves without a tool', async () => {
@@ -198,7 +214,7 @@ describe('overlay session', () => {
     drag(session, [60, 40], [70, 50]);
     expect(session.view.selection.rect).toEqual({ ...selection, width: 120, height: 80 });
     session.toggleTool('rect');
-    drag(session, [20, 20], [25, 20]);
+    drag(session, [40, 30], [45, 30]);
     expect(session.view.selection.rect).toEqual({ x: 30, y: 20, width: 120, height: 80 });
     session.undo();
     expect(session.view.snapshot.shapeCount).toBe(0);
@@ -360,7 +376,7 @@ describe('overlay session', () => {
     bridge.claim.mockRejectedValueOnce(new GlintError('internal', 'error.internal', {}));
     drag(session, [10, 10], [60, 40]);
     await vi.waitFor(() => expect(bridge.report).toHaveBeenCalledTimes(1));
-    drag(session, [70, 50], [79, 59]);
+    drag(session, [80, 50], [70, 59]);
     expect(bridge.claim).toHaveBeenCalledTimes(2);
   });
 

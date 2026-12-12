@@ -117,7 +117,8 @@ interface Run {
   remembered: ToolStateView;
 }
 
-const HANDLE_HIT_CSS_PX = 9;
+const HANDLE_TARGET_CSS_PX = 36;
+const REACH_WHILE_DRAWING_CSS_PX = 9;
 
 const handleCursors: Readonly<Record<Handle, string>> = {
   nw: 'nwse-resize',
@@ -584,7 +585,10 @@ export class OverlaySession {
   }
 
   private hit(run: Run, p: Pt): Hit {
-    return hitTest(this.current.selection, p, HANDLE_HIT_CSS_PX * run.event.monitor.scale);
+    const { scale } = run.event.monitor;
+    const maxReachInside = this.activeTool() ? REACH_WHILE_DRAWING_CSS_PX : HANDLE_TARGET_CSS_PX;
+    const target = { size: HANDLE_TARGET_CSS_PX * scale, maxReachInside: maxReachInside * scale };
+    return hitTest(this.current.selection, p, target, run.bounds);
   }
 
   private toImage(run: Run, input: PointerInput): Pt {
