@@ -10,6 +10,7 @@ pub mod hotkeys;
 pub mod i18n;
 pub mod logging;
 pub mod main_thread;
+pub mod overlay_renewal;
 pub mod paths;
 pub mod platform;
 pub mod protocol;

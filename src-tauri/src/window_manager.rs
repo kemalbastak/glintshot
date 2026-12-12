@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::channel;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -28,6 +29,8 @@ use crate::dto::{
 };
 use crate::events::{EventName, emit_to};
 use crate::main_thread::TauriMainThread;
+use crate::overlay_renewal::{OVERLAY_RENEWAL_DELAY, OverlayRenewal, RenewalTicket};
+use crate::scheduler::run_blocking;
 use crate::{managed_state, platform, tray};
 
 pub const QUICK_CARD_LABEL: &str = "quick-card";
@@ -45,6 +48,7 @@ pub enum OverlayShowStrategy {
 
 pub const OVERLAY_SHOW_STRATEGY: OverlayShowStrategy = OverlayShowStrategy::AlphaFade;
 pub const OVERLAY_READY_TIMEOUT: Duration = Duration::from_secs(1);
+const WINDOW_DESTROY_TIMEOUT: Duration = Duration::from_secs(2);
 
 pub trait WindowShell: Send + Sync {
     fn overlay_ready(&self, monitor: MonitorId);
@@ -211,6 +215,7 @@ pub struct WindowManager<R: Runtime> {
     card: Mutex<CardPlacement>,
     card_page: Mutex<CardPage>,
     readiness: OverlayReadiness,
+    renewal: OverlayRenewal,
 }
 
 fn tauri_failed(operation: &'static str) -> impl FnOnce(tauri::Error) -> UiError {
@@ -231,6 +236,24 @@ fn missing(label: String) -> UiError {
     UiError::WindowMissing { label }
 }
 
+fn destroy_and_wait<R: Runtime>(window: &WebviewWindow<R>) -> Result<(), UiError> {
+    let (destroyed, gone) = channel();
+    window.on_window_event(move |event| {
+        if let WindowEvent::Destroyed = event
+            && destroyed.send(()).is_err()
+        {
+            tracing::warn!(code = "overlay_destroyed_late");
+        }
+    });
+    window.destroy().map_err(tauri_failed("destroy_overlay"))?;
+    gone.recv_timeout(WINDOW_DESTROY_TIMEOUT).map_err(|error| {
+        tracing::warn!(code = "destroy_overlay_timeout", error = %error);
+        UiError::Tauri {
+            operation: "destroy_overlay",
+        }
+    })
+}
+
 fn primary_area(layout: &MonitorLayout) -> Option<LogicalRect> {
     let monitors = layout.monitors();
     monitors
@@ -249,6 +272,7 @@ impl<R: Runtime> WindowManager<R> {
             card: Mutex::new(CardPlacement::default()),
             card_page: Mutex::new(CardPage::default()),
             readiness: OverlayReadiness::default(),
+            renewal: OverlayRenewal::default(),
         }
     }
 
@@ -381,10 +405,51 @@ impl<R: Runtime> WindowManager<R> {
     }
 
     pub fn ensure_overlays(&self, layout: &MonitorLayout) -> Result<(), UiError> {
+        let _windows = self.renewal.hold_windows();
         for monitor in layout.monitors() {
             self.overlay(monitor)?;
         }
         Ok(())
+    }
+
+    fn schedule_overlay_renewal(&self) {
+        let Some(ticket) = self.renewal.ticket() else {
+            return;
+        };
+        let app = self.app.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(OVERLAY_RENEWAL_DELAY).await;
+            run_blocking("renew_overlays", move || {
+                if let Some(manager) = app.try_state::<Arc<WindowManager<R>>>() {
+                    manager.renew_overlays(ticket);
+                }
+            });
+        });
+    }
+
+    fn renew_overlays(&self, ticket: RenewalTicket) {
+        let Some(state) = managed_state(&self.app) else {
+            return;
+        };
+        self.renewal.redeem(ticket, || {
+            for monitor in state.driver.layout().monitors() {
+                if let Err(error) = self.renew_overlay(monitor) {
+                    tracing::warn!(
+                        code = "renew_overlay_failed",
+                        monitor = monitor.id.0,
+                        error = %error
+                    );
+                }
+            }
+        });
+    }
+
+    fn renew_overlay(&self, monitor: &MonitorInfo) -> Result<(), UiError> {
+        self.ensure_quick_card()?;
+        if let Some(window) = self.window(&overlay_label(monitor.id)) {
+            destroy_and_wait(&window)?;
+        }
+        self.create_overlay(monitor).map(|_| ())
     }
 
     fn quick_card(&self) -> Result<WebviewWindow<R>, UiError> {
@@ -547,13 +612,13 @@ impl<R: Runtime> UiPort for WindowManager<R> {
         let cursor = self.cursor_monitor(layout);
         let tools = self.tool_defaults();
         let platform_label = platform_name(current_platform());
+        let _windows = self.renewal.begin_capture();
         for meta in frames {
             let monitor = layout
                 .get(meta.monitor)
                 .ok_or_else(|| missing(overlay_label(meta.monitor)))?;
-            let created = self.window(&overlay_label(monitor.id)).is_none();
             let window = self.overlay(monitor)?;
-            if created && !self.readiness.wait(monitor.id, OVERLAY_READY_TIMEOUT) {
+            if !self.readiness.wait(monitor.id, OVERLAY_READY_TIMEOUT) {
                 tracing::warn!(code = "overlay_ready_timeout", monitor = monitor.id.0);
             }
             let rect = overlay_window_frame(monitor);
@@ -597,6 +662,7 @@ impl<R: Runtime> UiPort for WindowManager<R> {
     }
 
     fn close_overlays(&self, capture: CaptureId, reason: &CloseReason) -> Result<(), UiError> {
+        self.schedule_overlay_renewal();
         let overlays = self.overlays();
         let labels: Vec<String> = overlays.iter().map(|w| w.label().to_owned()).collect();
         self.on_main("close_overlays", move || {
@@ -617,6 +683,7 @@ impl<R: Runtime> UiPort for WindowManager<R> {
     }
 
     fn rebuild_overlays(&self, layout: &MonitorLayout, diff: &TopologyDiff) -> Result<(), UiError> {
+        let _windows = self.renewal.hold_windows();
         for id in &diff.removed {
             if let Some(window) = self.window(&overlay_label(*id)) {
                 window.destroy().map_err(tauri_failed("destroy_overlay"))?;

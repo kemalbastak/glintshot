@@ -363,7 +363,11 @@ describe('overlay session', () => {
     const { session } = await withSelection();
     session.captureEnded({ captureId: 3, reason: 'finished' });
     expect(session.view.capture).not.toBeNull();
+    const canvases = [...session.root.querySelectorAll('canvas')];
+    const pixels = () => canvases.map((canvas) => canvas.width * canvas.height);
+    expect(pixels()).toEqual([160 * 120]);
     session.captureEnded({ captureId: 4, reason: 'displayChanged' });
+    expect(pixels()).toEqual([0]);
     expect(frames.close).toHaveBeenCalledTimes(1);
     expect(session.view.capture).toBeNull();
     expect(session.view.selection.rect).toBeNull();
