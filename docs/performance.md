@@ -107,7 +107,7 @@ allocated.
 
 ## Spike S7: capability `windows` glob `overlay-*`
 
-Status: **pass (build part)**; the call from a real overlay webview follows with task 11.
+Status: **pass** (build part and call from a real overlay webview).
 Decision rule (technical design, Spikes): glob rejected → drop `overlay.json` and add the overlay
 capability at runtime per label with `Manager::add_capability`. The glob is accepted, so
 `src-tauri/capabilities/overlay.json` keeps `"windows": ["overlay-*"]` and no fallback is applied.
@@ -122,3 +122,132 @@ Method (2026-12-12, tauri 2.13.0, tauri-build 2.8.0): `build.rs` calls
 | `src-tauri/gen/schemas/acl-manifests.json` › `__app-acl__`                                           | 42 identifiers: `allow-<command-with-dashes>` and `deny-<command-with-dashes>` per command     |
 | `src-tauri/gen/schemas/capabilities.json` › `overlay.windows`                                        | `["overlay-*"]`                                                                                |
 | Runtime authority from `generate_context!(test = true)` under the mock runtime (`tests/commands.rs`) | `overlay-1` and `overlay-2` reach exactly the overlay commands; an unlisted label reaches none |
+| Real WKWebView, `overlay-1` (overlay harness below)                                                  | `app_info`, `overlay_ready`, `overlay_painted` and `overlay_finish` accepted                   |
+| Real WKWebView, `overlay-1`: `settings_get`, `quick_card_action`, `onboarding_close`                 | rejected, `Command … not allowed by ACL`                                                       |
+
+## Overlay harness for S2, S3, S4 and S7 (2026-12-12)
+
+The Screen Recording permission was not granted, so S2, S3, S4 and the runtime part of S7 ran in a
+temporary harness that is not in the repository. It was a release build of this app with the real
+`WindowManager`, driver, `glintshot://` protocol, commands, capabilities and bundled overlay page, on
+the two displays listed under S1. These parts were replaced: the capturer (synthetic frames with text
+and a noisy gradient, at each display's pixel size), permission, clipboard, sound, autostart and
+hotkey registration. The trigger was a direct `ControllerEvent::Trigger`.
+
+The numbers therefore leave out the hotkey delivery, the xcap capture and the colour conversion.
+
+## Spike S2: frame transport, raw RGBA or PNG-Fast
+
+Status: **measured, raw RGBA kept** (`FrameEncoding::Rgba8`). Decision rule: raw unless its p95 is more
+than 60 ms over the p95 of PNG-Fast. Raw is about 66 ms faster.
+
+Time from trigger to overlay reveal, both displays per capture, 100 captures per run after 3 warm-up
+captures, `AlphaFade`:
+
+| Encoding | Run | First reveal p50 ms | First reveal p95 ms | Last reveal p50 ms | Last reveal p95 ms | Last reveal max ms |
+| -------- | --- | ------------------- | ------------------- | ------------------ | ------------------ | ------------------ |
+| raw RGBA | 1   | 46.2                | 53.2                | 49.8               | 63.8               | 94.4               |
+| raw RGBA | 2   | 45.0                | 51.2                | 49.4               | 57.8               | 89.6               |
+| PNG-Fast | 1   | 108.2               | 119.6               | 123.8              | 135.8              | 176.0              |
+| PNG-Fast | 2   | 108.5               | 118.8               | 123.4              | 133.1              | 145.0              |
+
+Another harness process ran during part of PNG-Fast run 2; run 1 was undisturbed.
+
+## Spike S3: reveal strategy and cost of the single content layer
+
+### Reveal strategy
+
+Status: **measured, `AlphaFade` kept**; the check for a visible flash is pending (manual).
+
+| Strategy         | Result                                                                                                  |
+| ---------------- | ------------------------------------------------------------------------------------------------------- |
+| `AlphaFade`      | the alpha-0 webview paints and acknowledges; every S2 capture was revealed                              |
+| `ShowAfterPaint` | the first capture ends with `PaintTimeout` (3 of 3 runs): the hidden webview never acknowledges a paint |
+
+### Drawing cost (DEV-15)
+
+Status: **measured, one content layer kept, against the letter of the rule on display 1**. Decision
+rule: keep it if the p95 frame time while drawing is at most 16 ms. Display 1 measured 18 ms, but it
+measured the same 18 ms with nothing being drawn, so this metric shows the webview's frame pacing and
+cannot pass there. The time a frame needs was therefore measured as well, and it stays under 16 ms.
+
+A stroke of 2 000 points over a selection that covers almost the whole frame, 4 points per animation
+frame (500 frames). "Frame work" is the time from the start of the animation frame until the canvas is
+flushed with `getImageData`, over 120 frames at the end of the stroke. WebKit rounds to 1 ms.
+
+| Display         | Tool        | Interval idle p95 ms | Interval drawing p50 ms | Interval drawing p95 ms | Interval max ms | Frame work p95 ms | Frame work max ms |
+| --------------- | ----------- | -------------------- | ----------------------- | ----------------------- | --------------- | ----------------- | ----------------- |
+| 1 (3456 × 2234) | pen         | 18                   | 17                      | 18                      | 19              | 5                 | 5                 |
+| 1 (3456 × 2234) | highlighter | 18                   | 17                      | 18                      | 18              | 8                 | 8                 |
+| 5 (2560 × 1440) | pen         | 14                   | 14                      | 14                      | 16              | 4                 | 4                 |
+| 5 (2560 × 1440) | highlighter | 14                   | 14                      | 14                      | 15              | 5                 | 6                 |
+
+## Spike S4: idle memory
+
+Status: **idle after launch passes; memory after captures fails NFR-M1-5**. Decision rule: more than
+150 MB after 5 minutes idle → lazy overlays for the monitors without the cursor. The idle value is
+133.5 MB, so the rule is not triggered.
+
+`footprint` (`phys_footprint`) in MB, two overlays and the quick-card window, settings closed. The
+quick-card page did not exist yet, so its window was empty and the total will rise with task 12.
+
+| Moment                              | Rust core | GPU | Networking | Quick card | Overlay A | Overlay B | Total |
+| ----------------------------------- | --------- | --- | ---------- | ---------- | --------- | --------- | ----- |
+| Run 1: 5 min idle, no capture yet   | 20        | 14  | 5.5        | 13         | 48        | 33        | 133.5 |
+| Run 1: 10 captures, then 30 s       | 22        | 19  | 5.5        | 13         | 144       | 96        | 299.5 |
+| Run 2: 80 captures, then 10 s       | 66        | 19  | 5.5        | 13         | 178       | 87        | 368.5 |
+| Run 2: 80 captures, then 5 min idle | 21        | 19  | 5.5        | 13         | 179       | 102       | 339.5 |
+
+NFR-M1-5 wants memory back within 20 MB of the baseline after 10 captures. It stays 166 MB above.
+
+- It is not a growing leak: in run 2 the two overlays together used 246 MB after 10 captures, 244 after
+  20, 247 after 40 and 265 after 80.
+- It does not go back by itself within 5 minutes. The Rust core does return to its baseline.
+- Headless Playwright WebKit shows the same behaviour (24 MB before, 226 MB after 20 captures). There
+  the memory is in the category `WebKit malloc`. Freeing the pixel buffer on release, with
+  `ArrayBuffer.transfer(0)` or through a closed `MessagePort`, changed nothing.
+- Not tried: reloading or recreating the overlay webviews after a capture, and lazy overlays.
+
+## Spike S5: overlay over a native fullscreen app
+
+Status: **pending (manual)**. Default kept: `NSScreenSaverWindowLevel` with the collection flags.
+Decision rule: if it fails, try `CGShieldingWindowLevel`.
+
+1. Start the app as described under "Manual checks".
+2. Open Safari in native fullscreen and press ⌘⇧D. Repeat with Preview.
+3. Press ⌘⇧D again, change the Space while the overlay is open, then press Esc.
+
+| App     | Overlay covers the fullscreen app | Esc returns to the app | Space change |
+| ------- | --------------------------------- | ---------------------- | ------------ |
+| Safari  | pending                           | pending                | pending      |
+| Preview | pending                           | pending                | pending      |
+
+## NFR-M1-1: hotkey to painted overlay
+
+Status: **pending, needs instrumentation first**. The target is p95 ≤ 150 ms over 100 runs. The app
+cannot report it today: no code opens the span `hotkey` (`crates/glintshot-core/src/spans.rs`), and
+`src-tauri/src/logging.rs` does not log span durations. S2 covers only the part after the capture.
+
+| Runs    | p50 ms  | p95 ms  | Max ms  |
+| ------- | ------- | ------- | ------- |
+| pending | pending | pending | pending |
+
+## Manual checks for the overlay
+
+Start the app, then allow Glintshot (or the terminal that starts it) under System Settings › Privacy &
+Security › Screen Recording and start it again:
+
+```sh
+. "$HOME/.cargo/env" && export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer && pnpm tauri build --no-bundle && ./target/release/glintshot-app
+```
+
+| Check       | What to do                                                                                        | Result  |
+| ----------- | ------------------------------------------------------------------------------------------------- | ------- |
+| FR-M1-19    | The overlay covers the menu bar and the notch area, and the frozen frame lines up with the screen | pending |
+| S3 flash    | 20 captures on a dark and on a light desktop show no white or empty flash                         | pending |
+| FR-M1-34    | `İ ı ş ğ`, a Japanese IME phrase and an emoji look the same in the text tool and in the saved PNG | pending |
+| FR-M1-33    | In a saved PNG with a mosaic, the covered pixels cannot be recovered                              | pending |
+| M-EDIT-KEYS | ⌘C, ⌘V, ⌘X, ⌘A and ⌘Z work in the text-tool text area                                             | pending |
+| M-EDIT-KEYS | ⌘W, ⌘M and ⌘H do nothing while an overlay is open                                                 | pending |
+| M-EDIT-KEYS | ⌘A outside the text area does not select toolbar or hint text                                     | pending |
+| D-M1-8      | Two or three monitors, mixed scale, a monitor to the left of the primary one                      | pending |
