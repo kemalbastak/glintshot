@@ -157,8 +157,13 @@ export class KonvaRenderer {
   }
 
   private clipTo(region: Box | null): void {
-    const { width, height } = region ? roundBox(region) : { width: 0, height: 0 };
-    this.layer.clip({ x: 0, y: 0, width, height });
+    const size = region ? roundBox(region) : null;
+    this.layer.setAttrs({
+      clipX: size ? 0 : undefined,
+      clipY: size ? 0 : undefined,
+      clipWidth: size?.width,
+      clipHeight: size?.height,
+    });
   }
 
   private showRegion(): void {

@@ -84,6 +84,22 @@ function maxDelta(a: ArrayLike<number>, b: ArrayLike<number>): number {
   return delta;
 }
 
+function reversedCells(source: FramePixels, box: Box, block: number): FramePixels {
+  const data = new Uint8ClampedArray(source.data);
+  const last = block * block - 1;
+  const at = (x: number, y: number, n: number): number =>
+    ((y + Math.floor(n / block)) * source.width + x + (n % block)) * 4;
+  for (let y = box.y; y < box.y + box.height; y += block) {
+    for (let x = box.x; x < box.x + box.width; x += block) {
+      for (let n = 0; n <= last; n += 1) {
+        const from = at(x, y, last - n);
+        data.set(source.data.subarray(from, from + 4), at(x, y, n));
+      }
+    }
+  }
+  return { ...source, data };
+}
+
 const views: Viewport[] = [
   { zoom: 0.5, x: 0, y: 0 },
   { zoom: 0.5, x: 3.3, y: 1.7 },
@@ -142,6 +158,46 @@ describe('zoom', () => {
       [0, 0, 0, 0],
     ]);
   });
+
+  it('shows the whole frame again after a crop is undone', async () => {
+    const engine = await redacted();
+    const { renderer, shown } = screenOf(frame);
+    renderer.render(engine.doc, null);
+    const before = shown();
+    expect(pixel(before, 250, 180)).toEqual(pixel(frame, 250, 180));
+    engine.crop(boxOf(100, 60, 150, 100));
+    renderer.render(engine.doc, null);
+    expect(pixel(shown(), 250, 180)).toEqual([0, 0, 0, 0]);
+    engine.undo();
+    renderer.render(engine.doc, null);
+    expect(maxDelta(shown().data, before.data)).toBe(0);
+  });
+
+  it.fails(
+    'shows the same screen for two frames that differ only under a mosaic at the frame edge and at the crop edge',
+    () => {
+      const hidden = boxOf(0, 0, 48, 48);
+      const engine = editing(frame);
+      place(engine, 'mosaic', { x: 0, y: 0 }, { x: 48, y: 48 });
+      expect(engine.doc.shapes[0]).toMatchObject({ box: hidden, block: 12 });
+      const screens = [screenOf(frame), screenOf(reversedCells(frame, hidden, 12))] as const;
+      const between: Viewport[] = [
+        { zoom: 1, x: 0.5, y: 0.5 },
+        { zoom: 8, x: 4.5, y: 4.5 },
+        { zoom: 0.37, x: 11.4, y: 6.2 },
+      ];
+      const deltas = (): number[] => {
+        for (const { renderer } of screens) renderer.render(engine.doc, null);
+        return between.map((view) => {
+          for (const { renderer } of screens) renderer.setViewport(view);
+          return maxDelta(screens[0].shown().data, screens[1].shown().data);
+        });
+      };
+      expect(deltas()).toEqual([0, 0, 0]);
+      engine.crop(boxOf(24, 24, 150, 100));
+      expect(deltas()).toEqual([0, 0, 0]);
+    },
+  );
 
   it('lets no pixel under a mosaic through at its edges at any zoom', async () => {
     const engine = await redacted();
