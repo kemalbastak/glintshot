@@ -8,6 +8,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
 use glintshot_app::app_state::{AppState, StateParts, assemble_state};
+use glintshot_app::card_page::{CardPage, CardPageEvent, CardPageHold};
 use glintshot_app::commands::COMMANDS;
 use glintshot_app::paths::AppPaths;
 use glintshot_app::protocol::serve;
@@ -65,6 +66,7 @@ struct MockShell {
     calls: Mutex<Vec<String>>,
     folder: Mutex<Option<PathBuf>>,
     while_picking: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    card_page: Arc<Mutex<CardPage>>,
 }
 
 impl MockShell {
@@ -93,6 +95,14 @@ impl WindowShell for MockShell {
     fn quick_card_ready(&self) -> Result<(), UiError> {
         self.record("quick_card_ready".to_owned());
         Ok(())
+    }
+
+    fn quick_card_emptied(&self) {
+        self.record("quick_card_emptied".to_owned());
+    }
+
+    fn hold_quick_card(&self) -> CardPageHold {
+        CardPageHold::new(&self.card_page)
     }
 
     fn resize_quick_card(&self, size: LogicalSize) -> Result<(), UiError> {
@@ -1171,11 +1181,13 @@ fn only_the_quick_card_page_hides_its_window() {
         assert_eq!(error["code"], json!("invalid-input"), "{label}: {error}");
     }
     assert!(h.ui.quick_card_visible());
+    assert!(h.shell.calls().is_empty());
     assert_eq!(
         h.invoke("quick-card", "quick_card_hide", json!({})),
         Ok(Value::Null)
     );
     assert!(!h.ui.quick_card_visible());
+    assert_eq!(h.shell.calls(), ["quick_card_emptied"]);
 }
 
 #[test]
@@ -1367,6 +1379,38 @@ fn a_toast_that_expires_behind_the_folder_dialog_keeps_the_shot_until_it_closes(
         }
         assert!(h.state().shots.is_empty(), "{expected:?}");
     }
+}
+
+#[test]
+fn the_card_page_is_held_while_a_folder_action_runs() {
+    let h = harness(PermissionState::Granted);
+    let shot = h.insert_shot(5);
+    let action = Some(ToastAction::ChooseFolder { shot });
+    let toast = h
+        .state()
+        .toasts
+        .open(ToastKey::SaveFailed, BTreeMap::new(), action)
+        .0;
+    let page = Arc::clone(&h.shell.card_page);
+    page.lock().unwrap().open();
+    page.lock()
+        .unwrap()
+        .post(CardPageEvent::ShowToast(toast.clone()));
+    page.lock()
+        .unwrap()
+        .post(CardPageEvent::HideToast(toast.id));
+    let during = Arc::new(Mutex::new(None));
+    let (seen, held) = (Arc::clone(&during), Arc::clone(&page));
+    h.shell.while_picking(move || {
+        *seen.lock().unwrap() = Some(held.lock().unwrap().emptied());
+    });
+
+    let args = json!({"toastId": toast.id.0, "action": "chooseFolder"});
+    let outcome = h.invoke("quick-card", "toast_action", args).unwrap();
+
+    assert_eq!(outcome["kind"], json!("cancelled"));
+    assert_eq!(*during.lock().unwrap(), Some(None));
+    assert!(page.lock().unwrap().emptied().is_some());
 }
 
 #[test]

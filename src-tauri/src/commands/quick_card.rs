@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use glintshot_core::geometry::LogicalSize;
 use glintshot_core::shots::ShotId;
-use glintshot_core::ui_port::ToastId;
+use glintshot_core::ui_port::{ToastId, UiError};
 use tauri::{AppHandle, Manager, Runtime, WebviewWindow};
 
 use super::settings::{publish_settings, writable_folder};
@@ -98,9 +98,14 @@ pub async fn quick_card_layout<R: Runtime>(
 pub async fn quick_card_hide<R: Runtime>(window: WebviewWindow<R>) -> CommandResult<()> {
     require(&window, &[WindowKind::QuickCard])?;
     let ui = Arc::clone(&app_state(window.app_handle())?.ui);
-    blocking("quick_card_hide", move || ui.hide_quick_card())
-        .await?
-        .map_err(CommandError::from)
+    let shell = shell(window.app_handle())?;
+    blocking("quick_card_hide", move || {
+        ui.hide_quick_card()?;
+        shell.quick_card_emptied();
+        Ok(())
+    })
+    .await?
+    .map_err(|error: UiError| CommandError::from(error))
 }
 
 fn save_into_chosen<R: Runtime>(
@@ -137,9 +142,12 @@ pub async fn toast_action<R: Runtime>(
         .toasts
         .lease_shot(toast)
         .ok_or_else(CommandError::not_found)?;
-    blocking("toast_action", move || match shell.pick_folder()? {
-        None => Ok(ToastResultView::Cancelled),
-        Some(folder) => save_into_chosen(&app, toast, lease.shot(), &folder),
+    blocking("toast_action", move || {
+        let _hold = shell.hold_quick_card();
+        match shell.pick_folder()? {
+            None => Ok(ToastResultView::Cancelled),
+            Some(folder) => save_into_chosen(&app, toast, lease.shot(), &folder),
+        }
     })
     .await?
 }

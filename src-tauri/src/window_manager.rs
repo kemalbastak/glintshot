@@ -22,14 +22,14 @@ use tauri::{
 };
 use tauri_plugin_dialog::DialogExt;
 
-use crate::card_page::{CardPage, CardPageEvent};
+use crate::card_page::{CardPage, CardPageEvent, CardPageHold, EmptyPage};
 use crate::dto::{
     CaptureBeginEvent, CaptureEndEvent, FrameMetaView, MonitorView, QuickCardHideEvent,
     ToastHideEvent, ToastView, ToolDefaultsView, close_reason_name, platform_name,
 };
 use crate::events::{EventName, emit_to};
 use crate::main_thread::TauriMainThread;
-use crate::overlay_renewal::{OVERLAY_RENEWAL_DELAY, OverlayRenewal, RenewalTicket};
+use crate::overlay_renewal::{OverlayRenewal, RENEWAL_DELAY, RenewalTicket};
 use crate::scheduler::run_blocking;
 use crate::{managed_state, platform, tray};
 
@@ -53,6 +53,8 @@ const WINDOW_DESTROY_TIMEOUT: Duration = Duration::from_secs(2);
 pub trait WindowShell: Send + Sync {
     fn overlay_ready(&self, monitor: MonitorId);
     fn quick_card_ready(&self) -> Result<(), UiError>;
+    fn quick_card_emptied(&self);
+    fn hold_quick_card(&self) -> CardPageHold;
     fn resize_quick_card(&self, size: LogicalSize) -> Result<(), UiError>;
     fn ensure_overlays(&self, layout: &MonitorLayout) -> Result<(), UiError>;
     fn close_onboarding(&self) -> Result<(), UiError>;
@@ -213,7 +215,7 @@ pub struct WindowManager<R: Runtime> {
     app: AppHandle<R>,
     runner: TauriMainThread,
     card: Mutex<CardPlacement>,
-    card_page: Mutex<CardPage>,
+    card_page: Arc<Mutex<CardPage>>,
     readiness: OverlayReadiness,
     renewal: OverlayRenewal,
 }
@@ -242,14 +244,14 @@ fn destroy_and_wait<R: Runtime>(window: &WebviewWindow<R>) -> Result<(), UiError
         if let WindowEvent::Destroyed = event
             && destroyed.send(()).is_err()
         {
-            tracing::warn!(code = "overlay_destroyed_late");
+            tracing::warn!(code = "window_destroyed_late");
         }
     });
-    window.destroy().map_err(tauri_failed("destroy_overlay"))?;
+    window.destroy().map_err(tauri_failed("destroy_window"))?;
     gone.recv_timeout(WINDOW_DESTROY_TIMEOUT).map_err(|error| {
-        tracing::warn!(code = "destroy_overlay_timeout", error = %error);
+        tracing::warn!(code = "destroy_window_timeout", label = window.label(), error = %error);
         UiError::Tauri {
-            operation: "destroy_overlay",
+            operation: "destroy_window",
         }
     })
 }
@@ -270,7 +272,7 @@ impl<R: Runtime> WindowManager<R> {
             app,
             runner,
             card: Mutex::new(CardPlacement::default()),
-            card_page: Mutex::new(CardPage::default()),
+            card_page: Arc::default(),
             readiness: OverlayReadiness::default(),
             renewal: OverlayRenewal::default(),
         }
@@ -412,19 +414,48 @@ impl<R: Runtime> WindowManager<R> {
         Ok(())
     }
 
-    fn schedule_overlay_renewal(&self) {
-        let Some(ticket) = self.renewal.ticket() else {
-            return;
-        };
+    fn schedule_renewal(&self, op: &'static str, renew: impl FnOnce(&Self) + Send + 'static) {
         let app = self.app.clone();
         tauri::async_runtime::spawn(async move {
-            tokio::time::sleep(OVERLAY_RENEWAL_DELAY).await;
-            run_blocking("renew_overlays", move || {
+            tokio::time::sleep(RENEWAL_DELAY).await;
+            run_blocking(op, move || {
                 if let Some(manager) = app.try_state::<Arc<WindowManager<R>>>() {
-                    manager.renew_overlays(ticket);
+                    renew(&manager);
                 }
             });
         });
+    }
+
+    fn schedule_overlay_renewal(&self) {
+        if let Some(ticket) = self.renewal.ticket() {
+            self.schedule_renewal("renew_overlays", move |manager| {
+                manager.renew_overlays(ticket);
+            });
+        }
+    }
+
+    fn renew_quick_card(&self, empty: EmptyPage) {
+        let _windows = self.renewal.hold_windows();
+        if self.overlays().is_empty() || !self.card_page().begin_renewal(empty) {
+            return;
+        }
+        let renewed = self.replace_quick_card();
+        self.card_page().end_renewal();
+        if let Err(error) = renewed {
+            tracing::warn!(code = "renew_quick_card_failed", error = %error);
+        }
+    }
+
+    fn replace_quick_card(&self) -> Result<(), UiError> {
+        if let Some(window) = self.window(QUICK_CARD_LABEL)
+            && let Err(error) = destroy_and_wait(&window)
+        {
+            if self.window(QUICK_CARD_LABEL).is_some() {
+                self.open_card_page()?;
+            }
+            return Err(error);
+        }
+        self.create_quick_card().map(|_| ())
     }
 
     fn renew_overlays(&self, ticket: RenewalTicket) {
@@ -453,11 +484,15 @@ impl<R: Runtime> WindowManager<R> {
     }
 
     fn quick_card(&self) -> Result<WebviewWindow<R>, UiError> {
-        if let Some(window) = self.window(QUICK_CARD_LABEL) {
-            return Ok(window);
+        match self.window(QUICK_CARD_LABEL) {
+            Some(window) => Ok(window),
+            None => self.create_quick_card(),
         }
+    }
+
+    fn create_quick_card(&self) -> Result<WebviewWindow<R>, UiError> {
         let config = card_window_config();
-        *self.card_page() = CardPage::default();
+        self.card_page().restart();
         let window = WebviewWindowBuilder::new(
             &self.app,
             QUICK_CARD_LABEL,
@@ -547,7 +582,16 @@ impl<R: Runtime> WindowManager<R> {
         })
     }
 
+    fn open_card_page(&self) -> Result<(), UiError> {
+        let mut page = self.card_page();
+        page.open()
+            .iter()
+            .map(|event| self.emit_to_card_page(event))
+            .fold(Ok(()), Result::and)
+    }
+
     pub fn resize_quick_card(&self, size: LogicalSize) -> Result<(), UiError> {
+        self.card_page().laid_out();
         let primary = self.primary_work_area();
         let area = self
             .card()
@@ -732,31 +776,32 @@ impl<R: Runtime> UiPort for WindowManager<R> {
             placement.move_to(area);
             placement.shot = Some(view.shot_id);
         }
-        self.frame_card(place_quick_card(area, CARD_SIZE, CARD_MARGIN), false)?;
+        if self.card_page().expect_content() {
+            self.frame_card(place_quick_card(area, CARD_SIZE, CARD_MARGIN), false)?;
+        }
         self.post_to_card_page(CardPageEvent::ShowCard(view.clone()))
     }
 
     fn hide_quick_card_view(&self) -> Result<(), UiError> {
         let shot = self.card().shot.take();
-        let Some(window) = self.window(QUICK_CARD_LABEL) else {
-            return Ok(());
-        };
         if let Some(shot) = shot {
             self.post_to_card_page(CardPageEvent::HideCard(shot))?;
         }
-        self.hide_card_window("hide_quick_card_view", window)
+        match self.window(QUICK_CARD_LABEL) {
+            Some(window) => self.hide_card_window("hide_quick_card_view", window),
+            None => Ok(()),
+        }
     }
 
     fn toast(&self, spec: &ToastSpec, monitor: Option<&MonitorInfo>) -> Result<(), UiError> {
-        self.ensure_quick_card()?;
+        if self.card_page().expect_content() {
+            self.ensure_quick_card()?;
+        }
         self.card().request(monitor.map(usable_area));
         self.post_to_card_page(CardPageEvent::ShowToast(spec.clone()))
     }
 
     fn close_toast(&self, id: ToastId) -> Result<(), UiError> {
-        if self.window(QUICK_CARD_LABEL).is_none() {
-            return Ok(());
-        }
         self.post_to_card_page(CardPageEvent::HideToast(id))
     }
 
@@ -771,11 +816,20 @@ impl<R: Runtime> WindowShell for WindowManager<R> {
     }
 
     fn quick_card_ready(&self) -> Result<(), UiError> {
-        let mut page = self.card_page();
-        page.open()
-            .iter()
-            .map(|event| self.emit_to_card_page(event))
-            .fold(Ok(()), Result::and)
+        self.open_card_page()
+    }
+
+    fn quick_card_emptied(&self) {
+        let emptied = self.card_page().emptied();
+        if let Some(empty) = emptied {
+            self.schedule_renewal("renew_quick_card", move |manager| {
+                manager.renew_quick_card(empty);
+            });
+        }
+    }
+
+    fn hold_quick_card(&self) -> CardPageHold {
+        CardPageHold::new(&self.card_page)
     }
 
     fn resize_quick_card(&self, size: LogicalSize) -> Result<(), UiError> {
@@ -802,6 +856,7 @@ impl<R: Runtime> WindowShell for WindowManager<R> {
     }
 
     fn pick_folder(&self) -> Result<Option<PathBuf>, UiError> {
+        let _hold = self.hold_quick_card();
         platform::activate_app(&self.app)?;
         match self.app.dialog().file().blocking_pick_folder() {
             None => Ok(None),
@@ -979,6 +1034,79 @@ mod tests {
         };
         manager.toast(&toast, Some(&next)).unwrap();
         assert_eq!(manager.card().present(area), Some(next.logical));
+    }
+
+    #[cfg(feature = "test-harness")]
+    #[test]
+    fn cards_and_toasts_wait_without_a_window_while_the_card_page_is_renewed() {
+        use std::collections::BTreeMap;
+
+        use glintshot_core::capture::controller::ToastKey;
+        use glintshot_core::quick_card::CardStatus;
+
+        let app = tauri::test::mock_app();
+        let manager = WindowManager::new(app.handle().clone());
+        let screen = monitor(2, 1728.0, 800.0, 600.0, 1.0);
+        let card = |shot| QuickCardView {
+            shot_id: ShotId(shot),
+            width: 2,
+            height: 1,
+            status: CardStatus::Copied,
+        };
+        let toast = |id| ToastSpec {
+            id: ToastId(id),
+            key: ToastKey::CaptureFailed,
+            params: BTreeMap::new(),
+            action: None,
+        };
+        let empty = {
+            let mut page = manager.card_page();
+            page.open();
+            page.post(CardPageEvent::ShowCard(card(1)));
+            page.post(CardPageEvent::HideCard(ShotId(1)));
+            page.emptied().unwrap()
+        };
+        assert!(manager.card_page().begin_renewal(empty));
+
+        manager.show_quick_card(&card(2), &screen).unwrap();
+        manager.hide_quick_card_view().unwrap();
+        manager.show_quick_card(&card(3), &screen).unwrap();
+        manager.toast(&toast(1), None).unwrap();
+        manager.toast(&toast(2), None).unwrap();
+        manager.close_toast(ToastId(1)).unwrap();
+
+        assert!(manager.window(QUICK_CARD_LABEL).is_none());
+        assert_eq!(
+            manager.card_page().open(),
+            [
+                CardPageEvent::ShowCard(card(3)),
+                CardPageEvent::ShowToast(toast(2)),
+            ]
+        );
+        assert_eq!(manager.card().present(None), Some(screen.logical));
+    }
+
+    #[cfg(feature = "test-harness")]
+    #[test]
+    fn a_folder_action_holds_the_card_page() {
+        let app = tauri::test::mock_app();
+        let manager = WindowManager::new(app.handle().clone());
+        let used = || {
+            let mut page = manager.card_page();
+            page.open();
+            page.post(CardPageEvent::ShowToast(ToastSpec {
+                id: ToastId(1),
+                key: glintshot_core::capture::controller::ToastKey::SaveFailed,
+                params: std::collections::BTreeMap::new(),
+                action: None,
+            }));
+            page.post(CardPageEvent::HideToast(ToastId(1)));
+            page.emptied()
+        };
+        let hold = manager.hold_quick_card();
+        assert_eq!(used(), None);
+        drop(hold);
+        assert!(used().is_some());
     }
 
     #[test]
