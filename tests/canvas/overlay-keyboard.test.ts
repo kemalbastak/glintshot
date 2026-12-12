@@ -19,6 +19,7 @@ const at = (clientX: number, clientY: number) => ({
 });
 
 const TOOL_NAMES = [
+  'Select',
   'Rectangle',
   'Ellipse',
   'Line',
@@ -28,6 +29,7 @@ const TOOL_NAMES = [
   'Mosaic',
   'Text',
   'Numbered step',
+  'Insert image',
 ];
 
 let session: OverlaySession;
@@ -59,14 +61,19 @@ describe('overlay keyboard path', () => {
   it('reaches every enabled toolbar control with Tab and shows the focus ring', async () => {
     const reached: string[] = [];
     const withoutRing: string[] = [];
-    for (let step = 0; step < 14; step += 1) {
+    const tooSmall: string[] = [];
+    for (let step = 0; step < 16; step += 1) {
       await userEvent.tab();
       reached.push(focusedName());
-      const { outlineStyle, outlineWidth } = getComputedStyle(document.activeElement as Element);
+      const focused = document.activeElement as Element;
+      const { outlineStyle, outlineWidth } = getComputedStyle(focused);
       if (outlineStyle !== 'solid' || outlineWidth !== '2px') withoutRing.push(focusedName());
+      const { width, height } = focused.getBoundingClientRect();
+      if (width < 36 || height < 36) tooSmall.push(focusedName());
     }
     expect(reached).toEqual(['Cancel', ...TOOL_NAMES, 'Color and stroke', 'Save', 'Copy', 'Done']);
     expect(withoutRing).toEqual([]);
+    expect(tooSmall).toEqual([]);
   });
 
   it('reaches every popover control with Tab and closes the popover behind the focus', async () => {

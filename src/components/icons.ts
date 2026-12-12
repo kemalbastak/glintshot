@@ -24,6 +24,7 @@ const circle = (cx: number, cy: number, r: number): IconShape => ({
 
 export const icons = {
   cancel: [circle(12, 12, 9), path('M9 9l6 6M15 9l-6 6')],
+  select: [path('M5 3l14 8-6 2-2 6z')],
   rect: [rect(4, 5, 16, 14, { rx: '1.5' })],
   ellipse: [{ tag: 'ellipse', attrs: { cx: '12', cy: '12', rx: '9', ry: '6' } }],
   line: [path('M5 19L19 5')],

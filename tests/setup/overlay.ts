@@ -1,5 +1,6 @@
 import { mockConvertFileSrc } from '@tauri-apps/api/mocks';
 import { vi } from 'vitest';
+import { GlintError } from '../../src/ipc/errors';
 import type { CaptureBeginEvent, ToolDefaultsView } from '../../src/ipc/types';
 import { OverlaySession, type OverlayBridge } from '../../src/windows/overlay/session';
 
@@ -53,6 +54,9 @@ export function fakeBridge() {
     painted: vi.fn<OverlayBridge['painted']>().mockResolvedValue(undefined),
     cancel: vi.fn<OverlayBridge['cancel']>().mockResolvedValue(undefined),
     finish: vi.fn<OverlayBridge['finish']>().mockResolvedValue({ shotId: 9 }),
+    pickImage: vi
+      .fn<OverlayBridge['pickImage']>()
+      .mockRejectedValue(new GlintError('dialog-cancelled', 'error.dialog-cancelled', {})),
     claim: vi.fn<OverlayBridge['claim']>().mockResolvedValue(undefined),
     rememberTool: vi.fn<OverlayBridge['rememberTool']>().mockResolvedValue(undefined),
     report: vi.fn<OverlayBridge['report']>(),

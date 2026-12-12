@@ -76,12 +76,18 @@ function cssLength(logical: number, scale: number): number {
   return css * scale < physical ? css * (1 + Number.EPSILON) : css;
 }
 
-export function stageGeometry(m: { logicalWidth: number; logicalHeight: number; scale: number }): {
+export interface StageGeometry {
   cssWidth: number;
   cssHeight: number;
   pixelRatio: number;
   contentScale: number;
-} {
+}
+
+export function stageGeometry(m: {
+  logicalWidth: number;
+  logicalHeight: number;
+  scale: number;
+}): StageGeometry {
   if (!(m.scale > 0)) throw new RangeError(`scale ${m.scale}`);
   return {
     cssWidth: cssLength(m.logicalWidth, m.scale),

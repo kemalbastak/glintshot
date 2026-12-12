@@ -1,0 +1,110 @@
+import { clearMocks, mockConvertFileSrc } from '@tauri-apps/api/mocks';
+import Konva from 'konva';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Box, FramePixels } from '../../src/annotation';
+import { copyRows } from '../../src/annotation/mosaic';
+import type { OverlaySession } from '../../src/windows/overlay/session';
+import { frameCanvas, noiseFrame, pixel, samePixels } from '../setup/canvas';
+import { beginEvent, makeSession } from '../setup/overlay';
+
+const frame = noiseFrame(160, 120, 5);
+const picture = noiseFrame(40, 30, 9);
+const selection: Box = { x: 20, y: 20, width: 100, height: 60 };
+const pictureBox: Box = { x: 50, y: 35, width: 40, height: 30 };
+const mosaicBox: Box = { x: 70, y: 40, width: 40, height: 30 };
+
+type Exported = { data: Uint8Array; width: number };
+
+let session: OverlaySession;
+let bridge: ReturnType<typeof makeSession>['bridge'];
+
+const at = (x: number, y: number) => ({
+  clientX: x / 2,
+  clientY: y / 2,
+  shiftKey: false,
+  altKey: false,
+  metaKey: false,
+  ctrlKey: false,
+});
+
+function drag(box: Box): void {
+  session.pointerDown(at(box.x, box.y));
+  session.pointerMove(at(box.x + box.width, box.y + box.height));
+  session.pointerUp(at(box.x + box.width, box.y + box.height));
+}
+
+async function encodedPicture(): Promise<ArrayBuffer> {
+  const blob = await new Promise<Blob | null>((resolve) =>
+    frameCanvas(picture).toBlob(resolve, 'image/png'),
+  );
+  if (!blob) throw new Error('png encoding failed');
+  return blob.arrayBuffer();
+}
+
+async function exported(): Promise<Exported> {
+  await session.finish('copy');
+  const [meta, data] = bridge.finish.mock.calls[0] ?? [];
+  if (!meta || !data) throw new Error('nothing was exported');
+  return { data, width: meta.width };
+}
+
+function contentOnScreen(): Exported {
+  for (const layer of Konva.stages.at(-1)?.getLayers() ?? []) layer.draw();
+  const canvas = session.root.querySelector('canvas');
+  const image = canvas?.getContext('2d')?.getImageData(0, 0, canvas.width, canvas.height);
+  if (!image) throw new Error('nothing is on the screen');
+  return { data: new Uint8Array(image.data), width: image.width };
+}
+
+function pictureOnFrame(): FramePixels {
+  const data = new Uint8ClampedArray(frame.data);
+  for (let y = 0; y < picture.height; y += 1) {
+    for (let x = 0; x < picture.width; x += 1) {
+      const to = (pictureBox.y + y) * frame.width + pictureBox.x + x;
+      data.set(pixel(picture, x, y), to * 4);
+    }
+  }
+  return { ...frame, data };
+}
+
+beforeEach(async () => {
+  mockConvertFileSrc('macos');
+  vi.stubGlobal('fetch', () => Promise.resolve(new Response(new Uint8Array(frame.data))));
+  ({ session, bridge } = makeSession());
+  await session.begin(beginEvent());
+  drag(selection);
+  bridge.pickImage.mockResolvedValueOnce(await encodedPicture());
+  await session.insertImage();
+  expect(session.view.snapshot).toMatchObject({ shapeCount: 1, tool: 'select' });
+});
+
+afterEach(() => {
+  session.end();
+  vi.unstubAllGlobals();
+  clearMocks();
+});
+
+describe('an image in the overlay', () => {
+  it('is exported pixel by pixel over the captured frame', async () => {
+    const expected = new Uint8Array(copyRows(pictureOnFrame(), selection));
+    expect((await exported()).data).toEqual(expected);
+  });
+
+  it('is shown while the handles stay out of the content', () => {
+    expect(session.root.querySelectorAll('canvas')).toHaveLength(2);
+    expect(contentOnScreen().data).toEqual(new Uint8Array(pictureOnFrame().data));
+  });
+
+  it('keeps no pixel under a mosaic, on screen and in the export', async () => {
+    session.toggleTool('mosaic');
+    drag(mosaicBox);
+    expect(session.view.snapshot.shapeCount).toBe(2);
+    const screen = contentOnScreen();
+    const image = await exported();
+    for (const hidden of [pictureOnFrame(), frame]) {
+      expect(samePixels(screen, hidden, mosaicBox)).toEqual([]);
+      const cut = { data: copyRows(hidden, selection), width: selection.width };
+      expect(samePixels(image, cut, mosaicBox, selection)).toEqual([]);
+    }
+  });
+});

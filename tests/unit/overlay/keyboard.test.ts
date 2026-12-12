@@ -141,6 +141,17 @@ describe('overlay keyboard', () => {
     expect(press('a', meta)).toEqual({ kind: 'none' });
   });
 
+  it('deletes with a bare Delete or Backspace and only with a selection', () => {
+    for (const name of ['Delete', 'Backspace']) {
+      expect(press(name)).toEqual({ kind: 'delete' });
+      expect(press(name, {}, { rect: null })).toEqual({ kind: 'none' });
+      expect(press(name, {}, { textFocused: true })).toEqual({ kind: 'none' });
+      for (const mod of ['shiftKey', 'altKey', 'metaKey', 'ctrlKey']) {
+        expect(press(name, { [mod]: true }), mod).toEqual({ kind: 'none' });
+      }
+    }
+  });
+
   it('offers no selection command without a selection', () => {
     for (const [name, mods] of [
       ['Enter', {}],

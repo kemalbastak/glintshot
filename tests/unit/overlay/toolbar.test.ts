@@ -32,6 +32,7 @@ describe('inline toolbar', () => {
     const names = wrapper.findAll('button').map((button) => accessibleName(button.element));
     expect(names).toEqual([
       'Cancel',
+      'Select',
       'Rectangle',
       'Ellipse',
       'Line',
@@ -41,6 +42,7 @@ describe('inline toolbar', () => {
       'Mosaic',
       'Text',
       'Numbered step',
+      'Insert image',
       'Color and stroke',
       'Undo',
       'Save',
@@ -50,6 +52,7 @@ describe('inline toolbar', () => {
     const turkish = toolbar({}, 'tr').findAll('button');
     expect(turkish.map((button) => accessibleName(button.element))).toEqual([
       'İptal',
+      'Seç',
       'Dikdörtgen',
       'Elips',
       'Çizgi',
@@ -59,6 +62,7 @@ describe('inline toolbar', () => {
       'Mozaik',
       'Metin',
       'Numaralı adım',
+      'Resim ekle',
       'Renk ve kalınlık',
       'Geri al',
       'Kaydet',
@@ -84,6 +88,8 @@ describe('inline toolbar', () => {
     const wrapper = toolbar({ tool: 'arrow' });
     const pressed = wrapper.findAll('[aria-pressed="true"]');
     expect(pressed.map((button) => button.attributes('aria-label'))).toEqual(['Arrow']);
+    expect(wrapper.get('[aria-label="Select"]').attributes('aria-pressed')).toBe('false');
+    expect(wrapper.get('[aria-label="Insert image"]').attributes('aria-pressed')).toBeUndefined();
     expect(wrapper.get('[aria-label="Undo"]').attributes('disabled')).toBeDefined();
     const undoable = toolbar({ canUndo: true });
     expect(undoable.get('[aria-label="Undo"]').attributes('disabled')).toBeUndefined();
@@ -91,14 +97,14 @@ describe('inline toolbar', () => {
 
   it('emits one intent per control', async () => {
     const wrapper = toolbar({ canUndo: true });
-    for (const name of ['Cancel', 'Mosaic', 'Undo', 'Save', 'Copy']) {
+    for (const name of ['Cancel', 'Select', 'Mosaic', 'Insert image', 'Undo', 'Save', 'Copy']) {
       await wrapper.get(`[aria-label="${name}"]`).trigger('click');
     }
     const buttons = wrapper.findAll('button');
     await buttons[buttons.length - 1]?.trigger('click');
     expect(wrapper.emitted()).toMatchObject({
       cancel: [[]],
-      tool: [['mosaic']],
+      tool: [['select'], ['mosaic'], ['image']],
       undo: [[]],
       finish: [['save'], ['copy'], ['done']],
     });

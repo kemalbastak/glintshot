@@ -17,6 +17,7 @@ const bridge: OverlayBridge = {
     await invokeCommand('overlay_cancel', { captureId });
   },
   finish: finishCapture,
+  pickImage: () => invokeCommand('insert_image_pick', {}),
   async claim(captureId, monitorId) {
     await invokeCommand('overlay_claim_selection', { captureId, monitorId });
   },

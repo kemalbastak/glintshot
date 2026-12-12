@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n';
 import Button from '../../../components/Button.vue';
 import IconButton from '../../../components/IconButton.vue';
 import ColorStrokePopover from '../../../annotation-ui/ColorStrokePopover.vue';
+import { toolItems } from '../../../annotation-ui/toolbar-items';
 import type { Box, EngineSnapshot, StrokeLevel, ToolId } from '../../../annotation';
 import type { FinishAction } from '../../../ipc/types';
 import { OVERLAY_TOOLS } from '../selection/keyboard';
@@ -38,11 +39,11 @@ const position = computed(() => pxStyle(placeToolbar(props.selection, size.value
     <IconButton icon="cancel" :label="t('overlay.cancel')" @click="$emit('cancel')" />
     <span class="separator" aria-hidden="true" />
     <IconButton
-      v-for="tool in OVERLAY_TOOLS"
+      v-for="{ tool, pressed } in toolItems(OVERLAY_TOOLS, snapshot.tool)"
       :key="tool"
       :icon="tool"
       :label="t(`tool.${tool}`)"
-      :pressed="snapshot.tool === tool"
+      :pressed="pressed"
       @click="$emit('tool', tool)"
     />
     <span class="separator" aria-hidden="true" />

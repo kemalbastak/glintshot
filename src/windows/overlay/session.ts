@@ -1,6 +1,8 @@
 import Konva from 'konva';
 import {
   AnnotationEngine,
+  AssetStore,
+  ChromeRenderer,
   KonvaRenderer,
   PALETTE,
   TextEditorOverlay,
@@ -20,6 +22,7 @@ import type {
   StrokeLevel,
   ToolId,
 } from '../../annotation';
+import { insertImage, insertProblem } from '../../annotation-ui/insert-image';
 import { toGlintError, type GlintError } from '../../ipc/errors';
 import { onEvent } from '../../ipc/events';
 import { frameUrl } from '../../ipc/frame-url';
@@ -42,7 +45,7 @@ import {
   pressesLetter,
   type OverlayKey,
 } from './selection/keyboard';
-import { stageGeometry } from './selection/placement';
+import { stageGeometry, type StageGeometry } from './selection/placement';
 import {
   clearSel,
   hitTest,
@@ -61,6 +64,7 @@ export interface OverlayBridge {
   painted(captureId: number, monitorId: number): Promise<void>;
   cancel(captureId: number): Promise<void>;
   finish(meta: FinishMetaView, rgba: Uint8Array, exportMs: number): Promise<FinishOutcomeView>;
+  pickImage(): Promise<ArrayBuffer>;
   claim(captureId: number, monitorId: number): Promise<void>;
   rememberTool(state: ToolStateView): Promise<void>;
   report(error: GlintError): void;
@@ -116,10 +120,13 @@ interface Run {
   readonly event: CaptureBeginEvent;
   readonly bounds: Box;
   readonly engine: AnnotationEngine;
+  readonly assets: AssetStore;
   readonly stage: Konva.Stage;
+  readonly geometry: StageGeometry;
   readonly renderer: KonvaRenderer;
   readonly text: TextEditorOverlay;
   readonly layers: readonly HTMLElement[];
+  chrome: ChromeRenderer | null;
   textArea: HTMLTextAreaElement | null;
   frame: LoadedFrame | null;
   drag: 'none' | 'select' | 'draw';
@@ -128,6 +135,7 @@ interface Run {
   hovered: WindowRectView | null;
   pickedWindow: Box | null;
   ownsSelection: boolean;
+  inserting: boolean;
   finish: 'open' | 'exporting' | 'sent';
   cancelling: boolean;
   remembered: ToolStateView;
@@ -149,6 +157,7 @@ const handleCursors: Readonly<Record<Handle, string>> = {
 
 function cursorFor(hit: Hit, tool: ToolId | null): string {
   if (hit.kind === 'handle') return handleCursors[hit.handle];
+  if (tool === 'select') return 'default';
   return hit.kind === 'inside' && !tool ? 'move' : 'crosshair';
 }
 
@@ -217,6 +226,13 @@ function twoAnimationFrames(): Promise<void> {
 
 function offscreenStage(width: number, height: number): Konva.Stage {
   return new Konva.Stage({ container: document.createElement('div'), width, height });
+}
+
+function addLayer(stage: Konva.Stage, { contentScale, pixelRatio }: StageGeometry): Konva.Layer {
+  const layer = new Konva.Layer({ listening: false, scaleX: contentScale, scaleY: contentScale });
+  layer.getCanvas().setPixelRatio(pixelRatio);
+  stage.add(layer);
+  return layer;
 }
 
 function fillLayer(root: HTMLElement): HTMLElement {
@@ -302,7 +318,9 @@ export class OverlaySession {
     run.engine.dispose();
     run.text.close();
     run.renderer.destroy();
+    run.chrome?.destroy();
     run.stage.destroy();
+    run.assets.dispose();
     run.frame?.release();
     for (const layer of run.layers) layer.remove();
     this.update(idleView);
@@ -343,6 +361,7 @@ export class OverlaySession {
           doc: run.engine.doc,
           scale: run.event.monitor.scale,
           retina2x: run.event.tools.saveRetina2x,
+          assets: run.assets,
         },
         offscreenStage,
       );
@@ -380,9 +399,28 @@ export class OverlaySession {
     }
   }
 
+  async insertImage(): Promise<void> {
+    const run = this.interactive();
+    const { rect } = this.current.selection;
+    if (!run || !rect || run.inserting) return;
+    run.inserting = true;
+    this.dismissInsertProblem();
+    try {
+      const bytes = await this.bridge.pickImage();
+      if (this.interactive() !== run || !this.current.selection.rect) return;
+      await insertImage(run, bytes, () => this.current.selection.rect ?? rect);
+    } catch (error) {
+      const problem = insertProblem(error);
+      if (problem && this.run === run) this.showError(run, problem);
+    } finally {
+      run.inserting = false;
+    }
+  }
+
   pointerDown(input: PointerInput): void {
     const run = this.interactive();
     if (!run) return;
+    this.dismissInsertProblem();
     const p = this.trackPointer(run, input);
     const { selection } = this.current;
     const hit = this.hit(run, p);
@@ -482,6 +520,10 @@ export class OverlaySession {
   }
 
   toggleTool(tool: ToolId): void {
+    if (tool === 'image') {
+      void this.insertImage();
+      return;
+    }
     const engine = this.interactive()?.engine;
     engine?.setTool(engine.snapshot.tool === tool ? null : tool);
   }
@@ -514,13 +556,8 @@ export class OverlaySession {
       height: geometry.cssHeight,
       listening: false,
     });
-    const layer = new Konva.Layer({
-      listening: false,
-      scaleX: geometry.contentScale,
-      scaleY: geometry.contentScale,
-    });
-    layer.getCanvas().setPixelRatio(geometry.pixelRatio);
-    stage.add(layer);
+    const layer = addLayer(stage, geometry);
+    const assets = new AssetStore();
     const bounds = { x: 0, y: 0, width: frame.width, height: frame.height };
     const { tool, color, stroke, fontSizePt, mosaicIntensity } = tools;
     const engine = new AnnotationEngine({
@@ -528,16 +565,20 @@ export class OverlaySession {
       bounds,
       tool,
       style: { color, stroke, fontSizePt, mosaicIntensity },
+      assets,
     });
     const text = new TextEditorOverlay(textHost);
     const run: Run = {
       event,
       bounds,
       engine,
+      assets,
       stage,
-      renderer: new KonvaRenderer(layer, { scale: monitor.scale }),
+      geometry,
+      renderer: new KonvaRenderer(layer, { scale: monitor.scale, assets }),
       text,
       layers: [container, textHost],
+      chrome: null,
       textArea: null,
       frame: null,
       drag: 'none',
@@ -546,6 +587,7 @@ export class OverlaySession {
       hovered: null,
       pickedWindow: null,
       ownsSelection: false,
+      inserting: false,
       finish: 'open',
       cancelling: false,
       remembered: { tool, color, stroke },
@@ -564,10 +606,21 @@ export class OverlaySession {
     preview: ShapePreview | null,
   ): void {
     run.renderer.render(doc, preview);
+    this.renderChrome(run, preview);
     this.syncTextEditor(run, snapshot);
     if (sameSnapshot(snapshot, this.current.snapshot)) return;
     this.update({ snapshot });
     this.rememberTool(run, snapshot);
+  }
+
+  private renderChrome(run: Run, preview: ShapePreview | null): void {
+    const { doc, snapshot } = run.engine;
+    const selected = this.current.selection.rect ? snapshot.selected : null;
+    if (selected === null && !run.chrome) return;
+    run.chrome ??= new ChromeRenderer(addLayer(run.stage, run.geometry), {
+      scale: run.event.monitor.scale,
+    });
+    run.chrome.render(doc, preview, selected);
   }
 
   private syncTextEditor(run: Run, snapshot: EngineSnapshot): void {
@@ -635,8 +688,11 @@ export class OverlaySession {
       run.engine.undo();
     } else if (action.kind === 'redo') {
       run.engine.redo();
+    } else if (action.kind === 'delete') {
+      run.engine.deleteSelected();
     } else if (action.kind === 'tool') {
-      run.engine.setTool(action.tool);
+      if (action.tool === 'image') void this.insertImage();
+      else run.engine.setTool(action.tool);
     }
   }
 
@@ -665,7 +721,9 @@ export class OverlaySession {
 
   private setSelection(selection: SelState): void {
     this.update({ selection, pointer: null });
-    if (this.run) this.refreshHover(this.run);
+    if (!this.run) return;
+    this.refreshHover(this.run);
+    this.renderChrome(this.run, null);
   }
 
   private setMode(run: Run, mode: OverlayMode): void {
@@ -712,6 +770,10 @@ export class OverlaySession {
     }
     run.pickedWindow = boxOf(picked);
     this.setSelection({ ...initialSel, phase: 'selected', rect: run.pickedWindow });
+  }
+
+  private dismissInsertProblem(): void {
+    if (this.current.error?.code === 'image-invalid') this.update({ error: null });
   }
 
   private showError(run: Run, cause: unknown): void {

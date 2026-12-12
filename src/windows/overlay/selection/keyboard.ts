@@ -1,5 +1,6 @@
 import { isRedo, isUndo, toolForKey } from '../../../annotation';
 import type { Box, KeyLike, Platform, ToolId, ToolKeys } from '../../../annotation';
+import type { ToolbarTool } from '../../../annotation-ui/toolbar-items';
 import type { OverlayMode } from '../../../ipc/types';
 import { MIN_SELECTION_PX, moveWithin } from './selection-machine';
 
@@ -9,6 +10,7 @@ export type OverlayKey =
   | { kind: 'copy' }
   | { kind: 'undo' }
   | { kind: 'redo' }
+  | { kind: 'delete' }
   | { kind: 'toggle-mode' }
   | { kind: 'area-mode' }
   | { kind: 'deselect-tool' }
@@ -29,6 +31,7 @@ export interface OverlayKeyContext {
 }
 
 export const OVERLAY_TOOLS = [
+  'select',
   'rect',
   'ellipse',
   'line',
@@ -38,7 +41,8 @@ export const OVERLAY_TOOLS = [
   'mosaic',
   'text',
   'step',
-] as const satisfies readonly ToolId[];
+  'image',
+] as const satisfies readonly ToolbarTool[];
 
 export const UNDO_LETTER = 'Z';
 export const COPY_LETTER = 'C';
@@ -96,8 +100,12 @@ function offeredKeys(keys: ToolKeys): ToolKeys {
   return Object.fromEntries(OVERLAY_TOOLS.map((tool) => [tool, keys[tool]]));
 }
 
-function isBareSpace(e: KeyLike): boolean {
-  return e.key === ' ' && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey;
+function isBare(e: KeyLike): boolean {
+  return !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey;
+}
+
+function isDelete(e: KeyLike): boolean {
+  return (e.key === 'Delete' || e.key === 'Backspace') && isBare(e);
 }
 
 function escapeStep(ctx: OverlayKeyContext): OverlayKey {
@@ -111,8 +119,9 @@ export function overlayKey(e: KeyLike, ctx: OverlayKeyContext): OverlayKey {
   if (e.key === 'Escape') return escapeStep(ctx);
   if (isUndo(e, ctx.platform)) return { kind: 'undo' };
   if (isRedo(e, ctx.platform)) return { kind: 'redo' };
-  if (!ctx.rect) return isBareSpace(e) ? { kind: 'toggle-mode' } : NONE;
+  if (!ctx.rect) return e.key === ' ' && isBare(e) ? { kind: 'toggle-mode' } : NONE;
   if (e.key === 'Enter') return { kind: 'confirm' };
+  if (isDelete(e)) return { kind: 'delete' };
   if (isCopy(e, ctx.platform)) return { kind: 'copy' };
   const rect = nudge(e, ctx.rect, ctx);
   if (rect) return { kind: 'rect', rect };
