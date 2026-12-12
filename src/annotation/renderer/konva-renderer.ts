@@ -139,12 +139,14 @@ export class KonvaRenderer {
     this.frameNode?.destroy();
     this.frameNode = null;
     this.frame = null;
+    if (this.region) this.clipTo(null);
     this.region = null;
     this.base = [];
   }
 
   private staleFrom(doc: AnnotationDoc, base: readonly Shape[]): number {
     if (doc.region !== this.region) {
+      if (doc.region || this.region) this.clipTo(doc.region);
       this.region = doc.region;
       this.showRegion();
       return 0;
@@ -152,6 +154,11 @@ export class KonvaRenderer {
     let same = 0;
     while (same < base.length && base[same] === this.base[same]) same += 1;
     return same;
+  }
+
+  private clipTo(region: Box | null): void {
+    const { width, height } = region ? roundBox(region) : { width: 0, height: 0 };
+    this.layer.clip({ x: 0, y: 0, width, height });
   }
 
   private showRegion(): void {

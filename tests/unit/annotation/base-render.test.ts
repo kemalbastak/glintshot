@@ -154,9 +154,11 @@ describe('a cropped document on screen', () => {
     const frame = layer.getChildren()[0] as Konva.Image;
     expect(frame.crop()).toEqual(crop);
     expect({ ...frame.position(), ...frame.size() }).toEqual(boxOf(0, 0, 200, 150));
+    expect(layer.clip()).toEqual(boxOf(0, 0, 200, 150));
     renderer.render(doc, null);
     expect(frame.size()).toEqual({ width: 400, height: 300 });
     expect(frame.crop().width * frame.crop().height).toBe(0);
+    expect(layer.clip().width * layer.clip().height).toBe(0);
   });
 
   it('places a mosaic by the region and cuts its patch at the region', () => {

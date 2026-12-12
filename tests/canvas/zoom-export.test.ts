@@ -118,7 +118,9 @@ describe('zoom', () => {
     renderer.render(engine.doc, null);
     const out = await editorExport(frame, engine.doc, store);
     expect(maxDelta(shown().data, out.data)).toBeLessThanOrEqual(2);
+    place(engine, 'rect', { x: 200, y: 100 }, { x: 290, y: 190 });
     engine.crop(boxOf(100, 60, 150, 100));
+    expect(engine.doc.shapes).toHaveLength(3);
     renderer.render(engine.doc, null);
     const cropped = await editorExport(frame, engine.doc, store);
     const visible = new Uint8Array(150 * 100 * 4);
@@ -127,6 +129,18 @@ describe('zoom', () => {
       visible.set(screen.data.subarray(y * 300 * 4, (y * 300 + 150) * 4), y * 150 * 4);
     }
     expect(maxDelta(visible, cropped.data)).toBeLessThanOrEqual(2);
+    expect(pixel(screen, 120, 40)).toEqual([255, 90, 95, 255]);
+    expect([pixel(screen, 190, 80), pixel(screen, 120, 130)]).toEqual([
+      [0, 0, 0, 0],
+      [0, 0, 0, 0],
+    ]);
+    renderer.setViewport({ zoom: 0.5, x: 10, y: 20 });
+    const zoomed = shown();
+    expect(pixel(zoomed, 70, 40)).toEqual([255, 90, 95, 255]);
+    expect([pixel(zoomed, 105, 60), pixel(zoomed, 70, 85)]).toEqual([
+      [0, 0, 0, 0],
+      [0, 0, 0, 0],
+    ]);
   });
 
   it('lets no pixel under a mosaic through at its edges at any zoom', async () => {
