@@ -44,6 +44,14 @@ export const icons = {
     circle(8, 10, 1.5),
     path('M3 17l5-4 4 3 3-2 3 3M20 3v6M17 6h6'),
   ],
+  crop: [path('M6 2v14a2 2 0 0 0 2 2h14M2 6h14a2 2 0 0 1 2 2v14')],
+  zoomIn: [circle(11, 11, 7), path('M21 21l-5-5M11 8v6M8 11h6')],
+  zoomOut: [circle(11, 11, 7), path('M21 21l-5-5M8 11h6')],
+  zoomFit: [
+    path('M4 9V5a1 1 0 0 1 1-1h4M20 9V5a1 1 0 0 0-1-1h-4M4 15v4a1 1 0 0 0 1 1h4'),
+    path('M20 15v4a1 1 0 0 1-1 1h-4'),
+    rect(8, 9, 8, 6, { rx: '1' }),
+  ],
   undo: [path('M9 14L4 9l5-5'), path('M4 9h10a6 6 0 0 1 0 12h-3')],
   redo: [path('M15 14l5-5-5-5'), path('M20 9H10a6 6 0 0 0 0 12h3')],
   ocr: [

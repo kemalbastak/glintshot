@@ -78,14 +78,19 @@ export function fakeEditorBridge(view: EditorView = editorView()) {
   };
 }
 
-export function stubShot({ width, height }: { width: number; height: number } = IMAGE) {
+export function serveShot(data: ArrayLike<number>) {
   mockConvertFileSrc('macos');
-  const close = vi.fn();
   const fetchPixels = vi.fn((url: string) => {
     void url;
-    return Promise.resolve(new Response(new Uint8Array(width * height * 4)));
+    return Promise.resolve(new Response(new Uint8Array(data)));
   });
   vi.stubGlobal('fetch', fetchPixels);
+  return fetchPixels;
+}
+
+export function stubShot({ width, height }: { width: number; height: number } = IMAGE) {
+  const close = vi.fn();
+  const fetchPixels = serveShot(new Uint8Array(width * height * 4));
   vi.stubGlobal('createImageBitmap', (image: ImageData | Blob) => {
     const canvas = document.createElement('canvas');
     const size = image instanceof Blob ? ENCODED_SIZE : image;

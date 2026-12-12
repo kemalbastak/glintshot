@@ -183,6 +183,12 @@ export class EditorSession {
     }
   }
 
+  fail(cause: unknown): void {
+    const failure = toGlintError(cause);
+    this.bridge.report(failure);
+    this.update({ phase: 'failed', failure });
+  }
+
   dispose(): void {
     this.disposed = true;
     this.open?.workspace.dispose();
@@ -406,12 +412,6 @@ export class EditorSession {
     document.fonts?.load(`700 16px ${ANNOTATION_FONT_FAMILY}`).catch((error: unknown) => {
       this.bridge.report(toGlintError(error));
     });
-  }
-
-  private fail(cause: unknown): void {
-    const failure = toGlintError(cause);
-    this.bridge.report(failure);
-    this.update({ phase: 'failed', failure });
   }
 
   private sync(): void {

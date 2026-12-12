@@ -33,7 +33,13 @@ function ratio(foreground: string, background: string): number {
 const textOnSurfaces: Array<[string, string[]]> = [
   [
     '--text-primary',
-    ['--surface-panel', '--surface-chrome', '--surface-control', '--surface-sunken'],
+    [
+      '--surface-panel',
+      '--surface-chrome',
+      '--surface-control',
+      '--surface-sunken',
+      '--surface-canvas',
+    ],
   ],
   ['--text-secondary', ['--surface-panel', '--surface-chrome', '--surface-control']],
   ['--text-secondary-alt', ['--surface-panel', '--surface-chrome', '--surface-control']],

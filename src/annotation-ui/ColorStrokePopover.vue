@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, shallowRef, useId, useTemplateRef, watch } from 'vue';
+import { nextTick, onBeforeUnmount, shallowRef, useId, useTemplateRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { PALETTE, STROKE_PX, isHexColor, type Box, type StrokeLevel } from '../annotation';
+import { isHexColor, type Box, type StrokeLevel } from '../annotation';
+import StrokeButtons from '../components/StrokeButtons.vue';
+import SwatchRow from '../components/SwatchRow.vue';
 import { placeToolbar, pxStyle } from './placement';
 
 const props = defineProps<{ color: string; stroke: StrokeLevel; monitor: Box }>();
@@ -18,8 +20,6 @@ const draft = shallowRef(props.color);
 const invalid = shallowRef(false);
 const errorId = useId();
 
-const colorNames = Object.keys(PALETTE) as Array<keyof typeof PALETTE>;
-const strokes = Object.keys(STROKE_PX) as StrokeLevel[];
 const steps: Readonly<Record<string, number>> = {
   ArrowRight: 1,
   ArrowDown: 1,
@@ -28,9 +28,6 @@ const steps: Readonly<Record<string, number>> = {
 };
 
 const colorValue = (hex: string): number => parseInt(hex.slice(1), 16);
-const current = computed(() =>
-  colorNames.find((name) => colorValue(PALETTE[name]) === colorValue(props.color)),
-);
 
 watch(
   () => props.color,
@@ -130,21 +127,7 @@ onBeforeUnmount(close);
       <span class="dot" :style="{ background: color }" />
     </button>
     <div v-if="open" ref="panel" class="panel" :style="position">
-      <div class="row" role="group" :aria-label="t('popover.colors')">
-        <button
-          v-for="name in colorNames"
-          :key="name"
-          type="button"
-          tabindex="0"
-          class="option swatch"
-          data-color
-          :aria-label="t(`color.${name}`)"
-          :aria-pressed="current === name"
-          @click="emit('color', PALETTE[name])"
-        >
-          <span class="swatch__fill" :style="{ background: PALETTE[name] }" />
-        </button>
-      </div>
+      <SwatchRow :color="color" @color="emit('color', $event)" />
       <input
         v-model="draft"
         class="hex"
@@ -159,27 +142,13 @@ onBeforeUnmount(close);
         @change="commitHex"
       />
       <p v-if="invalid" :id="errorId" class="hex-error">{{ t('popover.hexInvalid') }}</p>
-      <div class="row" role="group" :aria-label="t('popover.stroke')">
-        <button
-          v-for="level in strokes"
-          :key="level"
-          type="button"
-          tabindex="0"
-          class="option"
-          :aria-label="t(`stroke.${level}`)"
-          :aria-pressed="stroke === level"
-          @click="emit('stroke', level)"
-        >
-          <span class="bar" :style="{ height: `${STROKE_PX[level]}px` }" />
-        </button>
-      </div>
+      <StrokeButtons :stroke="stroke" @stroke="emit('stroke', $event)" />
     </div>
   </div>
 </template>
 
 <style scoped>
-.trigger,
-.option {
+.trigger {
   display: inline-flex;
   flex: none;
   align-items: center;
@@ -194,9 +163,7 @@ onBeforeUnmount(close);
 }
 
 .trigger:hover,
-.trigger[aria-expanded='true'],
-.option:hover,
-.option[aria-pressed='true']:not(.swatch) {
+.trigger[aria-expanded='true'] {
   background: var(--surface-selected);
 }
 
@@ -219,23 +186,6 @@ onBeforeUnmount(close);
   box-shadow: var(--shadow-toolbar);
 }
 
-.row {
-  display: flex;
-  gap: 2px;
-}
-
-.swatch__fill {
-  inline-size: 24px;
-  block-size: 24px;
-  border: 1px solid var(--swatch-ring);
-  border-radius: 50%;
-}
-
-.swatch[aria-pressed='true'] .swatch__fill {
-  border-color: transparent;
-  box-shadow: 0 0 0 2px var(--handle-fill);
-}
-
 .hex {
   inline-size: 100%;
   min-block-size: var(--hit-36);
@@ -256,11 +206,5 @@ onBeforeUnmount(close);
   margin: 0;
   color: var(--danger-text);
   font-size: 12px;
-}
-
-.bar {
-  inline-size: 20px;
-  border-radius: var(--r-pill);
-  background: var(--text-primary);
 }
 </style>

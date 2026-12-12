@@ -1,17 +1,22 @@
+import { clearMocks } from '@tauri-apps/api/mocks';
 import { createPinia } from 'pinia';
 import { page } from 'vitest/browser';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { nextTick } from 'vue';
 import '../../../src/styles/base.css';
 import { createAppI18n, type AppI18n, type MessageSchema } from '../../../src/i18n';
 import en from '../../../src/locales/en.json';
+import EditorApp from '../../../src/windows/editor/EditorApp.vue';
 import HintPill from '../../../src/windows/overlay/components/HintPill.vue';
 import InlineToolbar from '../../../src/windows/overlay/components/InlineToolbar.vue';
 import { idleView } from '../../../src/windows/overlay/session';
 import GeneralTab from '../../../src/windows/settings/components/GeneralTab.vue';
 import { mountInBrowser } from '../../setup/browser-mount';
+import { editorView, makeEditor, onImage, serveShot } from '../../setup/editor';
 import { settingsView } from '../../setup/settings';
 
 const SETTINGS_WINDOW = { width: 720, height: 560 };
+const EDITOR_WINDOW = { width: 760, height: 480 };
 const SETTINGS_NAV_WIDTH = 200;
 const CONTENT_PADDING = '24px 32px';
 
@@ -103,4 +108,42 @@ describe('pseudo-locale-40pct-no-clip', () => {
     expect(host.textContent).toContain('Doneéé');
     expect(clipped(host.firstElementChild as Element)).toEqual([]);
   });
+
+  it.each(['macos', 'windows'] as const)(
+    'editor in its smallest window on %s',
+    async (platform) => {
+      await page.viewport(EDITOR_WINDOW.width, EDITOR_WINDOW.height);
+      const size = { width: 16_384, height: 16 };
+      serveShot(new Uint8Array(size.width * size.height * 4));
+      const { session } = makeEditor(editorView({ platform, ...size }));
+      const host = mountInBrowser(EditorApp, { session }, [pseudoI18n()]);
+      await session.start();
+      session.selectTool('crop');
+      const { width, height } = host.querySelector('[role="region"]')?.getBoundingClientRect() ?? {
+        width: 0,
+        height: 0,
+      };
+      const middle = { ...onImage(0, 0), x: width / 2, y: height / 2 };
+      session.pointerDown(middle);
+      session.pointerMove({ ...middle, x: middle.x + 0.2 });
+      await session.insertFile(new File(['text'], 'notes.txt'));
+      await nextTick();
+      expect(host.textContent).toContain('Saveéé');
+      expect(host.textContent).toContain('cropéé');
+      expect(host.textContent).toContain('megapixels.éé');
+      const scrollsByDesign = host.querySelector('.toolbar__row');
+      const cut = [...host.querySelectorAll('.bottom-bar, .crop-bar, .inline-toast')].flatMap(
+        clipped,
+      );
+      expect(cut).toEqual([]);
+      expect(scrollsByDesign?.getBoundingClientRect().right).toBe(EDITOR_WINDOW.width);
+      for (const button of host.querySelectorAll('.bottom-bar button, .crop-bar button')) {
+        const { left, right } = button.getBoundingClientRect();
+        expect(left).toBeGreaterThanOrEqual(0);
+        expect(right).toBeLessThanOrEqual(EDITOR_WINDOW.width);
+      }
+      vi.unstubAllGlobals();
+      clearMocks();
+    },
+  );
 });

@@ -8,8 +8,9 @@ withDefaults(
     icon: IconName;
     pressed?: boolean;
     disabled?: boolean;
+    size?: 'md' | 'lg';
   }>(),
-  { pressed: undefined, disabled: false },
+  { pressed: undefined, disabled: false, size: 'md' },
 );
 
 defineEmits<{ click: [event: MouseEvent] }>();
@@ -20,6 +21,7 @@ defineEmits<{ click: [event: MouseEvent] }>();
     type="button"
     tabindex="0"
     class="icon-button"
+    :class="{ 'icon-button--lg': size === 'lg' }"
     :aria-label="label"
     :aria-pressed="pressed"
     :disabled="disabled"
@@ -43,6 +45,11 @@ defineEmits<{ click: [event: MouseEvent] }>();
   background: transparent;
   color: inherit;
   cursor: pointer;
+}
+
+.icon-button--lg {
+  inline-size: var(--hit-40);
+  block-size: var(--hit-40);
 }
 
 .icon-button:hover:enabled,

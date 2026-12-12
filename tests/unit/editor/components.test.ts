@@ -1,0 +1,195 @@
+import { mount } from '@vue/test-utils';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createAppI18n, type AppLocale } from '../../../src/i18n';
+import type { Platform } from '../../../src/ipc/types';
+import BottomBar from '../../../src/windows/editor/components/BottomBar.vue';
+import CropBar from '../../../src/windows/editor/components/CropBar.vue';
+import EditorToolbar from '../../../src/windows/editor/components/EditorToolbar.vue';
+import InlineToast from '../../../src/windows/editor/components/InlineToast.vue';
+import { initialState, type EditorNotice } from '../../../src/windows/editor/session';
+import { accessibleName, missingAccessibleNames } from '../../setup/a11y';
+import { failure } from '../../setup/editor';
+import { boxOf } from '../../setup/shapes';
+
+afterEach(() => {
+  document.body.replaceChildren();
+});
+
+const within = (locale: AppLocale = 'en') => ({
+  global: { plugins: [createAppI18n(locale)] },
+  attachTo: document.body,
+});
+
+function toolbar(over: Partial<typeof initialState.snapshot> = {}, locale: AppLocale = 'en') {
+  return mount(EditorToolbar, {
+    props: {
+      snapshot: { ...initialState.snapshot, ...over },
+      windowBox: boxOf(0, 0, 1000, 700),
+    },
+    ...within(locale),
+  });
+}
+
+const names = (wrapper: { findAll(selector: string): Array<{ element: Element }> }) =>
+  wrapper.findAll('button').map(({ element }) => accessibleName(element));
+
+describe('editor toolbar', () => {
+  it('holds the tools, colours, strokes and history in the order of the design', () => {
+    expect(names(toolbar())).toEqual([
+      ...['Select', 'Arrow', 'Rectangle', 'Ellipse', 'Line', 'Pen', 'Text', 'Highlighter'],
+      ...['Mosaic', 'Numbered step', 'Insert image', 'Crop'],
+      ...['Gold', 'Red', 'Blue', 'Green', 'Black', 'Color and stroke'],
+      ...['Thin', 'Medium', 'Thick', 'Undo', 'Redo'],
+    ]);
+    expect(names(toolbar({}, 'tr'))).toEqual([
+      ...['Seç', 'Ok', 'Dikdörtgen', 'Elips', 'Çizgi', 'Kalem', 'Metin', 'Vurgu kalemi'],
+      ...['Mozaik', 'Numaralı adım', 'Resim ekle', 'Kırp'],
+      ...['Altın', 'Kırmızı', 'Mavi', 'Yeşil', 'Siyah', 'Renk ve kalınlık'],
+      ...['İnce', 'Orta', 'Kalın', 'Geri al', 'Yinele'],
+    ]);
+  });
+
+  it('is a named toolbar without unnamed controls', () => {
+    for (const [locale, name] of [
+      ['en', 'Editor tools'],
+      ['tr', 'Düzenleyici araçları'],
+    ] as const) {
+      const { element } = toolbar({}, locale).get('[role="toolbar"]');
+      expect(accessibleName(element)).toBe(name);
+      expect(missingAccessibleNames(element)).toEqual([]);
+    }
+  });
+
+  it('marks the active tool, colour and stroke', () => {
+    const style = { ...initialState.snapshot.style, color: '#ff5a5f', stroke: 'thick' } as const;
+    const pressed = toolbar({ tool: 'crop', style }).findAll('[aria-pressed="true"]');
+    expect(pressed.map(({ element }) => accessibleName(element))).toEqual(['Crop', 'Red', 'Thick']);
+  });
+
+  it('emits one intent per control', async () => {
+    const wrapper = toolbar({ canUndo: true, canRedo: true });
+    for (const button of wrapper.findAll('button')) await button.trigger('click');
+    expect(wrapper.emitted('tool')?.flat()).toEqual([
+      ...['select', 'arrow', 'rect', 'ellipse', 'line', 'pen', 'text', 'highlighter'],
+      ...['mosaic', 'step', 'image', 'crop'],
+    ]);
+    expect(wrapper.emitted('color')).toHaveLength(5);
+    expect(wrapper.emitted('stroke')).toEqual([['thin'], ['medium'], ['thick']]);
+    expect(wrapper.emitted('undo')).toHaveLength(1);
+    expect(wrapper.emitted('redo')).toHaveLength(1);
+  });
+
+  it('disables undo and redo without history', () => {
+    const disabled = toolbar().findAll('button:disabled');
+    expect(disabled.map(({ element }) => accessibleName(element))).toEqual(['Undo', 'Redo']);
+  });
+});
+
+describe('bottom bar', () => {
+  function bar(over: object = {}, locale: AppLocale = 'en') {
+    const props = {
+      size: { width: 1440, height: 900 },
+      zoom: 0.5,
+      platform: 'macos' as Platform,
+      disabled: false,
+      ...over,
+    };
+    return mount(BottomBar, { props, ...within(locale) });
+  }
+
+  it('shows the size and the zoom in the form of each language', () => {
+    expect(bar().get('[data-test="size-zoom"]').text()).toBe('1440 × 900 · 50%');
+    const turkish = bar({ zoom: 1 }, 'tr').get('[data-test="size-zoom"]').text();
+    expect(turkish).toBe('1440 × 900 · %100');
+  });
+
+  it('has one primary button and the shortcuts of the platform', () => {
+    const mac = bar();
+    expect(names(mac)).toEqual([
+      ...['Zoom out', 'Fit to window', 'Zoom in'],
+      ...['Copy ⌘C', 'Save as… ⇧⌘S', 'Save ⌘S'],
+    ]);
+    expect(mac.findAll('.btn--primary').map(({ element }) => accessibleName(element))).toEqual([
+      'Save ⌘S',
+    ]);
+    expect(names(bar({ platform: 'windows' })).slice(3)).toEqual([
+      ...['Copy Ctrl+C', 'Save as… Ctrl+Shift+S', 'Save Ctrl+S'],
+    ]);
+    expect(missingAccessibleNames(mac.element as Element)).toEqual([]);
+  });
+
+  it('emits zoom and export intents', async () => {
+    const wrapper = bar();
+    for (const button of wrapper.findAll('button')) await button.trigger('click');
+    expect(wrapper.emitted()).toMatchObject({
+      zoomOut: [[]],
+      zoomFit: [[]],
+      zoomIn: [[]],
+      export: [['copy'], ['saveAs'], ['save']],
+    });
+  });
+
+  it('blocks only the exports while one runs', () => {
+    const disabled = bar({ disabled: true }).findAll('button:disabled');
+    expect(disabled).toHaveLength(3);
+  });
+});
+
+describe('crop bar', () => {
+  const bar = (tooSmall: boolean) =>
+    mount(CropBar, {
+      props: { crop: { box: boxOf(4, 5, tooSmall ? 7 : 320, 200), tooSmall } },
+      ...within(),
+    });
+
+  it('shows the live size and offers Cancel and Apply', async () => {
+    const wrapper = bar(false);
+    expect(wrapper.text()).toContain('320 × 200 px');
+    expect(names(wrapper)).toEqual(['Cancel', 'Apply']);
+    for (const button of wrapper.findAll('button')) await button.trigger('click');
+    expect(wrapper.emitted()).toMatchObject({ cancel: [[]], apply: [[]] });
+    expect(wrapper.find('[role="status"]').text()).toBe('');
+  });
+
+  it('explains why a small crop cannot be applied', () => {
+    const wrapper = bar(true);
+    expect(wrapper.get('[role="status"]').text()).toBe('The crop must be at least 8 × 8 px');
+    const disabled = wrapper.findAll('button:disabled');
+    expect(disabled.map(({ element }) => accessibleName(element))).toEqual(['Apply']);
+  });
+});
+
+describe('inline toast', () => {
+  const toast = (notice: EditorNotice) => mount(InlineToast, { props: { notice }, ...within() });
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('names the saved file, the copy and every error', () => {
+    expect(toast({ kind: 'saved', fileName: 'A.png' }).text()).toContain('Saved: A.png');
+    expect(toast({ kind: 'copied' }).text()).toContain('Copied to clipboard');
+    const error = toast({ kind: 'error', error: failure('save-failed') });
+    expect(error.get('[role="alert"]').text()).toContain("Couldn't save the image.");
+    expect(missingAccessibleNames(error.element as Element)).toEqual([]);
+  });
+
+  it('goes away by its button or after 8 seconds, counted anew for each message', async () => {
+    const wrapper = toast({ kind: 'copied' });
+    await wrapper.get('button').trigger('click');
+    expect(wrapper.emitted('dismiss')).toHaveLength(1);
+    vi.advanceTimersByTime(7_000);
+    await wrapper.setProps({ notice: { kind: 'saved', fileName: 'A.png' } });
+    vi.advanceTimersByTime(7_000);
+    expect(wrapper.emitted('dismiss')).toHaveLength(1);
+    vi.advanceTimersByTime(1_000);
+    expect(wrapper.emitted('dismiss')).toHaveLength(2);
+    await wrapper.setProps({ notice: { kind: 'copied' } });
+    wrapper.unmount();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});
