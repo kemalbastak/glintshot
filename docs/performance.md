@@ -184,7 +184,9 @@ flushed with `getImageData`, over 120 frames at the end of the stroke. WebKit ro
 
 ## Spike S4: idle memory
 
-Status: **idle after launch passes; memory after captures fails NFR-M1-5**. Decision rule: more than
+Status: **idle after launch passes; memory after 10 captures passes NFR-M1-5 for cancelled captures
+(+2 MB) and fails it for finished captures (+23 MB, limit +20 MB)**. The current numbers are under
+"After the overlay renewal"; runs 1 to 4 are older. Decision rule: more than
 150 MB after 5 minutes idle → lazy overlays for the monitors without the cursor. With the quick-card
 page the idle value is 145.5 MB and 140.4 MB in two runs, so the rule is not triggered, but the margin
 is only 4.5 MB in the worse run.
@@ -209,17 +211,65 @@ page, so the 7 to 12 MB difference is not the cost of the page alone:
 - The capturer was the core mock, and the single-instance plugin was left out.
 - `footprint` does not name the pages. The three WebContent processes were matched to the columns by
   size, in line with runs 1 and 2.
-- Memory after captures was not measured again.
 
-NFR-M1-5 wants memory back within 20 MB of the baseline after 10 captures. It stays 166 MB above.
+In runs 1 and 2 the overlays kept their memory after the captures, 166 MB above the baseline after 10.
 
-- It is not a growing leak: in run 2 the two overlays together used 246 MB after 10 captures, 244 after
-  20, 247 after 40 and 265 after 80.
-- It does not go back by itself within 5 minutes. The Rust core does return to its baseline.
-- Headless Playwright WebKit shows the same behaviour (24 MB before, 226 MB after 20 captures). There
-  the memory is in the category `WebKit malloc`. Freeing the pixel buffer on release, with
-  `ArrayBuffer.transfer(0)` or through a closed `MessagePort`, changed nothing.
-- Not tried: reloading or recreating the overlay webviews after a capture, and lazy overlays.
+### What holds the memory
+
+In the app's own WKWebView the overlay process keeps display-size graphics surfaces, about 30 MB each on
+the 3456 × 2234 display (`footprint` category `Owned physical footprint (unmapped) (graphics)`). They
+stay after the page has closed its bitmap and set its canvases to size 0. Only the end of the
+WebContent process frees them. The earlier finding in headless Playwright WebKit (`WebKit malloc`) does
+not describe the app.
+
+### Variants
+
+Change from 20 to 30 s after launch to 65 to 95 s after 10 cancelled captures, total in MB. Harness built
+from commit df1b52c, otherwise the conditions listed below:
+
+| Variant                                     | Runs            |
+| ------------------------------------------- | --------------- |
+| No change                                   | +118, +143, +66 |
+| The page frees the pixel buffer             | +120, +74, +44  |
+| Reload both overlay pages after the capture | +30, +25, +30   |
+| Recreate both overlay windows (chosen)      | +13, +6, +10    |
+
+### After the overlay renewal
+
+The app recreates the overlay windows 2 s after a capture ends, unless another capture starts first. One
+renewal ran after each capture. Total in MB, with the change from the same run's idle value:
+
+| Moment                     | Cancelled captures | Finished captures |
+| -------------------------- | ------------------ | ----------------- |
+| 5 min idle, no capture yet | 143.4              | 141.4             |
+| 10 captures, then 1 min    | 149.3 (+5.9)       | 163.4 (+22.0)     |
+| 10 captures, then 5 min    | 145.4 (+2.0)       | 164.4 (+23.0)     |
+| 80 captures, then 1 min    | 146.3 (+2.9)       | 215.3 (+73.9)     |
+| 80 captures, then 5 min    | not measured       | 215.4 (+74.0)     |
+
+One run per column. What remains after finished captures is not in the overlays:
+
+- The quick-card page goes from 18 to 25 MB after 10 cards and to 77 MB after 80, and keeps it. The
+  cause is open. Loading the thumbnail through a revoked object URL made no clear difference: 31 MB
+  against 34 MB after 30 cards.
+- The GPU process goes from 9 to 23 MB after 10 captures and stays at 22 MB after 80.
+- The next thing to try is to recreate the quick-card window while it is hidden.
+
+Conditions, 2026-12-12: both displays asleep and the screen locked; release build of commit de8e858;
+capturer (noise frames), clipboard, permission, autostart, sound and hotkeys mocked; a 16 ms timer in
+place of `requestAnimationFrame`, which does not fire with the displays asleep. In the "finished" run the
+mock clipboard kept no bytes; with a mock that keeps a copy of the last image inside the app, the same
+plan gave 144.5 → 175.5 MB (+31.0) after 5 minutes. Memory with the displays awake and the real
+clipboard: pending (manual).
+
+The overlay windows have the system order animation switched off. With it on, each destroyed window left
+a blocked `NSAnimation` thread behind in this setup, and after 45 renewals no new overlay page loaded.
+With it off, 120 renewals in a row left 5 WebKit processes and no page that missed its ready signal.
+
+Hotkey to painted under the same conditions, captures 4 s apart, two runs of 15 each, first capture left
+out: p50 146 and 156 ms, p95 174 and 229 ms without renewal; p50 145 and 144 ms, p95 184 and 149 ms with
+it. The renewal build of these runs still had the order animation on. These are not values for NFR-M1-1,
+because the capture is mocked.
 
 ## Spike S5: overlay over a native fullscreen app
 
