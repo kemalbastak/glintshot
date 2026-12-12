@@ -10,7 +10,8 @@ use glintshot_app::paths::AppPaths;
 use glintshot_app::scheduler::deliver;
 use glintshot_app::setup::show_settings_reset;
 use glintshot_app::{TestDeps, build_app};
-use glintshot_core::capture::controller::{FinishAction, ToastKey};
+use glintshot_core::app_state::LastArea;
+use glintshot_core::capture::controller::{CaptureMode, ControllerEvent, FinishAction, ToastKey};
 use glintshot_core::capture::export::FinishMeta;
 use glintshot_core::capture::mock::{MockCapturer, layout_of, monitor};
 use glintshot_core::capture::{CaptureError, CaptureId};
@@ -18,7 +19,7 @@ use glintshot_core::clipboard::mock::MockClipboard;
 use glintshot_core::clock::{LocalDateTime, MockClock};
 use glintshot_core::fs_port::FsError;
 use glintshot_core::fs_port::mock::{FsOp, MockFs};
-use glintshot_core::geometry::MonitorId;
+use glintshot_core::geometry::{MonitorId, PhysRect};
 use glintshot_core::i18n::Locale;
 use glintshot_core::settings::Platform;
 use glintshot_core::shortcut::mock::MockRegistrar;
@@ -27,7 +28,7 @@ use glintshot_core::system::mock::{
     MockAppInfo, MockAutostart, MockPermissions, MockSound, MockSystemEvents,
 };
 use glintshot_core::ui_port::ScheduledEvent;
-use glintshot_core::ui_port::mock::{MockScheduler, MockUi, UiCall};
+use glintshot_core::ui_port::mock::{MockScheduler, MockUi, UiCall, UiMethod};
 use glintshot_platform::fs::StdFs;
 use glintshot_platform::{MainThreadRunner, PlatformServices, QueuedRunner};
 use tauri::Manager;
@@ -201,6 +202,51 @@ fn a_shot_on_a_monitor_added_after_the_start_gets_its_scale() {
     };
     let shot = state.post.build_shot(&meta, vec![9; 4], None).unwrap();
     assert_eq!(shot.scale.to_bits(), 3.0_f64.to_bits());
+}
+
+#[test]
+fn direct_captures_use_the_stored_area_and_the_post_capture_service() {
+    let dir = tempfile::tempdir().unwrap();
+    let ui = Arc::new(MockUi::new());
+    let layout = layout_of(vec![monitor(1, 0.0, 20.0, 10.0, 2.0)]);
+    let size = layout.monitors()[0].physical;
+    let mut parts = parts(dir.path(), Arc::clone(&ui), None);
+    parts.services.capturer = Arc::new(MockCapturer::new(layout));
+    let clock = Arc::new(MockClock::new(0, 1_800_000_000_000, LOCAL));
+    parts.services.clock = clock.clone();
+    let state = assemble_state(parts).unwrap();
+    let area = LastArea {
+        monitor_id: MonitorId(1),
+        monitor_name: "Mock 1".to_owned(),
+        monitor_size: size,
+        rect: PhysRect {
+            x: 4,
+            y: 2,
+            width: 12,
+            height: 6,
+        },
+        scale: 2.0,
+    };
+    state
+        .app_state
+        .update(|s| s.last_area = Some(area.clone()))
+        .unwrap();
+    for mode in [CaptureMode::Full, CaptureMode::Recapture] {
+        state
+            .driver
+            .dispatch(ControllerEvent::Trigger { mode })
+            .unwrap();
+        clock.advance(301);
+    }
+    let sizes: Vec<(u32, u32)> = state
+        .recents
+        .list()
+        .iter()
+        .map(|entry| (entry.width, entry.height))
+        .collect();
+    assert_eq!(sizes, [(12, 6), (40, 20)]);
+    assert_eq!(ui.count(UiMethod::PresentOverlays), 0);
+    assert_eq!(state.app_state.snapshot().last_area, Some(area));
 }
 
 #[test]

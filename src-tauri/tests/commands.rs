@@ -16,7 +16,7 @@ use glintshot_app::paths::AppPaths;
 use glintshot_app::protocol::serve;
 use glintshot_app::window_manager::WindowShell;
 use glintshot_app::{TestDeps, build_app};
-use glintshot_core::capture::controller::{ControllerEvent, ToastKey};
+use glintshot_core::capture::controller::{CaptureMode, ControllerEvent, ToastKey};
 use glintshot_core::capture::export::parse_finish_meta;
 use glintshot_core::capture::mock::{MockCapturer, layout_of, monitor};
 use glintshot_core::clipboard::ClipboardError;
@@ -300,7 +300,9 @@ impl Harness {
     fn start_capture(&self) -> u64 {
         self.state()
             .driver
-            .dispatch(ControllerEvent::Trigger)
+            .dispatch(ControllerEvent::Trigger {
+                mode: CaptureMode::Area,
+            })
             .unwrap();
         self.state().driver.active_capture().unwrap().0
     }

@@ -31,12 +31,101 @@ fn redacted_debug_display() {
 
 #[cfg(feature = "mock")]
 #[test]
+fn sentinel_never_logged_by_window_lists_and_direct_captures() {
+    use std::sync::Arc;
+
+    use glintshot_core::app_state::LastArea;
+    use glintshot_core::capture::controller::{CaptureMode, ControllerConfig, ControllerEvent};
+    use glintshot_core::capture::driver::{CaptureDriver, DriverDeps};
+    use glintshot_core::capture::layout_cell::LayoutCell;
+    use glintshot_core::capture::mock::{
+        CaptureScript, DriverMocks, WindowScript, layout_of, monitor,
+    };
+    use glintshot_core::capture::window_list::RawWindow;
+    use glintshot_core::geometry::{DesktopRect, PhysRect};
+    use glintshot_core::post_capture::mock::PostCaptureMocks;
+    use glintshot_core::system::AppIdentity;
+
+    const SENTINEL: &str = "SENTINEL-7f3a";
+
+    let mut info = monitor(1, 0.0, 4.0, 3.0, 2.0);
+    info.name = SENTINEL.to_owned();
+    let stored = LastArea {
+        monitor_id: info.id,
+        monitor_name: SENTINEL.to_owned(),
+        monitor_size: info.physical,
+        rect: PhysRect {
+            x: 1,
+            y: 1,
+            width: 4,
+            height: 3,
+        },
+        scale: 2.0,
+    };
+    let layout = layout_of(vec![info]);
+    let mocks = DriverMocks::new(layout.clone(), 77);
+    let post = PostCaptureMocks::new(&mocks, layout.clone());
+    mocks.last_area.set(Some(stored));
+    mocks
+        .capturer
+        .set_windows(WindowScript::List(vec![RawWindow {
+            id: 7,
+            pid: 412,
+            title: Some(SENTINEL.to_owned()),
+            app_name: Some(SENTINEL.to_owned()),
+            bounds: DesktopRect {
+                x: 0.0,
+                y: 0.0,
+                width: 2.0,
+                height: 2.0,
+            },
+            minimized: false,
+            on_screen: true,
+            overlay_layer: false,
+        }]));
+    let deps = DriverDeps {
+        direct: Arc::new(post.service()),
+        ..mocks.deps(Arc::new(|_| {}))
+    };
+    let driver = CaptureDriver::new(deps, ControllerConfig::default(), LayoutCell::new(layout));
+    driver.remember_previous_app(Some(AppIdentity {
+        pid: 412,
+        name: SENTINEL.to_owned(),
+        bundle_id: Some(SENTINEL.to_owned()),
+    }));
+
+    let ((), trace) = common::capture_trace(|| {
+        for mode in [
+            CaptureMode::Full,
+            CaptureMode::Recapture,
+            CaptureMode::Recapture,
+            CaptureMode::Window,
+        ] {
+            if mocks.capturer.capture_calls() == 2 {
+                mocks.capturer.push_script(CaptureScript::Panic);
+            }
+            driver.dispatch(ControllerEvent::Trigger { mode }).unwrap();
+            mocks.clock.advance(301);
+        }
+    });
+
+    assert_eq!(mocks.capturer.capture_calls(), 4);
+    assert_eq!(post.recents.list().len(), 2);
+    assert!(trace.text.contains("capture_panicked"), "{}", trace.text);
+    assert!(driver.active_capture().is_some());
+    assert!(!trace.text.contains(SENTINEL), "{}", trace.text);
+}
+
+#[cfg(feature = "mock")]
+#[test]
 fn sentinel_never_logged() {
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
 
     use glintshot_core::capture::CaptureId;
-    use glintshot_core::capture::controller::{ControllerConfig, ControllerEvent, FinishAction};
+    use glintshot_core::capture::controller::{
+        CaptureMode, ControllerConfig, ControllerEvent, FinishAction,
+    };
     use glintshot_core::capture::driver::CaptureDriver;
     use glintshot_core::capture::export::FinishMeta;
     use glintshot_core::capture::layout_cell::LayoutCell;
@@ -82,7 +171,11 @@ fn sentinel_never_logged() {
     let pixels: Vec<u8> = SENTINEL.bytes().cycle().take(width * height * 4).collect();
 
     let ((), trace) = common::capture_trace(|| {
-        driver.dispatch(ControllerEvent::Trigger).unwrap();
+        driver
+            .dispatch(ControllerEvent::Trigger {
+                mode: CaptureMode::Area,
+            })
+            .unwrap();
         driver
             .dispatch(ControllerEvent::OverlayPainted {
                 capture: CAPTURE,

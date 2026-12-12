@@ -1,9 +1,40 @@
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use super::frame_cache::FrameMeta;
+use super::window_list::WindowTarget;
 use super::{CaptureError, CaptureId};
-use crate::geometry::{MonitorId, MonitorLayout, TopologyDiff};
+use crate::geometry::{MonitorId, MonitorLayout, PhysRect, TopologyDiff};
+use crate::shots::ShotSource;
 use crate::system::{PermissionState, SessionState};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CaptureMode {
+    Area,
+    Window,
+    Full,
+    Recapture,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OverlayMode {
+    Area,
+    Window,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum CaptureOutput {
+    Overlay {
+        mode: OverlayMode,
+        frames: Vec<FrameMeta>,
+        windows: Vec<WindowTarget>,
+    },
+    Direct {
+        monitor: MonitorId,
+        rect: PhysRect,
+        source: ShotSource,
+    },
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Gates {
@@ -34,9 +65,11 @@ pub enum Phase {
     Idle,
     HidingCard {
         capture: CaptureId,
+        mode: CaptureMode,
     },
     Capturing {
         capture: CaptureId,
+        mode: CaptureMode,
     },
     Presenting {
         capture: CaptureId,
@@ -51,8 +84,8 @@ impl Phase {
     pub fn capture(&self) -> Option<CaptureId> {
         match self {
             Self::Idle => None,
-            Self::HidingCard { capture }
-            | Self::Capturing { capture }
+            Self::HidingCard { capture, .. }
+            | Self::Capturing { capture, .. }
             | Self::Presenting { capture, .. }
             | Self::Active { capture } => Some(*capture),
         }
@@ -85,13 +118,15 @@ pub enum FailedEffect {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ControllerEvent {
-    Trigger,
+    Trigger {
+        mode: CaptureMode,
+    },
     QuickCardHidden {
         capture: CaptureId,
     },
     Captured {
         capture: CaptureId,
-        result: Result<Vec<FrameMeta>, CaptureError>,
+        result: Result<CaptureOutput, CaptureError>,
         layout: MonitorLayout,
         cursor: Option<MonitorId>,
     },
@@ -156,10 +191,19 @@ pub enum Effect {
     },
     CaptureAll {
         capture: CaptureId,
+        mode: CaptureMode,
     },
     PresentOverlays {
         capture: CaptureId,
+        mode: OverlayMode,
         frames: Vec<FrameMeta>,
+        windows: Vec<WindowTarget>,
+    },
+    DeliverDirect {
+        capture: CaptureId,
+        monitor: MonitorId,
+        rect: PhysRect,
+        source: ShotSource,
     },
     RevealOverlay {
         capture: CaptureId,
@@ -218,7 +262,7 @@ impl CaptureController {
 
     pub fn handle(&mut self, now_ms: u64, gates: &Gates, ev: ControllerEvent) -> Vec<Effect> {
         match ev {
-            ControllerEvent::Trigger => self.on_trigger(now_ms, gates),
+            ControllerEvent::Trigger { mode } => self.on_trigger(now_ms, gates, mode),
             ControllerEvent::QuickCardHidden { capture }
             | ControllerEvent::EffectFailed {
                 capture,
@@ -302,7 +346,7 @@ impl CaptureController {
         }
     }
 
-    fn on_trigger(&mut self, now_ms: u64, gates: &Gates) -> Vec<Effect> {
+    fn on_trigger(&mut self, now_ms: u64, gates: &Gates, mode: CaptureMode) -> Vec<Effect> {
         if self.phase != Phase::Idle || gates.session != SessionState::Active {
             return Vec::new();
         }
@@ -323,29 +367,30 @@ impl CaptureController {
             after_ms: self.cfg.stage_timeout_ms,
         };
         if gates.quick_card_visible {
-            self.phase = Phase::HidingCard { capture };
+            self.phase = Phase::HidingCard { capture, mode };
             vec![Effect::HideQuickCard { capture }, watchdog]
         } else {
-            self.phase = Phase::Capturing { capture };
-            vec![Effect::CaptureAll { capture }, watchdog]
+            self.phase = Phase::Capturing { capture, mode };
+            vec![Effect::CaptureAll { capture, mode }, watchdog]
         }
     }
 
     fn on_card_out_of_the_way(&mut self, capture: CaptureId) -> Vec<Effect> {
-        if self.phase != (Phase::HidingCard { capture }) {
-            return Vec::new();
-        }
-        self.phase = Phase::Capturing { capture };
-        vec![Effect::CaptureAll { capture }]
+        let mode = match self.phase {
+            Phase::HidingCard { capture: c, mode } if c == capture => mode,
+            _ => return Vec::new(),
+        };
+        self.phase = Phase::Capturing { capture, mode };
+        vec![Effect::CaptureAll { capture, mode }]
     }
 
     fn on_captured(
         &mut self,
         capture: CaptureId,
-        result: Result<Vec<FrameMeta>, CaptureError>,
+        result: Result<CaptureOutput, CaptureError>,
         cursor: Option<MonitorId>,
     ) -> Vec<Effect> {
-        if self.phase != (Phase::Capturing { capture }) {
+        if !matches!(self.phase, Phase::Capturing { capture: c, .. } if c == capture) {
             let stale = self.phase.capture() != Some(capture);
             return if stale && result.is_ok() {
                 vec![Effect::FreeFrames { capture }]
@@ -354,8 +399,28 @@ impl CaptureController {
             };
         }
         self.phase = Phase::Idle;
-        let frames = match result {
-            Ok(frames) => frames,
+        let (mode, frames, windows) = match result {
+            Ok(CaptureOutput::Overlay {
+                mode,
+                frames,
+                windows,
+            }) => (mode, frames, windows),
+            Ok(CaptureOutput::Direct {
+                monitor,
+                rect,
+                source,
+            }) => {
+                self.phase = Phase::Idle;
+                return vec![
+                    Effect::DeliverDirect {
+                        capture,
+                        monitor,
+                        rect,
+                        source,
+                    },
+                    Effect::FreeFrames { capture },
+                ];
+            }
             Err(CaptureError::PermissionDenied) => return vec![Effect::OpenOnboarding],
             Err(CaptureError::TooLarge { .. }) => return vec![Effect::Toast(ToastKey::TooLarge)],
             Err(_) => return vec![Effect::Toast(ToastKey::CaptureFailed)],
@@ -372,7 +437,12 @@ impl CaptureController {
             .or(Some(first.monitor));
         self.phase = Phase::Presenting { capture, pending };
         vec![
-            Effect::PresentOverlays { capture, frames },
+            Effect::PresentOverlays {
+                capture,
+                mode,
+                frames,
+                windows,
+            },
             Effect::ArmPaintTimeout {
                 capture,
                 after_ms: self.cfg.paint_timeout_ms,
@@ -406,8 +476,10 @@ impl CaptureController {
     }
 
     fn before_overlays(&self, capture: CaptureId) -> bool {
-        self.phase == (Phase::HidingCard { capture })
-            || self.phase == (Phase::Capturing { capture })
+        matches!(
+            self.phase,
+            Phase::HidingCard { capture: c, .. } | Phase::Capturing { capture: c, .. } if c == capture
+        )
     }
 
     fn overlays_open(&self, capture: CaptureId) -> bool {
@@ -489,15 +561,27 @@ mod tests {
 
         fn in_hiding_card() -> Self {
             let mut rig = Self::with(CARD_VISIBLE);
-            rig.send(ControllerEvent::Trigger);
-            assert_eq!(rig.phase(), Phase::HidingCard { capture: ID });
+            rig.send(TRIGGER);
+            assert_eq!(
+                rig.phase(),
+                Phase::HidingCard {
+                    capture: ID,
+                    mode: CaptureMode::Area
+                }
+            );
             rig
         }
 
         fn in_capturing() -> Self {
             let mut rig = Self::new();
-            rig.send(ControllerEvent::Trigger);
-            assert_eq!(rig.phase(), Phase::Capturing { capture: ID });
+            rig.send(TRIGGER);
+            assert_eq!(
+                rig.phase(),
+                Phase::Capturing {
+                    capture: ID,
+                    mode: CaptureMode::Area
+                }
+            );
             rig
         }
 
@@ -533,6 +617,15 @@ mod tests {
     }
 
     const ID: CaptureId = CaptureId(1);
+    const TRIGGER: ControllerEvent = ControllerEvent::Trigger {
+        mode: CaptureMode::Area,
+    };
+    const MODES: [CaptureMode; 4] = [
+        CaptureMode::Area,
+        CaptureMode::Window,
+        CaptureMode::Full,
+        CaptureMode::Recapture,
+    ];
 
     fn layout() -> MonitorLayout {
         layout_of(vec![
@@ -559,11 +652,42 @@ mod tests {
         result: Result<Vec<FrameMeta>, CaptureError>,
         cursor: Option<MonitorId>,
     ) -> ControllerEvent {
+        captured_output(
+            capture,
+            result.map(|frames| CaptureOutput::Overlay {
+                mode: OverlayMode::Area,
+                frames,
+                windows: Vec::new(),
+            }),
+            cursor,
+        )
+    }
+
+    fn captured_output(
+        capture: CaptureId,
+        result: Result<CaptureOutput, CaptureError>,
+        cursor: Option<MonitorId>,
+    ) -> ControllerEvent {
         ControllerEvent::Captured {
             capture,
             result,
             layout: layout(),
             cursor,
+        }
+    }
+
+    const CROP: PhysRect = PhysRect {
+        x: 1,
+        y: 2,
+        width: 3,
+        height: 4,
+    };
+
+    fn direct() -> CaptureOutput {
+        CaptureOutput::Direct {
+            monitor: MonitorId(2),
+            rect: CROP,
+            source: ShotSource::Full,
         }
     }
 
@@ -604,26 +728,160 @@ mod tests {
     fn trigger_starts_capture_with_stage_watchdog() {
         let mut rig = Rig::new();
         assert_eq!(
-            rig.send(ControllerEvent::Trigger),
+            rig.send(TRIGGER),
             [
-                Effect::CaptureAll { capture: ID },
+                Effect::CaptureAll {
+                    capture: ID,
+                    mode: CaptureMode::Area
+                },
                 Effect::ArmStageTimeout {
                     capture: ID,
                     after_ms: 5_000
                 }
             ]
         );
-        assert_eq!(rig.phase(), Phase::Capturing { capture: ID });
+        assert_eq!(
+            rig.phase(),
+            Phase::Capturing {
+                capture: ID,
+                mode: CaptureMode::Area
+            }
+        );
+    }
+
+    fn start(rig: &mut Rig, mode: CaptureMode) -> Vec<Effect> {
+        rig.send(ControllerEvent::Trigger { mode })
+    }
+
+    #[test]
+    fn every_mode_passes_the_same_gates() {
+        for mode in MODES {
+            let watchdog = Effect::ArmStageTimeout {
+                capture: ID,
+                after_ms: 5_000,
+            };
+            let capturing = Effect::CaptureAll { capture: ID, mode };
+
+            let mut open = Rig::new();
+            assert_eq!(
+                start(&mut open, mode),
+                [capturing.clone(), watchdog.clone()]
+            );
+            assert_eq!(open.phase(), Phase::Capturing { capture: ID, mode });
+            fail_capture(&mut open, ID);
+            open.clock.advance(299);
+            assert_eq!(start(&mut open, mode), [], "{mode:?} debounce");
+            open.clock.advance(1);
+            assert_eq!(capture_count(&start(&mut open, mode)), 1, "{mode:?}");
+
+            let mut card = Rig::with(CARD_VISIBLE);
+            assert_eq!(
+                start(&mut card, mode),
+                [Effect::HideQuickCard { capture: ID }, watchdog]
+            );
+            assert_eq!(card.phase(), Phase::HidingCard { capture: ID, mode });
+            assert_eq!(
+                card.send(ControllerEvent::QuickCardHidden { capture: ID }),
+                [capturing]
+            );
+            assert_eq!(card.phase(), Phase::Capturing { capture: ID, mode });
+
+            let mut denied = Rig::with(DENIED);
+            assert_eq!(start(&mut denied, mode), [Effect::OpenOnboarding]);
+
+            let mut locked = Rig::with(Gates {
+                session: SessionState::Locked,
+                ..OPEN
+            });
+            assert_eq!(start(&mut locked, mode), [], "{mode:?} locked");
+
+            for (name, mut rig) in Rig::non_idle() {
+                rig.clock.advance(1_000);
+                assert_eq!(start(&mut rig, mode), [], "{mode:?} {name}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_debounce_is_shared_by_all_modes() {
+        let mut rig = Rig::new();
+        start(&mut rig, CaptureMode::Full);
+        rig.send(captured_output(ID, Ok(direct()), None));
+        rig.clock.advance(299);
+        assert_eq!(start(&mut rig, CaptureMode::Window), []);
+        rig.clock.advance(1);
+        assert_eq!(capture_count(&start(&mut rig, CaptureMode::Window)), 1);
+    }
+
+    #[test]
+    fn overlays_get_the_mode_and_the_windows_of_the_capture() {
+        for mode in [OverlayMode::Area, OverlayMode::Window] {
+            let windows = vec![WindowTarget {
+                id: 7,
+                monitor: MonitorId(1),
+                rect: CROP,
+            }];
+            let mut rig = Rig::in_capturing();
+            let effects = rig.send(captured_output(
+                ID,
+                Ok(CaptureOutput::Overlay {
+                    mode,
+                    frames: metas(ID, &[1]),
+                    windows: windows.clone(),
+                }),
+                None,
+            ));
+            assert_eq!(
+                effects[0],
+                Effect::PresentOverlays {
+                    capture: ID,
+                    mode,
+                    frames: metas(ID, &[1]),
+                    windows
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn a_direct_capture_is_delivered_once_and_leaves_the_focus_alone() {
+        let mut rig = Rig::in_capturing();
+        assert_eq!(
+            rig.send(captured_output(ID, Ok(direct()), Some(MonitorId(2)))),
+            [
+                Effect::DeliverDirect {
+                    capture: ID,
+                    monitor: MonitorId(2),
+                    rect: CROP,
+                    source: ShotSource::Full
+                },
+                Effect::FreeFrames { capture: ID }
+            ]
+        );
+        assert_eq!(rig.phase(), Phase::Idle);
+        let again = rig.send(captured_output(ID, Ok(direct()), None));
+        assert_eq!(again, [Effect::FreeFrames { capture: ID }]);
+        assert_eq!(rig.send(ControllerEvent::StageTimeout { capture: ID }), []);
+    }
+
+    #[test]
+    fn a_direct_capture_after_the_stage_timeout_is_dropped() {
+        let mut rig = Rig::in_capturing();
+        rig.send(ControllerEvent::StageTimeout { capture: ID });
+        assert_eq!(
+            rig.send(captured_output(ID, Ok(direct()), None)),
+            [Effect::FreeFrames { capture: ID }]
+        );
     }
 
     #[test]
     fn debounce_299_vs_301() {
         for (gap, expected) in [(299, 1), (300, 2), (301, 2)] {
             let mut rig = Rig::new();
-            let mut captures = capture_count(&rig.send(ControllerEvent::Trigger));
+            let mut captures = capture_count(&rig.send(TRIGGER));
             fail_capture(&mut rig, ID);
             rig.clock.advance(gap);
-            captures += capture_count(&rig.send(ControllerEvent::Trigger));
+            captures += capture_count(&rig.send(TRIGGER));
             assert_eq!(captures, expected, "gap {gap}");
         }
     }
@@ -631,12 +889,12 @@ mod tests {
     #[test]
     fn debounce_counts_from_the_last_accepted_trigger() {
         let mut rig = Rig::new();
-        rig.send(ControllerEvent::Trigger);
+        rig.send(TRIGGER);
         fail_capture(&mut rig, ID);
         rig.clock.advance(200);
-        assert_eq!(rig.send(ControllerEvent::Trigger), []);
+        assert_eq!(rig.send(TRIGGER), []);
         rig.clock.advance(200);
-        assert_eq!(capture_count(&rig.send(ControllerEvent::Trigger)), 1);
+        assert_eq!(capture_count(&rig.send(TRIGGER)), 1);
     }
 
     #[test]
@@ -644,7 +902,7 @@ mod tests {
         for (name, mut rig) in Rig::non_idle() {
             let before = rig.phase();
             rig.clock.advance(1_000);
-            assert_eq!(rig.send(ControllerEvent::Trigger), [], "{name}");
+            assert_eq!(rig.send(TRIGGER), [], "{name}");
             assert_eq!(rig.phase(), before, "{name}");
         }
     }
@@ -657,30 +915,30 @@ mod tests {
             SessionState::Inactive,
         ] {
             let mut rig = Rig::with(Gates { session, ..OPEN });
-            assert_eq!(rig.send(ControllerEvent::Trigger), [], "{session:?}");
+            assert_eq!(rig.send(TRIGGER), [], "{session:?}");
             assert_eq!(rig.phase(), Phase::Idle);
             rig.gates = OPEN;
-            assert_eq!(capture_count(&rig.send(ControllerEvent::Trigger)), 1);
+            assert_eq!(capture_count(&rig.send(TRIGGER)), 1);
         }
     }
 
     #[test]
     fn denied_opens_onboarding_zero_captures() {
         let mut rig = Rig::with(DENIED);
-        assert_eq!(rig.send(ControllerEvent::Trigger), [Effect::OpenOnboarding]);
+        assert_eq!(rig.send(TRIGGER), [Effect::OpenOnboarding]);
         assert_eq!(rig.phase(), Phase::Idle);
         rig.clock.advance(299);
-        assert_eq!(rig.send(ControllerEvent::Trigger), []);
+        assert_eq!(rig.send(TRIGGER), []);
     }
 
     #[test]
     fn granted_to_denied_reopens_onboarding() {
         let mut rig = Rig::new();
-        assert_eq!(capture_count(&rig.send(ControllerEvent::Trigger)), 1);
+        assert_eq!(capture_count(&rig.send(TRIGGER)), 1);
         fail_capture(&mut rig, ID);
         rig.gates = DENIED;
         rig.clock.advance(1_000);
-        assert_eq!(rig.send(ControllerEvent::Trigger), [Effect::OpenOnboarding]);
+        assert_eq!(rig.send(TRIGGER), [Effect::OpenOnboarding]);
         assert_eq!(rig.phase(), Phase::Idle);
     }
 
@@ -698,7 +956,7 @@ mod tests {
     fn card_hidden_before_capture() {
         let mut rig = Rig::with(CARD_VISIBLE);
         assert_eq!(
-            rig.send(ControllerEvent::Trigger),
+            rig.send(TRIGGER),
             [
                 Effect::HideQuickCard { capture: ID },
                 Effect::ArmStageTimeout {
@@ -707,7 +965,13 @@ mod tests {
                 }
             ]
         );
-        assert_eq!(rig.phase(), Phase::HidingCard { capture: ID });
+        assert_eq!(
+            rig.phase(),
+            Phase::HidingCard {
+                capture: ID,
+                mode: CaptureMode::Area
+            }
+        );
         assert_eq!(
             rig.send(ControllerEvent::QuickCardHidden {
                 capture: CaptureId(2)
@@ -716,9 +980,18 @@ mod tests {
         );
         assert_eq!(
             rig.send(ControllerEvent::QuickCardHidden { capture: ID }),
-            [Effect::CaptureAll { capture: ID }]
+            [Effect::CaptureAll {
+                capture: ID,
+                mode: CaptureMode::Area
+            }]
         );
-        assert_eq!(rig.phase(), Phase::Capturing { capture: ID });
+        assert_eq!(
+            rig.phase(),
+            Phase::Capturing {
+                capture: ID,
+                mode: CaptureMode::Area
+            }
+        );
     }
 
     #[test]
@@ -729,9 +1002,18 @@ mod tests {
                 capture: ID,
                 effect: FailedEffect::HideQuickCard
             }),
-            [Effect::CaptureAll { capture: ID }]
+            [Effect::CaptureAll {
+                capture: ID,
+                mode: CaptureMode::Area
+            }]
         );
-        assert_eq!(rig.phase(), Phase::Capturing { capture: ID });
+        assert_eq!(
+            rig.phase(),
+            Phase::Capturing {
+                capture: ID,
+                mode: CaptureMode::Area
+            }
+        );
     }
 
     #[test]
@@ -753,7 +1035,9 @@ mod tests {
             [
                 Effect::PresentOverlays {
                     capture: ID,
-                    frames
+                    mode: OverlayMode::Area,
+                    frames,
+                    windows: Vec::new()
                 },
                 Effect::ArmPaintTimeout {
                     capture: ID,
@@ -806,9 +1090,10 @@ mod tests {
         assert_eq!(rig.phase(), Phase::Idle);
         rig.clock.advance(301);
         assert_eq!(
-            rig.send(ControllerEvent::Trigger)[0],
+            rig.send(TRIGGER)[0],
             Effect::CaptureAll {
-                capture: CaptureId(2)
+                capture: CaptureId(2),
+                mode: CaptureMode::Area
             }
         );
     }
@@ -959,13 +1244,19 @@ mod tests {
         assert_eq!(rig.send(captured(ID, Err(backend_error()), None)), []);
 
         rig.clock.advance(301);
-        rig.send(ControllerEvent::Trigger);
+        rig.send(TRIGGER);
         let second = CaptureId(2);
         assert_eq!(
             rig.send(captured(ID, Ok(metas(ID, &[1])), None)),
             [Effect::FreeFrames { capture: ID }]
         );
-        assert_eq!(rig.phase(), Phase::Capturing { capture: second });
+        assert_eq!(
+            rig.phase(),
+            Phase::Capturing {
+                capture: second,
+                mode: CaptureMode::Area
+            }
+        );
     }
 
     #[test]
@@ -1193,7 +1484,13 @@ mod tests {
             }),
             []
         );
-        assert_eq!(rig.phase(), Phase::Capturing { capture: ID });
+        assert_eq!(
+            rig.phase(),
+            Phase::Capturing {
+                capture: ID,
+                mode: CaptureMode::Area
+            }
+        );
     }
 
     #[test]
@@ -1248,7 +1545,7 @@ mod tests {
                 } else {
                     OPEN
                 });
-                let mut seen = rig.send(ControllerEvent::Trigger);
+                let mut seen = rig.send(TRIGGER);
                 if name == "presenting" || name == "active" {
                     seen.extend(rig.send(captured(ID, Ok(metas(ID, &[1])), None)));
                 }
@@ -1267,11 +1564,7 @@ mod tests {
                 );
                 rig.clock.advance(301);
                 rig.gates = OPEN;
-                assert_eq!(
-                    capture_count(&rig.send(ControllerEvent::Trigger)),
-                    1,
-                    "{name} {exit:?}"
-                );
+                assert_eq!(capture_count(&rig.send(TRIGGER)), 1, "{name} {exit:?}");
             }
         }
     }

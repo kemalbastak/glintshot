@@ -3,8 +3,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use super::{ScheduledEvent, Scheduler, ToastId, ToastSpec, UiError, UiPort};
 use crate::capture::CaptureId;
-use crate::capture::controller::CloseReason;
+use crate::capture::controller::{CloseReason, OverlayMode};
 use crate::capture::frame_cache::FrameMeta;
+use crate::capture::window_list::WindowTarget;
 use crate::geometry::{MonitorId, MonitorInfo, MonitorLayout, TopologyDiff};
 use crate::quick_card::QuickCardView;
 use crate::spans::timed_main_thread;
@@ -51,7 +52,9 @@ pub enum UiCall {
     HideQuickCard,
     PresentOverlays {
         capture: CaptureId,
+        mode: OverlayMode,
         frames: Vec<FrameMeta>,
+        windows: Vec<WindowTarget>,
         layout: MonitorLayout,
     },
     RevealOverlay {
@@ -203,12 +206,16 @@ impl UiPort for MockUi {
     fn present_overlays(
         &self,
         capture: CaptureId,
+        mode: OverlayMode,
         frames: &[FrameMeta],
+        windows: &[WindowTarget],
         layout: &MonitorLayout,
     ) -> Result<(), UiError> {
         self.record(UiCall::PresentOverlays {
             capture,
+            mode,
             frames: frames.to_vec(),
+            windows: windows.to_vec(),
             layout: layout.clone(),
         })
     }

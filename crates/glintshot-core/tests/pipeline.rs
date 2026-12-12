@@ -3,17 +3,23 @@
 mod common;
 
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use glintshot_core::app_state::LastArea;
 use glintshot_core::capture::controller::{
-    CloseReason, ControllerConfig, ControllerEvent, FinishAction, ToastKey,
+    CaptureMode, CloseReason, ControllerConfig, ControllerEvent, FinishAction, OverlayMode,
+    ToastKey,
 };
-use glintshot_core::capture::driver::{CaptureDriver, DriverError, LayoutEnricher};
+use glintshot_core::capture::driver::{CaptureDriver, DriverDeps, DriverError, LayoutEnricher};
 use glintshot_core::capture::export::FinishMeta;
 use glintshot_core::capture::layout_cell::LayoutCell;
-use glintshot_core::capture::mock::{CaptureScript, DriverMocks, FrameFill, layout_of, monitor};
+use glintshot_core::capture::mock::{
+    CaptureScript, DriverMocks, FrameFill, WindowScript, layout_of, monitor,
+};
+use glintshot_core::capture::window_list::{RawWindow, WindowTarget};
 use glintshot_core::capture::{CaptureError, CaptureId};
 use glintshot_core::clipboard::PasteInjector;
 use glintshot_core::clipboard::PasteMode;
@@ -21,19 +27,22 @@ use glintshot_core::clipboard::mock::MockPasteInjector;
 use glintshot_core::clock::Clock;
 use glintshot_core::fs_port::mock::FsOp;
 use glintshot_core::geometry::{
-    LogicalRect, MonitorId, MonitorLayout, TopologyDiff, apply_work_areas,
+    DesktopRect, LogicalRect, MonitorId, MonitorLayout, PhysRect, PhysSize, TopologyDiff,
+    apply_work_areas,
 };
 use glintshot_core::ocr::mock::MockOcr;
 use glintshot_core::ocr::{OcrEngine, OcrOutput, OcrRequest};
-use glintshot_core::post_capture::mock::PostCaptureMocks;
+use glintshot_core::post_capture::mock::{PICTURES_DIR, PostCaptureMocks};
 use glintshot_core::post_capture::{
-    AfterCapture, CardAction, CardStatus, PostCaptureReport, PostCaptureService, QuickCardView,
+    AfterCapture, CardAction, CardStatus, PostCaptureDeps, PostCaptureReport, PostCaptureService,
+    QuickCardView,
 };
+use glintshot_core::settings::{Platform, SettingsStore};
 use glintshot_core::shortcut::{HotkeyError, HotkeyReport, ShortcutId, UnavailableReason};
 use glintshot_core::shots::{Shot, ShotHolder, ShotId, ShotInit, ShotSource};
 use glintshot_core::spans::{
     MAIN_THREAD_BUDGET_MS, SPAN_CAPTURE, SPAN_CLIPBOARD_WRITE, SPAN_EXPORT, SPAN_HOTKEY,
-    SPAN_MAIN_THREAD, SPAN_OVERLAY_SHOW, SPAN_SAVE,
+    SPAN_MAIN_THREAD, SPAN_OVERLAY_SHOW, SPAN_SAVE, SPAN_WINDOW_LIST,
 };
 use glintshot_core::system::{AppIdentity, PermissionProbe, PermissionState, SessionState};
 use glintshot_core::ui_port::mock::{UiCall, UiHook, UiMethod};
@@ -42,6 +51,9 @@ use glintshot_core::ui_port::{ScheduledEvent, ToastAction, ToastId};
 const OWN_PID: i32 = 77;
 const FIRST: CaptureId = CaptureId(1);
 const HOOK_TIMEOUT: Duration = Duration::from_secs(10);
+const AREA_TRIGGER: ControllerEvent = ControllerEvent::Trigger {
+    mode: CaptureMode::Area,
+};
 
 fn two_monitors() -> MonitorLayout {
     layout_of(vec![
@@ -111,7 +123,7 @@ impl Rig {
     }
 
     fn trigger(&self) {
-        assert_eq!(self.driver.dispatch(ControllerEvent::Trigger), Ok(()));
+        assert_eq!(self.driver.dispatch(AREA_TRIGGER), Ok(()));
     }
 
     fn trigger_after_debounce(&self) {
@@ -176,7 +188,9 @@ fn trigger_captures_presents_and_reveals_on_paint() {
         rig.mocks.ui.calls(),
         [UiCall::PresentOverlays {
             capture: FIRST,
+            mode: OverlayMode::Area,
             frames,
+            windows: Vec::new(),
             layout: two_monitors()
         }]
     );
@@ -347,7 +361,7 @@ fn capture_error_toasts_without_overlay() {
 fn capture_panic_returns_idle() {
     let rig = Rig::new();
     rig.mocks.capturer.push_script(CaptureScript::Panic);
-    assert_eq!(rig.driver.dispatch(ControllerEvent::Trigger), Ok(()));
+    assert_eq!(rig.driver.dispatch(AREA_TRIGGER), Ok(()));
     assert_eq!(rig.toast_keys(), [ToastKey::CaptureFailed]);
     assert_eq!(rig.count(UiMethod::PresentOverlays), 0);
     assert_eq!(rig.driver.active_capture(), None);
@@ -365,7 +379,7 @@ fn capture_busy_after_watchdog_toasts() {
     let gate = rig.mocks.capturer.block_next();
     let worker = {
         let driver = Arc::clone(&rig.driver);
-        std::thread::spawn(move || driver.dispatch(ControllerEvent::Trigger))
+        std::thread::spawn(move || driver.dispatch(AREA_TRIGGER))
     };
     gate.wait_entered();
 
@@ -629,7 +643,9 @@ fn a_start_without_monitors_reads_them_at_the_next_capture() {
         rig.mocks.ui.calls().last(),
         Some(&UiCall::PresentOverlays {
             capture,
+            mode: OverlayMode::Area,
             frames: rig.mocks.frames.metas(capture).unwrap(),
+            windows: Vec::new(),
             layout: enriched(two_monitors())
         })
     );
@@ -729,7 +745,7 @@ fn trigger_during_close_effects_ignored() {
             clock.advance(1_000);
             let (tx, rx) = mpsc::channel();
             let worker = Arc::clone(&driver);
-            std::thread::spawn(move || tx.send(worker.dispatch(ControllerEvent::Trigger)));
+            std::thread::spawn(move || tx.send(worker.dispatch(AREA_TRIGGER)));
             let dispatched = rx
                 .recv_timeout(HOOK_TIMEOUT)
                 .expect("controller lock is held while an effect runs");
@@ -1058,7 +1074,7 @@ fn a_hotkey_capture_logs_the_time_to_the_first_painted_overlay() {
     let ((), trace) = common::capture_trace(|| {
         let press = rig.driver.hotkey_pressed();
         rig.mocks.clock.advance(20);
-        assert_eq!(rig.driver.dispatch_hotkey(press), Ok(()));
+        assert_eq!(rig.driver.dispatch_hotkey(press, CaptureMode::Area), Ok(()));
         rig.mocks.clock.advance(75);
         rig.paint(FIRST, 1);
         rig.mocks.clock.advance(10);
@@ -1075,7 +1091,10 @@ fn a_hotkey_press_is_not_measured_against_a_later_capture() {
     rig.mocks.capturer.push_script(failure);
     let ((), trace) = common::capture_trace(|| {
         let failed = rig.driver.hotkey_pressed();
-        assert_eq!(rig.driver.dispatch_hotkey(failed), Ok(()));
+        assert_eq!(
+            rig.driver.dispatch_hotkey(failed, CaptureMode::Area),
+            Ok(())
+        );
         rig.trigger_after_debounce();
         let capture = rig.driver.active_capture().unwrap();
         rig.paint(capture, 1);
@@ -1090,6 +1109,489 @@ fn a_hotkey_press_is_not_measured_against_a_later_capture() {
         .position(|line| line.contains(SPAN_OVERLAY_SHOW));
     assert!(closed.is_some() && closed < presented, "{}", trace.text);
     assert_eq!(painted_times(&trace), [] as [&str; 0]);
+}
+
+fn run_mode(rig: &Rig, mode: CaptureMode) {
+    let trigger = ControllerEvent::Trigger { mode };
+    assert_eq!(rig.driver.dispatch(trigger), Ok(()));
+}
+
+fn overlay_request(rig: &Rig) -> Option<(OverlayMode, usize, Vec<WindowTarget>)> {
+    rig.mocks
+        .ui
+        .calls()
+        .into_iter()
+        .find_map(|call| match call {
+            UiCall::PresentOverlays {
+                mode,
+                frames,
+                windows,
+                ..
+            } => Some((mode, frames.len(), windows)),
+            _ => None,
+        })
+}
+
+fn px(x: i32, y: i32, width: u32, height: u32) -> PhysRect {
+    PhysRect {
+        x,
+        y,
+        width,
+        height,
+    }
+}
+
+fn area_on(monitor: u32, size: (u32, u32), rect: PhysRect) -> LastArea {
+    LastArea {
+        monitor_id: MonitorId(monitor),
+        monitor_name: "SENTINEL-monitor".to_owned(),
+        monitor_size: PhysSize {
+            width: size.0,
+            height: size.1,
+        },
+        rect,
+        scale: 1.0,
+    }
+}
+
+fn window(id: u32, pid: i32, x: f64) -> RawWindow {
+    RawWindow {
+        id,
+        pid: pid.cast_unsigned(),
+        title: Some("SENTINEL-title".to_owned()),
+        app_name: None,
+        bounds: DesktopRect {
+            x,
+            y: 0.0,
+            width: 2.0,
+            height: 1.0,
+        },
+        minimized: false,
+        on_screen: true,
+        overlay_layer: false,
+    }
+}
+
+struct DirectRig {
+    rig: Rig,
+    post: PostCaptureMocks,
+}
+
+#[allow(clippy::unwrap_used)]
+impl DirectRig {
+    fn new(layout: MonitorLayout, full_resolution: bool) -> Self {
+        let mocks = DriverMocks::new(layout.clone(), OWN_PID);
+        let post = PostCaptureMocks::new(&mocks, layout.clone());
+        let raw = format!(r#"{{"version":1,"editor":{{"saveRetina2x":{full_resolution}}}}}"#);
+        let path = PathBuf::from("/data/settings.json");
+        post.fs.add_file(&path, raw.as_bytes());
+        let (settings, _) = SettingsStore::load(
+            path,
+            post.fs.clone(),
+            mocks.clock.clone(),
+            Platform::MacOs,
+            Path::new(PICTURES_DIR),
+        )
+        .unwrap();
+        let service = PostCaptureService::new(PostCaptureDeps {
+            settings: Arc::new(settings),
+            ..post.deps()
+        });
+        Self::with_sink(mocks, post, layout, Arc::new(service))
+    }
+
+    fn with_after(after: AfterCapture) -> Self {
+        let layout = two_monitors();
+        let mocks = DriverMocks::new(layout.clone(), OWN_PID);
+        let post = PostCaptureMocks::new(&mocks, layout.clone());
+        post.set_after(after);
+        let service = Arc::new(post.service());
+        Self::with_sink(mocks, post, layout, service)
+    }
+
+    fn with_sink(
+        mocks: DriverMocks,
+        post: PostCaptureMocks,
+        layout: MonitorLayout,
+        sink: Arc<PostCaptureService>,
+    ) -> Self {
+        let deps = DriverDeps {
+            direct: sink,
+            ..mocks.deps(Arc::new(|_| {}))
+        };
+        let cell = LayoutCell::new(layout);
+        let driver = CaptureDriver::new(deps, ControllerConfig::default(), cell);
+        driver.remember_previous_app(Some(finder()));
+        Self {
+            rig: Rig {
+                mocks,
+                driver: Arc::new(driver),
+            },
+            post,
+        }
+    }
+}
+
+#[test]
+fn full_screen_captures_only_the_monitor_under_the_cursor() {
+    let single = layout_of(vec![monitor(1, 0.0, 4.0, 3.0, 2.0)]);
+    let negative = layout_of(vec![
+        monitor(1, 0.0, 4.0, 3.0, 2.0),
+        monitor(2, -6.0, 6.0, 4.0, 2.0),
+    ]);
+    for (layout, cursor, used, full, halved) in [
+        (single, Some(1), 1, (8, 6), (4, 3)),
+        (two_monitors(), Some(2), 2, (5, 3), (5, 3)),
+        (two_monitors(), None, 1, (8, 6), (4, 3)),
+        (negative, Some(2), 2, (12, 8), (6, 4)),
+    ] {
+        for (full_resolution, expected) in [(true, full), (false, halved)] {
+            let case = format!("cursor={cursor:?} used={used} full={full_resolution}");
+            let direct = DirectRig::new(layout.clone(), full_resolution);
+            let mocks = &direct.rig.mocks;
+            mocks.ui.set_cursor_monitor(cursor.map(MonitorId));
+            run_mode(&direct.rig, CaptureMode::Full);
+            assert_eq!(
+                mocks.capturer.captured_monitors(),
+                [MonitorId(used)],
+                "{case}"
+            );
+            assert_eq!(mocks.capturer.capture_calls(), 1, "{case}");
+            assert_eq!(mocks.capturer.window_calls(), 0, "{case}");
+            let shot = mocks.shots.get(ShotId(1)).expect(&case);
+            assert_eq!((shot.width, shot.height), expected, "{case}");
+            assert_eq!(shot.monitor, Some(MonitorId(used)), "{case}");
+            assert_eq!(shot.source, ShotSource::Full, "{case}");
+            assert_eq!(mocks.frames.len(), 0, "{case}");
+        }
+    }
+}
+
+#[test]
+fn direct_delivery_matches_done_truth_table() {
+    for row in 0..8u8 {
+        let (copy, card, sound) = (row & 1 != 0, row & 2 != 0, row & 4 != 0);
+        let ctx = format!("copy={copy} card={card} sound={sound}");
+        let direct = DirectRig::with_after(AfterCapture {
+            copy_to_clipboard: copy,
+            show_quick_card: card,
+            play_sound: sound,
+        });
+        run_mode(&direct.rig, CaptureMode::Full);
+        let mocks = &direct.rig.mocks;
+        assert_eq!(
+            direct.post.clipboard.writes().len(),
+            usize::from(copy),
+            "{ctx}"
+        );
+        assert_eq!(
+            direct.rig.count(UiMethod::ShowQuickCard),
+            usize::from(card),
+            "{ctx}"
+        );
+        assert_eq!(direct.post.sound.plays(), u32::from(sound), "{ctx}");
+        assert_eq!(direct.post.recents.list().len(), 1, "{ctx}");
+        assert_eq!(direct.rig.toast_keys(), [], "{ctx}");
+        assert_eq!(mocks.frames.len(), 0, "{ctx}");
+        assert_eq!(mocks.shots.len(), usize::from(card), "{ctx}");
+    }
+}
+
+#[test]
+fn direct_delivery_opens_no_overlay() {
+    let direct = DirectRig::new(two_monitors(), true);
+    let size = (5, 3);
+    let area = area_on(2, size, px(1, 1, 3, 2));
+    direct.rig.mocks.last_area.set(Some(area));
+    for mode in [CaptureMode::Full, CaptureMode::Recapture] {
+        run_mode(&direct.rig, mode);
+        direct.rig.mocks.clock.advance(301);
+    }
+    assert_eq!(direct.post.clipboard.writes().len(), 2);
+    assert_eq!(direct.rig.count(UiMethod::PresentOverlays), 0);
+    assert_eq!(direct.rig.count(UiMethod::CloseOverlays), 0);
+    assert_eq!(direct.rig.mocks.app_info.reactivated(), [] as [i32; 0]);
+    assert_eq!(direct.rig.driver.active_capture(), None);
+}
+
+#[test]
+fn direct_delivery_keeps_source_app() {
+    let direct = DirectRig::new(two_monitors(), true);
+    run_mode(&direct.rig, CaptureMode::Full);
+    let shot = direct.rig.mocks.shots.get(ShotId(1)).unwrap();
+    assert_eq!(shot.source_app, Some(finder()));
+}
+
+#[test]
+fn recapture_crops_the_stored_area_of_its_monitor() {
+    let rig = Rig::new();
+    rig.mocks.ui.set_cursor_monitor(Some(MonitorId(1)));
+    let stored = area_on(2, (5, 3), px(1, 1, 3, 2));
+    rig.mocks.last_area.set(Some(stored));
+    run_mode(&rig, CaptureMode::Recapture);
+
+    let delivered = rig.mocks.direct.delivered();
+    assert_eq!(delivered.len(), 1);
+    assert_eq!(delivered[0].capture, FIRST);
+    assert_eq!(delivered[0].monitor.id, MonitorId(2));
+    assert_eq!(delivered[0].rect, px(1, 1, 3, 2));
+    assert_eq!(delivered[0].source, ShotSource::Recapture);
+    assert_eq!(delivered[0].rgba.len(), 5 * 3 * 4);
+    assert_eq!(rig.mocks.capturer.captured_monitors(), [MonitorId(2)]);
+    assert_eq!(rig.mocks.frames.len(), 0);
+}
+
+#[test]
+fn recapture_without_a_usable_area_opens_the_area_overlay() {
+    let gone = area_on(9, (99, 99), px(0, 0, 4, 4));
+    for stored in [None, Some(gone)] {
+        let rig = Rig::new();
+        rig.mocks.last_area.set(stored);
+        run_mode(&rig, CaptureMode::Recapture);
+        assert_eq!(
+            overlay_request(&rig),
+            Some((OverlayMode::Area, 2, Vec::new()))
+        );
+        assert_eq!(rig.mocks.direct.delivered(), []);
+        assert_eq!(rig.toast_keys(), []);
+    }
+}
+
+#[test]
+fn overlays_receive_the_windows_of_other_apps() {
+    for (mode, overlay) in [
+        (CaptureMode::Area, OverlayMode::Area),
+        (CaptureMode::Window, OverlayMode::Window),
+    ] {
+        let rig = Rig::new();
+        let list = vec![
+            window(7, 412, 1.0),
+            window(8, OWN_PID, 0.0),
+            window(9, 413, 5.0),
+        ];
+        rig.mocks.capturer.set_windows(WindowScript::List(list));
+        run_mode(&rig, mode);
+        let targets = vec![
+            WindowTarget {
+                id: 7,
+                monitor: MonitorId(1),
+                rect: px(2, 0, 4, 2),
+            },
+            WindowTarget {
+                id: 9,
+                monitor: MonitorId(2),
+                rect: px(1, 0, 2, 1),
+            },
+        ];
+        assert_eq!(overlay_request(&rig), Some((overlay, 2, targets)));
+        assert_eq!(rig.mocks.capturer.window_calls(), 1);
+    }
+}
+
+#[test]
+fn panicking_window_list_opens_overlay_without_windows() {
+    let denied = WindowScript::Err(CaptureError::PermissionDenied);
+    for script in [WindowScript::Panic, denied] {
+        let rig = Rig::new();
+        rig.mocks.capturer.set_windows(script);
+        let ((), trace) = common::capture_trace(|| run_mode(&rig, CaptureMode::Window));
+        assert_eq!(
+            overlay_request(&rig),
+            Some((OverlayMode::Window, 2, Vec::new()))
+        );
+        assert_eq!(rig.toast_keys(), []);
+        assert!(trace.text.contains("window_list_failed"), "{}", trace.text);
+        rig.paint(FIRST, 1);
+        assert_eq!(rig.driver.active_capture(), Some(FIRST));
+    }
+}
+
+#[test]
+fn windows_are_listed_while_the_frames_are_captured() {
+    let rig = Rig::new();
+    let gate = rig.mocks.capturer.block_next();
+    let worker = {
+        let driver = Arc::clone(&rig.driver);
+        std::thread::spawn(move || driver.dispatch(AREA_TRIGGER))
+    };
+    gate.wait_entered();
+    let deadline = std::time::Instant::now() + HOOK_TIMEOUT;
+    while rig.mocks.capturer.window_calls() == 0 && std::time::Instant::now() < deadline {
+        std::thread::yield_now();
+    }
+    let listed = rig.mocks.capturer.window_calls();
+    gate.release();
+    assert_eq!(worker.join().unwrap(), Ok(()));
+    assert_eq!(listed, 1);
+}
+
+#[test]
+fn the_window_list_has_its_own_span() {
+    let rig = Rig::new();
+    let ((), trace) = common::capture_trace(|| {
+        run_mode(&rig, CaptureMode::Window);
+        rig.driver
+            .dispatch(ControllerEvent::Cancel { capture: FIRST })
+            .unwrap();
+        rig.mocks.clock.advance(301);
+        run_mode(&rig, CaptureMode::Full);
+    });
+    assert_eq!(trace.count(SPAN_WINDOW_LIST), 1);
+    assert_eq!(trace.count(SPAN_CAPTURE), 2);
+    let closed = trace
+        .text
+        .lines()
+        .any(|line| line.contains(SPAN_WINDOW_LIST) && line.contains("close"));
+    assert!(closed, "{}", trace.text);
+}
+
+#[test]
+fn single_monitor_budget_ignores_other_monitors() {
+    let layout = layout_of(vec![
+        monitor(1, 0.0, 20_000.0, 12_000.0, 1.0),
+        monitor(2, 20_000.0, 5.0, 3.0, 1.0),
+    ]);
+    let rig = Rig::with_layout(layout);
+    rig.mocks.ui.set_cursor_monitor(Some(MonitorId(2)));
+    run_mode(&rig, CaptureMode::Full);
+    assert_eq!(rig.mocks.direct.delivered().len(), 1);
+    assert_eq!(rig.toast_keys(), []);
+
+    rig.trigger_after_debounce();
+    assert_eq!(rig.toast_keys(), [ToastKey::TooLarge]);
+
+    rig.mocks.ui.set_cursor_monitor(Some(MonitorId(1)));
+    rig.mocks.clock.advance(301);
+    run_mode(&rig, CaptureMode::Full);
+    assert_eq!(rig.toast_keys(), [ToastKey::TooLarge, ToastKey::TooLarge]);
+    assert_eq!(rig.mocks.capturer.capture_calls(), 1);
+}
+
+#[test]
+fn direct_modes_stop_at_the_gates_before_any_capture() {
+    for mode in [CaptureMode::Full, CaptureMode::Recapture] {
+        let denied = Rig::new();
+        denied
+            .mocks
+            .permission
+            .set_screen_recording(PermissionState::NotGranted);
+        run_mode(&denied, mode);
+        assert_eq!(denied.mocks.ui.methods(), [UiMethod::OpenOnboarding]);
+        assert_eq!(denied.mocks.capturer.capture_calls(), 0);
+
+        let locked = Rig::new();
+        locked.mocks.system.set_session(SessionState::Locked);
+        run_mode(&locked, mode);
+        assert_eq!(locked.mocks.capturer.capture_calls(), 0);
+
+        let open = Rig::new();
+        open.open_overlay();
+        open.mocks.clock.advance(1_000);
+        run_mode(&open, mode);
+        assert_eq!(open.mocks.capturer.capture_calls(), 1);
+        assert_eq!(open.driver.active_capture(), Some(FIRST));
+    }
+}
+
+#[test]
+fn a_failing_single_capture_ends_idle_with_a_toast() {
+    let failed = CaptureScript::Err(CaptureError::MonitorGone { monitor: 1 });
+    for script in [failed, CaptureScript::Panic] {
+        let rig = Rig::new();
+        rig.mocks.capturer.push_script(script);
+        run_mode(&rig, CaptureMode::Full);
+        assert_eq!(rig.toast_keys(), [ToastKey::CaptureFailed]);
+        assert_eq!(rig.mocks.direct.delivered(), []);
+        assert_eq!(rig.mocks.frames.len(), 0);
+
+        rig.mocks.clock.advance(301);
+        run_mode(&rig, CaptureMode::Full);
+        assert_eq!(rig.mocks.direct.delivered().len(), 1);
+    }
+    let empty = Rig::with_layout(MonitorLayout::empty());
+    let none = Err(CaptureError::NoMonitors);
+    empty.mocks.capturer.set_layout(none);
+    run_mode(&empty, CaptureMode::Full);
+    assert_eq!(empty.toast_keys(), [ToastKey::CaptureFailed]);
+}
+
+#[test]
+fn a_direct_capture_after_the_watchdog_is_not_delivered() {
+    let rig = Rig::new();
+    let gate = rig.mocks.capturer.block_next();
+    let worker = {
+        let driver = Arc::clone(&rig.driver);
+        std::thread::spawn(move || {
+            driver.dispatch(ControllerEvent::Trigger {
+                mode: CaptureMode::Full,
+            })
+        })
+    };
+    gate.wait_entered();
+    let watchdog = rig.fire_timeout().unwrap();
+    rig.driver.dispatch(watchdog).unwrap();
+    gate.release();
+    assert_eq!(worker.join().unwrap(), Ok(()));
+    assert_eq!(rig.toast_keys(), [ToastKey::CaptureFailed]);
+    assert_eq!(rig.mocks.direct.delivered(), []);
+    assert_eq!(rig.mocks.frames.len(), 0);
+}
+
+#[test]
+fn the_card_leaves_the_screen_before_a_direct_capture() {
+    let direct = DirectRig::new(two_monitors(), true);
+    let mocks = &direct.rig.mocks;
+    mocks.ui.set_quick_card_visible(true);
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let record = Arc::clone(&calls);
+    let capturer = Arc::clone(&mocks.capturer);
+    mocks.ui.set_hook(
+        UiMethod::HideQuickCard,
+        Arc::new(move || record.lock().unwrap().push(capturer.capture_calls())),
+    );
+    run_mode(&direct.rig, CaptureMode::Full);
+    assert_eq!(*calls.lock().unwrap(), [0]);
+    assert_eq!(mocks.capturer.capture_calls(), 1);
+    assert_eq!(
+        mocks.ui.methods(),
+        [
+            UiMethod::HideQuickCard,
+            UiMethod::ShowQuickCard,
+            UiMethod::RefreshTray
+        ]
+    );
+}
+
+#[test]
+fn a_direct_hotkey_capture_closes_its_span_without_a_paint_time() {
+    let rig = Rig::new();
+    let ((), trace) = common::capture_trace(|| {
+        let press = rig.driver.hotkey_pressed();
+        assert_eq!(rig.driver.dispatch_hotkey(press, CaptureMode::Full), Ok(()));
+        rig.trigger_after_debounce();
+    });
+    let closed = trace
+        .text
+        .lines()
+        .position(|line| line.contains("hotkey{capture=1}: ") && line.contains("close"));
+    let presented = trace
+        .text
+        .lines()
+        .position(|line| line.contains(SPAN_OVERLAY_SHOW));
+    assert_eq!(rig.mocks.direct.delivered().len(), 1);
+    assert!(closed.is_some() && closed < presented, "{}", trace.text);
+    assert_eq!(painted_times(&trace), [] as [&str; 0]);
+}
+
+#[test]
+fn full_and_window_captures_keep_the_stored_area() {
+    let direct = DirectRig::new(two_monitors(), true);
+    let before = direct.post.state.snapshot().last_area;
+    run_mode(&direct.rig, CaptureMode::Full);
+    direct.rig.mocks.clock.advance(301);
+    run_mode(&direct.rig, CaptureMode::Window);
+    assert_eq!(direct.rig.count(UiMethod::PresentOverlays), 1);
+    assert_eq!(direct.post.state.snapshot().last_area, before);
 }
 
 #[test]

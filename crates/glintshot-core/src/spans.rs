@@ -1,5 +1,6 @@
 pub const SPAN_HOTKEY: &str = "hotkey";
 pub const SPAN_CAPTURE: &str = "capture";
+pub const SPAN_WINDOW_LIST: &str = "window_list";
 pub const SPAN_OVERLAY_SHOW: &str = "overlay_show";
 pub const SPAN_EXPORT: &str = "export";
 pub const SPAN_CLIPBOARD_WRITE: &str = "clipboard_write";

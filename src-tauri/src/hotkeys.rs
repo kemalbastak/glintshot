@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use glintshot_core::capture::controller::ControllerEvent;
+use glintshot_core::capture::controller::{CaptureMode, ControllerEvent};
 use glintshot_core::capture::driver::{CaptureDriver, DriverError, HotkeyService};
 use glintshot_core::settings::{Platform, SettingsStore};
 use glintshot_core::shortcut::{
@@ -63,13 +63,19 @@ impl<R: Runtime> ShortcutRegistrar for PluginRegistrar<R> {
 fn capture_from_hotkey<R: Runtime>(app: &AppHandle<R>) {
     if let Some(state) = managed_state(app) {
         let press = state.driver.hotkey_pressed();
-        start_capture(&state, |driver| driver.dispatch_hotkey(press));
+        start_capture(&state, |driver| {
+            driver.dispatch_hotkey(press, CaptureMode::Area)
+        });
     }
 }
 
 pub fn trigger_capture<R: Runtime>(app: &AppHandle<R>) {
     if let Some(state) = managed_state(app) {
-        start_capture(&state, |driver| driver.dispatch(ControllerEvent::Trigger));
+        start_capture(&state, |driver| {
+            driver.dispatch(ControllerEvent::Trigger {
+                mode: CaptureMode::Area,
+            })
+        });
     }
 }
 

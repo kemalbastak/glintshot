@@ -5,8 +5,9 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use glintshot_core::capture::CaptureId;
-use glintshot_core::capture::controller::CloseReason;
+use glintshot_core::capture::controller::{CloseReason, OverlayMode};
 use glintshot_core::capture::frame_cache::FrameMeta;
+use glintshot_core::capture::window_list::WindowTarget;
 use glintshot_core::errors::PlatformError;
 use glintshot_core::geometry::{
     LogicalPoint, LogicalRect, LogicalSize, MonitorId, MonitorInfo, MonitorLayout, TopologyDiff,
@@ -650,7 +651,9 @@ impl<R: Runtime> UiPort for WindowManager<R> {
     fn present_overlays(
         &self,
         capture: CaptureId,
+        _mode: OverlayMode,
         frames: &[FrameMeta],
+        _windows: &[WindowTarget],
         layout: &MonitorLayout,
     ) -> Result<(), UiError> {
         let cursor = self.cursor_monitor(layout);

@@ -3,8 +3,10 @@ use std::sync::{Arc, Mutex, RwLock};
 
 use glintshot_core::app_state::AppStateStore;
 use glintshot_core::capture::controller::ControllerConfig;
+use glintshot_core::capture::direct::DirectSink;
 use glintshot_core::capture::driver::{CaptureDriver, DriverDeps, LayoutEnricher};
 use glintshot_core::capture::frame_cache::{FrameCache, FrameEncoding};
+use glintshot_core::capture::last_area::LastAreaSource;
 use glintshot_core::capture::layout_cell::LayoutCell;
 use glintshot_core::geometry::MonitorLayout;
 use glintshot_core::i18n::{self as core_i18n, I18nError, Translator};
@@ -185,6 +187,8 @@ pub fn assemble_state(parts: StateParts) -> Result<AppState, SetupError> {
             frames: Arc::clone(&frames),
             hotkeys,
             toasts: Arc::clone(&toasts),
+            direct: Arc::clone(&post) as Arc<dyn DirectSink>,
+            last_area: Arc::clone(&app_state) as Arc<dyn LastAreaSource>,
             enrich_layout,
         },
         ControllerConfig::default(),

@@ -1,10 +1,13 @@
 use std::collections::VecDeque;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
+use super::direct::{DirectCapture, DirectError, DirectSink};
 use super::driver::{DriverDeps, HotkeyService, LayoutEnricher};
 use super::frame_cache::{FrameCache, FrameEncoding};
+use super::last_area::LastAreaSource;
 use super::window_list::RawWindow;
 use super::{CaptureError, Capturer, ColorProfile, Frame};
+use crate::app_state::LastArea;
 use crate::clock::{LocalDateTime, MockClock};
 use crate::geometry::{
     DesktopSpace, LogicalRect, MonitorId, MonitorInfo, MonitorLayout, PhysSize, ScaleFactor,
@@ -309,7 +312,44 @@ impl HotkeyService for MockHotkeys {
     }
 }
 
+#[derive(Default)]
+pub struct MockDirectSink {
+    delivered: Mutex<Vec<DirectCapture>>,
+}
+
+impl MockDirectSink {
+    pub fn delivered(&self) -> Vec<DirectCapture> {
+        lock(&self.delivered).clone()
+    }
+}
+
+impl DirectSink for MockDirectSink {
+    fn deliver(&self, direct: DirectCapture) -> Result<(), DirectError> {
+        lock(&self.delivered).push(direct);
+        Ok(())
+    }
+}
+
+#[derive(Default)]
+pub struct MockLastArea {
+    area: Mutex<Option<LastArea>>,
+}
+
+impl MockLastArea {
+    pub fn set(&self, area: Option<LastArea>) {
+        *lock(&self.area) = area;
+    }
+}
+
+impl LastAreaSource for MockLastArea {
+    fn last_area(&self) -> Option<LastArea> {
+        lock(&self.area).clone()
+    }
+}
+
 pub struct DriverMocks {
+    pub direct: Arc<MockDirectSink>,
+    pub last_area: Arc<MockLastArea>,
     pub capturer: Arc<MockCapturer>,
     pub permission: Arc<MockPermissions>,
     pub system: Arc<MockSystemEvents>,
@@ -335,6 +375,8 @@ impl DriverMocks {
             second: 0,
         };
         Self {
+            direct: Arc::new(MockDirectSink::default()),
+            last_area: Arc::new(MockLastArea::default()),
             capturer: Arc::new(MockCapturer::new(layout)),
             permission: Arc::new(MockPermissions::new(PermissionState::Granted)),
             system: Arc::new(MockSystemEvents::default()),
@@ -361,6 +403,8 @@ impl DriverMocks {
             frames: Arc::clone(&self.frames),
             hotkeys: self.hotkeys.clone(),
             toasts: Arc::clone(&self.toasts),
+            direct: self.direct.clone(),
+            last_area: self.last_area.clone(),
             enrich_layout,
         }
     }

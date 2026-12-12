@@ -1,8 +1,9 @@
 use std::collections::BTreeMap;
 
 use crate::capture::CaptureId;
-use crate::capture::controller::{CloseReason, ToastKey};
+use crate::capture::controller::{CloseReason, OverlayMode, ToastKey};
 use crate::capture::frame_cache::FrameMeta;
+use crate::capture::window_list::WindowTarget;
 use crate::geometry::{MonitorId, MonitorInfo, MonitorLayout, TopologyDiff};
 use crate::quick_card::QuickCardView;
 use crate::shots::ShotId;
@@ -40,7 +41,9 @@ pub trait UiPort: Send + Sync {
     fn present_overlays(
         &self,
         capture: CaptureId,
+        mode: OverlayMode,
         frames: &[FrameMeta],
+        windows: &[WindowTarget],
         layout: &MonitorLayout,
     ) -> Result<(), UiError>;
     fn reveal_overlay(&self, monitor: MonitorId, focus: bool) -> Result<(), UiError>;
