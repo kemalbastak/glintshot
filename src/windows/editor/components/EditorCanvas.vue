@@ -3,21 +3,16 @@ import { onBeforeUnmount, onMounted, shallowRef, useTemplateRef } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { Pt } from '../../../annotation';
 import { isTextField } from '../../../annotation-ui/keys';
+import { Pinch } from '../../../annotation-ui/pinch';
 import type { CanvasPointer, EditorSession } from '../session';
 import { useCanvasSize } from '../use-editor';
-
-interface GestureLike extends UIEvent {
-  readonly scale: number;
-  readonly clientX: number;
-  readonly clientY: number;
-}
 
 const props = defineProps<{ session: EditorSession }>();
 
 const { t } = useI18n();
 const canvas = useTemplateRef<HTMLElement>('canvas');
 const dropping = shallowRef(false);
-let pinchedTo: number | null = null;
+const pinch = new Pinch((factor, at) => props.session.pinch(factor, local(at)));
 
 useCanvasSize(canvas, (size) => props.session.resize(size));
 
@@ -40,27 +35,9 @@ function onPointerDown(event: PointerEvent): void {
 
 function onWheel(event: WheelEvent): void {
   const zooms = event.ctrlKey || event.metaKey;
-  if (zooms && pinchedTo !== null) return;
+  if (zooms && pinch.active) return;
   const { deltaX, deltaY, deltaMode } = event;
   props.session.wheel({ ...local(event), deltaX, deltaY, deltaMode, zooms });
-}
-
-function onPinchStart(event: Event): void {
-  event.preventDefault();
-  pinchedTo = 1;
-}
-
-function onPinch(event: Event): void {
-  event.preventDefault();
-  const { scale, clientX, clientY } = event as GestureLike;
-  if (pinchedTo === null || !(scale > 0)) return;
-  props.session.pinch(scale / pinchedTo, local({ clientX, clientY }));
-  pinchedTo = scale;
-}
-
-function onPinchEnd(event: Event): void {
-  event.preventDefault();
-  pinchedTo = null;
 }
 
 const isImage = ({ type }: File): boolean => type.startsWith('image/');
@@ -91,9 +68,7 @@ function onPaste(event: ClipboardEvent): void {
 onMounted(() => {
   const element = canvas.value;
   element?.prepend(props.session.root);
-  element?.addEventListener('gesturestart', onPinchStart);
-  element?.addEventListener('gesturechange', onPinch);
-  element?.addEventListener('gestureend', onPinchEnd);
+  if (element) pinch.listen(element);
   document.addEventListener('paste', onPaste);
 });
 

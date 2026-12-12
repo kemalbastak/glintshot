@@ -28,9 +28,10 @@ import type { LoadedFrame } from '../../annotation-ui/frame-loader';
 import { fillLayer, offscreenStage } from '../../annotation-ui/host';
 import { modifiers } from '../../annotation-ui/keys';
 import { stageGeometry, type StageGeometry } from '../../annotation-ui/placement';
+import { wheelPan, wheelZoomFactor, type WheelLike } from '../../annotation-ui/wheel';
 import type { EditorView } from '../../ipc/types';
 import { CropRect } from './crop-rect';
-import { EditorViewport, wheelPan, wheelZoomFactor, type WheelLike } from './editor-viewport';
+import { EditorViewport } from './editor-viewport';
 
 export interface CanvasSize extends ViewSize {
   pixelRatio: number;

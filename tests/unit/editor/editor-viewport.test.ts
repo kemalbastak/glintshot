@@ -1,11 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { toImage, toScreen } from '../../../src/annotation';
-import {
-  EditorViewport,
-  MIN_ZOOM,
-  wheelPan,
-  wheelZoomFactor,
-} from '../../../src/windows/editor/editor-viewport';
+import { wheelPan, wheelZoomFactor } from '../../../src/annotation-ui/wheel';
+import { EditorViewport, MIN_ZOOM } from '../../../src/windows/editor/editor-viewport';
 
 const image = { width: 1600, height: 800 };
 const view = { width: 800, height: 600 };

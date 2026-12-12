@@ -8,32 +8,7 @@ import {
   type Viewport,
 } from '../../annotation';
 
-export interface WheelLike {
-  deltaX: number;
-  deltaY: number;
-  deltaMode: number;
-}
-
 export const MIN_ZOOM = 1 / 64;
-
-const LINE_PX = 16;
-const MAX_NOTCH_PX = 30;
-const ZOOM_PER_PX = 0.01;
-
-function wheelUnit({ deltaMode }: WheelLike): number {
-  return deltaMode === 0 ? 1 : LINE_PX;
-}
-
-export function wheelPan(wheel: WheelLike): Pt {
-  const unit = wheelUnit(wheel);
-  return { x: 0 - wheel.deltaX * unit, y: 0 - wheel.deltaY * unit };
-}
-
-export function wheelZoomFactor(wheel: WheelLike): number {
-  const distance = wheel.deltaY * wheelUnit(wheel);
-  const notch = Math.min(MAX_NOTCH_PX, Math.max(-MAX_NOTCH_PX, distance));
-  return Math.exp(-notch * ZOOM_PER_PX);
-}
 
 function fitted(image: ViewSize, view: ViewSize): Viewport {
   const fit = fitViewport(image, view);

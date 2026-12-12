@@ -62,6 +62,7 @@ const position = computed(() => pxStyle(placeToolbar(props.selection, size.value
       @click="$emit('undo')"
     />
     <span class="separator" aria-hidden="true" />
+    <IconButton icon="pin" :label="t('action.pin')" @click="$emit('finish', 'pin')" />
     <IconButton icon="save" :label="t('action.save')" @click="$emit('finish', 'save')" />
     <IconButton icon="copy" :label="t('action.copy')" @click="$emit('finish', 'copy')" />
     <Button class="done" variant="primary" @click="$emit('finish', 'done')">

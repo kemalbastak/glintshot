@@ -17,6 +17,7 @@ import {
 } from '../../annotation-ui/host';
 import { imageInvalid, insertImage, insertProblem } from '../../annotation-ui/insert-image';
 import { activatesButton, isTextField } from '../../annotation-ui/keys';
+import type { WheelLike } from '../../annotation-ui/wheel';
 import { internalError, toGlintError, type GlintError } from '../../ipc/errors';
 import { onEvent } from '../../ipc/events';
 import { shotPixelsUrl } from '../../ipc/frame-url';
@@ -31,7 +32,6 @@ import type {
   ToolStateView,
 } from '../../ipc/types';
 import { DirtyReporter } from './dirty-reporter';
-import type { WheelLike } from './editor-viewport';
 import { editorKey, type EditorKey } from './keyboard';
 import { EditorWorkspace, type CanvasPointer, type CanvasSize, type ShownCrop } from './workspace';
 

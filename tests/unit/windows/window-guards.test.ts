@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { guardWindow } from '../../../src/windows/editor/window-guards';
+import { guardWindow } from '../../../src/windows/window-guards';
 
 let release: () => void;
 let button: HTMLButtonElement;

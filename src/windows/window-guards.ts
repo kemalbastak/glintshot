@@ -1,4 +1,4 @@
-import { isTextField, pressesLetter } from '../../annotation-ui/keys';
+import { isTextField, pressesLetter } from '../annotation-ui/keys';
 
 function keepPage(event: Event): void {
   event.preventDefault();

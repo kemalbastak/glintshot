@@ -131,7 +131,7 @@ const inventory = [
   ...['drag', 'click', 'space', 'shift', 'esc', 'enter', 'mod.macos', 'mod.windows'].map(
     (k) => `key.${k}`,
   ),
-  ...['copied', 'saved', 'dimensions', 'edit', 'unavailable'].map((q) => `quickCard.${q}`),
+  ...['copied', 'saved', 'dimensions', 'edit'].map((q) => `quickCard.${q}`),
   'common.close',
   'common.change',
   ...[

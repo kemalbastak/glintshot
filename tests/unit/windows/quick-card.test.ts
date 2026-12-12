@@ -97,27 +97,39 @@ describe('quick card', () => {
     expect(wrapper.get('[data-test="dimensions"]').text()).toBe('1120 × 680');
   });
 
-  it('offers the editor and keeps only the pin disabled', async () => {
+  it('offers Edit, Save, Copy and Pin, all enabled', async () => {
     await send('quick-card:show', copied);
-    expect(button('Pin').attributes()).toMatchObject({
-      disabled: '',
-      'aria-disabled': 'true',
-      title: 'Available in a later version',
-    });
-    const edit = button('Edit').attributes();
-    expect([edit.disabled, edit['aria-disabled'], edit.title]).toEqual([
-      undefined,
-      undefined,
-      undefined,
-    ]);
+    const actions = wrapper.findAll('.card__actions button');
+    expect(actions.map((action) => action.text())).toEqual(['Edit', 'Save', 'Copy', 'Pin']);
+    for (const action of actions) {
+      const { disabled, 'aria-disabled': ariaDisabled, title } = action.attributes();
+      expect([disabled, ariaDisabled, title], action.text()).toEqual([
+        undefined,
+        undefined,
+        undefined,
+      ]);
+    }
     expect(missingAccessibleNames(wrapper.element as Element)).toEqual([]);
   });
 
-  it('opens the editor with Edit and leaves the card', async () => {
+  it.each([
+    ['Edit', 'edit'],
+    ['Pin', 'pin'],
+  ])('%s opens its window and leaves the card', async (name, action) => {
     await send('quick-card:show', copied);
-    await press('Edit');
-    expect(callsTo('quick_card_action')).toEqual([{ shotId: 12, action: 'edit' }]);
+    await press(name);
+    expect(callsTo('quick_card_action')).toEqual([{ shotId: 12, action }]);
     expect(wrapper.find('[data-test="card"]').exists()).toBe(false);
+  });
+
+  it('keeps the card with an error line when the pin window cannot open', async () => {
+    await send('quick-card:show', copied);
+    command.mockImplementationOnce(() => {
+      throw failure('internal');
+    });
+    await press('Pin');
+    expect(wrapper.get('[data-test="status"]').text()).toBe('Copied to clipboard');
+    expect(wrapper.get('[role="alert"]').text()).not.toBe('');
   });
 
   it('thumb-uses-shot-url', async () => {
@@ -179,6 +191,7 @@ describe('quick card actions', () => {
     ['Copy', 'clipboard-failed'],
     ['Save', 'save-failed'],
     ['Edit', 'limit-reached'],
+    ['Pin', 'limit-reached'],
   ])('keeps the status when %s fails, because Rust shows the toast', async (name, code) => {
     await send('quick-card:show', copied);
     command.mockImplementationOnce(() => {

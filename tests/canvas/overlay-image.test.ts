@@ -3,6 +3,7 @@ import Konva from 'konva';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Box, FramePixels } from '../../src/annotation';
 import { copyRows } from '../../src/annotation/mosaic';
+import type { FinishAction } from '../../src/ipc/types';
 import type { OverlaySession } from '../../src/windows/overlay/session';
 import { frameCanvas, noiseFrame, pixel, samePixels } from '../setup/canvas';
 import { beginEvent, makeSession } from '../setup/overlay';
@@ -41,10 +42,11 @@ async function encodedPicture(): Promise<ArrayBuffer> {
   return blob.arrayBuffer();
 }
 
-async function exported(): Promise<Exported> {
-  await session.finish('copy');
+async function exported(action: FinishAction = 'copy'): Promise<Exported> {
+  await session.finish(action);
   const [meta, data] = bridge.finish.mock.calls[0] ?? [];
   if (!meta || !data) throw new Error('nothing was exported');
+  expect(meta.action).toBe(action);
   return { data, width: meta.width };
 }
 
@@ -95,12 +97,13 @@ describe('an image in the overlay', () => {
     expect(contentOnScreen().data).toEqual(new Uint8Array(pictureOnFrame().data));
   });
 
-  it('keeps no pixel under a mosaic, on screen and in the export', async () => {
+  const exports: FinishAction[] = ['copy', 'pin'];
+  it.each(exports)('keeps no pixel under a mosaic, on screen and in a %s', async (action) => {
     session.toggleTool('mosaic');
     drag(mosaicBox);
     expect(session.view.snapshot.shapeCount).toBe(2);
     const screen = contentOnScreen();
-    const image = await exported();
+    const image = await exported(action);
     for (const hidden of [pictureOnFrame(), frame]) {
       expect(samePixels(screen, hidden, mosaicBox)).toEqual([]);
       const cut = { data: copyRows(hidden, selection), width: selection.width };

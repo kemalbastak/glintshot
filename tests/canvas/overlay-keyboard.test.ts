@@ -62,7 +62,7 @@ describe('overlay keyboard path', () => {
     const reached: string[] = [];
     const withoutRing: string[] = [];
     const tooSmall: string[] = [];
-    for (let step = 0; step < 16; step += 1) {
+    for (let step = 0; step < 17; step += 1) {
       await userEvent.tab();
       reached.push(focusedName());
       const focused = document.activeElement as Element;
@@ -71,7 +71,15 @@ describe('overlay keyboard path', () => {
       const { width, height } = focused.getBoundingClientRect();
       if (width < 36 || height < 36) tooSmall.push(focusedName());
     }
-    expect(reached).toEqual(['Cancel', ...TOOL_NAMES, 'Color and stroke', 'Save', 'Copy', 'Done']);
+    expect(reached).toEqual([
+      'Cancel',
+      ...TOOL_NAMES,
+      'Color and stroke',
+      'Pin',
+      'Save',
+      'Copy',
+      'Done',
+    ]);
     expect(withoutRing).toEqual([]);
     expect(tooSmall).toEqual([]);
   });
@@ -89,7 +97,7 @@ describe('overlay keyboard path', () => {
     }
     expect(reached).toEqual(names);
     await userEvent.tab();
-    expect(focusedName()).toBe('Save');
+    expect(focusedName()).toBe('Pin');
     expect(document.querySelector('.panel')).toBeNull();
     expect(session.view.selection.rect).not.toBeNull();
   });

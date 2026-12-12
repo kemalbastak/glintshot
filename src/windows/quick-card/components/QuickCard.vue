@@ -73,13 +73,7 @@ const statusText = computed(() => {
       <Button class="card__action" size="lg" @click="$emit('action', 'copy')">
         {{ t('action.copy') }}
       </Button>
-      <Button
-        class="card__action"
-        size="lg"
-        disabled
-        aria-disabled="true"
-        :title="t('quickCard.unavailable')"
-      >
+      <Button class="card__action" size="lg" @click="$emit('action', 'pin')">
         {{ t('action.pin') }}
       </Button>
     </div>

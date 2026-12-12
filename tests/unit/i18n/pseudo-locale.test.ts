@@ -1,4 +1,4 @@
-import { clearMocks } from '@tauri-apps/api/mocks';
+import { clearMocks, mockIPC } from '@tauri-apps/api/mocks';
 import { createPinia } from 'pinia';
 import { page } from 'vitest/browser';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
@@ -10,6 +10,7 @@ import EditorApp from '../../../src/windows/editor/EditorApp.vue';
 import HintPill from '../../../src/windows/overlay/components/HintPill.vue';
 import InlineToolbar from '../../../src/windows/overlay/components/InlineToolbar.vue';
 import { idleView } from '../../../src/windows/overlay/session';
+import PinApp from '../../../src/windows/pin/PinApp.vue';
 import GeneralTab from '../../../src/windows/settings/components/GeneralTab.vue';
 import { mountInBrowser } from '../../setup/browser-mount';
 import { editorView, makeEditor, onImage, serveShot } from '../../setup/editor';
@@ -17,6 +18,7 @@ import { settingsView } from '../../setup/settings';
 
 const SETTINGS_WINDOW = { width: 720, height: 560 };
 const EDITOR_WINDOW = { width: 760, height: 480 };
+const PIN_WINDOW = { width: 240, height: 120 };
 const SETTINGS_NAV_WIDTH = 200;
 const CONTENT_PADDING = '24px 32px';
 
@@ -107,6 +109,21 @@ describe('pseudo-locale-40pct-no-clip', () => {
     );
     expect(host.textContent).toContain('Doneéé');
     expect(clipped(host.firstElementChild as Element)).toEqual([]);
+  });
+
+  it('pin that cannot show its image', async () => {
+    mockIPC((name) => {
+      if (name === 'pin_open')
+        throw { code: 'not-found', messageKey: 'error.not-found', params: {} };
+      return null;
+    });
+    await page.viewport(PIN_WINDOW.width, PIN_WINDOW.height);
+    const host = mountInBrowser(PinApp, {}, [pseudoI18n()]);
+    await expect.poll(() => host.textContent).toContain('longeréé');
+    const failure = host.querySelector('[role="alert"]') as HTMLElement;
+    expect(clipped(failure)).toEqual([]);
+    expect(failure.scrollHeight).toBeLessThanOrEqual(PIN_WINDOW.height);
+    clearMocks();
   });
 
   it.each(['macos', 'windows'] as const)(

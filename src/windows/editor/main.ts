@@ -4,9 +4,9 @@ import '../../styles/base.css';
 import { exportEditor, invokeCommand } from '../../ipc/commands';
 import { reportError } from '../../ipc/errors';
 import { startWindow } from '../start-window';
+import { guardWindow } from '../window-guards';
 import EditorApp from './EditorApp.vue';
 import { EditorSession, connectEditorEvents, type EditorBridge } from './session';
-import { guardWindow } from './window-guards';
 
 const bridge: EditorBridge = {
   open: () => invokeCommand('editor_open', {}),
