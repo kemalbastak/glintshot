@@ -8,8 +8,11 @@ export function useEvent<E extends EventName>(
   name: E,
   handler: (payload: EventPayload[E]) => void,
 ): Promise<void> {
-  const subscription = onEvent(name, handler);
   const report = (error: unknown): void => reportError(where, toGlintError(error));
-  onScopeDispose(() => void subscription.then((unlisten) => unlisten()).catch(report));
-  return subscription.then(() => undefined, report);
+  const subscription = onEvent(name, handler).catch((error: unknown) => {
+    report(error);
+    return null;
+  });
+  onScopeDispose(() => void subscription.then((unlisten) => unlisten?.()).catch(report));
+  return subscription.then(() => undefined);
 }
