@@ -29,6 +29,16 @@ export {
 } from './style';
 export { MAX_SHAPES, addShape, emptyDoc, removeShape, replaceShape, stepNumbers } from './document';
 export type { AnnotationDoc } from './document';
+export { ImageRejected, readImageHeader } from './image-header';
+export type { ImageFormat, ImageHeader } from './image-header';
+export {
+  AssetStore,
+  MAX_ASSETS,
+  MAX_ASSET_DIM,
+  MAX_ASSET_PIXELS,
+  MAX_TOTAL_ASSET_PIXELS,
+} from './assets';
+export type { ImageAsset } from './assets';
 export { History } from './history';
 export {
   clampPt,
