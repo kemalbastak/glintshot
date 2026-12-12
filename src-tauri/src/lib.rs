@@ -3,6 +3,7 @@ pub mod app_state;
 pub mod autostart;
 pub mod card_page;
 pub mod commands;
+pub mod dialogs;
 pub mod dto;
 pub mod error;
 pub mod events;
@@ -56,7 +57,7 @@ pub fn build_app<R: Runtime>(b: tauri::Builder<R>, test: Option<TestDeps>) -> ta
             .setup(move |app| {
                 if let Err(error) = setup::setup(app, started) {
                     tracing::error!(code = "setup_failed", error = %error);
-                    app.handle().exit(1);
+                    dialogs::startup_failed(app.handle());
                 }
                 Ok(())
             })

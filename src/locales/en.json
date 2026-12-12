@@ -20,6 +20,8 @@
 
   "window.settings": "Settings",
   "window.onboarding": "Welcome to Glintshot",
+  "dialog.startupFailed.title": "Glintshot couldn't start",
+  "dialog.startupFailed.body": "The app data folder can't be read or written.",
 
   "overlay.toolbar": "Annotation tools",
   "overlay.cancel": "Cancel",

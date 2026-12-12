@@ -10,11 +10,14 @@ use std::sync::{Arc, Mutex};
 use glintshot_app::app_state::{AppState, StateParts, assemble_state};
 use glintshot_app::card_page::{CardPage, CardPageEvent, CardPageHold};
 use glintshot_app::commands::COMMANDS;
+use glintshot_app::commands::overlay::build_finished_shot;
+use glintshot_app::error::ErrorCode;
 use glintshot_app::paths::AppPaths;
 use glintshot_app::protocol::serve;
 use glintshot_app::window_manager::WindowShell;
 use glintshot_app::{TestDeps, build_app};
 use glintshot_core::capture::controller::{ControllerEvent, ToastKey};
+use glintshot_core::capture::export::parse_finish_meta;
 use glintshot_core::capture::mock::{MockCapturer, layout_of, monitor};
 use glintshot_core::clipboard::ClipboardError;
 use glintshot_core::clipboard::mock::MockClipboard;
@@ -1041,6 +1044,24 @@ fn overlay_finish_runs_post_capture_once_and_accepts_export_ms() {
         )),
         "capture-inactive"
     );
+}
+
+#[test]
+fn finish_with_failing_build_shows_toast() {
+    let h = harness(PermissionState::Granted);
+    let finish = parse_finish_meta(&meta(1, 1, 4, 2).to_string()).unwrap();
+    let failed = build_finished_shot(&h.state().post, &finish, vec![200; 7], None);
+    assert_eq!(failed.err().map(|e| e.code), Some(ErrorCode::CaptureFailed));
+    let toasts: Vec<_> =
+        h.ui.calls()
+            .into_iter()
+            .filter_map(|call| match call {
+                UiCall::Toast { spec, monitor } => Some((spec.key, monitor)),
+                _ => None,
+            })
+            .collect();
+    assert_eq!(toasts, [(ToastKey::CaptureFailed, None)]);
+    assert_eq!(h.state().shots.len(), 0);
 }
 
 #[derive(Clone, Default)]

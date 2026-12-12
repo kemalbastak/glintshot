@@ -23,6 +23,8 @@ pub const RUST_KEYS: &[&str] = &[
     "time.daysAgo",
     "window.settings",
     "window.onboarding",
+    "dialog.startupFailed.title",
+    "dialog.startupFailed.body",
 ];
 
 pub fn catalog(locale: Locale) -> Result<Catalog, I18nError> {

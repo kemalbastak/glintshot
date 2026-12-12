@@ -20,6 +20,8 @@
 
   "window.settings": "Ayarlar",
   "window.onboarding": "Glintshot'a hoş geldiniz",
+  "dialog.startupFailed.title": "Glintshot başlatılamadı",
+  "dialog.startupFailed.body": "Uygulama veri klasörü okunamıyor veya yazılamıyor.",
 
   "overlay.toolbar": "Not araçları",
   "overlay.cancel": "İptal",

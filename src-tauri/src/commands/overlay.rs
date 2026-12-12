@@ -4,6 +4,9 @@ use glintshot_core::capture::CaptureId;
 use glintshot_core::capture::controller::ControllerEvent;
 use glintshot_core::capture::export::{FinishMeta, parse_finish_meta, validate_export};
 use glintshot_core::geometry::MonitorId;
+use glintshot_core::post_capture::PostCaptureService;
+use glintshot_core::shots::Shot;
+use glintshot_core::system::AppIdentity;
 use tauri::ipc::{InvokeBody, Request};
 use tauri::{Manager, Runtime, WebviewWindow};
 
@@ -129,6 +132,19 @@ fn finish_meta(caller: MonitorId, request: &Request<'_>) -> CommandResult<(Finis
     Ok((meta, body.len()))
 }
 
+pub fn build_finished_shot(
+    post: &PostCaptureService,
+    meta: &FinishMeta,
+    rgba: Vec<u8>,
+    source_app: Option<AppIdentity>,
+) -> CommandResult<Arc<Shot>> {
+    post.build_shot(meta, rgba, source_app).map_err(|error| {
+        tracing::warn!(code = "build_shot_failed", error = %error);
+        post.report_finish_failure(&error);
+        CommandError::new(ErrorCode::CaptureFailed)
+    })
+}
+
 #[tauri::command]
 pub async fn overlay_finish<R: Runtime>(
     window: WebviewWindow<R>,
@@ -157,12 +173,7 @@ pub async fn overlay_finish<R: Runtime>(
             capture: meta.capture,
             action: meta.action,
         })?;
-        let shot = post
-            .build_shot(&meta, rgba, driver.previous_app())
-            .map_err(|error| {
-                tracing::warn!(code = "build_shot_failed", error = %error);
-                CommandError::new(ErrorCode::CaptureFailed)
-            })?;
+        let shot = build_finished_shot(&post, &meta, rgba, driver.previous_app())?;
         let report = post.run(&shot, meta.action, export_ms);
         tracing::debug!(
             copied = report.copied,

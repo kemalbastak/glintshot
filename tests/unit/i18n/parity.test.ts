@@ -41,6 +41,8 @@ const rustKeys = [
   'time.daysAgo',
   'window.settings',
   'window.onboarding',
+  'dialog.startupFailed.title',
+  'dialog.startupFailed.body',
 ];
 
 const settingsGeneral = [
@@ -144,7 +146,7 @@ describe('locale catalogs', () => {
     expect(Object.keys(tr).sort()).toEqual(Object.keys(en).sort());
   });
 
-  it('en.json holds exactly the M1 key inventory', () => {
+  it('en.json holds exactly the key inventory', () => {
     expect(Object.keys(en).sort()).toEqual([...new Set(inventory)].sort());
   });
 
