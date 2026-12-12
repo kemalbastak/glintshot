@@ -18,7 +18,7 @@ use crate::quick_card::{AUTO_DISMISS_MS, DismissTimer};
 use crate::recents::{RecentsError, RecentsStore};
 use crate::save::{SaveError, SaveOutcome, SaveRequest, save_image};
 use crate::settings::{Settings, SettingsStore};
-use crate::shots::{Shot, ShotHolder, ShotId, ShotInit, ShotSource, ShotStore};
+use crate::shots::{Shot, ShotHolder, ShotId, ShotInit, ShotSource, ShotStore, UNSCALED};
 use crate::spans::{SPAN_CLIPBOARD_WRITE, record_export};
 use crate::system::{AppIdentity, AppInfoProvider, SoundPlayer};
 use crate::toasts::{ACTION_TOAST_TTL_MS, ToastRegistry};
@@ -619,7 +619,6 @@ impl PostCaptureService {
 
 const QUICK_CARD_LABEL: &str = "quick-card";
 const FOLDER_PARAM: &str = "folder";
-const UNSCALED: f64 = 1.0;
 
 fn folder_display(folder: &Path) -> String {
     folder

@@ -15,6 +15,8 @@ use glintshot_core::capture::controller::ToastKey;
 use glintshot_core::capture::mock::{MockCapturer, layout_of, monitor};
 use glintshot_core::clipboard::mock::MockClipboard;
 use glintshot_core::clock::{LocalDateTime, MockClock};
+use glintshot_core::fs_port::FsError;
+use glintshot_core::fs_port::mock::{FsOp, MockFs};
 use glintshot_core::geometry::MonitorId;
 use glintshot_core::i18n::Locale;
 use glintshot_core::settings::Platform;
@@ -138,6 +140,29 @@ fn corrupt_settings_flag_one_time_reset_toast() {
         .collect();
     assert_eq!(toasts, [ToastKey::SettingsReset]);
     assert!(!state.flags.settings_reset_pending.load(Ordering::SeqCst));
+}
+
+#[test]
+fn unwritable_data_files_start_in_memory_with_the_reset_toast() {
+    let dir = tempfile::tempdir().unwrap();
+    let ui = Arc::new(MockUi::new());
+    let mut parts = parts(dir.path(), Arc::clone(&ui), None);
+    let fs = Arc::new(MockFs::new());
+    for file in [&parts.paths.settings, &parts.paths.state] {
+        fs.fail(FsOp::WriteAtomic, file, FsError::PermissionDenied);
+    }
+    parts.services.fs = fs;
+    let state = assemble_state(parts).unwrap();
+    show_settings_reset(&state);
+    let toasts: Vec<ToastKey> = ui
+        .calls()
+        .into_iter()
+        .filter_map(|call| match call {
+            UiCall::Toast { spec, .. } => Some(spec.key),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(toasts, [ToastKey::SettingsReset]);
 }
 
 #[test]

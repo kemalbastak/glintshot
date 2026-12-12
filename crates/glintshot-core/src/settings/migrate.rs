@@ -2,7 +2,7 @@ use serde_json::Value;
 
 use super::{SETTINGS_VERSION, SettingsError};
 
-type Migration = fn(Value) -> Result<Value, SettingsError>;
+pub(crate) type Migration = fn(Value) -> Result<Value, SettingsError>;
 
 const MIGRATIONS: [Migration; SETTINGS_VERSION as usize] = [migrate_v0_to_v1];
 
@@ -22,6 +22,13 @@ fn migrate_v0_to_v1(v: Value) -> Result<Value, SettingsError> {
 }
 
 pub fn migrate(v: Value) -> Result<(Value, Option<u32>), SettingsError> {
+    migrate_with(v, &MIGRATIONS)
+}
+
+pub(crate) fn migrate_with(
+    v: Value,
+    migrations: &[Migration],
+) -> Result<(Value, Option<u32>), SettingsError> {
     let Value::Object(map) = &v else {
         return Err(SettingsError::Corrupt);
     };
@@ -32,16 +39,13 @@ pub fn migrate(v: Value) -> Result<(Value, Option<u32>), SettingsError> {
             None => return Ok((v, None)),
         },
     };
-    if from >= SETTINGS_VERSION {
+    let steps = usize::try_from(from)
+        .ok()
+        .and_then(|done| migrations.get(done..))
+        .unwrap_or_default();
+    if steps.is_empty() {
         return Ok((v, None));
     }
-    let mut value = v;
-    for step in from..SETTINGS_VERSION {
-        let migration = usize::try_from(step)
-            .ok()
-            .and_then(|i| MIGRATIONS.get(i))
-            .ok_or(SettingsError::Migration { from })?;
-        value = migration(value)?;
-    }
-    Ok((value, Some(from)))
+    let migrated = steps.iter().try_fold(v, |value, step| step(value))?;
+    Ok((migrated, Some(from)))
 }

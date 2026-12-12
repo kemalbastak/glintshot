@@ -11,6 +11,8 @@ use crate::system::AppIdentity;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ShotId(pub u64);
 
+pub const UNSCALED: f64 = 1.0;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct EditorId(pub u32);
 

@@ -113,7 +113,7 @@ pub fn assemble_state(parts: StateParts) -> Result<AppState, SetupError> {
     let settings = Arc::new(settings);
     let flags = Arc::new(AppFlags::default());
     flags.settings_reset_pending.store(
-        report.recovered_corrupt,
+        report.recovered_corrupt || report.persist_failed,
         std::sync::atomic::Ordering::SeqCst,
     );
 

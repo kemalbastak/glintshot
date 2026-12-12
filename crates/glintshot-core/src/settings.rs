@@ -11,6 +11,7 @@ pub use decode::decode;
 pub(crate) use decode::{Obj, Reader, color, named, number};
 pub use encode::encode;
 pub use migrate::migrate;
+pub(crate) use migrate::migrate_with;
 pub use patch::SettingsPatch;
 pub(crate) use schema::named_enum;
 pub use schema::{
@@ -19,7 +20,7 @@ pub use schema::{
     ShortcutPair, Shortcuts, StrokeWidth, ToolKeys, Updates,
 };
 pub use store::SettingsStore;
-pub(crate) use store::{RawFile, backup_corrupt, read_raw};
+pub(crate) use store::{DefaultsCause, RawFile, read_raw, write_defaults};
 
 pub const SETTINGS_VERSION: u32 = 1;
 
@@ -64,4 +65,5 @@ pub struct LoadReport {
     pub migrated_from: Option<u32>,
     pub recovered_corrupt: bool,
     pub created_default: bool,
+    pub persist_failed: bool,
 }

@@ -47,6 +47,7 @@ impl RecentsStore {
     }
 
     pub fn add(&self, shot: &Shot) -> Result<Option<ShotId>, RecentsError> {
+        self.state.ensure_persistent()?;
         if !self.list().iter().any(|e| e.id == shot.id) {
             self.remove_quietly_missing(shot.id)?;
         }
@@ -57,9 +58,11 @@ impl RecentsStore {
             created_unix_ms: shot.created_unix_ms,
             width: shot.width,
             height: shot.height,
+            scale: shot.scale,
+            saved: None,
         };
         let evicted = self.state.update(|s| {
-            s.recents.retain(|e| e.id != entry.id);
+            s.recents.retain(|e| e.id != shot.id);
             s.recents.insert(0, entry);
             s.recents.split_off(s.recents.len().min(MAX_RECENTS))
         });
@@ -210,6 +213,8 @@ mod tests {
                 created_unix_ms: NOW_MS + 3,
                 width: 4,
                 height: 2,
+                scale: 2.0,
+                saved: None,
             }
         );
     }
@@ -292,6 +297,28 @@ mod tests {
         assert_eq!(store.add(&shot(1)), Ok(None));
         assert_eq!(ids(&store), [1]);
         assert_ne!(fs.file(&png_path(1)).as_deref(), Some(&b"stale"[..]));
+    }
+
+    #[test]
+    fn memory_only_mode_touches_no_recent_file() {
+        let fs = Arc::new(MockFs::new());
+        fs.add_file(&png_path(1), b"stored before the failure");
+        fs.fail(
+            FsOp::WriteAtomic,
+            Path::new("/data/state.json"),
+            FsError::NoSpace,
+        );
+        let store = open(&fs);
+        assert_eq!(
+            store.add(&shot(1)),
+            Err(RecentsError::State(SettingsError::Io(FsError::NoSpace)))
+        );
+        assert_eq!(
+            fs.file(&png_path(1)).as_deref(),
+            Some(&b"stored before the failure"[..])
+        );
+        assert_eq!(fs.count(FsOp::RemoveFile), 0);
+        assert_eq!(fs.count(FsOp::WriteNew), 0);
     }
 
     #[test]

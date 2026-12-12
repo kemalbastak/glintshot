@@ -494,8 +494,7 @@ pub fn decode(
     let report = LoadReport {
         warnings: r.warnings,
         migrated_from,
-        recovered_corrupt: false,
-        created_default: false,
+        ..LoadReport::default()
     };
     Ok((settings, report))
 }

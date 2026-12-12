@@ -15,6 +15,8 @@ fn full_state() -> TrayState {
         created_unix_ms: NOW - age_ms,
         width: 10,
         height: 10,
+        scale: 1.0,
+        saved: None,
     };
     TrayState {
         version: "0.1.0".to_owned(),

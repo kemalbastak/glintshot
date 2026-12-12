@@ -34,7 +34,7 @@ pub enum MenuEntry {
     Separator,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct TrayState {
     pub version: String,
     pub platform: Platform,
@@ -286,6 +286,8 @@ mod tests {
             created_unix_ms: created,
             width: 10,
             height: 10,
+            scale: 1.0,
+            saved: None,
         }
     }
 

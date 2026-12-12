@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "saveCounter": 14,
+  "nextShotId": 31,
+  "lastTool": { "tool": "arrow", "color": "#F2B544", "stroke": "medium" },
+  "recents": [
+    { "id": 30, "createdUnixMs": 1765500000000, "width": 1120, "height": 680 },
+    { "id": 28, "createdUnixMs": 1765400000000, "width": 640, "height": 480 }
+  ]
+}

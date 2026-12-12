@@ -15,13 +15,45 @@ pub(crate) enum RawFile {
     Unreadable,
 }
 
-pub(crate) fn read_raw(fs: &dyn FsPort, path: &Path, max_len: u64) -> Result<RawFile, FsError> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DefaultsCause {
+    Missing,
+    Unusable,
+}
+
+pub(crate) fn read_raw(fs: &dyn FsPort, path: &Path, max_len: u64) -> RawFile {
     match fs.read(path, max_len) {
-        Ok(bytes) => Ok(String::from_utf8(bytes).map_or(RawFile::Unreadable, RawFile::Text)),
-        Err(FsError::NotFound) => Ok(RawFile::Missing),
-        Err(FsError::TooLarge) => Ok(RawFile::Unreadable),
-        Err(error) => Err(error),
+        Ok(bytes) => String::from_utf8(bytes).map_or(RawFile::Unreadable, RawFile::Text),
+        Err(FsError::NotFound) => RawFile::Missing,
+        Err(error) => {
+            tracing::warn!(code = "data_file_unreadable", error = %error);
+            RawFile::Unreadable
+        }
     }
+}
+
+pub(crate) fn write_defaults(
+    fs: &dyn FsPort,
+    path: &Path,
+    clock: &dyn Clock,
+    cause: DefaultsCause,
+    defaults: &[u8],
+) -> (LoadReport, Option<FsError>) {
+    let backed_up = match cause {
+        DefaultsCause::Missing => Ok(()),
+        DefaultsCause::Unusable => backup_corrupt(fs, path, clock),
+    };
+    let persist_error = backed_up
+        .and_then(|()| fs.write_atomic(path, defaults))
+        .inspect_err(|error| tracing::error!(code = "defaults_not_persisted", error = %error))
+        .err();
+    let report = LoadReport {
+        recovered_corrupt: cause == DefaultsCause::Unusable,
+        created_default: cause == DefaultsCause::Missing,
+        persist_failed: persist_error.is_some(),
+        ..LoadReport::default()
+    };
+    (report, persist_error)
 }
 
 fn corrupt_backup_path(path: &Path, unix_ms: u64) -> PathBuf {
@@ -30,11 +62,7 @@ fn corrupt_backup_path(path: &Path, unix_ms: u64) -> PathBuf {
     path.with_file_name(name)
 }
 
-pub(crate) fn backup_corrupt(
-    fs: &dyn FsPort,
-    path: &Path,
-    clock: &dyn Clock,
-) -> Result<(), FsError> {
+fn backup_corrupt(fs: &dyn FsPort, path: &Path, clock: &dyn Clock) -> Result<(), FsError> {
     fs.rename(path, &corrupt_backup_path(path, clock.unix_ms()))
 }
 
@@ -43,6 +71,7 @@ pub struct SettingsStore {
     fs: Arc<dyn FsPort>,
     platform: Platform,
     current: RwLock<Settings>,
+    persist_error: Option<FsError>,
 }
 
 impl SettingsStore {
@@ -56,38 +85,27 @@ impl SettingsStore {
         if let Some(dir) = path.parent() {
             fs.ensure_dir(dir, true)?;
         }
-        let write = |s: &Settings| {
-            fs.write_atomic(&path, &encode(s)?)
-                .map_err(SettingsError::Io)
-        };
-        let recover = || -> Result<(Settings, LoadReport), SettingsError> {
-            backup_corrupt(fs.as_ref(), &path, clock.as_ref())?;
-            tracing::warn!("settings_corrupt_reset");
+        let defaults_for = |cause: DefaultsCause| {
             let settings = Settings::defaults(platform, pictures_dir);
-            write(&settings)?;
-            let report = LoadReport {
-                recovered_corrupt: true,
-                ..LoadReport::default()
-            };
-            Ok((settings, report))
+            let bytes = encode(&settings)?;
+            let (report, persist_error) =
+                write_defaults(fs.as_ref(), &path, clock.as_ref(), cause, &bytes);
+            Ok::<_, SettingsError>((settings, report, persist_error))
         };
-        let (settings, report) = match read_raw(fs.as_ref(), &path, MAX_SETTINGS_BYTES)? {
-            RawFile::Missing => {
-                let settings = Settings::defaults(platform, pictures_dir);
-                write(&settings)?;
-                let report = LoadReport {
-                    created_default: true,
-                    ..LoadReport::default()
-                };
-                (settings, report)
-            }
+        let recover = || {
+            tracing::warn!("settings_corrupt_reset");
+            defaults_for(DefaultsCause::Unusable)
+        };
+        let raw = read_raw(fs.as_ref(), &path, MAX_SETTINGS_BYTES);
+        let (settings, report, persist_error) = match raw {
+            RawFile::Missing => defaults_for(DefaultsCause::Missing)?,
             RawFile::Unreadable => recover()?,
             RawFile::Text(text) => match decode(&text, platform, pictures_dir) {
                 Ok((settings, report)) => {
                     if report.migrated_from.is_some() {
-                        write(&settings)?;
+                        fs.write_atomic(&path, &encode(&settings)?)?;
                     }
-                    (settings, report)
+                    (settings, report, None)
                 }
                 Err(SettingsError::Corrupt) => recover()?,
                 Err(error) => return Err(error),
@@ -98,6 +116,7 @@ impl SettingsStore {
             fs,
             platform,
             current: RwLock::new(settings),
+            persist_error,
         };
         Ok((store, report))
     }
@@ -137,6 +156,9 @@ impl SettingsStore {
         let mut current = self.current.write().unwrap_or_else(PoisonError::into_inner);
         let mut next = current.clone();
         change(&mut next)?;
+        if let Some(error) = self.persist_error {
+            return Err(error.into());
+        }
         self.fs.write_atomic(&self.path, &encode(&next)?)?;
         *current = next.clone();
         Ok(next)
@@ -250,14 +272,67 @@ mod tests {
     }
 
     #[test]
-    fn read_error_is_returned() {
+    fn unreadable_settings_fall_back_to_defaults() {
         let fs = Arc::new(MockFs::new());
-        fs.add_dir(Path::new("/data"));
+        fs.add_file(&path(), b"private");
         fs.fail(FsOp::Read, &path(), FsError::PermissionDenied);
-        assert!(matches!(
-            open(&fs),
+        let (store, report) = open(&fs).unwrap();
+        assert_eq!(
+            report,
+            LoadReport {
+                recovered_corrupt: true,
+                ..LoadReport::default()
+            }
+        );
+        assert_eq!(store.get(), defaults());
+        assert_eq!(on_disk(&fs), defaults());
+        assert_eq!(
+            fs.file(Path::new("/data/settings.json.corrupt-1800000000000")),
+            Some(b"private".to_vec())
+        );
+    }
+
+    #[test]
+    fn a_failed_backup_leaves_the_file_alone_and_keeps_settings_in_memory() {
+        let fs = Arc::new(MockFs::new());
+        fs.add_file(&path(), b"private");
+        fs.fail(FsOp::Read, &path(), FsError::PermissionDenied);
+        fs.fail(FsOp::Rename, &path(), FsError::PermissionDenied);
+        let (store, report) = open(&fs).unwrap();
+        assert!(report.recovered_corrupt && report.persist_failed);
+        assert_eq!(store.get(), defaults());
+        assert_eq!(
+            store.apply(SettingsPatch::SetPlaySound(true)),
             Err(SettingsError::Io(FsError::PermissionDenied))
-        ));
+        );
+        assert_eq!(
+            store.set_save_folder(PathBuf::from("/Users/t/Shots")),
+            Err(SettingsError::Io(FsError::PermissionDenied))
+        );
+        assert_eq!(store.get(), defaults());
+        assert_eq!(fs.count(FsOp::WriteAtomic), 0);
+        assert_eq!(fs.file(&path()), Some(b"private".to_vec()));
+    }
+
+    #[test]
+    fn a_failed_first_write_keeps_settings_in_memory() {
+        for has_corrupt_file in [true, false] {
+            let fs = Arc::new(MockFs::new());
+            if has_corrupt_file {
+                fs.add_file(&path(), b"{");
+            }
+            fs.fail(FsOp::WriteAtomic, &path(), FsError::NoSpace);
+            let (store, report) = open(&fs).unwrap();
+            assert!(report.persist_failed);
+            assert_eq!(report.recovered_corrupt, has_corrupt_file);
+            assert_eq!(report.created_default, !has_corrupt_file);
+            assert_eq!(
+                store.apply(SettingsPatch::SetPlaySound(true)),
+                Err(SettingsError::Io(FsError::NoSpace))
+            );
+            assert_eq!(store.get(), defaults());
+            assert_eq!(fs.count(FsOp::WriteAtomic), 1);
+        }
     }
 
     #[test]
