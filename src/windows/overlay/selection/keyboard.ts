@@ -1,5 +1,5 @@
 import { isRedo, isUndo, toolForKey } from '../../../annotation';
-import type { Box, KeyLike, Platform, ToolId } from '../../../annotation';
+import type { Box, KeyLike, Platform, ToolId, ToolKeys } from '../../../annotation';
 import type { OverlayMode } from '../../../ipc/types';
 import { MIN_SELECTION_PX, moveWithin } from './selection-machine';
 
@@ -22,11 +22,23 @@ export interface OverlayKeyContext {
   bounds: Box;
   tool: ToolId | null;
   textFocused: boolean;
-  toolKeys: Readonly<Record<ToolId, string>>;
+  toolKeys: ToolKeys;
   platform: Platform;
   scale: number;
   mode: OverlayMode;
 }
+
+export const OVERLAY_TOOLS = [
+  'rect',
+  'ellipse',
+  'line',
+  'arrow',
+  'pen',
+  'highlighter',
+  'mosaic',
+  'text',
+  'step',
+] as const satisfies readonly ToolId[];
 
 export const UNDO_LETTER = 'Z';
 export const COPY_LETTER = 'C';
@@ -80,6 +92,10 @@ function nudge(e: KeyLike, rect: Box, ctx: OverlayKeyContext): Box | null {
   };
 }
 
+function offeredKeys(keys: ToolKeys): ToolKeys {
+  return Object.fromEntries(OVERLAY_TOOLS.map((tool) => [tool, keys[tool]]));
+}
+
 function isBareSpace(e: KeyLike): boolean {
   return e.key === ' ' && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey;
 }
@@ -100,6 +116,6 @@ export function overlayKey(e: KeyLike, ctx: OverlayKeyContext): OverlayKey {
   if (isCopy(e, ctx.platform)) return { kind: 'copy' };
   const rect = nudge(e, ctx.rect, ctx);
   if (rect) return { kind: 'rect', rect };
-  const tool = toolForKey(e, ctx.toolKeys, ctx.textFocused);
+  const tool = toolForKey(e, offeredKeys(ctx.toolKeys), ctx.textFocused);
   return tool ? { kind: 'tool', tool } : NONE;
 }

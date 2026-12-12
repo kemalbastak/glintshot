@@ -357,7 +357,19 @@ describe('tools', () => {
       'mosaic',
       'text',
       'step',
+      'select',
+      'image',
+      'crop',
     ];
     expect(ids.map((id) => createTool(id).id)).toEqual(ids);
+  });
+
+  it('image and crop do nothing on a drag', () => {
+    for (const id of ['image', 'crop'] as const) {
+      const tool = createTool(id);
+      expect(tool.down({ x: 1, y: 1 }, noMods, ctx)).toEqual({ kind: 'none' });
+      expect(tool.move({ x: 50, y: 40 }, noMods, ctx)).toEqual({ kind: 'none' });
+      expect(tool.up({ x: 50, y: 40 }, noMods, ctx)).toEqual({ kind: 'none' });
+    }
   });
 });

@@ -2,6 +2,8 @@ import type { ToolId } from './types';
 
 export type Platform = 'macos' | 'windows';
 
+export type ToolKeys = Readonly<Partial<Record<ToolId, string>>>;
+
 export interface KeyLike {
   key: string;
   code: string;
@@ -27,14 +29,10 @@ function matchesKey(e: KeyLike, binding: string): boolean {
   return asciiLetter.test(binding) && e.code === `Key${asciiUpper(binding)}`;
 }
 
-export function toolForKey(
-  e: KeyLike,
-  keys: Readonly<Record<ToolId, string>>,
-  textFocused: boolean,
-): ToolId | null {
+export function toolForKey(e: KeyLike, keys: ToolKeys, textFocused: boolean): ToolId | null {
   if (textFocused || e.shiftKey || e.altKey || e.metaKey || e.ctrlKey) return null;
-  for (const [tool, binding] of Object.entries(keys) as [ToolId, string][]) {
-    if (matchesKey(e, binding)) return tool;
+  for (const [tool, binding] of Object.entries(keys) as [ToolId, string | undefined][]) {
+    if (binding !== undefined && matchesKey(e, binding)) return tool;
   }
   return null;
 }

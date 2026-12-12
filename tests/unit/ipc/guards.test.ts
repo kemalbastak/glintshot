@@ -32,6 +32,9 @@ const toolKeys = {
   mosaic: 'M',
   text: 'T',
   step: 'N',
+  select: 'V',
+  image: 'I',
+  crop: 'C',
 };
 const captureBegin = {
   captureId: 4,

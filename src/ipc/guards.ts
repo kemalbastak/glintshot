@@ -13,6 +13,7 @@ import type {
   FinishMetaView,
   FinishOutcomeView,
   FrameMetaView,
+  LastToolId,
   LogicalRectView,
   MonitorView,
   PermissionView,
@@ -120,7 +121,7 @@ export const isErrorCode = literal<ErrorCode>(
   'unsupported',
   'internal',
 );
-const isToolId = literal<ToolId>(
+const isLastTool = literal<LastToolId>(
   'rect',
   'ellipse',
   'line',
@@ -130,6 +131,7 @@ const isToolId = literal<ToolId>(
   'mosaic',
   'text',
   'step',
+  'select',
 );
 const isStroke = literal('thin', 'medium', 'thick');
 const isPlatform = literal('macos', 'windows');
@@ -169,9 +171,12 @@ const isToolKeys = exact<Record<ToolId, string>>({
   mosaic: isToolKey,
   text: isToolKey,
   step: isToolKey,
+  select: isToolKey,
+  image: isToolKey,
+  crop: isToolKey,
 });
 const isToolDefaults = exact<ToolDefaultsView>({
-  tool: nullable(isToolId),
+  tool: nullable(isLastTool),
   color: isHexColor,
   stroke: isStroke,
   fontSizePt: intIn(8, 96),
@@ -214,7 +219,7 @@ export const isFinishMetaView = exact<FinishMetaView>({
 });
 export const isFinishOutcomeView = exact<FinishOutcomeView>({ shotId: isUint });
 export const isToolStateView = exact<ToolStateView>({
-  tool: nullable(isToolId),
+  tool: nullable(isLastTool),
   color: isHexColor,
   stroke: isStroke,
 });

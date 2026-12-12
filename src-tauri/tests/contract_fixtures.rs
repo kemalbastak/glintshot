@@ -257,6 +257,11 @@ fn fixtures() -> BTreeMap<&'static str, Value> {
                     stroke: "medium".to_owned(),
                 },
                 ToolStateView {
+                    tool: Some("select".to_owned()),
+                    color: "#4C9AFF".to_owned(),
+                    stroke: "thin".to_owned(),
+                },
+                ToolStateView {
                     tool: None,
                     color: "#112233".to_owned(),
                     stroke: "thick".to_owned(),

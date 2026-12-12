@@ -33,6 +33,15 @@ pub enum ToolId {
     Mosaic,
     Text,
     Step,
+    Select,
+    Image,
+    Crop,
+}
+
+impl ToolId {
+    pub fn as_last_tool(self) -> Option<Self> {
+        (!matches!(self, Self::Image | Self::Crop)).then_some(self)
+    }
 }
 
 named_enum!(ToolId {
@@ -45,6 +54,9 @@ named_enum!(ToolId {
     Mosaic => "mosaic",
     Text => "text",
     Step => "step",
+    Select => "select",
+    Image => "image",
+    Crop => "crop",
 });
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -225,7 +237,7 @@ fn read_last_tool(r: &mut Reader, root: &mut Obj) -> Option<ToolState> {
     };
     let tool = r.field(&mut obj, "tool", None, |v| match v {
         Value::Null => Ok(None),
-        other => named(ToolId::from_name)(other).map(Some),
+        other => named(ToolId::from_name)(other).map(ToolId::as_last_tool),
     });
     let color = r.field(&mut obj, "color", HexColor::default(), color);
     let stroke = r.field(
@@ -786,6 +798,41 @@ mod tests {
         assert_eq!(reloaded.snapshot(), expected);
     }
 
+    fn with_last_tool(tool: &str) -> Arc<MockFs> {
+        with_file(
+            &json!({
+                "version": 2,
+                "lastTool": {"tool": tool, "color": "#F2B544", "stroke": "thin"},
+            })
+            .to_string(),
+        )
+    }
+
+    fn last_tool_name(store: &AppStateStore) -> Option<&'static str> {
+        store.snapshot().last_tool.unwrap().tool.map(ToolId::as_str)
+    }
+
+    #[test]
+    fn select_loads_as_the_last_tool_and_round_trips() {
+        let fs = with_last_tool("select");
+        let (store, report) = open(&fs);
+        assert!(report.warnings.is_empty());
+        assert_eq!(last_tool_name(&store), Some("select"));
+
+        store.update(|s| s.save_counter += 1).unwrap();
+        assert_eq!(json_on_disk(&fs)["lastTool"]["tool"], json!("select"));
+        assert_eq!(last_tool_name(&open(&fs).0), Some("select"));
+    }
+
+    #[test]
+    fn a_stored_image_or_crop_tool_loads_as_no_tool() {
+        for tool in ["image", "crop"] {
+            let (store, report) = open(&with_last_tool(tool));
+            assert!(report.warnings.is_empty(), "{tool}");
+            assert_eq!(last_tool_name(&store), None, "{tool}");
+        }
+    }
+
     #[test]
     fn every_tool_id_round_trips() {
         for tool in [
@@ -798,6 +845,9 @@ mod tests {
             ToolId::Mosaic,
             ToolId::Text,
             ToolId::Step,
+            ToolId::Select,
+            ToolId::Image,
+            ToolId::Crop,
         ] {
             assert_eq!(ToolId::from_name(tool.as_str()), Some(tool));
         }

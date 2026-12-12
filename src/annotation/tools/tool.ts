@@ -2,6 +2,7 @@ import type { Box, Modifiers, Pt, ShapeDraft, ToolId, ToolStyle } from '../types
 import { ArrowTool } from './arrow';
 import { EllipseTool } from './ellipse';
 import { HighlighterTool } from './highlighter';
+import { InertTool } from './inert';
 import { LineTool } from './line';
 import { MosaicTool } from './mosaic';
 import { PenTool } from './pen';
@@ -39,6 +40,9 @@ const factories: Readonly<Record<ToolId, () => ToolController>> = {
   mosaic: () => new MosaicTool(),
   text: () => new TextTool(),
   step: () => new StepTool(),
+  select: () => new InertTool('select'),
+  image: () => new InertTool('image'),
+  crop: () => new InertTool('crop'),
 };
 
 export function createTool(id: ToolId): ToolController {

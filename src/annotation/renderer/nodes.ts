@@ -94,6 +94,7 @@ export function nodeSpec(
         },
       };
     case 'mosaic':
+    case 'image':
       return {
         type: 'rect',
         config: {

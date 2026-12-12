@@ -5,6 +5,7 @@ import Button from '../../../components/Button.vue';
 import IconButton from '../../../components/IconButton.vue';
 import type { Box, EngineSnapshot, StrokeLevel, ToolId } from '../../../annotation';
 import type { FinishAction } from '../../../ipc/types';
+import { OVERLAY_TOOLS } from '../selection/keyboard';
 import { placeToolbar } from '../selection/placement';
 import { pxStyle, useElementSize } from '../use-overlay';
 import ColorStrokePopover from './ColorStrokePopover.vue';
@@ -19,18 +20,6 @@ defineEmits<{
   undo: [];
   finish: [action: FinishAction];
 }>();
-
-const tools: readonly ToolId[] = [
-  'rect',
-  'ellipse',
-  'line',
-  'arrow',
-  'pen',
-  'highlighter',
-  'mosaic',
-  'text',
-  'step',
-];
 
 const { t } = useI18n();
 const root = useTemplateRef<HTMLElement>('root');
@@ -49,7 +38,7 @@ const position = computed(() => pxStyle(placeToolbar(props.selection, size.value
     <IconButton icon="cancel" :label="t('overlay.cancel')" @click="$emit('cancel')" />
     <span class="separator" aria-hidden="true" />
     <IconButton
-      v-for="tool in tools"
+      v-for="tool in OVERLAY_TOOLS"
       :key="tool"
       :icon="tool"
       :label="t(`tool.${tool}`)"

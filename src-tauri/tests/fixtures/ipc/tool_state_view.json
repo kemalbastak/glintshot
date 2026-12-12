@@ -5,6 +5,11 @@
     "tool": "arrow"
   },
   {
+    "color": "#4C9AFF",
+    "stroke": "thin",
+    "tool": "select"
+  },
+  {
     "color": "#112233",
     "stroke": "thick",
     "tool": null

@@ -31,12 +31,15 @@
       "tool": null,
       "toolKeys": {
         "arrow": "A",
+        "crop": "C",
         "ellipse": "E",
         "highlighter": "H",
+        "image": "I",
         "line": "L",
         "mosaic": "M",
         "pen": "P",
         "rect": "R",
+        "select": "V",
         "step": "N",
         "text": "T"
       }
@@ -75,12 +78,15 @@
       "tool": null,
       "toolKeys": {
         "arrow": "A",
+        "crop": "C",
         "ellipse": "E",
         "highlighter": "H",
+        "image": "I",
         "line": "L",
         "mosaic": "M",
         "pen": "P",
         "rect": "R",
+        "select": "V",
         "step": "N",
         "text": "T"
       }

@@ -29,6 +29,7 @@ import type {
   FinishAction,
   FinishMetaView,
   FinishOutcomeView,
+  LastToolId,
   OverlayMode,
   SelectionClaimedEvent,
   ToolStateView,
@@ -192,6 +193,10 @@ function sameBox(a: Box, b: Box): boolean {
 
 function roundPt(p: Pt): Pt {
   return { x: Math.round(p.x), y: Math.round(p.y) };
+}
+
+function rememberable(tool: ToolId | null): LastToolId | null {
+  return tool === 'image' || tool === 'crop' ? null : tool;
 }
 
 function sameToolState(a: ToolStateView, b: ToolStateView): boolean {
@@ -587,7 +592,7 @@ export class OverlaySession {
   private rememberTool(run: Run, snapshot: EngineSnapshot): void {
     if (!run.event.tools.rememberLastTool) return;
     const state: ToolStateView = {
-      tool: snapshot.tool ?? run.remembered.tool,
+      tool: rememberable(snapshot.tool) ?? run.remembered.tool,
       color: snapshot.style.color,
       stroke: snapshot.style.stroke,
     };

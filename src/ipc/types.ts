@@ -1,6 +1,18 @@
 export type Platform = 'macos' | 'windows';
 export type ToolId =
-  'rect' | 'ellipse' | 'line' | 'arrow' | 'pen' | 'highlighter' | 'mosaic' | 'text' | 'step';
+  | 'rect'
+  | 'ellipse'
+  | 'line'
+  | 'arrow'
+  | 'pen'
+  | 'highlighter'
+  | 'mosaic'
+  | 'text'
+  | 'step'
+  | 'select'
+  | 'image'
+  | 'crop';
+export type LastToolId = Exclude<ToolId, 'image' | 'crop'>;
 export type StrokeLevel = 'thin' | 'medium' | 'thick';
 
 export type ErrorCode =
@@ -43,7 +55,7 @@ export interface FrameMetaView {
   encoding: 'rgba8' | 'png';
 }
 export interface ToolDefaultsView {
-  tool: ToolId | null;
+  tool: LastToolId | null;
   color: string;
   stroke: StrokeLevel;
   fontSizePt: number;
@@ -97,7 +109,7 @@ export interface FinishOutcomeView {
   shotId: number;
 }
 export interface ToolStateView {
-  tool: ToolId | null;
+  tool: LastToolId | null;
   color: string;
   stroke: StrokeLevel;
 }

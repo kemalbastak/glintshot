@@ -13,6 +13,9 @@ const keys: Record<ToolId, string> = {
   mosaic: 'M',
   text: 'T',
   step: 'N',
+  select: 'V',
+  image: 'I',
+  crop: 'C',
 };
 
 function key(k: string, code: string, mods: Partial<KeyLike> = {}): KeyLike {
@@ -29,6 +32,12 @@ describe('keymap', () => {
     }
     expect(toolForKey(key('q', 'KeyQ'), keys, false)).toBeNull();
     expect(toolForKey(key('1', 'Digit1'), keys, false)).toBeNull();
+  });
+
+  it('ignores tools without a key', () => {
+    const some = { rect: 'R', crop: undefined };
+    expect(toolForKey(key('c', 'KeyC'), some, false)).toBeNull();
+    expect(toolForKey(key('r', 'KeyR'), some, false)).toBe('rect');
   });
 
   it('modified letters are not tool keys', () => {

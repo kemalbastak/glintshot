@@ -1,4 +1,5 @@
 export type {
+  AssetId,
   Box,
   DistributiveOmit,
   FramePixels,
@@ -25,7 +26,7 @@ export {
   stepRadius,
   textFontPx,
 } from './style';
-export { MAX_SHAPES, addShape, emptyDoc, stepNumbers } from './document';
+export { MAX_SHAPES, addShape, emptyDoc, removeShape, replaceShape, stepNumbers } from './document';
 export type { AnnotationDoc } from './document';
 export { History } from './history';
 export { clampPt, intersect, normalizeBox, roundBox, snapAngle, squareBox } from './geometry';
@@ -34,7 +35,7 @@ export { mosaicPatch, mosaicRect, pixelate } from './mosaic';
 export { createTool } from './tools/tool';
 export type { ToolContext, ToolController, ToolOutcome } from './tools/tool';
 export { isRedo, isUndo, toolForKey } from './keymap';
-export type { KeyLike, Platform } from './keymap';
+export type { KeyLike, Platform, ToolKeys } from './keymap';
 export { AnnotationEngine } from './engine';
 export type { EngineListener, EngineOptions, EngineSnapshot } from './engine';
 export { KonvaRenderer } from './renderer/konva-renderer';

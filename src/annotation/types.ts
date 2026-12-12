@@ -1,5 +1,16 @@
 export type ToolId =
-  'rect' | 'ellipse' | 'line' | 'arrow' | 'pen' | 'highlighter' | 'mosaic' | 'text' | 'step';
+  | 'rect'
+  | 'ellipse'
+  | 'line'
+  | 'arrow'
+  | 'pen'
+  | 'highlighter'
+  | 'mosaic'
+  | 'text'
+  | 'step'
+  | 'select'
+  | 'image'
+  | 'crop';
 export type StrokeLevel = 'thin' | 'medium' | 'thick';
 export interface Pt {
   x: number;
@@ -18,6 +29,7 @@ export interface Modifiers {
   ctrl: boolean;
 }
 export type ShapeId = number;
+export type AssetId = number;
 export type Shape =
   | { id: ShapeId; kind: 'rect'; box: Box; color: string; strokeWidth: number }
   | { id: ShapeId; kind: 'ellipse'; box: Box; color: string; strokeWidth: number }
@@ -41,7 +53,8 @@ export type Shape =
     }
   | { id: ShapeId; kind: 'mosaic'; box: Box; block: number }
   | { id: ShapeId; kind: 'text'; at: Pt; text: string; color: string; fontPx: number }
-  | { id: ShapeId; kind: 'step'; center: Pt; color: string; radius: number };
+  | { id: ShapeId; kind: 'step'; center: Pt; color: string; radius: number }
+  | { id: ShapeId; kind: 'image'; box: Box; asset: AssetId };
 export type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 export type ShapeDraft = DistributiveOmit<Shape, 'id'>;
 export interface ToolStyle {

@@ -21,7 +21,7 @@ use crate::error::{CommandError, ErrorCode};
 
 pub use glintshot_core::quick_card::{CardStatus, QuickCardView};
 
-const TOOL_IDS: [ToolId; 9] = [
+const TOOL_IDS: [ToolId; 12] = [
     ToolId::Rect,
     ToolId::Ellipse,
     ToolId::Line,
@@ -31,6 +31,9 @@ const TOOL_IDS: [ToolId; 9] = [
     ToolId::Mosaic,
     ToolId::Text,
     ToolId::Step,
+    ToolId::Select,
+    ToolId::Image,
+    ToolId::Crop,
 ];
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -106,6 +109,9 @@ impl ToolDefaultsView {
                     ToolId::Mosaic => keys.mosaic,
                     ToolId::Text => keys.text,
                     ToolId::Step => keys.step,
+                    ToolId::Select => keys.select,
+                    ToolId::Image => keys.image,
+                    ToolId::Crop => keys.crop,
                 };
                 (id.as_str(), key.to_string())
             })
@@ -303,7 +309,9 @@ pub struct ToolStateView {
 impl ToolStateView {
     pub fn parse(&self) -> Result<ToolState, CommandError> {
         let tool = match &self.tool {
-            Some(name) => Some(ToolId::from_name(name).ok_or_else(CommandError::invalid_input)?),
+            Some(name) => ToolId::from_name(name)
+                .ok_or_else(CommandError::invalid_input)?
+                .as_last_tool(),
             None => None,
         };
         Ok(ToolState {
@@ -612,8 +620,11 @@ mod tests {
         assert_eq!(remembered["tool"], json!("arrow"));
         assert_eq!(remembered["color"], json!("#112233"));
         assert_eq!(remembered["stroke"], json!("thick"));
-        assert_eq!(remembered["toolKeys"].as_object().unwrap().len(), 9);
+        assert_eq!(remembered["toolKeys"].as_object().unwrap().len(), 12);
         assert!(remembered["toolKeys"]["highlighter"].is_string());
+        for (tool, key) in [("select", "V"), ("image", "I"), ("crop", "C")] {
+            assert_eq!(remembered["toolKeys"][tool], json!(key));
+        }
 
         settings.editor.remember_last_tool = false;
         let fresh = serde_json::to_value(ToolDefaultsView::new(&settings, Some(&last))).unwrap();
@@ -622,6 +633,24 @@ mod tests {
             fresh["color"],
             json!(settings.editor.default_color.as_str())
         );
+    }
+
+    #[test]
+    fn a_tool_state_keeps_select_and_drops_image_and_crop() {
+        let parsed = |tool: &str| {
+            let view = ToolStateView {
+                tool: Some(tool.to_owned()),
+                color: "#112233".to_owned(),
+                stroke: "thick".to_owned(),
+            };
+            view.parse().unwrap()
+        };
+        assert_eq!(parsed("select").tool, Some(ToolId::Select));
+        for tool in ["image", "crop"] {
+            let state = parsed(tool);
+            assert_eq!(state.tool, None, "{tool}");
+            assert_eq!(state.color.as_str(), "#112233");
+        }
     }
 
     #[test]
