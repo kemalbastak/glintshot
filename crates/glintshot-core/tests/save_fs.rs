@@ -3,10 +3,11 @@
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
 
 use glintshot_core::clock::LocalDateTime;
 use glintshot_core::filename::FilenameContext;
-use glintshot_core::fs_port::{FsError, FsPort};
+use glintshot_core::fs_port::{FileStamp, FsError, FsPort};
 use glintshot_core::image_ops::ImageFormat;
 use glintshot_core::save::{SaveRequest, save_image};
 
@@ -58,6 +59,24 @@ impl FsPort for TestFs {
 
     fn exists(&self, path: &Path) -> Result<bool, FsError> {
         Ok(fs::exists(path)?)
+    }
+
+    fn stamp(&self, path: &Path) -> Result<FileStamp, FsError> {
+        let metadata = fs::symlink_metadata(path)?;
+        let modified = metadata.modified()?.duration_since(UNIX_EPOCH);
+        Ok(FileStamp {
+            len: metadata.len(),
+            modified_unix_ms: modified.map_or(0, |age| age.as_millis() as u64),
+        })
+    }
+
+    fn replace(&self, path: &Path, bytes: &[u8]) -> Result<(), FsError> {
+        Ok(fs::write(path, bytes)?)
+    }
+
+    fn list_files(&self, dir: &Path, max: usize) -> Result<Vec<PathBuf>, FsError> {
+        let entries: Result<Vec<_>, _> = fs::read_dir(dir)?.take(max).collect();
+        Ok(entries?.iter().map(fs::DirEntry::path).collect())
     }
 }
 

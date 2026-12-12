@@ -3,7 +3,7 @@ use std::fmt;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use super::{FsError, FsPort};
+use super::{FileStamp, FsError, FsPort};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum FsOp {
@@ -16,21 +16,48 @@ pub enum FsOp {
     Rename,
     RemoveFile,
     Exists,
+    Stamp,
+    Replace,
+    ListFiles,
 }
 
 enum Node {
-    Dir { private: bool, writable: bool },
-    File { bytes: Vec<u8>, private: bool },
+    Dir {
+        private: bool,
+        writable: bool,
+    },
+    File {
+        bytes: Vec<u8>,
+        private: bool,
+        modified_unix_ms: u64,
+    },
 }
+
+const IS_A_DIRECTORY: FsError = FsError::Other {
+    kind: std::io::ErrorKind::IsADirectory,
+};
 
 #[derive(Default)]
 struct State {
     nodes: BTreeMap<PathBuf, Node>,
     faults: BTreeMap<(FsOp, PathBuf), FsError>,
     calls: Vec<(FsOp, PathBuf)>,
+    writes: u64,
 }
 
 impl State {
+    fn put_file(&mut self, path: PathBuf, bytes: &[u8], private: bool) {
+        self.writes += 1;
+        self.nodes.insert(
+            path,
+            Node::File {
+                bytes: bytes.to_vec(),
+                private,
+                modified_unix_ms: self.writes,
+            },
+        );
+    }
+
     fn enter(&mut self, op: FsOp, path: &Path) -> Result<PathBuf, FsError> {
         let path = normalize(path);
         self.calls.push((op, path.clone()));
@@ -149,13 +176,16 @@ impl MockFs {
         if let Some(parent) = path.parent() {
             self.add_dir(parent);
         }
-        self.lock().nodes.insert(
-            path,
-            Node::File {
-                bytes: bytes.to_vec(),
-                private: false,
-            },
-        );
+        self.lock().put_file(path, bytes, false);
+    }
+
+    pub fn set_modified(&self, path: &Path, unix_ms: u64) {
+        if let Some(Node::File {
+            modified_unix_ms, ..
+        }) = self.lock().nodes.get_mut(&normalize(path))
+        {
+            *modified_unix_ms = unix_ms;
+        }
     }
 
     pub fn fail(&self, op: FsOp, path: &Path, error: FsError) {
@@ -238,13 +268,7 @@ impl FsPort for MockFs {
         if state.nodes.contains_key(&path) {
             return Err(FsError::AlreadyExists);
         }
-        state.nodes.insert(
-            path,
-            Node::File {
-                bytes: bytes.to_vec(),
-                private,
-            },
-        );
+        state.put_file(path, bytes, private);
         Ok(())
     }
 
@@ -253,17 +277,9 @@ impl FsPort for MockFs {
         let path = state.enter(FsOp::WriteAtomic, path)?;
         state.writable_parent(&path)?;
         if let Some(Node::Dir { .. }) = state.nodes.get(&path) {
-            return Err(FsError::Other {
-                kind: std::io::ErrorKind::IsADirectory,
-            });
+            return Err(IS_A_DIRECTORY);
         }
-        state.nodes.insert(
-            path,
-            Node::File {
-                bytes: bytes.to_vec(),
-                private: true,
-            },
-        );
+        state.put_file(path, bytes, true);
         Ok(())
     }
 
@@ -275,9 +291,7 @@ impl FsPort for MockFs {
                 Err(FsError::TooLarge)
             }
             Some(Node::File { bytes, .. }) => Ok(bytes.clone()),
-            Some(Node::Dir { .. }) => Err(FsError::Other {
-                kind: std::io::ErrorKind::IsADirectory,
-            }),
+            Some(Node::Dir { .. }) => Err(IS_A_DIRECTORY),
             None => Err(FsError::NotFound),
         }
     }
@@ -300,9 +314,7 @@ impl FsPort for MockFs {
                 state.nodes.remove(&path);
                 Ok(())
             }
-            Some(Node::Dir { .. }) => Err(FsError::Other {
-                kind: std::io::ErrorKind::IsADirectory,
-            }),
+            Some(Node::Dir { .. }) => Err(IS_A_DIRECTORY),
             None => Err(FsError::NotFound),
         }
     }
@@ -311,5 +323,53 @@ impl FsPort for MockFs {
         let mut state = self.lock();
         let path = state.enter(FsOp::Exists, path)?;
         Ok(state.nodes.contains_key(&path))
+    }
+
+    fn stamp(&self, path: &Path) -> Result<FileStamp, FsError> {
+        let mut state = self.lock();
+        let path = state.enter(FsOp::Stamp, path)?;
+        match state.nodes.get(&path) {
+            Some(Node::File {
+                bytes,
+                modified_unix_ms,
+                ..
+            }) => Ok(FileStamp {
+                len: bytes.len() as u64,
+                modified_unix_ms: *modified_unix_ms,
+            }),
+            Some(Node::Dir { .. }) => Err(IS_A_DIRECTORY),
+            None => Err(FsError::NotFound),
+        }
+    }
+
+    fn replace(&self, path: &Path, bytes: &[u8]) -> Result<(), FsError> {
+        let mut state = self.lock();
+        let path = state.enter(FsOp::Replace, path)?;
+        state.writable_parent(&path)?;
+        let private = match state.nodes.get(&path) {
+            Some(Node::File { private, .. }) => *private,
+            Some(Node::Dir { .. }) => return Err(IS_A_DIRECTORY),
+            None => false,
+        };
+        state.put_file(path, bytes, private);
+        Ok(())
+    }
+
+    fn list_files(&self, dir: &Path, max: usize) -> Result<Vec<PathBuf>, FsError> {
+        let mut state = self.lock();
+        let dir = state.enter(FsOp::ListFiles, dir)?;
+        match state.nodes.get(&dir) {
+            Some(Node::Dir { .. }) => Ok(state
+                .nodes
+                .iter()
+                .filter(|(path, node)| {
+                    matches!(node, Node::File { .. }) && path.parent() == Some(dir.as_path())
+                })
+                .map(|(path, _)| path.clone())
+                .take(max)
+                .collect()),
+            Some(Node::File { .. }) => Err(FsError::NotADirectory),
+            None => Err(FsError::NotFound),
+        }
     }
 }

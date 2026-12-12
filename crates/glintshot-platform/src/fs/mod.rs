@@ -3,8 +3,9 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
-use glintshot_core::fs_port::{FsError, FsPort};
+use glintshot_core::fs_port::{FileStamp, FsError, FsPort};
 
 #[cfg(target_os = "macos")]
 mod macos;
@@ -18,6 +19,8 @@ use windows as os;
 
 #[derive(Debug, Default, Clone, Copy)]
 pub struct StdFs;
+
+const REPLACE_TEMP_STEM: &str = "glintshot";
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -63,6 +66,11 @@ fn write_and_sync(path: &Path, bytes: &[u8], private: bool) -> Result<(), FsErro
         return Err(error.into());
     }
     Ok(())
+}
+
+fn unix_ms(time: SystemTime) -> u64 {
+    time.duration_since(UNIX_EPOCH)
+        .map_or(0, |age| u64::try_from(age.as_millis()).unwrap_or(u64::MAX))
 }
 
 fn require_dir(path: &Path) -> Result<(), FsError> {
@@ -153,12 +161,56 @@ impl FsPort for StdFs {
     fn exists(&self, path: &Path) -> Result<bool, FsError> {
         Ok(fs::exists(path)?)
     }
+
+    fn stamp(&self, path: &Path) -> Result<FileStamp, FsError> {
+        let metadata = fs::symlink_metadata(path)?;
+        if !metadata.is_file() {
+            return Err(FsError::Other {
+                kind: ErrorKind::InvalidInput,
+            });
+        }
+        Ok(FileStamp {
+            len: metadata.len(),
+            modified_unix_ms: unix_ms(metadata.modified()?),
+        })
+    }
+
+    fn replace(&self, path: &Path, bytes: &[u8]) -> Result<(), FsError> {
+        let temp = sibling_temp(&path.with_file_name(REPLACE_TEMP_STEM), "tmp")?;
+        let target_exists = fs::exists(path)?;
+        write_and_sync(&temp, bytes, target_exists)?;
+        let swapped = if target_exists {
+            os::copy_file_mode(path, &temp).and_then(|()| fs::rename(&temp, path))
+        } else {
+            fs::rename(&temp, path)
+        };
+        if let Err(error) = swapped {
+            discard(&temp);
+            return Err(error.into());
+        }
+        Ok(())
+    }
+
+    fn list_files(&self, dir: &Path, max: usize) -> Result<Vec<PathBuf>, FsError> {
+        let mut files = Vec::new();
+        for entry in fs::read_dir(dir)? {
+            if files.len() >= max {
+                break;
+            }
+            let entry = entry?;
+            if entry.file_type()?.is_file() {
+                files.push(entry.path());
+            }
+        }
+        Ok(files)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use std::fs;
     use std::path::Path;
+    use std::time::Duration;
 
     use glintshot_core::fs_port::{FsError, FsPort};
 
@@ -166,6 +218,95 @@ mod tests {
 
     fn tmp() -> tempfile::TempDir {
         tempfile::tempdir().unwrap()
+    }
+
+    fn set_modified(path: &Path, time: SystemTime) {
+        let file = OpenOptions::new().write(true).open(path).unwrap();
+        file.set_modified(time).unwrap();
+    }
+
+    #[test]
+    fn stamp_is_the_length_and_modification_time() {
+        let dir = tmp();
+        let file = dir.path().join("shot.png");
+        fs::write(&file, b"12345").unwrap();
+        set_modified(&file, UNIX_EPOCH + Duration::from_millis(1_765_500_001_234));
+        let expected = FileStamp {
+            len: 5,
+            modified_unix_ms: 1_765_500_001_234,
+        };
+        assert_eq!(StdFs.stamp(&file), Ok(expected));
+        set_modified(&file, UNIX_EPOCH - Duration::from_secs(1));
+        assert_eq!(StdFs.stamp(&file).map(|s| s.modified_unix_ms), Ok(0));
+        assert_eq!(
+            StdFs.stamp(&dir.path().join("gone")),
+            Err(FsError::NotFound)
+        );
+    }
+
+    #[test]
+    fn stamp_accepts_regular_files_only() {
+        let dir = tmp();
+        let file = dir.path().join("shot.png");
+        fs::write(&file, b"x").unwrap();
+        let not_a_file = Err(FsError::Other {
+            kind: ErrorKind::InvalidInput,
+        });
+        assert_eq!(StdFs.stamp(dir.path()), not_a_file);
+        #[cfg(unix)]
+        {
+            let link = dir.path().join("link.png");
+            std::os::unix::fs::symlink(&file, &link).unwrap();
+            assert_eq!(StdFs.stamp(&link), not_a_file);
+        }
+    }
+
+    #[test]
+    fn replace_swaps_the_content_without_leftovers() {
+        let dir = tmp();
+        let file = dir.path().join(format!("{}.png", "n".repeat(250)));
+        for content in [b"first".as_slice(), b"second"] {
+            StdFs.replace(&file, content).unwrap();
+            assert_eq!(fs::read(&file).unwrap(), content);
+            assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+        }
+    }
+
+    #[test]
+    fn a_failed_replace_leaves_the_target_and_no_temp_file() {
+        let dir = tmp();
+        let target = dir.path().join("folder.png");
+        fs::create_dir(&target).unwrap();
+        assert!(StdFs.replace(&target, b"x").is_err());
+        assert!(target.is_dir());
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+        assert_eq!(
+            StdFs.replace(&dir.path().join("missing/a.png"), b"x"),
+            Err(FsError::NotFound)
+        );
+    }
+
+    #[test]
+    fn list_files_returns_regular_files_up_to_the_cap() {
+        let dir = tmp();
+        fs::create_dir(dir.path().join("sub.png")).unwrap();
+        for name in ["1.png", "2.png", "3.png"] {
+            fs::write(dir.path().join(name), b"x").unwrap();
+        }
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(dir.path().join("1.png"), dir.path().join("4.png")).unwrap();
+        let mut all = StdFs.list_files(dir.path(), 10).unwrap();
+        all.sort();
+        assert_eq!(
+            all,
+            ["1.png", "2.png", "3.png"].map(|name| dir.path().join(name))
+        );
+        assert_eq!(StdFs.list_files(dir.path(), 2).unwrap().len(), 2);
+        assert_eq!(StdFs.list_files(dir.path(), 0), Ok(Vec::new()));
+        assert_eq!(
+            StdFs.list_files(&dir.path().join("gone"), 2),
+            Err(FsError::NotFound)
+        );
     }
 
     #[test]

@@ -14,6 +14,10 @@ pub(super) fn make_file_private(path: &Path) -> io::Result<()> {
     fs::set_permissions(path, Permissions::from_mode(PRIVATE_FILE_MODE))
 }
 
+pub(super) fn copy_file_mode(from: &Path, to: &Path) -> io::Result<()> {
+    fs::set_permissions(to, fs::metadata(from)?.permissions())
+}
+
 pub(super) fn private_file(options: &mut OpenOptions) {
     options.mode(PRIVATE_FILE_MODE);
 }
@@ -50,6 +54,28 @@ mod tests {
         let atomic = dir.path().join("settings.json");
         StdFs.write_atomic(&atomic, b"{}").unwrap();
         assert_eq!(mode(&atomic), 0o600);
+    }
+
+    #[test]
+    fn replace_keeps_the_mode_of_the_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let shot = dir.path().join("shot.png");
+        StdFs.write_new(&shot, b"x", false).unwrap();
+        for kept in [0o640, 0o600, 0o644] {
+            std::fs::set_permissions(&shot, std::fs::Permissions::from_mode(kept)).unwrap();
+            StdFs.replace(&shot, b"y").unwrap();
+            assert_eq!(mode(&shot), kept);
+        }
+    }
+
+    #[test]
+    fn replace_creates_a_missing_target_with_the_default_mode() {
+        let dir = tempfile::tempdir().unwrap();
+        let written = dir.path().join("written.png");
+        StdFs.write_new(&written, b"x", false).unwrap();
+        let replaced = dir.path().join("replaced.png");
+        StdFs.replace(&replaced, b"x").unwrap();
+        assert_eq!(mode(&replaced), mode(&written));
     }
 
     #[test]

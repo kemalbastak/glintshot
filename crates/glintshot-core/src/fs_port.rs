@@ -52,6 +52,9 @@ pub trait FsPort: Send + Sync {
     fn rename(&self, from: &Path, to: &Path) -> Result<(), FsError>;
     fn remove_file(&self, path: &Path) -> Result<(), FsError>;
     fn exists(&self, path: &Path) -> Result<bool, FsError>;
+    fn stamp(&self, path: &Path) -> Result<FileStamp, FsError>;
+    fn replace(&self, path: &Path, bytes: &[u8]) -> Result<(), FsError>;
+    fn list_files(&self, dir: &Path, max: usize) -> Result<Vec<PathBuf>, FsError>;
 }
 
 #[cfg(test)]
