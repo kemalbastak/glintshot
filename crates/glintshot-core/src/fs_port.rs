@@ -36,6 +36,12 @@ impl From<std::io::Error> for FsError {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FileStamp {
+    pub len: u64,
+    pub modified_unix_ms: u64,
+}
+
 pub trait FsPort: Send + Sync {
     fn ensure_dir(&self, path: &Path, private: bool) -> Result<(), FsError>;
     fn canonical_dir(&self, path: &Path) -> Result<PathBuf, FsError>;

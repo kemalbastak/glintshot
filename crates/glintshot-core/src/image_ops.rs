@@ -1,10 +1,12 @@
 mod color;
+mod decode;
 mod encode;
 mod thumbnail;
 
 use crate::geometry::{PhysRect, PhysSize, clamp_rect};
 
 pub use color::{display_p3_to_srgb_in_place, display_p3_to_srgb_pixel};
+pub(crate) use decode::decode_png;
 pub use encode::{encode, encode_png, encode_tiff};
 pub use thumbnail::thumbnail;
 

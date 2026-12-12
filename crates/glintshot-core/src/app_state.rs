@@ -1,10 +1,11 @@
+use std::fmt;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use serde_json::{Value, json};
 
 use crate::clock::Clock;
-use crate::fs_port::FsPort;
+use crate::fs_port::{FileStamp, FsPort};
 use crate::recents::MAX_RECENTS;
 use crate::settings::{
     HexColor, LoadReport, Obj, RawFile, Reader, SettingsError, SettingsWarning, StrokeWidth,
@@ -45,6 +46,20 @@ pub struct ToolState {
     pub tool: Option<ToolId>,
     pub color: HexColor,
     pub stroke: StrokeWidth,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct SavedFile {
+    pub path: PathBuf,
+    pub stamp: FileStamp,
+}
+
+impl fmt::Debug for SavedFile {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SavedFile")
+            .field("stamp", &self.stamp)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

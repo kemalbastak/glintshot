@@ -1,10 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-
-use image::codecs::png::PngDecoder;
-use image::{DynamicImage, ImageDecoder, ImageError};
 
 use crate::app_state::AppStateStore;
 use crate::capture::controller::{FinishAction, ToastKey};
@@ -17,12 +13,12 @@ use crate::errors::PlatformError;
 use crate::filename::FilenameContext;
 use crate::fs_port::FsPort;
 use crate::geometry::{MonitorId, MonitorInfo, MonitorLayout};
-use crate::image_ops::{ImageOpsError, PngSpeed, check_pixel_budget, encode_png, encode_tiff};
+use crate::image_ops::{ImageOpsError, PngSpeed, decode_png, encode_png, encode_tiff};
 use crate::quick_card::{AUTO_DISMISS_MS, DismissTimer};
 use crate::recents::{RecentsError, RecentsStore};
 use crate::save::{SaveError, SaveOutcome, SaveRequest, save_image};
 use crate::settings::{Settings, SettingsStore};
-use crate::shots::{Shot, ShotHolder, ShotId, ShotStore};
+use crate::shots::{Shot, ShotHolder, ShotId, ShotInit, ShotSource, ShotStore};
 use crate::spans::{SPAN_CLIPBOARD_WRITE, record_export};
 use crate::system::{AppIdentity, AppInfoProvider, SoundPlayer};
 use crate::toasts::{ACTION_TOAST_TTL_MS, ToastRegistry};
@@ -151,17 +147,29 @@ impl PostCaptureService {
         source_app: Option<AppIdentity>,
     ) -> Result<Arc<Shot>, ImageOpsError> {
         let png = encode_png(&rgba, meta.width, meta.height, PngSpeed::Fast)?;
-        let mut shot = Shot::new(
-            self.next_shot_id(),
-            meta.width,
-            meta.height,
-            meta.monitor,
-            self.deps.clock.unix_ms(),
+        let shot = Shot::new(ShotInit {
+            id: self.next_shot_id(),
+            width: meta.width,
+            height: meta.height,
+            monitor: Some(meta.monitor),
+            created_unix_ms: self.deps.clock.unix_ms(),
+            source_app,
+            source: ShotSource::Area,
+            scale: self.export_scale(meta.monitor),
+            place: None,
             rgba,
             png,
-        );
-        shot.source_app = source_app;
+        });
         Ok(self.store(shot, ShotHolder::Pipeline))
+    }
+
+    fn export_scale(&self, monitor: MonitorId) -> f64 {
+        let full_resolution = self.deps.settings.get().editor.save_retina_2x;
+        (self.deps.layout)()
+            .get(monitor)
+            .map(|m| m.scale.get())
+            .filter(|scale| full_resolution || *scale <= UNSCALED)
+            .unwrap_or(UNSCALED)
     }
 
     pub fn run(
@@ -316,7 +324,19 @@ impl PostCaptureService {
             .iter()
             .find(|entry| entry.id == id)
             .map_or_else(|| self.deps.clock.unix_ms(), |entry| entry.created_unix_ms);
-        let shot = Shot::new(id, width, height, monitor.id, created_unix_ms, rgba, png);
+        let shot = Shot::new(ShotInit {
+            id,
+            width,
+            height,
+            monitor: Some(monitor.id),
+            created_unix_ms,
+            source_app: None,
+            source: ShotSource::Recent,
+            scale: UNSCALED,
+            place: None,
+            rgba,
+            png,
+        });
         let shot = self.store(shot, ShotHolder::Card);
         self.present_card(&shot, CardStatus::Plain, &monitor)
             .inspect_err(|_| {
@@ -366,7 +386,7 @@ impl PostCaptureService {
 
     fn surface_card_error(&self, shot: ShotId, error: &PostCaptureError) {
         tracing::error!(code = "hide_card_view_failed", error = %error);
-        let monitor = self.deps.shots.get(shot).map(|s| s.monitor);
+        let monitor = self.deps.shots.get(shot).and_then(|s| s.monitor);
         self.toast(ToastKey::CaptureFailed, BTreeMap::new(), None, monitor);
     }
 
@@ -407,8 +427,10 @@ impl PostCaptureService {
     fn copy(&self, shot: &Shot) -> Result<(), PostCaptureError> {
         let span = tracing::info_span!(SPAN_CLIPBOARD_WRITE, bytes = shot.png().len());
         let _entered = span.enter();
-        let tiff =
-            encode_tiff(shot.rgba(), shot.width, shot.height).map_err(PostCaptureError::Encode)?;
+        let tiff = shot
+            .pixels()
+            .and_then(|rgba| encode_tiff(&rgba, shot.width, shot.height))
+            .map_err(PostCaptureError::Encode)?;
         let write = ClipboardWrite {
             entries: vec![
                 (ClipboardFormat::Png, shot.png()),
@@ -434,8 +456,9 @@ impl PostCaptureService {
         configured: &Path,
     ) -> Result<SaveOutcome, PostCaptureError> {
         let save = &settings.general.save;
+        let rgba = shot.pixels().map_err(PostCaptureError::Encode)?;
         let request = SaveRequest {
-            rgba: shot.rgba(),
+            rgba: &rgba,
             width: shot.width,
             height: shot.height,
             format: save.format,
@@ -452,18 +475,13 @@ impl PostCaptureService {
             save_image(self.deps.fs.as_ref(), &request).map_err(PostCaptureError::Save)?;
         if outcome.used_fallback && locked(&self.fallback_notified).insert(configured.to_owned()) {
             let params = BTreeMap::from([(FOLDER_PARAM, outcome.folder_display.clone())]);
-            self.toast(
-                ToastKey::SaveFolderFallback,
-                params,
-                None,
-                Some(shot.monitor),
-            );
+            self.toast(ToastKey::SaveFolderFallback, params, None, shot.monitor);
         }
         Ok(outcome)
     }
 
     fn surface(&self, shot: &Shot, folder: &Path, error: &PostCaptureError) {
-        let monitor = Some(shot.monitor);
+        let monitor = shot.monitor;
         match error {
             PostCaptureError::Clipboard(_) => {
                 self.toast(ToastKey::ClipboardFailed, BTreeMap::new(), None, monitor);
@@ -486,8 +504,7 @@ impl PostCaptureService {
     fn save_failed_toast(&self, shot: &Shot, folder: &Path) {
         let action = ToastAction::ChooseFolder { shot: shot.id };
         let params = BTreeMap::from([(FOLDER_PARAM, folder_display(folder))]);
-        let monitor = Some(shot.monitor);
-        if let Some(id) = self.toast(ToastKey::SaveFailed, params, Some(action), monitor) {
+        if let Some(id) = self.toast(ToastKey::SaveFailed, params, Some(action), shot.monitor) {
             self.start_toast_timer(id);
         }
     }
@@ -562,7 +579,7 @@ impl PostCaptureService {
         status: CardStatus,
     ) -> Result<QuickCardView, PostCaptureError> {
         let monitor = self
-            .card_monitor(Some(shot.monitor))
+            .card_monitor(shot.monitor)
             .map_err(PostCaptureError::Ui)?;
         self.present_card(shot, status, &monitor)
     }
@@ -602,6 +619,7 @@ impl PostCaptureService {
 
 const QUICK_CARD_LABEL: &str = "quick-card";
 const FOLDER_PARAM: &str = "folder";
+const UNSCALED: f64 = 1.0;
 
 fn folder_display(folder: &Path) -> String {
     folder
@@ -618,21 +636,6 @@ const EPOCH: LocalDateTime = LocalDateTime {
     minute: 0,
     second: 0,
 };
-
-fn decode_png(png: &[u8]) -> Result<(Vec<u8>, u32, u32), ImageOpsError> {
-    let decode_failed = |error: ImageError| {
-        tracing::warn!(code = "decode_failed", format = "png", error = %error);
-        ImageOpsError::Encode { format: "png" }
-    };
-    let decoder = PngDecoder::new(Cursor::new(png)).map_err(decode_failed)?;
-    let (width, height) = decoder.dimensions();
-    check_pixel_budget(u64::from(width) * u64::from(height))?;
-    let rgba = DynamicImage::from_decoder(decoder)
-        .map_err(decode_failed)?
-        .into_rgba8()
-        .into_raw();
-    Ok((rgba, width, height))
-}
 
 fn card_status(report: &PostCaptureReport) -> CardStatus {
     match &report.saved {
@@ -654,7 +657,10 @@ mod tests {
     use crate::capture::controller::ToastKey;
     use crate::capture::mock::{DriverMocks, layout_of, monitor};
     use crate::clipboard::ClipboardFormat;
+    use crate::clock::MockClock;
+    use crate::fs_port::mock::MockFs;
     use crate::geometry::MonitorId;
+    use crate::settings::Platform;
     use crate::shots::ShotHolder;
     use crate::ui_port::mock::{UiCall, UiMethod};
     use crate::ui_port::{ScheduledEvent, ToastAction};
@@ -738,14 +744,50 @@ mod tests {
         let shot = rig.shot();
         assert_eq!(shot.id, ShotId(1));
         assert_eq!((shot.width, shot.height), (2, 1));
-        assert_eq!(shot.monitor, MonitorId(2));
+        assert_eq!(shot.monitor, Some(MonitorId(2)));
         assert_eq!(shot.created_unix_ms, 1_800_000_000_000);
         assert_eq!(shot.source_app, Some(finder()));
-        assert_eq!(shot.rgba(), [10; 8]);
+        assert_eq!(shot.source, ShotSource::Area);
+        assert_eq!(shot.pixels().unwrap(), &[10; 8][..]);
         assert_eq!(shot.png()[..8], PNG_SIGNATURE);
         assert_eq!(rig.post.state.snapshot().next_shot_id, 2);
         assert_eq!(rig.shot().id, ShotId(2));
         assert!(rig.driver.shots.release(ShotId(1), ShotHolder::Pipeline));
+    }
+
+    fn settings_from(raw: &str) -> Arc<SettingsStore> {
+        let fs = Arc::new(MockFs::new());
+        let path = PathBuf::from("/data/settings.json");
+        fs.add_file(&path, raw.as_bytes());
+        let clock = Arc::new(MockClock::new(0, 0, EPOCH));
+        let (store, _) =
+            SettingsStore::load(path, fs, clock, Platform::MacOs, Path::new("/p")).unwrap();
+        Arc::new(store)
+    }
+
+    #[test]
+    fn build_shot_scale_is_the_pixel_density_of_the_export() {
+        let rig = rig();
+        for (full_resolution, monitor, expected) in [
+            (true, 1, 2.0),
+            (true, 2, 1.0),
+            (false, 1, 1.0),
+            (true, 9, 1.0),
+        ] {
+            let raw = format!(r#"{{"version":1,"editor":{{"saveRetina2x":{full_resolution}}}}}"#);
+            let service = PostCaptureService::new(PostCaptureDeps {
+                settings: settings_from(&raw),
+                ..rig.post.deps()
+            });
+            let shot = service
+                .build_shot(&meta(monitor, FinishAction::Done), vec![10; 8], None)
+                .unwrap();
+            assert!(
+                (shot.scale - expected).abs() < f64::EPSILON,
+                "{full_resolution} {monitor} {}",
+                shot.scale
+            );
+        }
     }
 
     #[test]
@@ -778,6 +820,7 @@ mod tests {
                 Some(ToastAction::ChooseFolder { shot: shot.id }),
             );
             toast_ids.push(spec.id);
+            rig.driver.shots.release(shot.id, ShotHolder::Pipeline);
         }
         rig.shot();
         assert_eq!(rig.driver.toasts.action(toast_ids[0]), None);
@@ -1368,7 +1411,8 @@ mod tests {
             })
         );
         let reopened = rig.driver.shots.get(shot.id).unwrap();
-        assert_eq!(reopened.rgba(), [10; 8]);
+        assert_eq!(reopened.source, ShotSource::Recent);
+        assert_eq!(reopened.pixels().unwrap(), &[10; 8][..]);
         assert_eq!(reopened.created_unix_ms, shot.created_unix_ms);
         assert!(rig.driver.shots.release(shot.id, ShotHolder::Card));
     }

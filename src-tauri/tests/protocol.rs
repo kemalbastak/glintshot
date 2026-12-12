@@ -12,7 +12,7 @@ use glintshot_core::fs_port::mock::MockFs;
 use glintshot_core::geometry::MonitorId;
 use glintshot_core::image_ops::{PngSpeed, encode_png};
 use glintshot_core::recents::RecentsStore;
-use glintshot_core::shots::{Shot, ShotHolder, ShotId, ShotStore};
+use glintshot_core::shots::{Shot, ShotHolder, ShotId, ShotInit, ShotSource, ShotStore};
 use tauri::http::{Method, Response, StatusCode};
 
 const LOCAL: LocalDateTime = LocalDateTime {
@@ -38,7 +38,19 @@ fn rgba(width: u32, height: u32) -> Vec<u8> {
 fn shot(id: u64, width: u32, height: u32) -> Shot {
     let pixels = rgba(width, height);
     let png = encode_png(&pixels, width, height, PngSpeed::Fast).unwrap();
-    Shot::new(ShotId(id), width, height, MonitorId(1), 1_000, pixels, png)
+    Shot::new(ShotInit {
+        id: ShotId(id),
+        width,
+        height,
+        monitor: Some(MonitorId(1)),
+        created_unix_ms: 1_000,
+        source_app: None,
+        source: ShotSource::Area,
+        scale: 1.0,
+        place: None,
+        rgba: pixels,
+        png,
+    })
 }
 
 #[allow(clippy::unwrap_used)]

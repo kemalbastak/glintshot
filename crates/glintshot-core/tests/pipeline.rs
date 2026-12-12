@@ -29,7 +29,7 @@ use glintshot_core::post_capture::{
     AfterCapture, CardAction, CardStatus, PostCaptureReport, PostCaptureService, QuickCardView,
 };
 use glintshot_core::shortcut::{HotkeyError, HotkeyReport, ShortcutId, UnavailableReason};
-use glintshot_core::shots::{Shot, ShotHolder, ShotId};
+use glintshot_core::shots::{Shot, ShotHolder, ShotId, ShotInit, ShotSource};
 use glintshot_core::spans::{
     MAIN_THREAD_BUDGET_MS, SPAN_CAPTURE, SPAN_CLIPBOARD_WRITE, SPAN_EXPORT, SPAN_HOTKEY,
     SPAN_MAIN_THREAD, SPAN_OVERLAY_SHOW, SPAN_SAVE,
@@ -773,7 +773,19 @@ fn remember_previous_app_drops_own_pid() {
 #[test]
 fn driver_toast_evicting_choose_folder_releases_hold() {
     let rig = Rig::new();
-    let shot = Shot::new(ShotId(9), 1, 1, MonitorId(1), 1_000, vec![0; 4], vec![1]);
+    let shot = Shot::new(ShotInit {
+        id: ShotId(9),
+        width: 1,
+        height: 1,
+        monitor: Some(MonitorId(1)),
+        created_unix_ms: 1_000,
+        source_app: None,
+        source: ShotSource::Area,
+        scale: 1.0,
+        place: None,
+        rgba: vec![0; 4],
+        png: vec![1],
+    });
     rig.mocks.shots.insert(shot, ShotHolder::Toast);
     let (held, _) = rig.mocks.toasts.open(
         ToastKey::SaveFailed,
@@ -1122,8 +1134,9 @@ fn each_prd_trait_exercised_through_its_mock() {
     let languages = vec!["en-US".to_owned()];
     let ocr = MockOcr::new(languages.clone(), Ok(OcrOutput::default()));
     let engine: &dyn OcrEngine = &ocr;
+    let pixels = shot.pixels().unwrap();
     let request = OcrRequest {
-        rgba: shot.rgba(),
+        rgba: &pixels,
         width: shot.width,
         height: shot.height,
         languages: &languages,

@@ -112,6 +112,7 @@ mod tests {
     use crate::clock::{LocalDateTime, MockClock};
     use crate::fs_port::mock::{FsOp, MockFs};
     use crate::geometry::MonitorId;
+    use crate::shots::{ShotInit, ShotSource};
 
     const NOW_MS: u64 = 1_800_000_000_000;
 
@@ -134,15 +135,19 @@ mod tests {
     }
 
     fn shot(id: u64) -> Shot {
-        Shot::new(
-            ShotId(id),
-            4,
-            2,
-            MonitorId(1),
-            NOW_MS + id,
-            vec![0; 32],
-            vec![id as u8; 5],
-        )
+        Shot::new(ShotInit {
+            id: ShotId(id),
+            width: 4,
+            height: 2,
+            monitor: Some(MonitorId(1)),
+            created_unix_ms: NOW_MS + id,
+            source_app: None,
+            source: ShotSource::Area,
+            scale: 2.0,
+            place: None,
+            rgba: vec![0; 32],
+            png: vec![id as u8; 5],
+        })
     }
 
     fn png_path(id: u64) -> PathBuf {

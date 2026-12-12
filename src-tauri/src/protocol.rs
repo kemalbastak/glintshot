@@ -201,7 +201,8 @@ fn shot_thumb(id: ShotId, origin: Option<&str>, ctx: &ProtocolCtx) -> Response<V
         return empty(StatusCode::NOT_FOUND, origin, ctx);
     };
     let made = shot.thumbnail_png(|| {
-        thumbnail(shot.rgba(), shot.width, shot.height, THUMB_MAX).map(|(bytes, _)| bytes)
+        let rgba = shot.pixels()?;
+        thumbnail(&rgba, shot.width, shot.height, THUMB_MAX).map(|(bytes, _)| bytes)
     });
     match made {
         Ok(bytes) => png(bytes.to_vec(), origin, ctx),

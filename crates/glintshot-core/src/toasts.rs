@@ -197,10 +197,22 @@ impl ToastRegistry {
 mod tests {
     use super::*;
     use crate::geometry::MonitorId;
-    use crate::shots::Shot;
+    use crate::shots::{Shot, ShotInit, ShotSource};
 
     fn shot(id: u64) -> Shot {
-        Shot::new(ShotId(id), 1, 1, MonitorId(1), 1_000, vec![0; 4], vec![1])
+        Shot::new(ShotInit {
+            id: ShotId(id),
+            width: 1,
+            height: 1,
+            monitor: Some(MonitorId(1)),
+            created_unix_ms: 1_000,
+            source_app: None,
+            source: ShotSource::Area,
+            scale: 1.0,
+            place: None,
+            rgba: vec![0; 4],
+            png: vec![1],
+        })
     }
 
     fn registry() -> (ToastRegistry, Arc<ShotStore>) {

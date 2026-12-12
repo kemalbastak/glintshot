@@ -23,7 +23,7 @@ use glintshot_core::geometry::{LogicalSize, MonitorId, MonitorLayout};
 use glintshot_core::i18n::Locale;
 use glintshot_core::settings::Platform;
 use glintshot_core::shortcut::mock::MockRegistrar;
-use glintshot_core::shots::{Shot, ShotHolder, ShotId};
+use glintshot_core::shots::{Shot, ShotHolder, ShotId, ShotInit, ShotSource};
 use glintshot_core::system::mock::{
     MockAppInfo, MockAutostart, MockPermissions, MockSound, MockSystemEvents,
 };
@@ -303,15 +303,19 @@ impl Harness {
     }
 
     fn insert_shot(&self, id: u64) -> ShotId {
-        let shot = Shot::new(
-            ShotId(id),
-            2,
-            1,
-            MonitorId(1),
-            1_000,
-            vec![7; 8],
-            vec![9; 3],
-        );
+        let shot = Shot::new(ShotInit {
+            id: ShotId(id),
+            width: 2,
+            height: 1,
+            monitor: Some(MonitorId(1)),
+            created_unix_ms: 1_000,
+            source_app: None,
+            source: ShotSource::Area,
+            scale: 1.0,
+            place: None,
+            rgba: vec![7; 8],
+            png: vec![9; 3],
+        });
         self.state().shots.insert(shot, ShotHolder::Card);
         ShotId(id)
     }
