@@ -67,8 +67,14 @@ describe('tauri.conf.json security', () => {
     expect(security.csp).not.toContain('ws://');
   });
 
-  it('enables exactly the four capabilities, frozen prototypes and no static windows', () => {
-    expect(security.capabilities).toEqual(['overlay', 'quick-card', 'settings', 'onboarding']);
+  it('enables exactly the five capabilities, frozen prototypes and no static windows', () => {
+    expect(security.capabilities).toEqual([
+      'overlay',
+      'quick-card',
+      'settings',
+      'onboarding',
+      'editor',
+    ]);
     expect(security.freezePrototype).toBe(true);
     expect(conf.app.windows).toEqual([]);
     expect(conf.app.withGlobalTauri).toBe(false);

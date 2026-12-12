@@ -16,6 +16,8 @@ use tracing_appender::non_blocking::WorkerGuard;
 
 use crate::app_state::{AppFlags, AppState, StateParts, assemble_state};
 use crate::autostart::PluginAutostart;
+use crate::dialogs::{Dialogs, NativeDialogs};
+use crate::editor_windows::SavedEvents;
 use crate::hotkeys::{self, PluginRegistrar};
 use crate::main_thread::TauriMainThread;
 use crate::scheduler::{TauriScheduler, run_blocking};
@@ -51,6 +53,7 @@ pub fn setup<R: Runtime>(app: &mut App<R>, started: Instant) -> anyhow::Result<(
         services,
         runner,
         ui: Arc::clone(&windows) as Arc<dyn UiPort>,
+        saved: Arc::new(SavedEvents::new(handle.clone())),
         scheduler: Arc::new(TauriScheduler::new(handle.clone())),
         registrar: Arc::new(PluginRegistrar::new(handle.clone())),
         autostart: Arc::new(PluginAutostart::new(handle.clone())),
@@ -61,6 +64,10 @@ pub fn setup<R: Runtime>(app: &mut App<R>, started: Instant) -> anyhow::Result<(
     })
     .context("app state")?;
     app.manage(state);
+    app.manage(Arc::new(NativeDialogs::new(handle.clone())) as Arc<dyn Dialogs>);
+    if let Err(error) = platform::install_should_terminate(&handle) {
+        tracing::warn!(code = "should_terminate_unavailable", error = %error);
+    }
 
     tray::create(&handle).context("tray")?;
     tracing::info_span!("startup", tray_ready_ms = elapsed_ms(started))

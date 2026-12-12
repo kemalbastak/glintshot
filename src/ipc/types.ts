@@ -31,6 +31,8 @@ export type ErrorCode =
   | 'dialog-cancelled'
   | 'unsupported'
   | 'image-invalid'
+  | 'save-target-invalid'
+  | 'limit-reached'
   | 'internal';
 export interface CommandErrorView {
   code: ErrorCode;
@@ -109,6 +111,36 @@ export interface FinishMetaView {
 export interface FinishOutcomeView {
   shotId: number;
 }
+export interface EditorView {
+  editorId: number;
+  shotId: number;
+  width: number;
+  height: number;
+  scale: number;
+  title: string;
+  tools: ToolDefaultsView;
+  platform: Platform;
+}
+export type EditorExportView =
+  { kind: 'copied' } | { kind: 'saved'; fileName: string; clean: boolean; close: boolean };
+export type EditorExportAction = 'copy' | 'save' | 'saveAs';
+export interface EditorExportMetaView {
+  width: number;
+  height: number;
+  scale: number;
+  revision: number;
+  action: EditorExportAction;
+  thenClose: boolean;
+}
+export interface EditorSaveRequestedEvent {
+  thenClose: boolean;
+}
+export interface EditorSavedEvent {
+  revision: number;
+  fileName: string;
+  clean: boolean;
+  close: boolean;
+}
 export interface ToolStateView {
   tool: LastToolId | null;
   color: string;
@@ -130,7 +162,8 @@ export type ToastKey =
   | 'toast.saveFailed'
   | 'toast.saveFolderFallback'
   | 'toast.settingsReset'
-  | 'toast.imageInvalid';
+  | 'toast.imageInvalid'
+  | 'toast.tooManyEditors';
 export interface ToastActionView {
   id: 'chooseFolder';
   labelKey: 'toast.action.chooseFolder';
@@ -171,7 +204,7 @@ export interface AppInfoView {
   locale: 'en' | 'tr';
   windowLabel: string;
 }
-export type FrontendContext = 'overlay' | 'quick-card' | 'settings' | 'onboarding';
+export type FrontendContext = 'overlay' | 'quick-card' | 'settings' | 'onboarding' | 'editor';
 export interface QuickCardHideEvent {
   shotId: number;
 }
@@ -274,6 +307,11 @@ export interface CommandSpec {
   onboarding_restart: { args: NoArgs; result: null };
   app_info: { args: NoArgs; result: AppInfoView };
   report_frontend_error: { args: { code: string; where: FrontendContext }; result: null };
+  editor_open: { args: NoArgs; result: EditorView };
+  editor_painted: { args: NoArgs; result: null };
+  editor_dirty: { args: { revision: number; dirty: boolean }; result: null };
+  editor_export: { args: never; result: EditorExportView };
+  editor_close: { args: NoArgs; result: null };
 }
 export type CommandName = keyof CommandSpec;
 export type CommandArgs = { [K in CommandName]: CommandSpec[K]['args'] };
@@ -289,6 +327,8 @@ export interface EventSpec {
   'toast:hide': ToastHideEvent;
   'settings:changed': SettingsView;
   'permission:changed': PermissionView;
+  'editor:save-requested': EditorSaveRequestedEvent;
+  'editor:saved': EditorSavedEvent;
 }
 export type EventName = keyof EventSpec;
 export type EventPayload = EventSpec;

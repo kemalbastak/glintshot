@@ -1,4 +1,5 @@
 pub mod app;
+pub mod editor;
 pub mod images;
 pub mod overlay;
 pub mod permissions;
@@ -8,17 +9,19 @@ pub mod settings;
 use std::sync::Arc;
 
 use glintshot_core::geometry::MonitorId;
+use glintshot_core::shots::EditorId;
 use serde::de::DeserializeOwned;
 use tauri::ipc::{CommandArg, CommandItem, InvokeBody, InvokeError};
 use tauri::{AppHandle, Manager, Runtime, State, WebviewWindow};
 
 use crate::app_state::AppState;
+use crate::editor_windows::editor_id;
 use crate::error::CommandError;
 use crate::window_manager::{
     ONBOARDING_LABEL, QUICK_CARD_LABEL, SETTINGS_LABEL, WindowShell, overlay_label,
 };
 
-pub const COMMANDS: [&str; 24] = [
+pub const COMMANDS: [&str; 29] = [
     "overlay_ready",
     "overlay_painted",
     "overlay_cancel",
@@ -43,6 +46,11 @@ pub const COMMANDS: [&str; 24] = [
     "onboarding_restart",
     "app_info",
     "report_frontend_error",
+    "editor_open",
+    "editor_painted",
+    "editor_dirty",
+    "editor_export",
+    "editor_close",
 ];
 
 pub type CommandResult<T> = Result<T, CommandError>;
@@ -84,6 +92,7 @@ pub enum WindowKind {
     QuickCard,
     Settings,
     Onboarding,
+    Editor(EditorId),
 }
 
 pub fn window_kind(label: &str) -> Option<WindowKind> {
@@ -97,7 +106,15 @@ pub fn window_kind(label: &str) -> Option<WindowKind> {
             .and_then(|id| id.parse().ok())
             .map(MonitorId)
             .filter(|id| overlay_label(*id) == label)
-            .map(WindowKind::Overlay),
+            .map(WindowKind::Overlay)
+            .or_else(|| editor_id(label).map(WindowKind::Editor)),
+    }
+}
+
+pub fn require_editor<R: Runtime>(window: &WebviewWindow<R>) -> CommandResult<EditorId> {
+    match caller(window)? {
+        WindowKind::Editor(id) => Ok(id),
+        _ => Err(CommandError::invalid_input()),
     }
 }
 
@@ -169,6 +186,11 @@ pub fn handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + 
         permissions::onboarding_restart,
         app::app_info,
         app::report_frontend_error,
+        editor::editor_open,
+        editor::editor_painted,
+        editor::editor_dirty,
+        editor::editor_export,
+        editor::editor_close,
     ]
 }
 
@@ -185,7 +207,21 @@ mod tests {
             window_kind("overlay-12"),
             Some(WindowKind::Overlay(MonitorId(12)))
         );
+        assert_eq!(
+            window_kind("editor-1"),
+            Some(WindowKind::Editor(EditorId(1)))
+        );
+        assert_eq!(
+            window_kind("editor-12"),
+            Some(WindowKind::Editor(EditorId(12)))
+        );
         for label in [
+            "editor-",
+            "editor-x",
+            "editor-01",
+            "editor--1",
+            "editor-4294967296",
+            "editors-1",
             "overlay-",
             "overlay-01",
             "overlay--1",

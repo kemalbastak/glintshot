@@ -75,6 +75,16 @@
     "params": {}
   },
   {
+    "code": "save-target-invalid",
+    "messageKey": "error.save-target-invalid",
+    "params": {}
+  },
+  {
+    "code": "limit-reached",
+    "messageKey": "error.limit-reached",
+    "params": {}
+  },
+  {
     "code": "internal",
     "messageKey": "error.internal",
     "params": {}

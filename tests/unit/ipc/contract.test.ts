@@ -6,6 +6,11 @@ import {
   isCaptureBeginEvent,
   isCaptureEndEvent,
   isCommandErrorView,
+  isEditorExportMetaView,
+  isEditorExportView,
+  isEditorSaveRequestedEvent,
+  isEditorSavedEvent,
+  isEditorView,
   isErrorCode,
   isFinishMetaView,
   isFinishOutcomeView,
@@ -49,6 +54,11 @@ const guards: Record<string, Guard<unknown>> = {
   capture_begin_event: isCaptureBeginEvent,
   capture_end_event: isCaptureEndEvent,
   command_error_view: isCommandErrorView,
+  editor_export_meta_view: isEditorExportMetaView,
+  editor_export_view: isEditorExportView,
+  editor_save_requested_event: isEditorSaveRequestedEvent,
+  editor_saved_event: isEditorSavedEvent,
+  editor_view: isEditorView,
   finish_meta_view: isFinishMetaView,
   finish_outcome_view: isFinishOutcomeView,
   permission_view: isPermissionView,
@@ -84,12 +94,18 @@ describe('Rust DTO contract fixtures', () => {
     for (const sample of samples) expect(guard(sample), JSON.stringify(sample)).toBe(true);
   });
 
-  it('covers all 16 error codes in TS order', () => {
+  it('covers all 18 error codes in TS order', () => {
     const codes = fixture('command_error_view')
-      .slice(0, 16)
+      .slice(0, 18)
       .map((sample) => (sample as { code: ErrorCode }).code);
     expect(codes.every(isErrorCode)).toBe(true);
-    expect(new Set(codes).size).toBe(16);
+    expect(new Set(codes).size).toBe(18);
+    expect(codes.slice(14)).toEqual([
+      'image-invalid',
+      'save-target-invalid',
+      'limit-reached',
+      'internal',
+    ]);
   });
 
   it('covers every settings patch op', () => {

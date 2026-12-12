@@ -22,6 +22,15 @@
   "window.onboarding": "Welcome to Glintshot",
   "dialog.startupFailed.title": "Glintshot couldn't start",
   "dialog.startupFailed.body": "The app data folder can't be read or written.",
+  "dialog.unsaved.title": "Save changes?",
+  "dialog.unsaved.body": "\"{name}\" has changes that are not saved.",
+  "dialog.unsaved.save": "Save",
+  "dialog.unsaved.discard": "Don't save",
+  "dialog.unsaved.cancel": "Cancel",
+  "dialog.quit.title": "Quit Glintshot?",
+  "dialog.quit.body": "{n} image has unsaved changes. | {n} images have unsaved changes.",
+  "dialog.quit.confirm": "Quit without saving",
+  "dialog.quit.cancel": "Cancel",
 
   "overlay.toolbar": "Annotation tools",
   "overlay.cancel": "Cancel",
@@ -93,6 +102,7 @@
   "toast.saveFolderFallback": "The save folder isn't available, so the image was saved to {folder}",
   "toast.settingsReset": "Settings couldn't be read and were reset to defaults",
   "toast.imageInvalid": "This image can't be inserted. Use a PNG, JPEG or WebP up to 50 megapixels.",
+  "toast.tooManyEditors": "Close an editor first. Up to 4 can be open.",
   "toast.action.chooseFolder": "Choose folder…",
   "toast.dismiss": "Dismiss",
 
@@ -154,6 +164,8 @@
   "error.dialog-cancelled": "The dialog was cancelled.",
   "error.unsupported": "This isn't supported on this system.",
   "error.image-invalid": "This file isn't an image that can be inserted.",
+  "error.save-target-invalid": "This file can't be saved to. Choose a PNG, JPG or WebP file in an existing folder.",
+  "error.limit-reached": "Too many of these windows are open. Close one first.",
   "error.internal": "Something went wrong.",
   "error.generic": "Something went wrong. Please try again."
 }

@@ -183,6 +183,36 @@
           "markdownDescription": "Enables the app_info command without any pre-configured scope."
         },
         {
+          "description": "Enables the editor_close command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-editor-close",
+          "markdownDescription": "Enables the editor_close command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the editor_dirty command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-editor-dirty",
+          "markdownDescription": "Enables the editor_dirty command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the editor_export command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-editor-export",
+          "markdownDescription": "Enables the editor_export command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the editor_open command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-editor-open",
+          "markdownDescription": "Enables the editor_open command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the editor_painted command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-editor-painted",
+          "markdownDescription": "Enables the editor_painted command without any pre-configured scope."
+        },
+        {
           "description": "Enables the insert_image_pick command without any pre-configured scope.",
           "type": "string",
           "const": "allow-insert-image-pick",
@@ -325,6 +355,36 @@
           "type": "string",
           "const": "deny-app-info",
           "markdownDescription": "Denies the app_info command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the editor_close command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-editor-close",
+          "markdownDescription": "Denies the editor_close command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the editor_dirty command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-editor-dirty",
+          "markdownDescription": "Denies the editor_dirty command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the editor_export command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-editor-export",
+          "markdownDescription": "Denies the editor_export command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the editor_open command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-editor-open",
+          "markdownDescription": "Denies the editor_open command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the editor_painted command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-editor-painted",
+          "markdownDescription": "Denies the editor_painted command without any pre-configured scope."
         },
         {
           "description": "Denies the insert_image_pick command without any pre-configured scope.",

@@ -4,9 +4,10 @@ use crate::capture::CaptureId;
 use crate::capture::controller::{CloseReason, OverlayMode, ToastKey};
 use crate::capture::frame_cache::FrameMeta;
 use crate::capture::window_list::WindowTarget;
+use crate::editor::EditorEntry;
 use crate::geometry::{MonitorId, MonitorInfo, MonitorLayout, TopologyDiff};
 use crate::quick_card::QuickCardView;
-use crate::shots::ShotId;
+use crate::shots::{EditorId, Shot, ShotId};
 
 #[cfg(any(test, feature = "mock"))]
 pub mod mock;
@@ -56,6 +57,9 @@ pub trait UiPort: Send + Sync {
     fn toast(&self, spec: &ToastSpec, monitor: Option<&MonitorInfo>) -> Result<(), UiError>;
     fn close_toast(&self, id: ToastId) -> Result<(), UiError>;
     fn refresh_tray(&self) -> Result<(), UiError>;
+    fn open_editor(&self, entry: &EditorEntry, shot: &Shot) -> Result<(), UiError>;
+    fn focus_editor(&self, id: EditorId) -> Result<(), UiError>;
+    fn close_editor(&self, id: EditorId) -> Result<(), UiError>;
 }
 
 pub fn close_toast_window(ui: &dyn UiPort, id: ToastId) {

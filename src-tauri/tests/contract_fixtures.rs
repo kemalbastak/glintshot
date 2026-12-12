@@ -2,11 +2,12 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use glintshot_app::dto::{
-    AppInfoView, CaptureBeginEvent, CaptureEndEvent, CardStatus, FinishActionView, FinishMetaView,
-    FinishOutcomeView, FinishSourceView, FrameMetaView, MonitorView, PermissionView, PixelRectView,
-    QuickCardHideEvent, QuickCardView, SelectionClaimedEvent, SettingsPatchView, SettingsView,
-    ToastHideEvent, ToastResultView, ToastView, ToolDefaultsView, ToolStateView, overlay_mode_name,
-    windows_on,
+    AppInfoView, CaptureBeginEvent, CaptureEndEvent, CardStatus, EditorExportActionView,
+    EditorExportMetaView, EditorExportView, EditorSaveRequestedEvent, EditorSavedEvent, EditorView,
+    FinishActionView, FinishMetaView, FinishOutcomeView, FinishSourceView, FrameMetaView,
+    MonitorView, PermissionView, PixelRectView, QuickCardHideEvent, QuickCardView,
+    SelectionClaimedEvent, SettingsPatchView, SettingsView, ToastHideEvent, ToastResultView,
+    ToastView, ToolDefaultsView, ToolStateView, overlay_mode_name, windows_on,
 };
 use glintshot_app::error::{CommandError, ErrorCode};
 use glintshot_core::capture::CaptureId;
@@ -17,6 +18,7 @@ use glintshot_core::capture::export::{
 use glintshot_core::capture::frame_cache::{FrameEncoding, FrameMeta};
 use glintshot_core::capture::mock::monitor;
 use glintshot_core::capture::window_list::WindowTarget;
+use glintshot_core::editor::{EditorExportAction, EditorExportMeta, parse_editor_export};
 use glintshot_core::geometry::{MonitorId, PhysRect};
 use glintshot_core::i18n::Locale;
 use glintshot_core::settings::{Platform, Settings};
@@ -26,7 +28,7 @@ use glintshot_core::ui_port::{ToastAction, ToastId, ToastSpec};
 use serde::Serialize;
 use serde_json::{Value, json};
 
-const TS_ERROR_CODES: [&str; 16] = [
+const TS_ERROR_CODES: [&str; 18] = [
     "invalid-input",
     "not-found",
     "capture-inactive",
@@ -42,8 +44,28 @@ const TS_ERROR_CODES: [&str; 16] = [
     "dialog-cancelled",
     "unsupported",
     "image-invalid",
+    "save-target-invalid",
+    "limit-reached",
     "internal",
 ];
+
+fn editor_export_metas() -> Vec<EditorExportMetaView> {
+    [
+        (EditorExportActionView::Copy, false),
+        (EditorExportActionView::Save, true),
+        (EditorExportActionView::SaveAs, false),
+    ]
+    .into_iter()
+    .map(|(action, then_close)| EditorExportMetaView {
+        width: 1120,
+        height: 680,
+        scale: 2.0,
+        revision: 12,
+        action,
+        then_close,
+    })
+    .collect()
+}
 
 fn fixture_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/ipc")
@@ -210,6 +232,44 @@ fn fixtures() -> BTreeMap<&'static str, Value> {
         (
             "finish_outcome_view",
             samples(&[FinishOutcomeView { shot_id: 7 }]),
+        ),
+        (
+            "editor_view",
+            samples(&[EditorView {
+                editor_id: 2,
+                shot_id: 7,
+                width: 1120,
+                height: 680,
+                scale: 2.0,
+                title: "Glintshot 2026-12-11 at 09.30.00.png".to_owned(),
+                tools: ToolDefaultsView::new(&settings, None),
+                platform: "macos",
+            }]),
+        ),
+        (
+            "editor_export_view",
+            samples(&[
+                EditorExportView::Copied,
+                EditorExportView::Saved {
+                    file_name: "a.png".to_owned(),
+                    clean: true,
+                    close: false,
+                },
+            ]),
+        ),
+        ("editor_export_meta_view", samples(&editor_export_metas())),
+        (
+            "editor_save_requested_event",
+            samples(&[EditorSaveRequestedEvent { then_close: true }]),
+        ),
+        (
+            "editor_saved_event",
+            samples(&[EditorSavedEvent {
+                revision: 12,
+                file_name: "a.png".to_owned(),
+                clean: false,
+                close: true,
+            }]),
         ),
         (
             "capture_begin_event",
@@ -402,6 +462,32 @@ fn finish_meta_view_is_the_core_export_header() {
             serde_json::from_value::<FinishMetaView>(extended).is_err(),
             "{pointer}"
         );
+    }
+}
+
+#[test]
+fn editor_export_meta_view_is_the_core_export_header() {
+    let actions = [
+        EditorExportAction::Copy,
+        EditorExportAction::Save,
+        EditorExportAction::SaveAs,
+    ];
+    for (view, action) in editor_export_metas().into_iter().zip(actions) {
+        let header = serde_json::to_string(&view).unwrap();
+        assert_eq!(
+            parse_editor_export(&header, 1120 * 680 * 4),
+            Ok(EditorExportMeta {
+                width: 1120,
+                height: 680,
+                scale: 2.0,
+                revision: 12,
+                action,
+                then_close: view.then_close,
+            })
+        );
+        let mut extended = serde_json::to_value(&view).unwrap();
+        extended["path"] = json!("/tmp/x.png");
+        assert!(serde_json::from_value::<EditorExportMetaView>(extended).is_err());
     }
 }
 

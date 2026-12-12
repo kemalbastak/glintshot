@@ -39,6 +39,9 @@ pub enum Route {
     ShotThumb {
         id: ShotId,
     },
+    ShotPixels {
+        id: ShotId,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -109,6 +112,9 @@ pub fn parse_route(method: &Method, path: &str) -> Result<Route, RouteError> {
             id: ShotId(id_segment(id).ok_or(RouteError::NotFound)?),
         },
         ["shot", id, "thumb"] => Route::ShotThumb {
+            id: ShotId(id_segment(id).ok_or(RouteError::NotFound)?),
+        },
+        ["shot", id, "pixels"] => Route::ShotPixels {
             id: ShotId(id_segment(id).ok_or(RouteError::NotFound)?),
         },
         _ => return Err(RouteError::NotFound),
@@ -213,8 +219,31 @@ fn shot_thumb(id: ShotId, origin: Option<&str>, ctx: &ProtocolCtx) -> Response<V
     }
 }
 
+fn shot_pixels(id: ShotId, origin: Option<&str>, ctx: &ProtocolCtx) -> Response<Vec<u8>> {
+    let Some(shot) = ctx.shots.get(id) else {
+        return empty(StatusCode::NOT_FOUND, origin, ctx);
+    };
+    let rgba = match shot.pixels() {
+        Ok(rgba) => rgba,
+        Err(error) => {
+            tracing::warn!(code = "shot_pixels_failed", error = %error);
+            return empty(StatusCode::INTERNAL_SERVER_ERROR, origin, ctx);
+        }
+    };
+    let mut response = with_headers(StatusCode::OK, rgba.to_vec(), origin, ctx);
+    let headers = response.headers_mut();
+    headers.insert(
+        CONTENT_TYPE,
+        HeaderValue::from_static("application/octet-stream"),
+    );
+    headers.insert(WIDTH, HeaderValue::from(shot.width));
+    headers.insert(HEIGHT, HeaderValue::from(shot.height));
+    response
+}
+
 pub fn respond(route: Route, origin: Option<&str>, ctx: &ProtocolCtx) -> Response<Vec<u8>> {
     match route {
+        Route::ShotPixels { id } => shot_pixels(id, origin, ctx),
         Route::Frame { capture, monitor } => frame(capture, monitor, origin, ctx),
         Route::Shot { id } => shot(id, origin, ctx),
         Route::ShotThumb { id } => shot_thumb(id, origin, ctx),

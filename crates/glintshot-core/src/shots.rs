@@ -261,6 +261,12 @@ impl ShotStore {
         }
     }
 
+    pub fn is_held_by(&self, id: ShotId, holder: ShotHolder) -> bool {
+        self.lock()
+            .iter()
+            .any(|entry| entry.shot.id == id && entry.is_held_by(holder))
+    }
+
     pub fn release(&self, id: ShotId, holder: ShotHolder) -> bool {
         let mut entries = self.lock();
         let Some(index) = entries.iter().position(|entry| entry.shot.id == id) else {

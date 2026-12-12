@@ -37,6 +37,14 @@ pub fn dismiss_overlay<R: Runtime>(_w: &WebviewWindow<R>) -> Result<(), UiError>
     Ok(())
 }
 
+pub fn end_sheet<R: Runtime>(_w: &WebviewWindow<R>) -> Result<(), UiError> {
+    Ok(())
+}
+
+pub fn install_should_terminate<R: Runtime>(_app: &AppHandle<R>) -> Result<(), UiError> {
+    Ok(())
+}
+
 pub fn order_front_regardless<R: Runtime>(w: &WebviewWindow<R>) -> Result<(), UiError> {
     w.show().map_err(|error| {
         tracing::warn!(code = "show_failed", error = %error);

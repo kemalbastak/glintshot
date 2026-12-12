@@ -73,12 +73,14 @@ describe('src-tauri commands', () => {
     }
   });
 
-  it('reads the caller from the webview window and the raw body only in overlay_finish', () => {
+  it('reads the caller from the webview window and a raw body only in the two export commands', () => {
+    const rawBody = ['overlay_finish', 'editor_export'];
     for (const command of commands) {
       const [first] = params(command);
       expect(first, command.name).toEqual(['window', 'WebviewWindow<R>']);
       const raw = params(command).some(([, type]) => type.startsWith('Request<'));
-      expect(raw, command.name).toBe(command.name === 'overlay_finish');
+      expect(raw, command.name).toBe(rawBody.includes(command.name));
     }
+    expect(commands.map((c) => c.name)).toEqual(expect.arrayContaining(rawBody));
   });
 });

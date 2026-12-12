@@ -14,10 +14,12 @@ pub enum EventName {
     ToastHide,
     SettingsChanged,
     PermissionChanged,
+    EditorSaveRequested,
+    EditorSaved,
 }
 
 impl EventName {
-    pub const ALL: [EventName; 9] = [
+    pub const ALL: [EventName; 11] = [
         EventName::CaptureBegin,
         EventName::CaptureEnd,
         EventName::SelectionClaimed,
@@ -27,6 +29,8 @@ impl EventName {
         EventName::ToastHide,
         EventName::SettingsChanged,
         EventName::PermissionChanged,
+        EventName::EditorSaveRequested,
+        EventName::EditorSaved,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -40,6 +44,8 @@ impl EventName {
             Self::ToastHide => "toast:hide",
             Self::SettingsChanged => "settings:changed",
             Self::PermissionChanged => "permission:changed",
+            Self::EditorSaveRequested => "editor:save-requested",
+            Self::EditorSaved => "editor:saved",
         }
     }
 }
@@ -75,7 +81,7 @@ pub fn broadcast<R: Runtime, T: Serialize>(
 mod tests {
     use super::*;
 
-    const TS_EVENTS: [&str; 9] = [
+    const TS_EVENTS: [&str; 11] = [
         "capture:begin",
         "capture:end",
         "overlay:selection-claimed",
@@ -85,6 +91,8 @@ mod tests {
         "toast:hide",
         "settings:changed",
         "permission:changed",
+        "editor:save-requested",
+        "editor:saved",
     ];
 
     #[test]

@@ -22,6 +22,15 @@
   "window.onboarding": "Glintshot'a hoş geldiniz",
   "dialog.startupFailed.title": "Glintshot başlatılamadı",
   "dialog.startupFailed.body": "Uygulama veri klasörü okunamıyor veya yazılamıyor.",
+  "dialog.unsaved.title": "Değişiklikler kaydedilsin mi?",
+  "dialog.unsaved.body": "\"{name}\" içinde kaydedilmemiş değişiklikler var.",
+  "dialog.unsaved.save": "Kaydet",
+  "dialog.unsaved.discard": "Kaydetme",
+  "dialog.unsaved.cancel": "İptal",
+  "dialog.quit.title": "Glintshot'tan çıkılsın mı?",
+  "dialog.quit.body": "{n} görüntüde kaydedilmemiş değişiklik var.",
+  "dialog.quit.confirm": "Kaydetmeden çık",
+  "dialog.quit.cancel": "İptal",
 
   "overlay.toolbar": "Not araçları",
   "overlay.cancel": "İptal",
@@ -93,6 +102,7 @@
   "toast.saveFolderFallback": "Kayıt klasörü kullanılamadığı için görüntü {folder} klasörüne kaydedildi",
   "toast.settingsReset": "Ayarlar okunamadı ve varsayılanlara sıfırlandı",
   "toast.imageInvalid": "Bu resim eklenemiyor. En fazla 50 megapiksel PNG, JPEG veya WebP kullan.",
+  "toast.tooManyEditors": "Önce bir düzenleyiciyi kapat. En fazla 4 tane açılabilir.",
   "toast.action.chooseFolder": "Klasör seç…",
   "toast.dismiss": "Kapat",
 
@@ -154,6 +164,8 @@
   "error.dialog-cancelled": "İletişim kutusu iptal edildi.",
   "error.unsupported": "Bu sistemde desteklenmiyor.",
   "error.image-invalid": "Bu dosya eklenebilecek bir resim değil.",
+  "error.save-target-invalid": "Bu dosyaya kaydedilemiyor. Var olan bir klasörde PNG, JPG veya WebP dosyası seç.",
+  "error.limit-reached": "Bu pencerelerden çok fazla açık. Önce birini kapat.",
   "error.internal": "Bir şeyler ters gitti.",
   "error.generic": "Bir şeyler ters gitti. Lütfen tekrar deneyin."
 }

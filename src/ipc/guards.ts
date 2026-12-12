@@ -6,6 +6,11 @@ import type {
   CommandErrorView,
   CommandName,
   CommandResult,
+  EditorExportMetaView,
+  EditorExportView,
+  EditorSaveRequestedEvent,
+  EditorSavedEvent,
+  EditorView,
   ErrorCode,
   EventName,
   EventPayload,
@@ -122,6 +127,8 @@ export const isErrorCode = literal<ErrorCode>(
   'dialog-cancelled',
   'unsupported',
   'image-invalid',
+  'save-target-invalid',
+  'limit-reached',
   'internal',
 );
 const isLastTool = literal<LastToolId>(
@@ -221,6 +228,35 @@ export const isFinishMetaView = exact<FinishMetaView>({
   source: literal('area', 'window'),
 });
 export const isFinishOutcomeView = exact<FinishOutcomeView>({ shotId: isUint });
+export const isEditorView = exact<EditorView>({
+  editorId: isUint,
+  shotId: isUint,
+  width: isPixelCount,
+  height: isPixelCount,
+  scale: isPositive,
+  title: isString,
+  tools: isToolDefaults,
+  platform: isPlatform,
+});
+export const isEditorExportView = oneOf<EditorExportView>(
+  exact({ kind: literal('copied') }),
+  exact({ kind: literal('saved'), fileName: isString, clean: isBool, close: isBool }),
+);
+export const isEditorExportMetaView = exact<EditorExportMetaView>({
+  width: intIn(1, MAX_EXPORT_DIM),
+  height: intIn(1, MAX_EXPORT_DIM),
+  scale: isPositive,
+  revision: isUint,
+  action: literal('copy', 'save', 'saveAs'),
+  thenClose: isBool,
+});
+export const isEditorSaveRequestedEvent = exact<EditorSaveRequestedEvent>({ thenClose: isBool });
+export const isEditorSavedEvent = exact<EditorSavedEvent>({
+  revision: isUint,
+  fileName: isString,
+  clean: isBool,
+  close: isBool,
+});
 export const isToolStateView = exact<ToolStateView>({
   tool: nullable(isLastTool),
   color: isHexColor,
@@ -249,6 +285,7 @@ const isToastKey = literal<ToastKey>(
   'toast.saveFolderFallback',
   'toast.settingsReset',
   'toast.imageInvalid',
+  'toast.tooManyEditors',
 );
 export const isToastView = exact<ToastView>({
   id: isUint,
@@ -380,6 +417,8 @@ export const eventGuards: { [E in EventName]: Guard<EventPayload[E]> } = {
   'toast:hide': isToastHideEvent,
   'settings:changed': isSettingsView,
   'permission:changed': isPermissionView,
+  'editor:save-requested': isEditorSaveRequestedEvent,
+  'editor:saved': isEditorSavedEvent,
 };
 
 export const commandResultGuards: { [K in CommandName]: Guard<CommandResult[K]> } = {
@@ -407,4 +446,9 @@ export const commandResultGuards: { [K in CommandName]: Guard<CommandResult[K]> 
   onboarding_restart: isNull,
   app_info: isAppInfoView,
   report_frontend_error: isNull,
+  editor_open: isEditorView,
+  editor_painted: isNull,
+  editor_dirty: isNull,
+  editor_export: isEditorExportView,
+  editor_close: isNull,
 };

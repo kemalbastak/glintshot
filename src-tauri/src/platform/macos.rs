@@ -4,11 +4,17 @@ use glintshot_platform::on_main;
 use glintshot_platform::window_native::{
     NativeWindow, NsWindowHandle, apply_policy, dismiss, overlay_policy, quick_card_policy,
 };
-use objc2::MainThreadMarker;
+use std::ffi::CStr;
+use std::sync::OnceLock;
+
+use objc2::ffi::class_addMethod;
+use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
+use objc2::{MainThreadMarker, sel};
 use objc2_app_kit::NSApplication;
 use tauri::{ActivationPolicy, App, AppHandle, Runtime, WebviewWindow};
 
 use crate::main_thread::TauriMainThread;
+use crate::quit;
 
 pub const STARTUP_ACTIVATION_POLICY: ActivationPolicy = ActivationPolicy::Accessory;
 
@@ -74,6 +80,71 @@ pub fn dismiss_overlay<R: Runtime>(w: &WebviewWindow<R>) -> Result<(), UiError> 
     Ok(())
 }
 
+type TerminateCheck = Box<dyn Fn() -> bool + Send + Sync>;
+type ShouldTerminate = extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject) -> usize;
+
+static TERMINATE_CHECK: OnceLock<TerminateCheck> = OnceLock::new();
+const TERMINATE_CANCEL: usize = 0;
+const TERMINATE_NOW: usize = 1;
+const SHOULD_TERMINATE_TYPES: &CStr = c"Q@:@";
+
+pub fn should_terminate_reply(may_terminate: bool) -> usize {
+    if may_terminate {
+        TERMINATE_NOW
+    } else {
+        TERMINATE_CANCEL
+    }
+}
+
+extern "C-unwind" fn should_terminate(
+    _this: *mut AnyObject,
+    _cmd: Sel,
+    _sender: *mut AnyObject,
+) -> usize {
+    should_terminate_reply(TERMINATE_CHECK.get().is_none_or(|check| check()))
+}
+
+pub fn install_should_terminate<R: Runtime>(app: &AppHandle<R>) -> Result<(), UiError> {
+    let unavailable = || UiError::Tauri {
+        operation: "install_should_terminate",
+    };
+    let mtm = MainThreadMarker::new().ok_or_else(unavailable)?;
+    let ns_app = NSApplication::sharedApplication(mtm);
+    let delegate = ns_app.delegate().ok_or_else(unavailable)?;
+    let handle = app.clone();
+    TERMINATE_CHECK.get_or_init(|| {
+        Box::new(move || {
+            let may_terminate = quit::may_terminate(&handle);
+            if !may_terminate {
+                quit::request_quit(&handle);
+            }
+            may_terminate
+        })
+    });
+    let object: &AnyObject = delegate.as_ref();
+    let class = std::ptr::from_ref::<AnyClass>(object.class()).cast_mut();
+    let added = unsafe {
+        let imp = std::mem::transmute::<ShouldTerminate, Imp>(should_terminate);
+        class_addMethod(
+            class,
+            sel!(applicationShouldTerminate:),
+            imp,
+            SHOULD_TERMINATE_TYPES.as_ptr(),
+        )
+    };
+    if !added.as_bool() {
+        return Err(unavailable());
+    }
+    ns_app.setDelegate(None);
+    ns_app.setDelegate(Some(&delegate));
+    Ok(())
+}
+
+pub fn end_sheet<R: Runtime>(w: &WebviewWindow<R>) -> Result<(), UiError> {
+    native(w)?.end_sheet();
+    Ok(())
+}
+
 pub fn order_front_regardless<R: Runtime>(w: &WebviewWindow<R>) -> Result<(), UiError> {
     native(w)?.order_front_regardless();
     Ok(())
@@ -87,6 +158,12 @@ pub fn set_frame_exact<R: Runtime>(w: &WebviewWindow<R>, r: LogicalRect) -> Resu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn termination_is_refused_only_while_it_may_not_happen() {
+        assert_eq!(should_terminate_reply(true), 1);
+        assert_eq!(should_terminate_reply(false), 0);
+    }
 
     #[test]
     fn accessory_policy_set() {

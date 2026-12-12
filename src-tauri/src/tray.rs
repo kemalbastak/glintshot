@@ -13,7 +13,7 @@ use tauri::{AppHandle, Runtime};
 
 use crate::app_state::AppState;
 use crate::scheduler::run_blocking;
-use crate::{hotkeys, managed_state, window_manager};
+use crate::{hotkeys, managed_state, quit, window_manager};
 
 pub const TRAY_ID: &str = "main";
 const TEMPLATE_ICON: &[u8] = include_bytes!("../icons/tray-template@2x.png");
@@ -122,7 +122,7 @@ pub fn on_menu<R: Runtime>(app: &AppHandle<R>, id: MenuId) {
                 });
             }
         }
-        MenuAction::Exit => app.exit(0),
+        MenuAction::Exit => quit::request_quit(app),
         MenuAction::None => {}
     }
 }

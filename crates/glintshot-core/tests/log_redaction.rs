@@ -245,3 +245,141 @@ fn sentinel_never_logged() {
         );
     }
 }
+
+#[cfg(feature = "mock")]
+#[test]
+fn sentinel_never_logged_by_editors() {
+    use std::path::{Path, PathBuf};
+
+    use glintshot_core::capture::CaptureId;
+    use glintshot_core::capture::controller::FinishAction;
+    use glintshot_core::capture::export::{FinishMeta, FinishSource};
+    use glintshot_core::capture::mock::{DriverMocks, layout_of, monitor};
+    use glintshot_core::editor::{
+        CloseDecision, EditorExportAction, EditorExportMeta, QuitDecision,
+    };
+    use glintshot_core::geometry::{MonitorId, PhysRect};
+    use glintshot_core::post_capture::mock::{DEFAULT_FOLDER, PostCaptureMocks};
+    use glintshot_core::post_capture::{CardAction, EditOutcome};
+    use glintshot_core::save::SaveTarget;
+    use glintshot_core::settings::SettingsPatch;
+    use glintshot_core::shots::{EditorId, ShotHolder};
+    use glintshot_core::system::AppIdentity;
+    use glintshot_core::ui_port::mock::UiMethod;
+
+    const SENTINEL: &str = "SENTINEL-7f3a";
+
+    let folder = PathBuf::from(format!("/Users/{SENTINEL}/{SENTINEL}"));
+    let layout = layout_of(vec![monitor(1, 0.0, 4.0, 3.0, 1.0)]);
+    let mocks = DriverMocks::new(layout.clone(), 77);
+    let post = PostCaptureMocks::new(&mocks, layout);
+    post.fs.add_dir(&folder);
+    post.settings.set_save_folder(folder.clone()).unwrap();
+    post.settings
+        .apply(SettingsPatch::SetFilenamePattern(format!(
+            "{SENTINEL} {{n}}"
+        )))
+        .unwrap();
+    let service = post.service();
+    let finish = FinishMeta {
+        capture: CaptureId(1),
+        monitor: MonitorId(1),
+        width: 2,
+        height: 1,
+        action: FinishAction::Done,
+        rect: PhysRect {
+            x: 0,
+            y: 0,
+            width: 2,
+            height: 1,
+        },
+        source: FinishSource::Area,
+    };
+    let app = AppIdentity {
+        pid: 412,
+        name: SENTINEL.to_owned(),
+        bundle_id: Some(SENTINEL.to_owned()),
+    };
+    let export = |revision: u64| EditorExportMeta {
+        width: 2,
+        height: 1,
+        scale: 1.0,
+        revision,
+        action: EditorExportAction::Save,
+        then_close: true,
+    };
+
+    let ((), trace) = common::capture_trace(|| {
+        let shot = service
+            .build_shot(&finish, vec![9; 8], Some(app.clone()))
+            .unwrap();
+        service.run(&shot, FinishAction::Done, None);
+        service.card_action(shot.id, CardAction::Edit).unwrap();
+        let entry = post.editors.get(EditorId(1)).unwrap();
+        assert!(entry.title.contains(SENTINEL));
+        tracing::info!(entry = ?entry, "editor_entry");
+        assert!(service.editor_painted(entry.id));
+        assert!(post.editors.set_dirty(entry.id, 1, true));
+
+        let copied = service.export_shot(&entry, &export(1), vec![9; 8]).unwrap();
+        service.copy_shot(&copied).unwrap();
+        let saved = service.export_shot(&entry, &export(1), vec![9; 8]).unwrap();
+        service.save_export(&saved, SaveTarget::Configured).unwrap();
+        let entry = post.editors.get(entry.id).unwrap();
+        tracing::info!(entry = ?entry, "editor_entry");
+        let original = SaveTarget::Original(entry.saved.clone().unwrap());
+        let again = service.export_shot(&entry, &export(2), vec![9; 8]).unwrap();
+        assert!(!service.save_export(&again, original).unwrap().clean);
+
+        let chosen = folder.join(format!("{SENTINEL}.gif"));
+        let invalid = service.export_shot(&entry, &export(2), vec![9; 8]).unwrap();
+        assert!(
+            service
+                .save_export(&invalid, SaveTarget::Chosen(chosen))
+                .is_err()
+        );
+        post.fs.set_writable(&folder, false);
+        post.fs.add_dir(Path::new(DEFAULT_FOLDER));
+        post.fs.set_writable(Path::new(DEFAULT_FOLDER), false);
+        let failed = service.export_shot(&entry, &export(2), vec![9; 8]).unwrap();
+        assert!(
+            service
+                .save_export(&failed, SaveTarget::Configured)
+                .is_err()
+        );
+        post.fs.set_writable(&folder, true);
+        service
+            .save_after_folder_change(failed.id, &folder)
+            .unwrap();
+
+        assert!(post.editors.set_dirty(entry.id, 3, true));
+        let close = post.editors.request_close(entry.id);
+        let quit = post.editors.request_quit();
+        assert!(matches!(close, CloseDecision::Prompt(_)));
+        assert!(matches!(quit, QuitDecision::Prompt { dirty: 1, .. }));
+        tracing::info!(close = ?close, quit = ?quit, "prompts");
+
+        mocks.ui.set_fail(UiMethod::OpenEditor, true);
+        let second = service.build_shot(&finish, vec![9; 8], Some(app)).unwrap();
+        assert!(service.edit(&second).is_err());
+        mocks.ui.set_fail(UiMethod::OpenEditor, false);
+        for _ in 0..3 {
+            let next = service.build_shot(&finish, vec![9; 8], None).unwrap();
+            assert!(matches!(service.edit(&next), Ok(EditOutcome::Created(_))));
+            mocks.shots.release(next.id, ShotHolder::Pipeline);
+        }
+        mocks.ui.set_fail(UiMethod::FocusEditor, true);
+        assert_eq!(service.edit(&second), Ok(EditOutcome::LimitReached));
+        service.editor_closed(entry.id);
+    });
+
+    assert_eq!(post.saved.calls().len(), 1);
+    assert!(trace.count("save") >= 3, "no editor save ran");
+    assert!(trace.text.contains("editor_entry"), "{}", trace.text);
+    assert!(trace.text.contains("focus_editor_failed"), "{}", trace.text);
+    assert!(
+        !trace.text.contains(SENTINEL),
+        "the sentinel leaked into the log:\n{}",
+        trace.text
+    );
+}

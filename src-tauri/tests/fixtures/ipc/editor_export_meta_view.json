@@ -1,0 +1,26 @@
+[
+  {
+    "action": "copy",
+    "height": 680,
+    "revision": 12,
+    "scale": 2.0,
+    "thenClose": false,
+    "width": 1120
+  },
+  {
+    "action": "save",
+    "height": 680,
+    "revision": 12,
+    "scale": 2.0,
+    "thenClose": true,
+    "width": 1120
+  },
+  {
+    "action": "saveAs",
+    "height": 680,
+    "revision": 12,
+    "scale": 2.0,
+    "thenClose": false,
+    "width": 1120
+  }
+]

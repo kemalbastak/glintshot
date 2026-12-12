@@ -59,6 +59,15 @@ const EXPECTED: Record<string, string[]> = {
     'allow-permission-status',
     'allow-open-screen-recording-settings',
   ],
+  editor: [
+    'allow-editor-open',
+    'allow-editor-painted',
+    'allow-editor-dirty',
+    'allow-editor-export',
+    'allow-editor-close',
+    'allow-insert-image-pick',
+    'allow-remember-tool-state',
+  ],
   onboarding: [
     'allow-permission-status',
     'allow-request-screen-recording',
@@ -100,15 +109,30 @@ describe('capabilities', () => {
     expect(overlay?.permissions.some((p) => p.includes('dialog'))).toBe(false);
   });
 
-  it.each(['overlay-0', 'overlay-1', 'overlay-42', 'quick-card', 'settings', 'onboarding'])(
-    'window %s is matched by exactly one capability',
-    (label) => {
-      const matched = capabilities.filter((c) => c.windows.some((w) => matches(w, label)));
-      expect(matched).toHaveLength(1);
-    },
-  );
+  it.each([
+    'overlay-0',
+    'overlay-1',
+    'overlay-42',
+    'quick-card',
+    'settings',
+    'onboarding',
+    'editor-1',
+    'editor-42',
+  ])('window %s is matched by exactly one capability', (label) => {
+    const matched = capabilities.filter((c) => c.windows.some((w) => matches(w, label)));
+    expect(matched).toHaveLength(1);
+  });
 
-  it.each(['main', 'rogue', 'Settings', 'pin-1'])(
+  it('gives a malformed editor label the editor capability only, for Rust to refuse', () => {
+    const mod = readFileSync(resolve(tauriDir, 'src/commands/mod.rs'), 'utf8');
+    for (const label of ['editor-x', 'editor-', 'editor-01']) {
+      const matched = capabilities.filter((c) => c.windows.some((w) => matches(w, label)));
+      expect(matched.map((c) => c.identifier)).toEqual(['editor']);
+      expect(mod).toContain(`"${label}",`);
+    }
+  });
+
+  it.each(['main', 'rogue', 'Settings', 'pin-1', 'editor', 'editors-1', 'Editor-1'])(
     'unknown window %s gets no capability',
     (label) => {
       expect(capabilities.filter((c) => c.windows.some((w) => matches(w, label)))).toHaveLength(0);
@@ -116,7 +140,7 @@ describe('capabilities', () => {
   );
 
   it('maps every app permission to a build.rs command and every command to a window', () => {
-    expect(buildCommands).toHaveLength(24);
+    expect(buildCommands).toHaveLength(29);
     const granted = new Set(
       capabilities.flatMap((c) => c.permissions).filter((p) => p.startsWith('allow-')),
     );

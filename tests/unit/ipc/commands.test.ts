@@ -1,8 +1,8 @@
 import { clearMocks, mockIPC } from '@tauri-apps/api/mocks';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { finishCapture, invokeCommand } from '../../../src/ipc/commands';
+import { exportEditor, finishCapture, invokeCommand } from '../../../src/ipc/commands';
 import { GlintError } from '../../../src/ipc/errors';
-import type { FinishMetaView } from '../../../src/ipc/types';
+import type { EditorExportMetaView, FinishMetaView } from '../../../src/ipc/types';
 
 afterEach(() => {
   clearMocks();
@@ -144,5 +144,95 @@ describe('finishCapture', () => {
     });
     const error = await finishCapture(meta, new Uint8Array(8)).catch((e: unknown) => e);
     expect((error as GlintError).code).toBe('capture-inactive');
+  });
+});
+
+describe('exportEditor', () => {
+  const meta: EditorExportMetaView = {
+    width: 2,
+    height: 1,
+    scale: 2,
+    revision: 12,
+    action: 'saveAs',
+    thenClose: true,
+  };
+  const saved = { kind: 'saved', fileName: 'a.png', clean: true, close: true };
+
+  it('sends raw rgba with the strict camelCase meta header', async () => {
+    mockIPC(() => saved);
+    const spy = vi.spyOn(internals(), 'invoke');
+    const rgba = new Uint8Array(2 * 1 * 4);
+    await expect(exportEditor({ ...meta }, rgba, 41.6)).resolves.toEqual(saved);
+    expect(spy).toHaveBeenCalledTimes(1);
+    const [cmd, body, options] = spy.mock.calls[0] ?? [];
+    expect(cmd).toBe('editor_export');
+    expect(body).toBe(rgba);
+    expect((options as { headers: Record<string, string> }).headers).toEqual({
+      'x-glintshot-meta':
+        '{"width":2,"height":1,"scale":2,"revision":12,"action":"saveAs","thenClose":true}',
+      'x-glintshot-export-ms': '42',
+    });
+  });
+
+  it('returns the copied result and omits an export time out of range', async () => {
+    mockIPC(() => ({ kind: 'copied' }));
+    const spy = vi.spyOn(internals(), 'invoke');
+    const copy: EditorExportMetaView = { ...meta, action: 'copy', thenClose: false };
+    await expect(exportEditor(copy, new Uint8Array(8), 60_001)).resolves.toEqual({
+      kind: 'copied',
+    });
+    const options = spy.mock.calls[0]?.[2] as { headers: Record<string, string> };
+    expect(Object.keys(options.headers)).toEqual(['x-glintshot-meta']);
+  });
+
+  it.each([
+    [{ ...meta, action: 'pin' }, 8],
+    [{ ...meta, width: 0 }, 0],
+    [{ ...meta, scale: 0 }, 8],
+    [{ ...meta, revision: -1 }, 8],
+    [{ ...meta, path: '/Users/me/a.png' }, 8],
+    [meta, 7],
+  ])('rejects invalid input %j without invoking', async (badMeta, length) => {
+    const handler = vi.fn(() => saved);
+    mockIPC(handler);
+    const error = await exportEditor(badMeta as EditorExportMetaView, new Uint8Array(length)).catch(
+      (e: unknown) => e,
+    );
+    expect(error).toBeInstanceOf(GlintError);
+    expect((error as GlintError).code).toBe('invalid-input');
+    expect(handler).not.toHaveBeenCalled();
+  });
+
+  it('rejects a result that is no export view and maps backend failures', async () => {
+    mockIPC(() => ({ kind: 'saved', fileName: 'a.png' }));
+    await expect(exportEditor(meta, new Uint8Array(8))).rejects.toMatchObject({
+      code: 'internal',
+    });
+    mockIPC(() => {
+      throw { code: 'save-target-invalid', messageKey: 'error.save-target-invalid', params: {} };
+    });
+    await expect(exportEditor(meta, new Uint8Array(8))).rejects.toMatchObject({
+      code: 'save-target-invalid',
+      messageKey: 'error.save-target-invalid',
+    });
+  });
+});
+
+describe('editor commands', () => {
+  it('sends the dirty report and accepts null', async () => {
+    const calls: Array<[string, unknown]> = [];
+    mockIPC((cmd, payload) => {
+      calls.push([cmd, payload]);
+      return null;
+    });
+    await expect(invokeCommand('editor_dirty', { revision: 3, dirty: true })).resolves.toBeNull();
+    await expect(invokeCommand('editor_painted', {})).resolves.toBeNull();
+    await expect(invokeCommand('editor_close', {})).resolves.toBeNull();
+    expect(calls).toEqual([
+      ['editor_dirty', { revision: 3, dirty: true }],
+      ['editor_painted', {}],
+      ['editor_close', {}],
+    ]);
+    await expect(invokeCommand('editor_open', {})).rejects.toMatchObject({ code: 'internal' });
   });
 });

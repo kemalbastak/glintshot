@@ -8,9 +8,10 @@ use glintshot_core::capture::driver::{CaptureDriver, DriverDeps, LayoutEnricher}
 use glintshot_core::capture::frame_cache::{FrameCache, FrameEncoding};
 use glintshot_core::capture::last_area::LastAreaSource;
 use glintshot_core::capture::layout_cell::LayoutCell;
+use glintshot_core::editor::EditorRegistry;
 use glintshot_core::geometry::MonitorLayout;
 use glintshot_core::i18n::{self as core_i18n, I18nError, Translator};
-use glintshot_core::post_capture::{PostCaptureDeps, PostCaptureService};
+use glintshot_core::post_capture::{PostCaptureDeps, PostCaptureService, SavedSink};
 use glintshot_core::recents::{RecentsError, RecentsStore};
 use glintshot_core::settings::{LoadReport, Platform, Settings, SettingsError, SettingsStore};
 use glintshot_core::shortcut::ShortcutRegistrar;
@@ -20,6 +21,7 @@ use glintshot_core::toasts::ToastRegistry;
 use glintshot_core::ui_port::{Scheduler, UiPort};
 use glintshot_platform::{MainThreadRunner, PlatformServices};
 
+use crate::editor_windows::EditorPages;
 use crate::hotkeys::HotkeyServiceImpl;
 use crate::i18n;
 use crate::paths::AppPaths;
@@ -33,6 +35,8 @@ pub struct AppState {
     pub shots: Arc<ShotStore>,
     pub recents: Arc<RecentsStore>,
     pub toasts: Arc<ToastRegistry>,
+    pub editors: Arc<EditorRegistry>,
+    pub editor_pages: Arc<EditorPages>,
     pub platform: PlatformServices,
     pub ui: Arc<dyn UiPort>,
     pub autostart: Arc<dyn Autostart>,
@@ -53,6 +57,7 @@ pub struct StateParts {
     pub services: PlatformServices,
     pub runner: Arc<dyn MainThreadRunner>,
     pub ui: Arc<dyn UiPort>,
+    pub saved: Arc<dyn SavedSink>,
     pub scheduler: Arc<dyn Scheduler>,
     pub registrar: Arc<dyn ShortcutRegistrar>,
     pub autostart: Arc<dyn Autostart>,
@@ -94,6 +99,7 @@ pub fn assemble_state(parts: StateParts) -> Result<AppState, SetupError> {
         services,
         runner: _,
         ui,
+        saved,
         scheduler,
         registrar,
         autostart,
@@ -157,7 +163,10 @@ pub fn assemble_state(parts: StateParts) -> Result<AppState, SetupError> {
         Arc::clone(&ui),
     ));
     let layout = LayoutCell::new(layout);
+    let editors = Arc::new(EditorRegistry::new());
     let post = Arc::new(PostCaptureService::new(PostCaptureDeps {
+        editors: Arc::clone(&editors),
+        saved,
         clipboard: Arc::clone(&services.clipboard),
         sound: Arc::clone(&services.sound),
         ui: Arc::clone(&ui),
@@ -205,6 +214,8 @@ pub fn assemble_state(parts: StateParts) -> Result<AppState, SetupError> {
         shots,
         recents,
         toasts,
+        editors,
+        editor_pages: Arc::new(EditorPages::default()),
         platform: services,
         ui,
         autostart,

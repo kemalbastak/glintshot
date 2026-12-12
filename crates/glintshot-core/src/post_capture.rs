@@ -11,6 +11,7 @@ use crate::clipboard::{
     ClipboardBackend, ClipboardError, ClipboardFormat, ClipboardWrite, PrivacyMarkers,
 };
 use crate::clock::{Clock, LocalDateTime};
+use crate::editor::{EditorEntry, EditorExportMeta, EditorRegistry, OpenDecision};
 use crate::errors::PlatformError;
 use crate::filename::FilenameContext;
 use crate::fs_port::FsPort;
@@ -20,9 +21,9 @@ use crate::image_ops::{
 };
 use crate::quick_card::{AUTO_DISMISS_MS, DismissTimer};
 use crate::recents::{RecentsError, RecentsStore};
-use crate::save::{SaveError, SaveOutcome, SaveRequest, SaveTarget, save_to};
+use crate::save::{SaveError, SaveOutcome, SaveRequest, SaveTarget, planned_file_name, save_to};
 use crate::settings::{Settings, SettingsStore};
-use crate::shots::{Shot, ShotHolder, ShotId, ShotInit, ShotSource, ShotStore, UNSCALED};
+use crate::shots::{EditorId, Shot, ShotHolder, ShotId, ShotInit, ShotSource, ShotStore, UNSCALED};
 use crate::spans::{SPAN_CLIPBOARD_WRITE, record_export};
 use crate::system::{AppIdentity, AppInfoProvider, SoundPlayer};
 use crate::toasts::{ACTION_TOAST_TTL_MS, ToastRegistry};
@@ -75,6 +76,27 @@ pub enum CardAction {
     Save,
     Copy,
     Close,
+    Edit,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EditOutcome {
+    Created(EditorId),
+    FocusedSame(EditorId),
+    LimitReached,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EditorSaved {
+    pub editor: EditorId,
+    pub revision: u64,
+    pub file_name: String,
+    pub clean: bool,
+    pub close: bool,
+}
+
+pub trait SavedSink: Send + Sync {
+    fn shot_saved(&self, saved: &EditorSaved);
 }
 
 #[derive(Debug, Default)]
@@ -101,10 +123,14 @@ pub enum PostCaptureError {
     UnknownShot { id: u64 },
     #[error("image processing failed: {0}")]
     Encode(ImageOpsError),
+    #[error("no editor is free")]
+    EditorLimit,
 }
 
 #[derive(Clone)]
 pub struct PostCaptureDeps {
+    pub editors: Arc<EditorRegistry>,
+    pub saved: Arc<dyn SavedSink>,
     pub clipboard: Arc<dyn ClipboardBackend>,
     pub sound: Arc<dyn SoundPlayer>,
     pub ui: Arc<dyn UiPort>,
@@ -350,6 +376,14 @@ impl PostCaptureService {
             CardAction::Close => {
                 return self.dismiss_card(shot.id).map(|()| None);
             }
+            CardAction::Edit => {
+                return match self.edit(&shot)? {
+                    EditOutcome::LimitReached => Err(PostCaptureError::EditorLimit),
+                    EditOutcome::Created(_) | EditOutcome::FocusedSame(_) => {
+                        self.dismiss_card(shot.id).map(|()| None)
+                    }
+                };
+            }
             CardAction::Copy => self.copy(&shot).map(|()| CardStatus::Copied),
             CardAction::Save => self
                 .save(&shot, &settings)
@@ -402,7 +436,189 @@ impl PostCaptureService {
     ) -> Result<SaveOutcome, PostCaptureError> {
         let shot = self.stored(shot)?;
         let settings = self.deps.settings.get();
-        self.save_into(&shot, &settings, folder, &SaveTarget::Configured)
+        let outcome = self.save_into(&shot, &settings, folder, &SaveTarget::Configured)?;
+        if let Some(saved) = self.editor_saved(&shot, &outcome) {
+            self.deps.saved.shot_saved(&saved);
+        }
+        Ok(outcome)
+    }
+
+    pub fn edit(&self, shot: &Arc<Shot>) -> Result<EditOutcome, PostCaptureError> {
+        let saved = self.deps.shots.saved(shot.id);
+        let title = self.editor_title(shot, saved.as_ref());
+        let shots = &self.deps.shots;
+        match self.deps.editors.open(shot, title, saved) {
+            OpenDecision::Open(id) => {
+                let held = shots.hold(shot.id, ShotHolder::Editor)
+                    && shots.hold(shot.id, ShotHolder::EditorLoading);
+                let opened = match self.deps.editors.get(id).filter(|_| held) {
+                    Some(entry) => self
+                        .deps
+                        .ui
+                        .open_editor(&entry, shot)
+                        .map_err(PostCaptureError::Ui),
+                    None => Err(PostCaptureError::UnknownShot { id: shot.id.0 }),
+                };
+                opened
+                    .map(|()| EditOutcome::Created(id))
+                    .inspect_err(|_| self.editor_closed(id))
+            }
+            OpenDecision::FocusSame(id) => self
+                .deps
+                .ui
+                .focus_editor(id)
+                .map(|()| EditOutcome::FocusedSame(id))
+                .map_err(PostCaptureError::Ui),
+            OpenDecision::FocusOther(id) => {
+                if let Err(error) = self.deps.ui.focus_editor(id) {
+                    tracing::warn!(code = "focus_editor_failed", editor = id.0, error = %error);
+                }
+                Ok(self.editor_limit_reached(shot))
+            }
+            OpenDecision::Refuse => Ok(self.editor_limit_reached(shot)),
+        }
+    }
+
+    fn editor_limit_reached(&self, shot: &Shot) -> EditOutcome {
+        self.deps.shots.release(shot.id, ShotHolder::EditorLoading);
+        self.toast(
+            ToastKey::TooManyEditors,
+            BTreeMap::new(),
+            None,
+            shot.monitor,
+        );
+        EditOutcome::LimitReached
+    }
+
+    fn editor_title(&self, shot: &Shot, saved: Option<&SavedFile>) -> String {
+        if let Some(name) = saved.and_then(|file| file.path.file_name()) {
+            return name.to_string_lossy().into_owned();
+        }
+        let settings = self.deps.settings.get();
+        let save = &settings.general.save;
+        let ctx = FilenameContext {
+            now: self.local_now(),
+            counter: self.peek_save_counter(),
+            app: shot.source_app.as_ref().map(|app| app.name.as_str()),
+        };
+        planned_file_name(&save.filename_pattern, &ctx, save.format)
+    }
+
+    pub fn editor_painted(&self, id: EditorId) -> bool {
+        let Some(entry) = self.deps.editors.get(id) else {
+            return false;
+        };
+        self.deps
+            .shots
+            .release(entry.shot, ShotHolder::EditorLoading);
+        self.deps.shots.compact(entry.shot);
+        true
+    }
+
+    pub fn editor_closed(&self, id: EditorId) {
+        if let Some(entry) = self.deps.editors.remove(id) {
+            self.deps
+                .shots
+                .release(entry.shot, ShotHolder::EditorLoading);
+            self.deps.shots.release(entry.shot, ShotHolder::Editor);
+        }
+    }
+
+    pub fn load_recent(&self, id: ShotId) -> Result<Arc<Shot>, PostCaptureError> {
+        if let Some(stored) = self.deps.shots.get(id) {
+            return Ok(stored);
+        }
+        let png = self
+            .deps
+            .recents
+            .read_png(id)
+            .map_err(PostCaptureError::Recents)?;
+        let (rgba, width, height) = decode_png(&png).map_err(PostCaptureError::Encode)?;
+        let entry = self
+            .deps
+            .recents
+            .list()
+            .into_iter()
+            .find(|entry| entry.id == id)
+            .ok_or(PostCaptureError::UnknownShot { id: id.0 })?;
+        let shot = Shot::new(ShotInit {
+            id,
+            width,
+            height,
+            monitor: self.card_monitor(None).ok().map(|monitor| monitor.id),
+            created_unix_ms: entry.created_unix_ms,
+            source_app: None,
+            source: ShotSource::Recent,
+            scale: entry.scale,
+            place: None,
+            rgba,
+            png,
+        });
+        let shot = self.store(shot, ShotHolder::EditorLoading);
+        if let Some(saved) = entry.saved {
+            self.deps.shots.set_saved(id, saved);
+        }
+        Ok(shot)
+    }
+
+    pub fn export_shot(
+        &self,
+        entry: &EditorEntry,
+        meta: &EditorExportMeta,
+        rgba: Vec<u8>,
+    ) -> Result<Arc<Shot>, PostCaptureError> {
+        let png = encode_png(&rgba, meta.width, meta.height, PngSpeed::Fast)
+            .map_err(PostCaptureError::Encode)?;
+        let origin = self.deps.shots.get(entry.shot);
+        let shot = Shot::new(ShotInit {
+            id: self.next_shot_id(),
+            width: meta.width,
+            height: meta.height,
+            monitor: origin.as_ref().and_then(|shot| shot.monitor),
+            created_unix_ms: self.deps.clock.unix_ms(),
+            source_app: origin.and_then(|shot| shot.source_app.clone()),
+            source: ShotSource::EditorExport {
+                editor: entry.id,
+                revision: meta.revision,
+                then_close: meta.then_close,
+            },
+            scale: entry.scale,
+            place: None,
+            rgba,
+            png,
+        });
+        Ok(self.store(shot, ShotHolder::Pipeline))
+    }
+
+    pub fn save_export(
+        &self,
+        shot: &Arc<Shot>,
+        target: SaveTarget,
+    ) -> Result<EditorSaved, PostCaptureError> {
+        let outcome = self.save_shot(shot, target)?;
+        self.editor_saved(shot, &outcome)
+            .ok_or(PostCaptureError::UnknownShot { id: shot.id.0 })
+    }
+
+    fn editor_saved(&self, shot: &Shot, outcome: &SaveOutcome) -> Option<EditorSaved> {
+        let ShotSource::EditorExport {
+            editor,
+            revision,
+            then_close,
+        } = shot.source
+        else {
+            return None;
+        };
+        let file = outcome.saved_file().clone();
+        let clean = self.deps.editors.mark_saved(editor, revision, file);
+        let close = self.deps.settings.get().editor.close_after_save || then_close;
+        Some(EditorSaved {
+            editor,
+            revision,
+            file_name: outcome.file_name.clone(),
+            clean,
+            close,
+        })
     }
 
     pub fn open_recent(&self, id: ShotId) -> Result<QuickCardView, PostCaptureError> {
@@ -606,6 +822,9 @@ impl PostCaptureService {
             }
             PostCaptureError::Recents(error) => {
                 tracing::warn!(code = "recents_failed", error = %error);
+            }
+            PostCaptureError::EditorLimit => {
+                tracing::warn!(code = "editor_limit_reached");
             }
             PostCaptureError::Ui(_)
             | PostCaptureError::Encode(_)
@@ -817,6 +1036,7 @@ mod tests {
     use crate::capture::mock::{DriverMocks, layout_of, monitor};
     use crate::clipboard::ClipboardFormat;
     use crate::clock::MockClock;
+    use crate::editor::{EditorEntry, EditorExportAction, EditorExportMeta};
     use crate::fs_port::FsError;
     use crate::fs_port::mock::{FsOp, MockFs};
     use crate::geometry::MonitorId;
@@ -1973,6 +2193,517 @@ mod tests {
             rig.service.save_after_folder_change(ShotId(99), chosen),
             Err(PostCaptureError::UnknownShot { id: 99 })
         ));
+    }
+
+    impl Rig {
+        fn edited(&self) -> EditorId {
+            let shot = self.shot();
+            let opened = self.service.edit(&shot).unwrap();
+            self.driver.shots.release(shot.id, ShotHolder::Pipeline);
+            match opened {
+                EditOutcome::Created(id) => id,
+                other => panic!("expected a new editor, got {other:?}"),
+            }
+        }
+
+        fn editing(&self) -> (Arc<Shot>, EditorEntry) {
+            let shot = self.shown_card();
+            self.service.card_action(shot.id, CardAction::Edit).unwrap();
+            let entry = self.post.editors.get(EditorId(1)).unwrap();
+            (shot, entry)
+        }
+
+        fn held(&self, shot: ShotId) -> [bool; 3] {
+            [
+                ShotHolder::Editor,
+                ShotHolder::EditorLoading,
+                ShotHolder::Card,
+            ]
+            .map(|holder| self.driver.shots.is_held_by(shot, holder))
+        }
+
+        fn editor_calls(&self) -> Vec<UiCall> {
+            self.driver
+                .ui
+                .calls()
+                .into_iter()
+                .filter(|call| {
+                    matches!(
+                        call.method(),
+                        UiMethod::OpenEditor | UiMethod::FocusEditor | UiMethod::CloseEditor
+                    )
+                })
+                .collect()
+        }
+
+        fn card_is_open(&self, shot: ShotId) -> bool {
+            self.service.card_hover(shot, true, 0);
+            self.service.card_hover(shot, false, 0).is_some()
+        }
+
+        fn pattern(&self, pattern: &str) {
+            self.post
+                .settings
+                .apply(SettingsPatch::SetFilenamePattern(pattern.to_owned()))
+                .unwrap();
+        }
+    }
+
+    fn export_meta(revision: u64, then_close: bool) -> EditorExportMeta {
+        EditorExportMeta {
+            width: 2,
+            height: 1,
+            scale: 1.0,
+            revision,
+            action: EditorExportAction::Save,
+            then_close,
+        }
+    }
+
+    #[test]
+    fn editor_hold_before_card_release() {
+        let rig = rig();
+        let shot = rig.shown_card();
+        let shots = Arc::clone(&rig.driver.shots);
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&seen);
+        let id = shot.id;
+        rig.driver.ui.set_hook(
+            UiMethod::HideQuickCardView,
+            Arc::new(move || {
+                let holds = [
+                    ShotHolder::Editor,
+                    ShotHolder::EditorLoading,
+                    ShotHolder::Card,
+                ]
+                .map(|holder| shots.is_held_by(id, holder));
+                sink.lock().unwrap().push(holds);
+            }),
+        );
+        assert_eq!(rig.service.card_action(shot.id, CardAction::Edit), Ok(None));
+        assert_eq!(*seen.lock().unwrap(), [[true, true, true]]);
+        assert_eq!(rig.held(shot.id), [true, true, false]);
+        assert_eq!(
+            rig.editor_calls(),
+            [UiCall::OpenEditor {
+                id: EditorId(1),
+                shot: shot.id
+            }]
+        );
+        let methods = rig.driver.ui.methods();
+        let position = |method| methods.iter().position(|m| *m == method).unwrap();
+        assert!(position(UiMethod::OpenEditor) < position(UiMethod::HideQuickCardView));
+        assert!(!rig.card_is_open(shot.id));
+        let entry = rig.post.editors.get(EditorId(1)).unwrap();
+        assert_eq!(entry.shot, shot.id);
+        assert!(!entry.dirty);
+    }
+
+    #[test]
+    fn edit_does_not_reactivate_source() {
+        let rig = rig();
+        let shot = rig.shown_card();
+        assert!(shot.source_app.is_some());
+        rig.service.card_action(shot.id, CardAction::Edit).unwrap();
+        assert!(rig.driver.app_info.reactivated().is_empty());
+    }
+
+    #[test]
+    fn failed_editor_window_keeps_card() {
+        let rig = rig();
+        let shot = rig.shown_card();
+        rig.driver.ui.set_fail(UiMethod::OpenEditor, true);
+        assert_eq!(
+            rig.service.card_action(shot.id, CardAction::Edit),
+            Err(PostCaptureError::Ui(UiError::Tauri {
+                operation: "open_editor"
+            }))
+        );
+        assert_eq!(rig.post.editors.get(EditorId(1)), None);
+        assert_eq!(rig.held(shot.id), [false, false, true]);
+        assert_eq!(rig.driver.ui.count(UiMethod::HideQuickCardView), 0);
+        assert!(rig.card_is_open(shot.id));
+        assert!(rig.toast_keys().is_empty());
+
+        rig.driver.ui.set_fail(UiMethod::OpenEditor, false);
+        assert_eq!(rig.service.card_action(shot.id, CardAction::Edit), Ok(None));
+        assert_eq!(rig.held(shot.id), [true, true, false]);
+    }
+
+    #[test]
+    fn two_edits_of_two_captures_open_two_editors() {
+        let rig = rig();
+        for expected in [EditorId(1), EditorId(2)] {
+            let shot = rig.shown_card();
+            rig.service.card_action(shot.id, CardAction::Edit).unwrap();
+            assert_eq!(rig.post.editors.get(expected).unwrap().shot, shot.id);
+        }
+        assert_eq!(rig.driver.ui.count(UiMethod::OpenEditor), 2);
+        assert_eq!(rig.driver.shots.len(), 2);
+    }
+
+    #[test]
+    fn an_edit_of_a_shot_that_has_an_editor_focuses_it_and_dismisses_the_card() {
+        let rig = rig();
+        let (shot, entry) = rig.editing();
+        assert_eq!(
+            rig.service.edit(&shot),
+            Ok(EditOutcome::FocusedSame(entry.id))
+        );
+        assert_eq!(
+            rig.editor_calls().last(),
+            Some(&UiCall::FocusEditor { id: entry.id })
+        );
+        assert_eq!(rig.driver.ui.count(UiMethod::OpenEditor), 1);
+        assert_eq!(rig.held(shot.id), [true, true, false]);
+    }
+
+    #[test]
+    fn fifth_editor_focuses_the_oldest_clean_editor_and_keeps_the_card() {
+        let rig = rig();
+        let ids: Vec<EditorId> = (0..4).map(|_| rig.edited()).collect();
+        assert!(rig.post.editors.set_dirty(ids[0], 1, true));
+        let shot = rig.shown_card();
+        assert_eq!(
+            rig.service.card_action(shot.id, CardAction::Edit),
+            Err(PostCaptureError::EditorLimit)
+        );
+        assert_eq!(
+            rig.editor_calls().last(),
+            Some(&UiCall::FocusEditor { id: ids[1] })
+        );
+        assert_eq!(rig.driver.ui.count(UiMethod::OpenEditor), 4);
+        assert_eq!(rig.toast_keys(), [ToastKey::TooManyEditors]);
+        assert_eq!(rig.held(shot.id), [false, false, true]);
+        assert_eq!(rig.driver.ui.count(UiMethod::HideQuickCardView), 0);
+        assert!(rig.card_is_open(shot.id));
+    }
+
+    #[test]
+    fn fifth_editor_is_refused_when_every_editor_is_dirty() {
+        let rig = rig();
+        for _ in 0..4 {
+            let id = rig.edited();
+            assert!(rig.post.editors.set_dirty(id, 1, true));
+        }
+        let shot = rig.shown_card();
+        assert_eq!(
+            rig.service.card_action(shot.id, CardAction::Edit),
+            Err(PostCaptureError::EditorLimit)
+        );
+        assert_eq!(rig.driver.ui.count(UiMethod::FocusEditor), 0);
+        assert_eq!(rig.driver.ui.count(UiMethod::OpenEditor), 4);
+        assert_eq!(rig.toast_keys(), [ToastKey::TooManyEditors]);
+        assert_eq!(rig.held(shot.id), [false, false, true]);
+        assert!(rig.card_is_open(shot.id));
+        assert_eq!(rig.post.editors.get(EditorId(5)), None);
+    }
+
+    #[test]
+    fn close_frees_shot() {
+        let rig = rig();
+        let (shot, entry) = rig.editing();
+        assert_eq!(rig.driver.shots.len(), 1);
+        rig.service.editor_closed(entry.id);
+        assert_eq!(rig.driver.shots.len(), 0);
+        assert!(rig.driver.shots.get(shot.id).is_none());
+        assert_eq!(rig.post.editors.get(entry.id), None);
+        rig.service.editor_closed(entry.id);
+    }
+
+    #[test]
+    fn a_painted_editor_drops_the_loading_hold_and_the_raw_pixels() {
+        let rig = rig();
+        let (shot, entry) = rig.editing();
+        let printed = |rig: &Rig| format!("{:?}", rig.driver.shots.get(shot.id).unwrap());
+        assert!(printed(&rig).contains("rgba_len: 8"), "{}", printed(&rig));
+        assert!(rig.service.editor_painted(entry.id));
+        assert_eq!(rig.held(shot.id), [true, false, false]);
+        assert!(printed(&rig).contains("rgba_len: 0"), "{}", printed(&rig));
+        let stored = rig.driver.shots.get(shot.id).unwrap();
+        assert_eq!(stored.pixels().unwrap(), &[10; 8][..]);
+        assert!(!rig.service.editor_painted(EditorId(9)));
+    }
+
+    #[test]
+    fn an_unsaved_editor_is_titled_with_the_next_file_name_without_using_the_counter() {
+        let rig = rig();
+        rig.pattern("n{n}");
+        let (_, entry) = rig.editing();
+        assert_eq!(entry.title, "n1.png");
+        assert_eq!(entry.saved, None);
+        assert_eq!(rig.save_counter(), 0);
+    }
+
+    #[test]
+    fn editor_save_leaves_recent_saved_unchanged() {
+        let rig = rig();
+        rig.pattern("n{n}");
+        let (source, entry) = rig.editing();
+        assert!(rig.post.editors.set_dirty(entry.id, 4, true));
+        let export = rig
+            .service
+            .export_shot(&entry, &export_meta(4, false), vec![20; 8])
+            .unwrap();
+        assert_eq!(
+            export.source,
+            ShotSource::EditorExport {
+                editor: entry.id,
+                revision: 4,
+                then_close: false
+            }
+        );
+        assert_ne!(export.id, source.id);
+        assert_eq!((export.width, export.height), (2, 1));
+        assert_eq!(export.source_app, source.source_app);
+        assert_eq!(export.monitor, source.monitor);
+        assert!(rig.driver.shots.is_held_by(export.id, ShotHolder::Pipeline));
+
+        let saved = rig
+            .service
+            .save_export(&export, SaveTarget::Configured)
+            .unwrap();
+        assert_eq!(
+            saved,
+            EditorSaved {
+                editor: entry.id,
+                revision: 4,
+                file_name: "n1.png".to_owned(),
+                clean: true,
+                close: true,
+            }
+        );
+        assert_eq!(rig.save_counter(), 1);
+        assert_eq!(rig.recent_saved(), None);
+        assert_eq!(rig.driver.shots.saved(source.id), None);
+        assert!(rig.driver.shots.get(export.id).is_none());
+        assert!(rig.post.saved.calls().is_empty());
+        let entry = rig.post.editors.get(entry.id).unwrap();
+        assert!(!entry.dirty);
+        assert_eq!(entry.title, "n1.png");
+        let file = entry.saved.unwrap();
+        assert_eq!(rig.post.fs.stamp(&file.path), Ok(file.stamp));
+        assert_eq!(rig.driver.ui.count(UiMethod::CloseEditor), 0);
+    }
+
+    #[test]
+    fn a_second_save_replaces_the_file_of_the_first() {
+        let rig = rig();
+        rig.pattern("n{n}");
+        let (_, entry) = rig.editing();
+        let save = |revision: u64, fill: u8| {
+            let entry = rig.post.editors.get(entry.id).unwrap();
+            assert!(rig.post.editors.set_dirty(entry.id, revision, true));
+            let target = entry
+                .saved
+                .clone()
+                .map_or(SaveTarget::Configured, SaveTarget::Original);
+            let export = rig
+                .service
+                .export_shot(&entry, &export_meta(revision, false), vec![fill; 8])
+                .unwrap();
+            rig.service.save_export(&export, target).unwrap()
+        };
+        assert_eq!(save(1, 20).file_name, "n1.png");
+        assert_eq!(save(2, 30).file_name, "n1.png");
+        let folder = Path::new(mock::DEFAULT_FOLDER);
+        assert_eq!(rig.post.fs.files_in(folder).len(), 1);
+    }
+
+    #[test]
+    fn a_save_of_an_older_revision_leaves_the_editor_dirty() {
+        let rig = rig();
+        let (_, entry) = rig.editing();
+        assert!(rig.post.editors.set_dirty(entry.id, 5, true));
+        let export = rig
+            .service
+            .export_shot(&entry, &export_meta(4, true), vec![20; 8])
+            .unwrap();
+        let saved = rig
+            .service
+            .save_export(&export, SaveTarget::Configured)
+            .unwrap();
+        assert!(!saved.clean);
+        assert!(saved.close);
+        assert!(rig.post.editors.get(entry.id).unwrap().dirty);
+    }
+
+    #[test]
+    fn close_after_save_off_closes_only_when_the_save_asks_for_it() {
+        let rig = rig();
+        let (_, entry) = rig.editing();
+        let service = PostCaptureService::new(PostCaptureDeps {
+            settings: settings_from(r#"{"version":1,"editor":{"closeAfterSave":false}}"#),
+            ..rig.post.deps()
+        });
+        for (revision, then_close) in [(1, false), (2, true)] {
+            let export = service
+                .export_shot(&entry, &export_meta(revision, then_close), vec![20; 8])
+                .unwrap();
+            let saved = service
+                .save_export(&export, SaveTarget::Configured)
+                .unwrap();
+            assert_eq!(saved.close, then_close);
+        }
+    }
+
+    #[test]
+    fn save_failure_keeps_editor_open() {
+        let rig = rig();
+        rig.pattern("n{n}");
+        let (_, entry) = rig.editing();
+        assert!(rig.post.editors.set_dirty(entry.id, 1, true));
+        rig.block_default_folder(true);
+        let export = rig
+            .service
+            .export_shot(&entry, &export_meta(1, false), vec![20; 8])
+            .unwrap();
+        assert_eq!(
+            rig.service.save_export(&export, SaveTarget::Configured),
+            Err(PostCaptureError::Save(SaveError::FolderUnavailable))
+        );
+        let spec = rig.toast_specs().pop().unwrap();
+        assert_eq!(spec.key, ToastKey::SaveFailed);
+        assert_eq!(
+            spec.action,
+            Some(ToastAction::ChooseFolder { shot: export.id })
+        );
+        assert!(rig.driver.shots.is_held_by(export.id, ShotHolder::Toast));
+        assert!(!rig.driver.shots.is_held_by(export.id, ShotHolder::Pipeline));
+        let stored = rig.post.editors.get(entry.id).unwrap();
+        assert!(stored.dirty);
+        assert_eq!(stored.saved, None);
+        assert_eq!(rig.save_counter(), 0);
+        assert_eq!(rig.driver.ui.count(UiMethod::CloseEditor), 0);
+        assert!(rig.post.saved.calls().is_empty());
+
+        let chosen = Path::new("/Users/me/Chosen");
+        rig.post.fs.add_dir(chosen);
+        rig.service
+            .save_after_folder_change(export.id, chosen)
+            .unwrap();
+        assert_eq!(
+            rig.post.saved.calls(),
+            [EditorSaved {
+                editor: entry.id,
+                revision: 1,
+                file_name: "n1.png".to_owned(),
+                clean: true,
+                close: true,
+            }]
+        );
+        assert_eq!(rig.save_counter(), 1);
+        assert!(!rig.post.editors.get(entry.id).unwrap().dirty);
+        assert_eq!(rig.recent_saved(), None);
+    }
+
+    #[test]
+    fn copying_an_export_writes_one_image_and_keeps_the_dirty_state() {
+        let rig = rig();
+        let (_, entry) = rig.editing();
+        assert!(rig.post.editors.set_dirty(entry.id, 1, true));
+        let before = rig.post.clipboard.writes().len();
+        let export = rig
+            .service
+            .export_shot(&entry, &export_meta(1, false), vec![20; 8])
+            .unwrap();
+        rig.service.copy_shot(&export).unwrap();
+        assert_eq!(rig.post.clipboard.writes().len(), before + 1);
+        assert!(rig.driver.shots.get(export.id).is_none());
+        assert!(rig.post.editors.get(entry.id).unwrap().dirty);
+    }
+
+    #[test]
+    fn an_export_evicts_no_shot_and_a_bad_buffer_stores_nothing() {
+        let rig = rig();
+        let (_, entry) = rig.editing();
+        let other = rig.shown_card();
+        let stored = rig.driver.shots.len();
+        assert_eq!(
+            rig.service
+                .export_shot(&entry, &export_meta(1, false), vec![20; 7])
+                .map(|shot| shot.id),
+            Err(PostCaptureError::Encode(ImageOpsError::BadBuffer {
+                expected: 8,
+                actual: 7
+            }))
+        );
+        assert_eq!(rig.driver.shots.len(), stored);
+        rig.service
+            .export_shot(&entry, &export_meta(1, false), vec![20; 8])
+            .unwrap();
+        assert_eq!(rig.driver.shots.len(), stored + 1);
+        assert!(rig.driver.shots.get(other.id).is_some());
+    }
+
+    #[test]
+    fn load_recent_gives_the_editor_a_shot_with_its_saved_file() {
+        let rig = rig();
+        let shot = rig.shot_on(1);
+        rig.service.run(&shot, FinishAction::Save, None);
+        rig.service.card_action(shot.id, CardAction::Close).unwrap();
+        assert_eq!(rig.driver.shots.len(), 0);
+        let cards = rig.driver.ui.count(UiMethod::ShowQuickCard);
+
+        let loaded = rig.service.load_recent(shot.id).unwrap();
+        assert_eq!(loaded.source, ShotSource::Recent);
+        assert_eq!(loaded.pixels().unwrap(), &[10; 8][..]);
+        assert_eq!(loaded.scale.to_bits(), 2.0_f64.to_bits());
+        assert_eq!(rig.held(shot.id), [false, true, false]);
+        assert_eq!(rig.driver.shots.saved(shot.id), rig.recent_saved());
+        assert_eq!(rig.driver.ui.count(UiMethod::ShowQuickCard), cards);
+
+        assert_eq!(
+            rig.service.edit(&loaded),
+            Ok(EditOutcome::Created(EditorId(1)))
+        );
+        let entry = rig.post.editors.get(EditorId(1)).unwrap();
+        let saved = rig.recent_saved().unwrap();
+        assert_eq!(
+            entry.title,
+            saved.path.file_name().unwrap().to_string_lossy()
+        );
+        assert_eq!(entry.saved, Some(saved));
+
+        let again = rig.service.load_recent(shot.id).unwrap();
+        assert!(Arc::ptr_eq(&again, &rig.driver.shots.get(shot.id).unwrap()));
+        assert_eq!(
+            rig.service.edit(&again),
+            Ok(EditOutcome::FocusedSame(EditorId(1)))
+        );
+        assert_eq!(
+            rig.service.load_recent(ShotId(77)).map(|shot| shot.id),
+            Err(PostCaptureError::Recents(RecentsError::Unknown { id: 77 }))
+        );
+    }
+
+    #[test]
+    fn a_recent_that_gets_no_editor_is_dropped_again() {
+        let rig = rig();
+        let shot = rig.shot_on(1);
+        rig.service.run(&shot, FinishAction::Copy, None);
+        assert_eq!(rig.driver.shots.len(), 0);
+        for _ in 0..4 {
+            let id = rig.edited();
+            assert!(rig.post.editors.set_dirty(id, 1, true));
+        }
+        let loaded = rig.service.load_recent(shot.id).unwrap();
+        assert_eq!(rig.service.edit(&loaded), Ok(EditOutcome::LimitReached));
+        assert!(rig.driver.shots.get(shot.id).is_none());
+        assert_eq!(rig.toast_keys(), [ToastKey::TooManyEditors]);
+    }
+
+    #[test]
+    fn an_edit_of_a_shot_that_left_the_store_opens_nothing() {
+        let rig = rig();
+        let shot = rig.shot();
+        rig.driver.shots.release(shot.id, ShotHolder::Pipeline);
+        assert_eq!(
+            rig.service.edit(&shot),
+            Err(PostCaptureError::UnknownShot { id: shot.id.0 })
+        );
+        assert_eq!(rig.post.editors.get(EditorId(1)), None);
+        assert_eq!(rig.driver.ui.count(UiMethod::OpenEditor), 0);
     }
 
     fn after(copy: bool, card: bool, sound: bool) -> AfterCapture {

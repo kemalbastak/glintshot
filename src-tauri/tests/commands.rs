@@ -4,16 +4,19 @@
 use std::collections::BTreeMap;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use glintshot_app::app_state::{AppState, StateParts, assemble_state};
 use glintshot_app::card_page::{CardPage, CardPageEvent, CardPageHold};
 use glintshot_app::commands::COMMANDS;
 use glintshot_app::commands::overlay::build_finished_shot;
+use glintshot_app::dialogs::Dialogs;
+use glintshot_app::editor_windows::{self, EditorOpened, SavedEvents};
 use glintshot_app::error::ErrorCode;
 use glintshot_app::paths::AppPaths;
 use glintshot_app::protocol::serve;
+use glintshot_app::quit::{QuitShell, may_terminate, may_terminate_with, quit_now};
 use glintshot_app::window_manager::{StillWanted, WindowShell};
 use glintshot_app::{TestDeps, build_app};
 use glintshot_core::app_state::LastArea;
@@ -24,14 +27,17 @@ use glintshot_core::capture::mock::{MockCapturer, layout_of, monitor};
 use glintshot_core::clipboard::ClipboardError;
 use glintshot_core::clipboard::mock::MockClipboard;
 use glintshot_core::clock::{LocalDateTime, MockClock};
+use glintshot_core::editor::{CloseChoice, CloseDecision, QuitDecision};
 use glintshot_core::fs_port::{FileStamp, FsError, FsPort};
 use glintshot_core::geometry::{LogicalSize, MonitorId, MonitorLayout, PhysRect, PhysSize};
 use glintshot_core::i18n::Locale;
 use glintshot_core::image_ops::{ImageFormat, encode};
 use glintshot_core::image_probe::MAX_IMAGE_FILE_BYTES;
+use glintshot_core::post_capture::mock::MockSavedSink;
+use glintshot_core::post_capture::{EditorSaved, SavedSink};
 use glintshot_core::settings::Platform;
 use glintshot_core::shortcut::mock::MockRegistrar;
-use glintshot_core::shots::{Shot, ShotHolder, ShotId, ShotInit, ShotSource};
+use glintshot_core::shots::{EditorId, Shot, ShotHolder, ShotId, ShotInit, ShotSource};
 use glintshot_core::system::mock::{
     MockAppInfo, MockAutostart, MockPermissions, MockSound, MockSystemEvents,
 };
@@ -60,14 +66,89 @@ const LOCAL: LocalDateTime = LocalDateTime {
     minute: 30,
     second: 0,
 };
-const LABELS: [&str; 6] = [
+const LABELS: [&str; 9] = [
     "overlay-1",
     "overlay-2",
     "quick-card",
     "settings",
     "onboarding",
     "rogue",
+    "editor-1",
+    "editor-2",
+    "editor-9",
 ];
+
+#[derive(Default)]
+struct MockDialogs {
+    calls: Mutex<Vec<String>>,
+    choice: Mutex<Option<CloseChoice>>,
+    quit: AtomicBool,
+    target: Mutex<Option<PathBuf>>,
+    panics: AtomicBool,
+    while_open: Hook,
+}
+
+impl MockDialogs {
+    fn calls(&self) -> Vec<String> {
+        self.calls.lock().unwrap().clone()
+    }
+
+    fn choose(&self, choice: CloseChoice) {
+        *self.choice.lock().unwrap() = Some(choice);
+    }
+
+    fn set_target(&self, target: Option<PathBuf>) {
+        *self.target.lock().unwrap() = target;
+    }
+
+    fn while_open(&self, event: impl FnOnce() + Send + 'static) {
+        *self.while_open.lock().unwrap() = Some(Box::new(event));
+    }
+
+    fn opened(&self, call: String) {
+        self.calls.lock().unwrap().push(call);
+        run_once(&self.while_open);
+        assert!(!self.panics.load(Ordering::SeqCst), "dialog failed");
+    }
+}
+
+impl Dialogs for MockDialogs {
+    fn unsaved(&self, owner: &str, title: &str) -> CloseChoice {
+        self.opened(format!("unsaved:{owner}:{title}"));
+        self.choice.lock().unwrap().unwrap_or(CloseChoice::Cancel)
+    }
+
+    fn quit_unsaved(&self, count: usize) -> bool {
+        self.opened(format!("quit:{count}"));
+        self.quit.load(Ordering::SeqCst)
+    }
+
+    fn save_as(&self, owner: &str, file_name: &str) -> Option<PathBuf> {
+        self.opened(format!("save_as:{owner}:{file_name}"));
+        self.target.lock().unwrap().clone()
+    }
+}
+
+#[derive(Default)]
+struct MockQuitShell {
+    calls: Mutex<Vec<&'static str>>,
+}
+
+impl MockQuitShell {
+    fn calls(&self) -> Vec<&'static str> {
+        self.calls.lock().unwrap().clone()
+    }
+}
+
+impl QuitShell for MockQuitShell {
+    fn activate(&self) {
+        self.calls.lock().unwrap().push("activate");
+    }
+
+    fn exit(&self) {
+        self.calls.lock().unwrap().push("exit");
+    }
+}
 
 type Hook = Mutex<Option<Box<dyn FnOnce() + Send>>>;
 
@@ -242,6 +323,8 @@ struct Harness {
     windows: BTreeMap<&'static str, WebviewWindow<MockRuntime>>,
     ui: Arc<MockUi>,
     shell: Arc<MockShell>,
+    dialogs: Arc<MockDialogs>,
+    saved: Arc<MockSavedSink>,
     permissions: Arc<MockPermissions>,
     autostart: Arc<MockAutostart>,
     clipboard: Arc<MockClipboard>,
@@ -286,6 +369,7 @@ fn harness_seeded(
     let autostart = Arc::new(MockAutostart::default());
     let clipboard = Arc::new(MockClipboard::default());
     let scheduler = Arc::new(MockScheduler::new());
+    let saved = Arc::new(MockSavedSink::default());
     let state = assemble_state(StateParts {
         services: PlatformServices {
             capturer: Arc::new(MockCapturer::new(layout)),
@@ -299,6 +383,7 @@ fn harness_seeded(
         },
         runner: inline_runner(),
         ui: ui.clone(),
+        saved: saved.clone(),
         scheduler: scheduler.clone(),
         registrar: Arc::new(MockRegistrar::new()),
         autostart: autostart.clone(),
@@ -309,8 +394,10 @@ fn harness_seeded(
     })
     .unwrap();
     let shell = Arc::new(MockShell::default());
+    let dialogs = Arc::new(MockDialogs::default());
     let app = build_app(mock_builder(), Some(TestDeps { state }))
         .manage(shell.clone() as Arc<dyn WindowShell>)
+        .manage(dialogs.clone() as Arc<dyn Dialogs>)
         .build(context)
         .unwrap();
     let windows = LABELS
@@ -329,6 +416,8 @@ fn harness_seeded(
         windows,
         ui,
         shell,
+        dialogs,
+        saved,
         permissions,
         autostart,
         clipboard,
@@ -428,6 +517,54 @@ impl Harness {
         seen
     }
 
+    fn window_events(&self, label: &str, name: &str) -> Arc<Mutex<Vec<Value>>> {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&seen);
+        self.windows[label].listen(name, move |event| {
+            let payload = serde_json::from_str(event.payload()).unwrap();
+            sink.lock().unwrap().push(payload);
+        });
+        seen
+    }
+
+    fn open_editor(&self, shot: u64) -> EditorId {
+        let shot = self.state().shots.get(self.insert_shot(shot)).unwrap();
+        match editor_windows::open_from(self.app.handle(), shot).unwrap() {
+            EditorOpened::Created(id) => id,
+            EditorOpened::FocusedSame(id) => panic!("editor {} existed", id.0),
+        }
+    }
+
+    fn dirty_editor(&self, shot: u64) -> EditorId {
+        let id = self.open_editor(shot);
+        assert!(self.state().editors.set_dirty(id, 1, true));
+        id
+    }
+
+    fn export(&self, label: &str, meta: Option<Value>, body: Vec<u8>) -> Result<Value, Value> {
+        let mut headers = HeaderMap::new();
+        if let Some(meta) = meta {
+            headers.insert(
+                HeaderName::from_static("x-glintshot-meta"),
+                HeaderValue::from_str(&meta.to_string()).unwrap(),
+            );
+        }
+        self.request(label, "editor_export", InvokeBody::Raw(body), headers)
+    }
+
+    fn files_outside_app_data(&self) -> BTreeMap<PathBuf, Vec<u8>> {
+        let data = self.dir.path().join("data");
+        let mut files = self.files();
+        files.retain(|path, _| !path.starts_with(&data));
+        files
+    }
+
+    fn pictures(&self) -> PathBuf {
+        let folder = self.state().settings.get().general.save.folder;
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::canonicalize(folder).unwrap()
+    }
+
     fn start_capture(&self) -> u64 {
         self.state()
             .driver
@@ -519,7 +656,19 @@ fn capability_acl_scopes_commands_per_window_label() {
         tauri::generate_context!(test = true),
     );
     let shared = ["app_info", "report_frontend_error"];
-    let allowed: [(&str, &[&str]); 5] = [
+    let editor: &[&str] = &[
+        "editor_open",
+        "editor_painted",
+        "editor_dirty",
+        "editor_export",
+        "editor_close",
+        "insert_image_pick",
+        "remember_tool_state",
+    ];
+    let allowed: [(&str, &[&str]); 8] = [
+        ("editor-1", editor),
+        ("editor-2", editor),
+        ("editor-9", editor),
         (
             "overlay-1",
             &[
@@ -613,7 +762,7 @@ fn capability_acl_scopes_commands_per_window_label() {
 #[test]
 fn every_design_command_is_registered() {
     let h = harness(PermissionState::Granted);
-    assert_eq!(COMMANDS.len(), 24);
+    assert_eq!(COMMANDS.len(), 29);
     for cmd in COMMANDS {
         let error = h.invoke("rogue", cmd, json!({})).unwrap_err();
         assert_eq!(error["code"], json!("invalid-input"), "{cmd}: {error}");
@@ -2116,4 +2265,876 @@ fn report_frontend_error_accepts_valid_codes() {
     );
     let flags = &h.state().flags;
     assert!(!flags.hotkey_failed.load(Ordering::SeqCst));
+}
+
+fn export_meta(action: &str, revision: u64) -> Value {
+    json!({
+        "width": 2,
+        "height": 1,
+        "scale": 1.0,
+        "revision": revision,
+        "action": action,
+        "thenClose": false,
+    })
+}
+
+#[test]
+fn editor_commands_reject_other_windows_unknown_editors_and_bad_input() {
+    let h = harness(PermissionState::Granted);
+    let id = h.open_editor(5);
+    assert_eq!(id, EditorId(1));
+    let report = json!({"revision": 1, "dirty": true});
+    let before = h.files();
+    let cases: Vec<(&str, &str, Value, &str)> = vec![
+        ("quick-card", "editor_open", json!({}), "invalid-input"),
+        ("overlay-1", "editor_painted", json!({}), "invalid-input"),
+        ("settings", "editor_dirty", report.clone(), "invalid-input"),
+        ("onboarding", "editor_close", json!({}), "invalid-input"),
+        ("rogue", "editor_export", json!({}), "invalid-input"),
+        ("editor-2", "editor_open", json!({}), "not-found"),
+        ("editor-2", "editor_painted", json!({}), "not-found"),
+        ("editor-2", "editor_dirty", report, "not-found"),
+        ("editor-2", "editor_close", json!({}), "not-found"),
+        (
+            "editor-1",
+            "editor_dirty",
+            json!({"revision": -1, "dirty": true}),
+            "invalid-input",
+        ),
+        (
+            "editor-1",
+            "editor_dirty",
+            json!({"revision": 1.5, "dirty": true}),
+            "invalid-input",
+        ),
+        (
+            "editor-1",
+            "editor_dirty",
+            json!({"revision": "1", "dirty": true}),
+            "invalid-input",
+        ),
+        (
+            "editor-1",
+            "editor_dirty",
+            json!({"revision": 1, "dirty": "yes"}),
+            "invalid-input",
+        ),
+        (
+            "editor-1",
+            "editor_dirty",
+            json!({"revision": 1}),
+            "invalid-input",
+        ),
+        ("editor-1", "editor_dirty", json!({}), "invalid-input"),
+        ("editor-1", "editor_export", json!({}), "invalid-input"),
+        ("editor-1", "quick_card_ready", json!({}), "invalid-input"),
+        ("editor-1", "settings_get", json!({}), "invalid-input"),
+    ];
+    for (label, cmd, args, expected) in cases {
+        assert_eq!(
+            code(h.invoke(label, cmd, args.clone())),
+            expected,
+            "{label} {cmd} {args}"
+        );
+    }
+    let copy = export_meta("copy", 0);
+    let raw: Vec<(&str, Option<Value>, usize, &str)> = vec![
+        ("editor-1", None, 8, "invalid-input"),
+        ("editor-1", Some(copy.clone()), 7, "invalid-input"),
+        ("editor-1", Some(copy.clone()), 12, "invalid-input"),
+        (
+            "editor-1",
+            Some(changed(copy.clone(), "", "width", json!(3))),
+            12,
+            "invalid-input",
+        ),
+        (
+            "editor-1",
+            Some(changed(copy.clone(), "", "height", json!(2))),
+            16,
+            "invalid-input",
+        ),
+        (
+            "editor-1",
+            Some(changed(copy.clone(), "", "scale", json!(2.0))),
+            8,
+            "invalid-input",
+        ),
+        (
+            "editor-1",
+            Some(changed(copy.clone(), "", "width", json!(0))),
+            0,
+            "invalid-input",
+        ),
+        (
+            "editor-1",
+            Some(changed(copy.clone(), "", "action", json!("pin"))),
+            8,
+            "invalid-input",
+        ),
+        (
+            "editor-1",
+            Some(changed(copy.clone(), "", "revision", json!(-1))),
+            8,
+            "invalid-input",
+        ),
+        (
+            "editor-1",
+            Some(changed(copy.clone(), "", "path", json!("/etc/passwd"))),
+            8,
+            "invalid-input",
+        ),
+        ("editor-2", Some(copy.clone()), 8, "not-found"),
+        ("overlay-1", Some(copy.clone()), 8, "invalid-input"),
+        ("quick-card", Some(copy), 8, "invalid-input"),
+    ];
+    for (label, meta, len, expected) in raw {
+        assert_eq!(
+            code(h.export(label, meta.clone(), vec![1; len])),
+            expected,
+            "{label} {meta:?} {len}"
+        );
+    }
+    let entry = h.state().editors.get(id).unwrap();
+    assert_eq!((entry.revision, entry.dirty), (0, false));
+    assert!(h.dialogs.calls().is_empty());
+    assert!(h.clipboard.writes().is_empty());
+    assert_eq!(h.ui.count(UiMethod::CloseEditor), 0);
+    assert_eq!(h.state().shots.len(), 1);
+    assert_eq!(h.files(), before);
+}
+
+#[test]
+fn edit_from_the_card_opens_an_editor_that_its_page_loads_and_paints() {
+    let h = harness(PermissionState::Granted);
+    let shot = h.insert_shot(5);
+    assert_eq!(
+        h.invoke(
+            "quick-card",
+            "quick_card_action",
+            json!({"shotId": shot.0, "action": "edit"})
+        ),
+        Ok(Value::Null)
+    );
+    let id = EditorId(1);
+    assert!(h.ui.calls().contains(&UiCall::OpenEditor { id, shot }));
+    let shots = &h.state().shots;
+    assert!(shots.is_held_by(shot, ShotHolder::Editor));
+    assert!(shots.is_held_by(shot, ShotHolder::EditorLoading));
+
+    let title = h.state().editors.get(id).unwrap().title;
+    assert!(title.ends_with(".png"), "{title}");
+    let view = h.invoke("editor-1", "editor_open", json!({})).unwrap();
+    assert_eq!(view["editorId"], json!(1));
+    assert_eq!(view["shotId"], json!(5));
+    assert_eq!((&view["width"], &view["height"]), (&json!(2), &json!(1)));
+    assert_eq!(view["scale"], json!(1.0));
+    assert_eq!(view["title"], json!(title));
+    assert_eq!(view["platform"], json!("macos"));
+    assert_eq!(view["tools"]["toolKeys"]["crop"], json!("C"));
+    assert_eq!(view.as_object().unwrap().len(), 8);
+
+    assert_eq!(
+        h.invoke("editor-1", "editor_painted", json!({})),
+        Ok(Value::Null)
+    );
+    assert!(shots.is_held_by(shot, ShotHolder::Editor));
+    assert!(!shots.is_held_by(shot, ShotHolder::EditorLoading));
+
+    let again = shots.get(shot).unwrap();
+    assert_eq!(
+        editor_windows::open_from(h.app.handle(), again),
+        Ok(EditorOpened::FocusedSame(id))
+    );
+    assert!(h.ui.calls().contains(&UiCall::FocusEditor { id }));
+    assert_eq!(h.ui.count(UiMethod::OpenEditor), 1);
+}
+
+#[test]
+fn failed_editor_window_keeps_card() {
+    let h = harness(PermissionState::Granted);
+    let shot = h.insert_shot(5);
+    h.ui.set_fail(UiMethod::OpenEditor, true);
+    assert_eq!(
+        code(h.invoke(
+            "quick-card",
+            "quick_card_action",
+            json!({"shotId": shot.0, "action": "edit"})
+        )),
+        "internal"
+    );
+    let shots = &h.state().shots;
+    assert!(shots.is_held_by(shot, ShotHolder::Card));
+    assert!(!shots.is_held_by(shot, ShotHolder::Editor));
+    assert!(!shots.is_held_by(shot, ShotHolder::EditorLoading));
+    assert_eq!(h.state().editors.get(EditorId(1)), None);
+}
+
+#[test]
+fn fifth_editor_is_refused_with_limit_reached_and_keeps_the_card() {
+    let h = harness(PermissionState::Granted);
+    for shot in 1..=4 {
+        h.dirty_editor(shot);
+    }
+    let fifth = h.insert_shot(5);
+    assert_eq!(
+        code(h.invoke(
+            "quick-card",
+            "quick_card_action",
+            json!({"shotId": fifth.0, "action": "edit"})
+        )),
+        "limit-reached"
+    );
+    assert!(h.state().shots.is_held_by(fifth, ShotHolder::Card));
+    assert!(!h.state().shots.is_held_by(fifth, ShotHolder::Editor));
+    assert_eq!(h.ui.count(UiMethod::OpenEditor), 4);
+    let toasts: Vec<UiCall> =
+        h.ui.calls()
+            .into_iter()
+            .filter(|call| call.method() == UiMethod::Toast)
+            .collect();
+    assert_eq!(toasts.len(), 1, "{toasts:?}");
+}
+
+#[test]
+fn editor_open_resets_revision() {
+    let h = harness(PermissionState::Granted);
+    let id = h.open_editor(5);
+    let page = h.state().editor_pages.page(id, 0);
+    assert!(!page.opened.load(Ordering::SeqCst));
+    h.invoke("editor-1", "editor_open", json!({})).unwrap();
+    assert!(page.opened.load(Ordering::SeqCst));
+    let report = |revision: u64, dirty: bool| {
+        h.invoke(
+            "editor-1",
+            "editor_dirty",
+            json!({"revision": revision, "dirty": dirty}),
+        )
+    };
+    let stored = || {
+        let entry = h.state().editors.get(id).unwrap();
+        (entry.revision, entry.dirty)
+    };
+    assert_eq!(report(3, true), Ok(Value::Null));
+    assert_eq!(stored(), (3, true));
+    assert_eq!(report(2, false), Ok(Value::Null));
+    assert_eq!(stored(), (3, true));
+
+    h.invoke("editor-1", "editor_open", json!({})).unwrap();
+    assert_eq!(stored(), (0, false));
+    assert_eq!(report(1, true), Ok(Value::Null));
+    assert_eq!(stored(), (1, true));
+
+    editor_windows::on_destroyed(h.app.handle(), id);
+    let fresh = h.state().editor_pages.page(id, 0);
+    assert!(!fresh.opened.load(Ordering::SeqCst));
+}
+
+#[test]
+fn a_clean_editor_closes_without_a_prompt() {
+    let h = harness(PermissionState::Granted);
+    let id = h.open_editor(5);
+    assert!(!editor_windows::keeps_open(h.app.handle(), id));
+    assert_eq!(
+        h.invoke("editor-1", "editor_close", json!({})),
+        Ok(Value::Null)
+    );
+    assert_eq!(h.ui.calls().last(), Some(&UiCall::CloseEditor { id }));
+    assert_eq!(h.ui.count(UiMethod::CloseEditor), 1);
+    assert!(h.dialogs.calls().is_empty());
+}
+
+#[test]
+fn close_frees_shot() {
+    let h = harness(PermissionState::Granted);
+    let id = h.open_editor(5);
+    let shot = ShotId(5);
+    h.state().shots.release(shot, ShotHolder::Card);
+    assert!(h.state().shots.get(shot).is_some());
+    editor_windows::on_destroyed(h.app.handle(), id);
+    assert_eq!(h.state().editors.get(id), None);
+    assert!(h.state().shots.get(shot).is_none());
+    editor_windows::on_destroyed(h.app.handle(), id);
+    assert!(may_terminate(h.app.handle()));
+}
+
+#[test]
+fn saving_from_the_close_prompt_asks_only_that_page_to_save_and_close() {
+    let h = harness(PermissionState::Granted);
+    let id = h.dirty_editor(5);
+    h.open_editor(6);
+    let title = h.state().editors.get(id).unwrap().title;
+    let asked = h.window_events("editor-1", "editor:save-requested");
+    let other = h.window_events("editor-2", "editor:save-requested");
+    h.dialogs.choose(CloseChoice::Save);
+    assert_eq!(
+        h.invoke("editor-1", "editor_close", json!({})),
+        Ok(Value::Null)
+    );
+    assert_eq!(h.dialogs.calls(), [format!("unsaved:editor-1:{title}")]);
+    assert_eq!(*asked.lock().unwrap(), [json!({"thenClose": true})]);
+    assert!(other.lock().unwrap().is_empty());
+    assert_eq!(h.ui.count(UiMethod::CloseEditor), 0);
+    assert!(h.state().editors.get(id).unwrap().dirty);
+    assert!(matches!(
+        h.state().editors.request_close(id),
+        CloseDecision::Prompt(_)
+    ));
+}
+
+#[test]
+fn discard_closes_without_second_prompt() {
+    let h = harness(PermissionState::Granted);
+    let id = h.dirty_editor(5);
+    let asked = h.events("editor:save-requested");
+    h.dialogs.choose(CloseChoice::Discard);
+    assert_eq!(
+        h.invoke("editor-1", "editor_close", json!({})),
+        Ok(Value::Null)
+    );
+    assert_eq!(h.ui.count(UiMethod::CloseEditor), 1);
+    assert_eq!(h.dialogs.calls().len(), 1);
+    editor_windows::on_destroyed(h.app.handle(), id);
+    assert!(!editor_windows::keeps_open(h.app.handle(), id));
+    assert_eq!(h.dialogs.calls().len(), 1);
+    assert_eq!(h.ui.count(UiMethod::CloseEditor), 1);
+    assert!(asked.lock().unwrap().is_empty());
+}
+
+#[test]
+fn cancelling_the_close_prompt_keeps_the_dirty_editor() {
+    let h = harness(PermissionState::Granted);
+    let id = h.dirty_editor(5);
+    let asked = h.events("editor:save-requested");
+    h.dialogs.choose(CloseChoice::Cancel);
+    assert_eq!(
+        h.invoke("editor-1", "editor_close", json!({})),
+        Ok(Value::Null)
+    );
+    assert_eq!(h.dialogs.calls().len(), 1);
+    assert_eq!(h.ui.count(UiMethod::CloseEditor), 0);
+    assert!(asked.lock().unwrap().is_empty());
+    assert!(h.state().editors.get(id).unwrap().dirty);
+    assert_eq!(
+        h.invoke("editor-1", "editor_close", json!({})),
+        Ok(Value::Null)
+    );
+    assert_eq!(h.dialogs.calls().len(), 2);
+}
+
+#[test]
+fn an_open_close_prompt_answers_busy_and_does_not_block_quit() {
+    let h = harness(PermissionState::Granted);
+    let id = h.dirty_editor(5);
+    let editors = Arc::clone(&h.state().editors);
+    let window = h.windows["editor-1"].clone();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&seen);
+    h.dialogs.while_open(move || {
+        let busy = matches!(editors.request_close(id), CloseDecision::Busy);
+        let second = send(
+            &window,
+            "editor_close",
+            InvokeBody::Json(json!({})),
+            HeaderMap::new(),
+        )
+        .is_ok();
+        let quit = matches!(
+            editors.request_quit(),
+            QuitDecision::Prompt { dirty: 1, .. }
+        );
+        *sink.lock().unwrap() = vec![busy, second, quit];
+    });
+    assert_eq!(
+        h.invoke("editor-1", "editor_close", json!({})),
+        Ok(Value::Null)
+    );
+    assert_eq!(*seen.lock().unwrap(), [true, true, true]);
+    assert_eq!(h.dialogs.calls().len(), 1);
+    assert_eq!(h.ui.count(UiMethod::CloseEditor), 0);
+}
+
+#[test]
+fn panicking_prompt_releases_busy() {
+    let h = harness(PermissionState::Granted);
+    let id = h.dirty_editor(5);
+    h.dialogs.panics.store(true, Ordering::SeqCst);
+    assert_eq!(
+        code(h.invoke("editor-1", "editor_close", json!({}))),
+        "internal"
+    );
+    assert!(matches!(
+        h.state().editors.request_close(id),
+        CloseDecision::Prompt(_)
+    ));
+
+    let state = h.state();
+    let shell = MockQuitShell::default();
+    let quit = std::thread::scope(|scope| {
+        scope
+            .spawn(|| quit_now(Some(&state), Some(h.dialogs.as_ref()), &shell))
+            .join()
+    });
+    assert!(quit.is_err());
+    assert_eq!(shell.calls(), ["activate"]);
+    assert!(matches!(
+        state.editors.request_quit(),
+        QuitDecision::Prompt { dirty: 1, .. }
+    ));
+    assert_eq!(h.dialogs.calls().len(), 2);
+}
+
+#[test]
+fn quit_without_state_exits() {
+    let shell = MockQuitShell::default();
+    quit_now(None, None, &shell);
+    assert_eq!(shell.calls(), ["exit"]);
+
+    let h = harness(PermissionState::Granted);
+    h.open_editor(5);
+    let shell = MockQuitShell::default();
+    quit_now(Some(&h.state()), Some(h.dialogs.as_ref()), &shell);
+    assert_eq!(shell.calls(), ["exit"]);
+    assert!(h.dialogs.calls().is_empty());
+}
+
+#[test]
+fn quit_prompts_once_with_count() {
+    let h = harness(PermissionState::Granted);
+    h.dirty_editor(5);
+    h.dirty_editor(6);
+    h.open_editor(7);
+    h.dialogs.quit.store(true, Ordering::SeqCst);
+    let state = h.state();
+    let editors = Arc::clone(&state.editors);
+    let busy = Arc::new(AtomicBool::new(false));
+    let seen = Arc::clone(&busy);
+    h.dialogs.while_open(move || {
+        let second = matches!(editors.request_quit(), QuitDecision::Busy);
+        seen.store(second, Ordering::SeqCst);
+    });
+    let shell = MockQuitShell::default();
+    quit_now(Some(&state), Some(h.dialogs.as_ref()), &shell);
+    assert_eq!(h.dialogs.calls(), ["quit:2"]);
+    assert_eq!(shell.calls(), ["activate", "exit"]);
+    assert!(busy.load(Ordering::SeqCst));
+    assert_eq!(h.ui.count(UiMethod::CloseEditor), 0);
+}
+
+#[test]
+fn cancel_calls_no_exit() {
+    let h = harness(PermissionState::Granted);
+    let id = h.dirty_editor(5);
+    let state = h.state();
+    let shell = MockQuitShell::default();
+    quit_now(Some(&state), Some(h.dialogs.as_ref()), &shell);
+    assert_eq!(h.dialogs.calls(), ["quit:1"]);
+    assert_eq!(shell.calls(), ["activate"]);
+    assert!(state.editors.get(id).unwrap().dirty);
+
+    quit_now(Some(&state), Some(h.dialogs.as_ref()), &shell);
+    assert_eq!(h.dialogs.calls(), ["quit:1", "quit:1"]);
+    assert_eq!(shell.calls(), ["activate", "activate"]);
+
+    quit_now(Some(&state), None, &shell);
+    assert_eq!(shell.calls(), ["activate", "activate", "activate"]);
+}
+
+#[test]
+fn quit_cancels_active_capture_first() {
+    let h = harness(PermissionState::Granted);
+    h.dirty_editor(5);
+    let capture = h.start_capture();
+    h.invoke(
+        "overlay-1",
+        "overlay_painted",
+        json!({"captureId": capture, "monitorId": 1}),
+    )
+    .unwrap();
+    let state = h.state();
+    let driver = Arc::clone(&state.driver);
+    let active = Arc::new(Mutex::new(None));
+    let seen = Arc::clone(&active);
+    h.dialogs.while_open(move || {
+        *seen.lock().unwrap() = Some(driver.active_capture());
+    });
+    let shell = MockQuitShell::default();
+    quit_now(Some(&state), Some(h.dialogs.as_ref()), &shell);
+    assert_eq!(*active.lock().unwrap(), Some(None));
+    assert_eq!(shell.calls(), ["activate"]);
+    assert_eq!(h.dialogs.calls(), ["quit:1"]);
+}
+
+#[test]
+fn may_terminate_only_without_a_dirty_editor() {
+    assert!(may_terminate_with(None));
+    assert!(may_terminate(mock_app().handle()));
+    let h = harness(PermissionState::Granted);
+    let state = h.state();
+    assert!(may_terminate_with(Some(&state)));
+    let id = h.open_editor(5);
+    assert!(may_terminate_with(Some(&state)));
+    assert!(state.editors.set_dirty(id, 1, true));
+    assert!(!may_terminate_with(Some(&state)));
+    assert!(!may_terminate(h.app.handle()));
+    assert!(state.editors.set_dirty(id, 2, false));
+    assert!(may_terminate(h.app.handle()));
+    h.dirty_editor(6);
+    assert!(!may_terminate(h.app.handle()));
+    editor_windows::on_destroyed(h.app.handle(), EditorId(2));
+    assert!(may_terminate(h.app.handle()));
+}
+
+#[test]
+fn editor_export_copies_without_touching_the_dirty_state() {
+    let h = harness(PermissionState::Granted);
+    let id = h.dirty_editor(5);
+    let before = h.files_outside_app_data();
+    assert_eq!(
+        h.export("editor-1", Some(export_meta("copy", 1)), vec![3; 8]),
+        Ok(json!({"kind": "copied"}))
+    );
+    assert_eq!(h.clipboard.writes().len(), 1);
+    let entry = h.state().editors.get(id).unwrap();
+    assert_eq!((entry.revision, entry.dirty), (1, true));
+    assert!(entry.saved.is_none());
+    assert_eq!(h.state().shots.len(), 1);
+    assert_eq!(h.files_outside_app_data(), before);
+    assert!(h.state().recents.list().is_empty());
+
+    h.clipboard.set_fail(Some(ClipboardError::Unavailable));
+    assert_eq!(
+        code(h.export("editor-1", Some(export_meta("copy", 1)), vec![3; 8])),
+        "clipboard-failed"
+    );
+    assert_eq!(h.ui.count(UiMethod::CloseEditor), 0);
+}
+
+#[test]
+fn editor_export_saves_to_the_folder_and_then_back_to_the_same_file() {
+    let h = harness(PermissionState::Granted);
+    let id = h.dirty_editor(5);
+    let folder = h.pictures();
+    let configured = h.state().settings.get().general.save.folder;
+    let saved = h
+        .export("editor-1", Some(export_meta("save", 1)), vec![3; 8])
+        .unwrap();
+    let name = saved["fileName"].as_str().unwrap().to_owned();
+    assert_eq!(
+        saved,
+        json!({"kind": "saved", "fileName": name, "clean": true, "close": true})
+    );
+    assert!(h.state().settings.get().editor.close_after_save);
+    let file = folder.join(&name);
+    let first = std::fs::read(&file).unwrap();
+    let entry = h.state().editors.get(id).unwrap();
+    assert!(!entry.dirty);
+    assert_eq!(entry.title, name);
+    assert_eq!(entry.saved.unwrap().path, file);
+    assert_eq!(h.state().shots.len(), 1);
+    assert!(h.saved.calls().is_empty());
+
+    assert!(h.state().editors.set_dirty(id, 3, true));
+    let mut stale = export_meta("save", 2);
+    stale["thenClose"] = json!(true);
+    let again = h.export("editor-1", Some(stale), vec![4; 8]).unwrap();
+    assert_eq!(
+        again,
+        json!({"kind": "saved", "fileName": name, "clean": false, "close": true})
+    );
+    assert_ne!(std::fs::read(&file).unwrap(), first);
+    assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1);
+    assert!(h.state().editors.get(id).unwrap().dirty);
+    assert_eq!(h.state().settings.get().general.save.folder, configured);
+    assert_eq!(h.ui.count(UiMethod::CloseEditor), 0);
+    assert!(h.dialogs.calls().is_empty());
+}
+
+#[test]
+fn editor_export_save_as_writes_the_chosen_file_and_keeps_the_save_folder() {
+    let h = harness(PermissionState::Granted);
+    let id = h.dirty_editor(5);
+    let title = h.state().editors.get(id).unwrap().title;
+    let configured = h.state().settings.get().general.save.folder;
+    let chosen = h.dir.path().join("chosen");
+    std::fs::create_dir_all(&chosen).unwrap();
+    let before = h.files();
+
+    h.dialogs.set_target(None);
+    assert_eq!(
+        code(h.export("editor-1", Some(export_meta("saveAs", 1)), vec![3; 8])),
+        "dialog-cancelled"
+    );
+    assert_eq!(h.files(), before);
+    assert_eq!(h.dialogs.calls(), [format!("save_as:editor-1:{title}")]);
+
+    h.dialogs.set_target(Some(chosen.join("out.jpg")));
+    assert_eq!(
+        h.export("editor-1", Some(export_meta("saveAs", 1)), vec![3; 8]),
+        Ok(json!({"kind": "saved", "fileName": "out.jpg", "clean": true, "close": true}))
+    );
+    let file = std::fs::canonicalize(&chosen).unwrap().join("out.jpg");
+    assert!(file.is_file());
+    let entry = h.state().editors.get(id).unwrap();
+    assert_eq!(entry.title, "out.jpg");
+    assert_eq!(entry.saved.unwrap().path, file);
+    assert_eq!(h.state().settings.get().general.save.folder, configured);
+
+    assert!(h.state().editors.set_dirty(id, 2, true));
+    assert_eq!(
+        h.export("editor-1", Some(export_meta("save", 2)), vec![5; 8]),
+        Ok(json!({"kind": "saved", "fileName": "out.jpg", "clean": true, "close": true}))
+    );
+    assert_eq!(std::fs::read_dir(&chosen).unwrap().count(), 1);
+    assert_eq!(
+        h.dialogs.calls(),
+        [
+            format!("save_as:editor-1:{title}"),
+            format!("save_as:editor-1:{title}")
+        ]
+    );
+}
+
+#[test]
+fn save_as_rejects_a_bad_extension_a_parent_step_and_a_missing_folder() {
+    let h = harness(PermissionState::Granted);
+    let id = h.dirty_editor(5);
+    let chosen = h.dir.path().join("chosen");
+    std::fs::create_dir_all(&chosen).unwrap();
+    let before = h.files();
+    for target in [
+        chosen.join("out.gif"),
+        chosen.join("out"),
+        chosen.join("../out.png"),
+        h.dir.path().join("missing/out.png"),
+        PathBuf::from("/"),
+        PathBuf::from("out.png"),
+    ] {
+        h.dialogs.set_target(Some(target.clone()));
+        assert_eq!(
+            code(h.export("editor-1", Some(export_meta("saveAs", 1)), vec![3; 8])),
+            "save-target-invalid",
+            "{}",
+            target.display()
+        );
+    }
+    assert_eq!(h.files(), before);
+    assert_eq!(h.ui.count(UiMethod::Toast), 0);
+    assert_eq!(h.state().shots.len(), 1);
+    let entry = h.state().editors.get(id).unwrap();
+    assert!(entry.dirty);
+    assert!(entry.saved.is_none());
+}
+
+#[test]
+fn save_failure_keeps_editor_open() {
+    let h = harness(PermissionState::Granted);
+    let id = h.dirty_editor(5);
+    let folder = h.pictures();
+    std::fs::remove_dir_all(&folder).unwrap();
+    std::fs::write(&folder, b"not a folder").unwrap();
+    let before = h.files_outside_app_data();
+    assert_eq!(
+        code(h.export("editor-1", Some(export_meta("save", 1)), vec![3; 8])),
+        "save-failed"
+    );
+    assert_eq!(h.files_outside_app_data(), before);
+    assert_eq!(h.ui.count(UiMethod::CloseEditor), 0);
+    assert_eq!(h.ui.count(UiMethod::Toast), 1);
+    let entry = h.state().editors.get(id).unwrap();
+    assert!(entry.dirty);
+    assert!(entry.saved.is_none());
+    assert_eq!(
+        h.export("editor-1", Some(export_meta("copy", 1)), vec![3; 8]),
+        Ok(json!({"kind": "copied"}))
+    );
+}
+
+#[test]
+fn one_export_runs_per_editor_and_a_closed_editor_gets_no_file() {
+    let h = harness(PermissionState::Granted);
+    let id = h.dirty_editor(5);
+    h.open_editor(6);
+    let chosen = h.dir.path().join("chosen");
+    std::fs::create_dir_all(&chosen).unwrap();
+    h.dialogs.set_target(Some(chosen.join("out.png")));
+    let export = |window: &WebviewWindow<MockRuntime>| {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            HeaderName::from_static("x-glintshot-meta"),
+            HeaderValue::from_str(&export_meta("copy", 1).to_string()).unwrap(),
+        );
+        send(
+            window,
+            "editor_export",
+            InvokeBody::Raw(vec![3; 8]),
+            headers,
+        )
+        .map(|body| body.deserialize::<Value>().unwrap())
+    };
+    let same = h.windows["editor-1"].clone();
+    let other = h.windows["editor-2"].clone();
+    let app = h.app.handle().clone();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&seen);
+    h.dialogs.while_open(move || {
+        let second = export(&same);
+        let elsewhere = export(&other);
+        editor_windows::on_destroyed(&app, id);
+        *sink.lock().unwrap() = vec![second, elsewhere];
+    });
+    let before = h.files_outside_app_data();
+    assert_eq!(
+        code(h.export("editor-1", Some(export_meta("saveAs", 1)), vec![3; 8])),
+        "not-found"
+    );
+    let seen = seen.lock().unwrap().clone();
+    assert_eq!(seen[0].clone().unwrap_err()["code"], json!("invalid-input"));
+    assert_eq!(seen[1], Ok(json!({"kind": "copied"})));
+    assert_eq!(h.files_outside_app_data(), before);
+    assert_eq!(h.clipboard.writes().len(), 1);
+}
+
+#[test]
+fn a_save_finished_later_from_a_toast_reaches_only_its_editor() {
+    let h = harness(PermissionState::Granted);
+    let mine = h.window_events("editor-1", "editor:saved");
+    let other = h.window_events("editor-2", "editor:saved");
+    let sink = SavedEvents::new(h.app.handle().clone());
+    sink.shot_saved(&EditorSaved {
+        editor: EditorId(1),
+        revision: 4,
+        file_name: "a.png".to_owned(),
+        clean: true,
+        close: false,
+    });
+    assert_eq!(
+        *mine.lock().unwrap(),
+        [json!({"revision": 4, "fileName": "a.png", "clean": true, "close": false})]
+    );
+    assert!(other.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_language_change_reaches_an_editor_window() {
+    let h = harness(PermissionState::Granted);
+    h.open_editor(5);
+    let changes = h.window_events("editor-1", "settings:changed");
+    let view = h
+        .invoke(
+            "settings",
+            "settings_update",
+            json!({"patch": {"op": "setLanguage", "value": "tr"}}),
+        )
+        .unwrap();
+    assert_eq!(*changes.lock().unwrap(), [view]);
+    let info = h.invoke("editor-1", "app_info", json!({})).unwrap();
+    assert_eq!(info["locale"], json!("tr"));
+    assert_eq!(info["windowLabel"], json!("editor-1"));
+    assert_eq!(
+        h.invoke(
+            "editor-1",
+            "report_frontend_error",
+            json!({"code": "error.internal", "where": "editor"})
+        ),
+        Ok(Value::Null)
+    );
+}
+
+#[test]
+fn an_editor_page_picks_an_image_and_remembers_its_tool() {
+    let h = harness(PermissionState::Granted);
+    let id = h.open_editor(5);
+    let window = h.windows["editor-1"].clone();
+    let png = encoded_image(ImageFormat::Png);
+    h.shell.set_image(Some(h.image_file("a.png", &png)));
+    assert_eq!(pick_image(&window, json!({})), Ok(png.clone()));
+    assert_eq!(h.shell.calls(), ["pick_image:editor-1"]);
+    assert_eq!(
+        pick_image(&h.windows["editor-2"], json!({})).unwrap_err()["code"],
+        json!("not-found")
+    );
+    assert_eq!(
+        pick_image(&h.windows["settings"], json!({})).unwrap_err()["code"],
+        json!("invalid-input")
+    );
+
+    let args = json!({"toolState": {"tool": "crop", "color": "#112233", "stroke": "thick"}});
+    assert_eq!(
+        h.invoke("editor-1", "remember_tool_state", args.clone()),
+        Ok(Value::Null)
+    );
+    let last = h.state().app_state.snapshot().last_tool.unwrap();
+    assert_eq!(last.color.as_str(), "#112233");
+    assert_eq!(
+        code(h.invoke("settings", "remember_tool_state", args)),
+        "invalid-input"
+    );
+
+    let app = h.app.handle().clone();
+    h.shell
+        .while_picking(move || editor_windows::on_destroyed(&app, id));
+    assert_eq!(
+        pick_image(&window, json!({})).unwrap_err()["code"],
+        json!("not-found")
+    );
+    assert_eq!(h.shell.calls().len(), 2);
+    h.start_capture();
+    assert_eq!(h.pick_image(json!({})), Ok(png));
+}
+
+#[test]
+fn the_pixels_route_serves_the_rgba_of_a_shot_until_it_is_gone() {
+    let h = harness(PermissionState::Granted);
+    let id = h.open_editor(5);
+    let request = |uri: &str| {
+        Request::builder()
+            .method(Method::GET)
+            .uri(uri)
+            .header("origin", "tauri://localhost")
+            .body(Vec::new())
+            .unwrap()
+    };
+    let app = h.app.handle();
+    let served = serve(app, &request("glintshot://localhost/shot/5/pixels"));
+    assert_eq!(served.status(), StatusCode::OK);
+    assert_eq!(served.body(), &[7; 8]);
+    assert_eq!(served.headers()["content-type"], "application/octet-stream");
+    assert_eq!(served.headers()["x-glintshot-width"], "2");
+    assert_eq!(served.headers()["x-glintshot-height"], "1");
+    assert_eq!(served.headers()["cache-control"], "no-store");
+    assert_eq!(
+        served.headers()["access-control-allow-origin"],
+        "tauri://localhost"
+    );
+    let foreign = Request::builder()
+        .method(Method::GET)
+        .uri("glintshot://localhost/shot/5/pixels")
+        .header("origin", "https://example.com")
+        .body(Vec::new())
+        .unwrap();
+    assert!(
+        !serve(app, &foreign)
+            .headers()
+            .contains_key("access-control-allow-origin")
+    );
+    for uri in [
+        "glintshot://localhost/shot/6/pixels",
+        "glintshot://localhost/shot/5/pixels/",
+        "glintshot://localhost/shot/5/pixels?x=1",
+        "glintshot://localhost/shot/05x/pixels",
+        "glintshot://localhost/shot//pixels",
+    ] {
+        assert_eq!(
+            serve(app, &request(uri)).status(),
+            StatusCode::NOT_FOUND,
+            "{uri}"
+        );
+    }
+    h.state().shots.release(ShotId(5), ShotHolder::Card);
+    editor_windows::on_destroyed(app, id);
+    assert_eq!(
+        serve(app, &request("glintshot://localhost/shot/5/pixels")).status(),
+        StatusCode::NOT_FOUND
+    );
 }

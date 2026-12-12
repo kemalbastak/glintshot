@@ -153,6 +153,16 @@ pub fn save_image(fs: &dyn FsPort, req: &SaveRequest<'_>) -> Result<SaveOutcome,
     save_to(fs, req, &SaveTarget::Configured)
 }
 
+fn pattern_stem(pattern: &str, ctx: &FilenameContext<'_>, ext: &str) -> String {
+    let reserve = format!(" ({MAX_COLLISION_SUFFIX}).{ext}").chars().count();
+    sanitize_stem(&render_pattern(pattern, ctx), reserve)
+}
+
+pub fn planned_file_name(pattern: &str, ctx: &FilenameContext<'_>, format: ImageFormat) -> String {
+    let ext = format.extension();
+    file_name(&pattern_stem(pattern, ctx, ext), 1, ext)
+}
+
 fn save_into(
     fs: &dyn FsPort,
     req: &SaveRequest<'_>,
@@ -161,8 +171,7 @@ fn save_into(
     let (folder, used_fallback) = resolve_folder(fs, folder, req.default_folder)?;
     let bytes = encoded(req, req.format)?;
     let ext = req.format.extension();
-    let reserve = format!(" ({MAX_COLLISION_SUFFIX}).{ext}").chars().count();
-    let stem = sanitize_stem(&render_pattern(req.pattern, &req.ctx), reserve);
+    let stem = pattern_stem(req.pattern, &req.ctx, ext);
     let (file_name, path) = write_unique(fs, &folder, &stem, ext, &bytes, false)?;
     tracing::info!(bytes = bytes.len(), used_fallback, "saved");
     Ok(SaveOutcome {

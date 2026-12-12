@@ -25,6 +25,15 @@ pub const RUST_KEYS: &[&str] = &[
     "window.onboarding",
     "dialog.startupFailed.title",
     "dialog.startupFailed.body",
+    "dialog.unsaved.title",
+    "dialog.unsaved.body",
+    "dialog.unsaved.save",
+    "dialog.unsaved.discard",
+    "dialog.unsaved.cancel",
+    "dialog.quit.title",
+    "dialog.quit.body",
+    "dialog.quit.confirm",
+    "dialog.quit.cancel",
 ];
 
 pub fn catalog(locale: Locale) -> Result<Catalog, I18nError> {

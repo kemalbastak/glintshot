@@ -6,6 +6,7 @@ use glintshot_core::capture::export::ExportError;
 use glintshot_core::errors::PlatformError;
 use glintshot_core::fs_port::FsError;
 use glintshot_core::post_capture::PostCaptureError;
+use glintshot_core::save::SaveError;
 use glintshot_core::settings::SettingsError;
 use glintshot_core::system::AutostartError;
 use glintshot_core::ui_port::UiError;
@@ -32,11 +33,13 @@ pub enum ErrorCode {
     DialogCancelled,
     Unsupported,
     ImageInvalid,
+    SaveTargetInvalid,
+    LimitReached,
     Internal,
 }
 
 impl ErrorCode {
-    pub const ALL: [ErrorCode; 16] = [
+    pub const ALL: [ErrorCode; 18] = [
         Self::InvalidInput,
         Self::NotFound,
         Self::CaptureInactive,
@@ -52,6 +55,8 @@ impl ErrorCode {
         Self::DialogCancelled,
         Self::Unsupported,
         Self::ImageInvalid,
+        Self::SaveTargetInvalid,
+        Self::LimitReached,
         Self::Internal,
     ];
 
@@ -72,6 +77,8 @@ impl ErrorCode {
             Self::DialogCancelled => "error.dialog-cancelled",
             Self::Unsupported => "error.unsupported",
             Self::ImageInvalid => "error.image-invalid",
+            Self::SaveTargetInvalid => "error.save-target-invalid",
+            Self::LimitReached => "error.limit-reached",
             Self::Internal => "error.internal",
         }
     }
@@ -154,7 +161,11 @@ impl From<PostCaptureError> for CommandError {
         match error {
             PostCaptureError::UnknownShot { .. } => Self::new(ErrorCode::NotFound),
             PostCaptureError::Clipboard(_) => Self::new(ErrorCode::ClipboardFailed),
+            PostCaptureError::Save(SaveError::TargetInvalid) => {
+                Self::new(ErrorCode::SaveTargetInvalid)
+            }
             PostCaptureError::Save(_) => Self::new(ErrorCode::SaveFailed),
+            PostCaptureError::EditorLimit => Self::new(ErrorCode::LimitReached),
             PostCaptureError::Encode(_) => Self::new(ErrorCode::CaptureFailed),
             other @ (PostCaptureError::Sound(_)
             | PostCaptureError::Recents(_)
@@ -207,7 +218,6 @@ impl From<DriverError> for CommandError {
 #[cfg(test)]
 mod tests {
     use glintshot_core::clipboard::ClipboardError;
-    use glintshot_core::save::SaveError;
 
     use super::*;
 
@@ -259,6 +269,14 @@ mod tests {
         assert_eq!(
             CommandError::from(PostCaptureError::Save(SaveError::FolderUnavailable)).code,
             ErrorCode::SaveFailed
+        );
+        assert_eq!(
+            CommandError::from(PostCaptureError::Save(SaveError::TargetInvalid)),
+            CommandError::new(ErrorCode::SaveTargetInvalid)
+        );
+        assert_eq!(
+            CommandError::from(PostCaptureError::EditorLimit),
+            CommandError::new(ErrorCode::LimitReached)
         );
         assert_eq!(
             CommandError::from(PostCaptureError::Clipboard(ClipboardError::Unavailable)).code,

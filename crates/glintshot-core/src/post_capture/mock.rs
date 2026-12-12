@@ -1,11 +1,12 @@
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
-use super::{AfterCapture, PostCaptureDeps, PostCaptureService};
+use super::{AfterCapture, EditorSaved, PostCaptureDeps, PostCaptureService, SavedSink};
 use crate::app_state::AppStateStore;
 use crate::capture::layout_cell::LayoutCell;
 use crate::capture::mock::DriverMocks;
 use crate::clipboard::mock::MockClipboard;
+use crate::editor::EditorRegistry;
 use crate::fs_port::mock::MockFs;
 use crate::geometry::MonitorLayout;
 use crate::recents::RecentsStore;
@@ -16,7 +17,32 @@ pub const PICTURES_DIR: &str = "/Users/me/Pictures";
 pub const DEFAULT_FOLDER: &str = "/Users/me/Pictures/Glintshot";
 pub const RECENTS_DIR: &str = "/data/recents";
 
+#[derive(Debug, Default)]
+pub struct MockSavedSink {
+    calls: Mutex<Vec<EditorSaved>>,
+}
+
+impl MockSavedSink {
+    pub fn calls(&self) -> Vec<EditorSaved> {
+        self.calls
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+}
+
+impl SavedSink for MockSavedSink {
+    fn shot_saved(&self, saved: &EditorSaved) {
+        self.calls
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(saved.clone());
+    }
+}
+
 pub struct PostCaptureMocks {
+    pub editors: Arc<EditorRegistry>,
+    pub saved: Arc<MockSavedSink>,
     pub fs: Arc<MockFs>,
     pub clipboard: Arc<MockClipboard>,
     pub sound: Arc<MockSound>,
@@ -55,7 +81,11 @@ impl PostCaptureMocks {
         let recents = Arc::new(recents);
         let clipboard = Arc::new(MockClipboard::default());
         let sound = Arc::new(MockSound::default());
+        let editors = Arc::new(EditorRegistry::new());
+        let saved = Arc::new(MockSavedSink::default());
         let deps = PostCaptureDeps {
+            editors: Arc::clone(&editors),
+            saved: saved.clone(),
             clipboard: clipboard.clone(),
             sound: sound.clone(),
             ui: driver.ui.clone(),
@@ -72,6 +102,8 @@ impl PostCaptureMocks {
             default_folder: PathBuf::from(DEFAULT_FOLDER),
         };
         Self {
+            editors,
+            saved,
             fs,
             clipboard,
             sound,

@@ -23,6 +23,11 @@ const COMMANDS: &[&str] = &[
     "onboarding_restart",
     "app_info",
     "report_frontend_error",
+    "editor_open",
+    "editor_painted",
+    "editor_dirty",
+    "editor_export",
+    "editor_close",
 ];
 
 fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {

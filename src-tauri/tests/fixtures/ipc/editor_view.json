@@ -1,0 +1,34 @@
+[
+  {
+    "editorId": 2,
+    "height": 680,
+    "platform": "macos",
+    "scale": 2.0,
+    "shotId": 7,
+    "title": "Glintshot 2026-12-11 at 09.30.00.png",
+    "tools": {
+      "color": "#F2B544",
+      "fontSizePt": 18,
+      "mosaicIntensity": 6,
+      "rememberLastTool": true,
+      "saveRetina2x": true,
+      "stroke": "medium",
+      "tool": null,
+      "toolKeys": {
+        "arrow": "A",
+        "crop": "C",
+        "ellipse": "E",
+        "highlighter": "H",
+        "image": "I",
+        "line": "L",
+        "mosaic": "M",
+        "pen": "P",
+        "rect": "R",
+        "select": "V",
+        "step": "N",
+        "text": "T"
+      }
+    },
+    "width": 1120
+  }
+]

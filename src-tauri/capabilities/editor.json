@@ -1,0 +1,19 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "editor",
+  "windows": ["editor-*"],
+  "platforms": ["macOS", "windows"],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "allow-editor-open",
+    "allow-editor-painted",
+    "allow-editor-dirty",
+    "allow-editor-export",
+    "allow-editor-close",
+    "allow-insert-image-pick",
+    "allow-remember-tool-state",
+    "allow-app-info",
+    "allow-report-frontend-error"
+  ]
+}

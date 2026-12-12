@@ -5,6 +5,7 @@ pub const SPAN_OVERLAY_SHOW: &str = "overlay_show";
 pub const SPAN_EXPORT: &str = "export";
 pub const SPAN_CLIPBOARD_WRITE: &str = "clipboard_write";
 pub const SPAN_SAVE: &str = "save";
+pub const SPAN_EDITOR_OPEN: &str = "editor_open";
 pub const SPAN_MAIN_THREAD: &str = "main_thread";
 pub const MAIN_THREAD_BUDGET_MS: u64 = 16;
 
@@ -27,6 +28,11 @@ pub(crate) fn timed_main_thread<R>(op: &'static str, body: impl FnOnce() -> R) -
 
 pub fn record_export(export_ms: u32) {
     let span = tracing::info_span!(SPAN_EXPORT, export_ms);
+    let _entered = span.enter();
+}
+
+pub fn record_editor_open(editor_open_ms: u64) {
+    let span = tracing::info_span!(SPAN_EDITOR_OPEN, editor_open_ms);
     let _entered = span.enter();
 }
 
@@ -101,6 +107,12 @@ mod tests {
             .unwrap_or_else(|| panic!("no warning in {over}"));
         assert!(warning.contains("WARN"), "{warning}");
         assert!(warning.contains("main_thread_ms=17"), "{warning}");
+    }
+
+    #[test]
+    fn editor_open_span_carries_duration() {
+        let ((), trace) = capture_trace(|| record_editor_open(120));
+        assert!(trace.contains("editor_open{editor_open_ms=120}"), "{trace}");
     }
 
     #[test]

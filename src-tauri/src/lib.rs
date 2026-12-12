@@ -5,16 +5,19 @@ pub mod card_page;
 pub mod commands;
 pub mod dialogs;
 pub mod dto;
+pub mod editor_windows;
 pub mod error;
 pub mod events;
 pub mod hotkeys;
 pub mod i18n;
 pub mod logging;
 pub mod main_thread;
+pub mod navigation;
 pub mod overlay_renewal;
 pub mod paths;
 pub mod platform;
 pub mod protocol;
+pub mod quit;
 pub mod scheduler;
 pub mod setup;
 pub mod tray;
@@ -35,10 +38,15 @@ pub struct TestDeps {
 pub fn run() -> anyhow::Result<()> {
     build_app(tauri::Builder::default(), None)
         .build(tauri::generate_context!())?
-        .run(|app, event| {
-            if let RunEvent::Exit = event {
-                setup::on_exit(app);
+        .run(|app, event| match event {
+            RunEvent::ExitRequested {
+                code: None, api, ..
+            } => {
+                api.prevent_exit();
+                quit::request_quit(app);
             }
+            RunEvent::Exit => setup::on_exit(app),
+            _ => {}
         });
     Ok(())
 }

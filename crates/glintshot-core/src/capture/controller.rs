@@ -168,6 +168,7 @@ pub enum ToastKey {
     SaveFolderFallback,
     SettingsReset,
     ImageInvalid,
+    TooManyEditors,
 }
 
 impl ToastKey {
@@ -181,6 +182,7 @@ impl ToastKey {
             Self::SaveFolderFallback => "toast.saveFolderFallback",
             Self::SettingsReset => "toast.settingsReset",
             Self::ImageInvalid => "toast.imageInvalid",
+            Self::TooManyEditors => "toast.tooManyEditors",
         }
     }
 }
@@ -1576,5 +1578,6 @@ mod tests {
         assert_eq!(ToastKey::DisplayChanged.i18n_key(), "toast.displayChanged");
         assert_eq!(ToastKey::TooLarge.i18n_key(), "toast.tooLarge");
         assert_eq!(ToastKey::ImageInvalid.i18n_key(), "toast.imageInvalid");
+        assert_eq!(ToastKey::TooManyEditors.i18n_key(), "toast.tooManyEditors");
     }
 }

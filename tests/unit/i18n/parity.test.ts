@@ -19,6 +19,8 @@ const errorCodes = [
   'dialog-cancelled',
   'unsupported',
   'image-invalid',
+  'save-target-invalid',
+  'limit-reached',
   'internal',
 ];
 
@@ -44,6 +46,8 @@ const rustKeys = [
   'window.onboarding',
   'dialog.startupFailed.title',
   'dialog.startupFailed.body',
+  ...['title', 'body', 'save', 'discard', 'cancel'].map((k) => `dialog.unsaved.${k}`),
+  ...['title', 'body', 'confirm', 'cancel'].map((k) => `dialog.quit.${k}`),
 ];
 
 const settingsGeneral = [
@@ -124,6 +128,7 @@ const inventory = [
     'saveFolderFallback',
     'settingsReset',
     'imageInvalid',
+    'tooManyEditors',
     'action.chooseFolder',
     'dismiss',
   ].map((t) => `toast.${t}`),

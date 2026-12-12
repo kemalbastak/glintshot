@@ -9,7 +9,7 @@ use glintshot_core::filename::validate_pattern;
 use glintshot_core::geometry::{LogicalRect, MonitorId, MonitorInfo};
 use glintshot_core::i18n::{Locale, native_name, resolve};
 use glintshot_core::image_ops::ImageFormat;
-use glintshot_core::post_capture::CardAction;
+use glintshot_core::post_capture::{CardAction, EditorSaved};
 use glintshot_core::settings::{
     HexColor, LanguagePref, Platform, Settings, SettingsPatch, StrokeWidth, encode,
 };
@@ -328,6 +328,7 @@ pub enum CardActionView {
     Save,
     Copy,
     Close,
+    Edit,
 }
 
 impl From<CardActionView> for CardAction {
@@ -336,6 +337,7 @@ impl From<CardActionView> for CardAction {
             CardActionView::Save => Self::Save,
             CardActionView::Copy => Self::Copy,
             CardActionView::Close => Self::Close,
+            CardActionView::Edit => Self::Edit,
         }
     }
 }
@@ -498,6 +500,86 @@ pub struct AppInfoView {
     pub window_label: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditorView {
+    pub editor_id: u32,
+    pub shot_id: u64,
+    pub width: u32,
+    pub height: u32,
+    pub scale: f64,
+    pub title: String,
+    pub tools: ToolDefaultsView,
+    pub platform: &'static str,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum EditorExportView {
+    Copied,
+    #[serde(rename_all = "camelCase")]
+    Saved {
+        file_name: String,
+        clean: bool,
+        close: bool,
+    },
+}
+
+impl From<EditorSaved> for EditorExportView {
+    fn from(saved: EditorSaved) -> Self {
+        Self::Saved {
+            file_name: saved.file_name,
+            clean: saved.clean,
+            close: saved.close,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum EditorExportActionView {
+    Copy,
+    Save,
+    SaveAs,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EditorExportMetaView {
+    pub width: u32,
+    pub height: u32,
+    pub scale: f64,
+    pub revision: u64,
+    pub action: EditorExportActionView,
+    pub then_close: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditorSaveRequestedEvent {
+    pub then_close: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditorSavedEvent {
+    pub revision: u64,
+    pub file_name: String,
+    pub clean: bool,
+    pub close: bool,
+}
+
+impl From<&EditorSaved> for EditorSavedEvent {
+    fn from(saved: &EditorSaved) -> Self {
+        Self {
+            revision: saved.revision,
+            file_name: saved.file_name.clone(),
+            clean: saved.clean,
+            close: saved.close,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum FrontendContext {
@@ -505,6 +587,7 @@ pub enum FrontendContext {
     QuickCard,
     Settings,
     Onboarding,
+    Editor,
 }
 
 #[cfg(test)]

@@ -12,7 +12,7 @@ use glintshot_core::system::AppIdentity;
 use tauri::ipc::{InvokeBody, Request};
 use tauri::{Manager, Runtime, WebviewWindow};
 
-use super::{Arg, CommandResult, app_state, blocking, require_overlay, shell};
+use super::{Arg, CommandResult, WindowKind, app_state, blocking, caller, require_overlay, shell};
 use crate::dto::{FinishOutcomeView, SelectionClaimedEvent, ToolStateView};
 use crate::error::{CommandError, ErrorCode};
 use crate::events::{EventName, broadcast};
@@ -193,7 +193,12 @@ pub async fn remember_tool_state<R: Runtime>(
     window: WebviewWindow<R>,
     tool_state: Arg<ToolStateView>,
 ) -> CommandResult<()> {
-    require_overlay(&window)?;
+    if !matches!(
+        caller(&window)?,
+        WindowKind::Overlay(_) | WindowKind::Editor(_)
+    ) {
+        return Err(CommandError::invalid_input());
+    }
     let tool = tool_state.get()?.parse()?;
     let state = app_state(window.app_handle())?;
     if !state.settings.get().editor.remember_last_tool

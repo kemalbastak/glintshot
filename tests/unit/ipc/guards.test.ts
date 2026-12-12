@@ -4,6 +4,9 @@ import {
   eventGuards,
   isAppInfoView,
   isCommandErrorView,
+  isEditorExportMetaView,
+  isEditorExportView,
+  isEditorView,
   isFinishMetaView,
   isFinishOutcomeView,
   isPermissionView,
@@ -147,6 +150,28 @@ const validEvents: Record<EventName, unknown> = {
   'toast:hide': { id: 9 },
   'settings:changed': settingsView,
   'permission:changed': permission,
+  'editor:save-requested': { thenClose: true },
+  'editor:saved': { revision: 12, fileName: 'a.png', clean: false, close: true },
+};
+
+const editorView = {
+  editorId: 2,
+  shotId: 7,
+  width: 1120,
+  height: 680,
+  scale: 2,
+  title: 'Glintshot 2026-12-11 at 09.30.00.png',
+  tools: captureBegin.tools,
+  platform: 'macos',
+};
+const editorSaved = { kind: 'saved', fileName: 'a.png', clean: true, close: false };
+const editorExportMeta = {
+  width: 1120,
+  height: 680,
+  scale: 2,
+  revision: 12,
+  action: 'saveAs',
+  thenClose: false,
 };
 
 const validResults: Record<CommandName, unknown> = {
@@ -174,6 +199,11 @@ const validResults: Record<CommandName, unknown> = {
   onboarding_restart: null,
   app_info: { version: '0.1.0', platform: 'macos', locale: 'en', windowLabel: 'settings' },
   report_frontend_error: null,
+  editor_open: editorView,
+  editor_painted: null,
+  editor_dirty: null,
+  editor_export: editorSaved,
+  editor_close: null,
 };
 
 function without(value: Record<string, unknown>, key: string): Record<string, unknown> {
@@ -286,7 +316,66 @@ describe('dto guards', () => {
     expect(isFinishMetaView(without(meta, 'action'))).toBe(false);
   });
 
+  it('EditorView is exact and carries the tool defaults', () => {
+    expect(isEditorView(editorView)).toBe(true);
+    expect(isEditorView({ ...editorView, scale: 1.5 })).toBe(true);
+    expect(isEditorView({ ...editorView, path: '/Users/me/a.png' })).toBe(false);
+    expect(isEditorView(without(editorView, 'title'))).toBe(false);
+    for (const change of [
+      { editorId: -1 },
+      { shotId: 1.5 },
+      { width: 0 },
+      { height: 0 },
+      { scale: 0 },
+      { scale: Number.NaN },
+      { title: 7 },
+      { platform: 'linux' },
+      { tools: { ...captureBegin.tools, color: 'gold' } },
+    ]) {
+      expect(isEditorView({ ...editorView, ...change }), JSON.stringify(change)).toBe(false);
+    }
+  });
+
+  it('EditorExportView is copied or saved with its flags', () => {
+    expect(isEditorExportView({ kind: 'copied' })).toBe(true);
+    expect(isEditorExportView(editorSaved)).toBe(true);
+    expect(isEditorExportView({ kind: 'copied', fileName: 'a.png' })).toBe(false);
+    expect(isEditorExportView({ ...editorSaved, kind: 'pinned' })).toBe(false);
+    expect(isEditorExportView({ ...editorSaved, clean: 1 })).toBe(false);
+    expect(isEditorExportView({ ...editorSaved, path: '/Users/me/a.png' })).toBe(false);
+    for (const key of ['fileName', 'clean', 'close']) {
+      expect(isEditorExportView(without(editorSaved, key)), key).toBe(false);
+    }
+  });
+
+  it('EditorExportMetaView matches the strict Rust header shape', () => {
+    expect(isEditorExportMetaView(editorExportMeta)).toBe(true);
+    for (const action of ['copy', 'save']) {
+      expect(isEditorExportMetaView({ ...editorExportMeta, action })).toBe(true);
+    }
+    for (const change of [
+      { action: 'pin' },
+      { width: 0 },
+      { height: 16385 },
+      { scale: 0 },
+      { scale: Number.POSITIVE_INFINITY },
+      { revision: -1 },
+      { revision: 1.5 },
+      { thenClose: 'yes' },
+      { path: '../../etc/passwd' },
+    ]) {
+      const invalid = { ...editorExportMeta, ...change };
+      expect(isEditorExportMetaView(invalid), JSON.stringify(change)).toBe(false);
+    }
+    for (const key of Object.keys(editorExportMeta)) {
+      expect(isEditorExportMetaView(without(editorExportMeta, key)), key).toBe(false);
+    }
+  });
+
   it('CommandErrorView requires a known code and string params', () => {
+    for (const code of ['save-target-invalid', 'limit-reached']) {
+      expect(isCommandErrorView({ code, messageKey: `error.${code}`, params: {} })).toBe(true);
+    }
     const error = { code: 'save-failed', messageKey: 'error.save-failed', params: { folder: 'x' } };
     expect(isCommandErrorView(error)).toBe(true);
     expect(isCommandErrorView({ ...error, code: 'boom' })).toBe(false);
@@ -296,6 +385,7 @@ describe('dto guards', () => {
 
   it('ToastView and ToastResultView follow their unions', () => {
     expect(isToastView({ ...toast, action: null })).toBe(true);
+    expect(isToastView({ ...toast, key: 'toast.tooManyEditors', action: null })).toBe(true);
     expect(isToastView({ ...toast, key: 'toast.unknown' })).toBe(false);
     expect(isToastView({ ...toast, action: { id: 'chooseFolder' } })).toBe(false);
     expect(isToastResultView({ kind: 'cancelled' })).toBe(true);

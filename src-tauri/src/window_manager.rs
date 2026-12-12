@@ -8,6 +8,7 @@ use glintshot_core::capture::CaptureId;
 use glintshot_core::capture::controller::{CloseReason, OverlayMode};
 use glintshot_core::capture::frame_cache::FrameMeta;
 use glintshot_core::capture::window_list::WindowTarget;
+use glintshot_core::editor::EditorEntry;
 use glintshot_core::errors::PlatformError;
 use glintshot_core::geometry::{
     DesktopSpace, LogicalRect, LogicalSize, MonitorId, MonitorInfo, MonitorLayout, TopologyDiff,
@@ -15,9 +16,10 @@ use glintshot_core::geometry::{
 };
 use glintshot_core::quick_card::{CARD_MARGIN, CARD_SIZE, QuickCardView};
 use glintshot_core::settings::{Platform, Settings};
-use glintshot_core::shots::ShotId;
+use glintshot_core::shots::{EditorId, Shot, ShotId};
 use glintshot_core::ui_port::{ToastId, ToastSpec, UiError, UiPort};
 use glintshot_platform::{MainThreadRunner, current_platform, on_main};
+use tauri::window::Color;
 use tauri::{
     AppHandle, Manager, Runtime, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
@@ -29,8 +31,12 @@ use crate::dto::{
     ToastHideEvent, ToastView, ToolDefaultsView, close_reason_name, overlay_mode_name,
     platform_name, windows_on,
 };
+use crate::editor_windows::{
+    EDITOR_PREFIX, editor_label, editor_window_size, on_close_requested, on_destroyed,
+};
 use crate::events::{EventName, emit_to};
 use crate::main_thread::TauriMainThread;
+use crate::navigation::editor_guard;
 use crate::overlay_renewal::{OverlayRenewal, RENEWAL_DELAY, RenewalTicket};
 use crate::scheduler::run_blocking;
 use crate::{managed_state, platform, tray};
@@ -41,8 +47,10 @@ pub const ONBOARDING_LABEL: &str = "onboarding";
 const OVERLAY_PREFIX: &str = "overlay-";
 const DOCK_WINDOWS: [&str; 2] = [SETTINGS_LABEL, ONBOARDING_LABEL];
 const WINDOW_TITLE: &str = "Glintshot";
-const IMAGE_FILTER: &str = "PNG, JPEG, WebP";
-const IMAGE_EXTENSIONS: [&str; 4] = ["png", "jpg", "jpeg", "webp"];
+pub(crate) const IMAGE_FILTER: &str = "PNG, JPEG, WebP";
+pub(crate) const IMAGE_EXTENSIONS: [&str; 4] = ["png", "jpg", "jpeg", "webp"];
+const EDITOR_URL: &str = "windows/editor/index.html";
+const SURFACE_CANVAS: Color = Color(0x14, 0x15, 0x19, 0xff);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OverlayShowStrategy {
@@ -257,7 +265,7 @@ fn missing(label: String) -> UiError {
     UiError::WindowMissing { label }
 }
 
-fn chosen_path(
+pub(crate) fn chosen_path(
     operation: &'static str,
     chosen: Option<FilePath>,
 ) -> Result<Option<PathBuf>, UiError> {
@@ -272,7 +280,7 @@ fn chosen_path(
 
 type Answer<T> = Box<dyn FnOnce(T) + Send>;
 
-fn ask_on_main<T: Send + 'static>(
+pub(crate) fn ask_on_main<T: Send + 'static>(
     runner: &dyn MainThreadRunner,
     operation: &'static str,
     wanted: StillWanted,
@@ -687,11 +695,15 @@ fn usable_area(monitor: &MonitorInfo) -> LogicalRect {
     monitor.work_area.unwrap_or(monitor.logical)
 }
 
-fn sync_dock<R: Runtime>(app: &AppHandle<R>, closing: &str) {
-    let visible = DOCK_WINDOWS
-        .iter()
-        .filter(|label| **label != closing)
-        .any(|label| app.get_webview_window(label).is_some());
+pub fn needs_dock<'a>(open: impl IntoIterator<Item = &'a str>, closing: &str) -> bool {
+    open.into_iter()
+        .filter(|label| *label != closing)
+        .any(|label| DOCK_WINDOWS.contains(&label) || label.starts_with(EDITOR_PREFIX))
+}
+
+pub(crate) fn sync_dock<R: Runtime>(app: &AppHandle<R>, closing: &str) {
+    let windows = app.webview_windows();
+    let visible = needs_dock(windows.keys().map(String::as_str), closing);
     platform::set_dock_visible(app, visible);
 }
 
@@ -873,6 +885,59 @@ impl<R: Runtime> UiPort for WindowManager<R> {
 
     fn refresh_tray(&self) -> Result<(), UiError> {
         tray::rebuild(&self.app)
+    }
+
+    fn open_editor(&self, entry: &EditorEntry, shot: &Shot) -> Result<(), UiError> {
+        let id = entry.id;
+        let page_opened = managed_state(&self.app)
+            .map(|state| {
+                let now = state.platform.clock.monotonic_ms();
+                Arc::clone(&state.editor_pages.page(id, now).opened)
+            })
+            .unwrap_or_default();
+        let (size, min_size) = editor_window_size(shot.logical_size(), self.primary_work_area());
+        let window = WebviewWindowBuilder::new(
+            &self.app,
+            editor_label(id),
+            WebviewUrl::App(EDITOR_URL.into()),
+        )
+        .title(&entry.title)
+        .inner_size(size.width, size.height)
+        .min_inner_size(min_size.width, min_size.height)
+        .center()
+        .content_protected(true)
+        .background_color(SURFACE_CANVAS)
+        .disable_drag_drop_handler()
+        .browser_accelerator_keys(false)
+        .on_navigation(editor_guard(page_opened))
+        .build()
+        .map_err(tauri_failed("create_editor"))?;
+        let app = self.app.clone();
+        window.on_window_event(move |event| match event {
+            WindowEvent::CloseRequested { api, .. } => on_close_requested(&app, id, api),
+            WindowEvent::Destroyed => on_destroyed(&app, id),
+            _ => {}
+        });
+        platform::set_dock_visible(&self.app, true);
+        window.set_focus().map_err(tauri_failed("focus_editor"))
+    }
+
+    fn focus_editor(&self, id: EditorId) -> Result<(), UiError> {
+        let label = editor_label(id);
+        let window = self.window(&label).ok_or_else(|| missing(label))?;
+        window.unminimize().map_err(tauri_failed("show_editor"))?;
+        window.set_focus().map_err(tauri_failed("focus_editor"))
+    }
+
+    fn close_editor(&self, id: EditorId) -> Result<(), UiError> {
+        let Some(window) = self.window(&editor_label(id)) else {
+            on_destroyed(&self.app, id);
+            return Ok(());
+        };
+        self.on_main("close_editor", move || {
+            platform::end_sheet(&window)?;
+            window.destroy().map_err(tauri_failed("destroy_editor"))
+        })
     }
 }
 
@@ -1400,6 +1465,37 @@ mod tests {
         assert_eq!(
             manager.pick_image("overlay-1", Box::new(|| false)),
             Ok(None)
+        );
+    }
+
+    #[test]
+    fn the_dock_icon_shows_while_an_editor_settings_or_onboarding_is_open() {
+        let background = ["quick-card", "overlay-1"];
+        assert!(!needs_dock(background, ""));
+        for label in ["settings", "onboarding", "editor-1", "editor-12"] {
+            let open = [background[0], background[1], label];
+            assert!(needs_dock(open, ""), "{label}");
+            assert!(needs_dock(open, "quick-card"), "{label}");
+            assert!(!needs_dock(open, label), "{label}");
+        }
+        assert!(needs_dock(["editor-1", "editor-2"], "editor-1"));
+        assert!(needs_dock(["editor-1", "settings"], "editor-1"));
+        assert!(!needs_dock(["editor-1", "quick-card"], "editor-1"));
+    }
+
+    #[test]
+    fn the_editor_window_background_is_the_canvas_token() {
+        let tokens = include_str!("../../src/styles/tokens.css");
+        let hex = tokens
+            .split("--surface-canvas:")
+            .nth(1)
+            .and_then(|rest| rest.split(';').next())
+            .map(|value| value.trim().trim_start_matches('#').to_owned())
+            .unwrap();
+        let channel = |at: usize| u8::from_str_radix(&hex[at..at + 2], 16).unwrap();
+        assert_eq!(
+            SURFACE_CANVAS,
+            Color(channel(0), channel(2), channel(4), 0xff)
         );
     }
 

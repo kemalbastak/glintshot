@@ -6,8 +6,10 @@ use crate::capture::CaptureId;
 use crate::capture::controller::{CloseReason, OverlayMode};
 use crate::capture::frame_cache::FrameMeta;
 use crate::capture::window_list::WindowTarget;
+use crate::editor::EditorEntry;
 use crate::geometry::{MonitorId, MonitorInfo, MonitorLayout, TopologyDiff};
 use crate::quick_card::QuickCardView;
+use crate::shots::{EditorId, Shot, ShotId};
 use crate::spans::timed_main_thread;
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -27,6 +29,9 @@ pub enum UiMethod {
     Toast,
     CloseToast,
     RefreshTray,
+    OpenEditor,
+    FocusEditor,
+    CloseEditor,
 }
 
 impl UiMethod {
@@ -43,6 +48,9 @@ impl UiMethod {
             Self::Toast => "toast",
             Self::CloseToast => "close_toast",
             Self::RefreshTray => "refresh_tray",
+            Self::OpenEditor => "open_editor",
+            Self::FocusEditor => "focus_editor",
+            Self::CloseEditor => "close_editor",
         }
     }
 }
@@ -83,6 +91,16 @@ pub enum UiCall {
         id: ToastId,
     },
     RefreshTray,
+    OpenEditor {
+        id: EditorId,
+        shot: ShotId,
+    },
+    FocusEditor {
+        id: EditorId,
+    },
+    CloseEditor {
+        id: EditorId,
+    },
 }
 
 impl UiCall {
@@ -99,6 +117,9 @@ impl UiCall {
             Self::Toast { .. } => UiMethod::Toast,
             Self::CloseToast { .. } => UiMethod::CloseToast,
             Self::RefreshTray => UiMethod::RefreshTray,
+            Self::OpenEditor { .. } => UiMethod::OpenEditor,
+            Self::FocusEditor { .. } => UiMethod::FocusEditor,
+            Self::CloseEditor { .. } => UiMethod::CloseEditor,
         }
     }
 }
@@ -275,6 +296,21 @@ impl UiPort for MockUi {
 
     fn refresh_tray(&self) -> Result<(), UiError> {
         self.record(UiCall::RefreshTray)
+    }
+
+    fn open_editor(&self, entry: &EditorEntry, shot: &Shot) -> Result<(), UiError> {
+        self.record(UiCall::OpenEditor {
+            id: entry.id,
+            shot: shot.id,
+        })
+    }
+
+    fn focus_editor(&self, id: EditorId) -> Result<(), UiError> {
+        self.record(UiCall::FocusEditor { id })
+    }
+
+    fn close_editor(&self, id: EditorId) -> Result<(), UiError> {
+        self.record(UiCall::CloseEditor { id })
     }
 }
 
