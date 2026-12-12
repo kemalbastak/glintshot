@@ -10,11 +10,11 @@ use glintshot_core::capture::frame_cache::FrameMeta;
 use glintshot_core::capture::window_list::WindowTarget;
 use glintshot_core::errors::PlatformError;
 use glintshot_core::geometry::{
-    LogicalPoint, LogicalRect, LogicalSize, MonitorId, MonitorInfo, MonitorLayout, TopologyDiff,
-    overlay_window_frame, place_quick_card,
+    DesktopSpace, LogicalRect, LogicalSize, MonitorId, MonitorInfo, MonitorLayout, TopologyDiff,
+    monitor_at_desktop, overlay_window_frame, place_quick_card,
 };
 use glintshot_core::quick_card::{CARD_MARGIN, CARD_SIZE, QuickCardView};
-use glintshot_core::settings::Settings;
+use glintshot_core::settings::{Platform, Settings};
 use glintshot_core::shots::ShotId;
 use glintshot_core::ui_port::{ToastId, ToastSpec, UiError, UiPort};
 use glintshot_platform::{current_platform, on_main};
@@ -122,10 +122,19 @@ pub fn overlay_label(id: MonitorId) -> String {
     format!("{OVERLAY_PREFIX}{}", id.0)
 }
 
-pub fn logical_cursor(x: f64, y: f64, scale: f64) -> LogicalPoint {
-    LogicalPoint {
-        x: x / scale,
-        y: y / scale,
+pub fn monitor_under_cursor(
+    layout: &MonitorLayout,
+    x: f64,
+    y: f64,
+    platform: Platform,
+) -> Option<MonitorId> {
+    match platform {
+        Platform::MacOs => {
+            let primary = layout.monitors().iter().find(|m| m.is_primary)?;
+            let scale = primary.scale.get();
+            monitor_at_desktop(layout, x / scale, y / scale, DesktopSpace::Points)
+        }
+        Platform::Windows => monitor_at_desktop(layout, x, y, DesktopSpace::Pixels),
     }
 }
 
@@ -757,15 +766,7 @@ impl<R: Runtime> UiPort for WindowManager<R> {
                 return None;
             }
         };
-        let scale = match self.app.monitor_from_point(cursor.x, cursor.y) {
-            Ok(Some(monitor)) => monitor.scale_factor(),
-            Ok(None) => return None,
-            Err(error) => {
-                tracing::warn!(code = "monitor_from_point_failed", error = %error);
-                return None;
-            }
-        };
-        layout.monitor_at(logical_cursor(cursor.x, cursor.y, scale))
+        monitor_under_cursor(layout, cursor.x, cursor.y, current_platform())
     }
 
     fn open_onboarding(&self) -> Result<(), UiError> {
@@ -917,19 +918,58 @@ mod tests {
     }
 
     #[test]
-    fn physical_cursor_maps_to_the_logical_monitor() {
-        let layout = layout_of(vec![
+    fn the_cursor_is_found_on_every_display_of_a_mixed_layout() {
+        let mut above = monitor(4, -1512.0, 1512.0, 982.0, 2.0);
+        above.logical.y = -982.0;
+        let retina_primary = layout_of(vec![
             monitor(1, 0.0, 1728.0, 1117.0, 2.0),
             monitor(2, 1728.0, 1920.0, 1080.0, 1.0),
+            monitor(3, -1920.0, 1920.0, 1080.0, 1.0),
+            above,
         ]);
-        assert_eq!(
-            layout.monitor_at(logical_cursor(200.0, 100.0, 2.0)),
-            Some(MonitorId(1))
-        );
-        assert_eq!(
-            layout.monitor_at(logical_cursor(1800.0, 10.0, 1.0)),
-            Some(MonitorId(2))
-        );
+        let plain_primary = layout_of(vec![
+            monitor(1, 1920.0, 1728.0, 1117.0, 2.0),
+            monitor(2, 0.0, 1920.0, 1080.0, 1.0),
+        ]);
+        let macos_cursor = |scale: f64, x: f64, y: f64| (x * scale, y * scale);
+        let cases = [
+            (&retina_primary, macos_cursor(2.0, 200.0, 100.0), Some(1)),
+            (&retina_primary, macos_cursor(2.0, 1000.0, 300.0), Some(1)),
+            (&retina_primary, macos_cursor(2.0, 1800.0, 10.0), Some(2)),
+            (&retina_primary, macos_cursor(2.0, 3600.0, 1000.0), Some(2)),
+            (&retina_primary, macos_cursor(2.0, -10.0, 500.0), Some(3)),
+            (&retina_primary, macos_cursor(2.0, -10.0, -10.0), Some(4)),
+            (&retina_primary, macos_cursor(2.0, 5000.0, 10.0), None),
+            (&plain_primary, macos_cursor(1.0, 1919.0, 10.0), Some(2)),
+            (&plain_primary, macos_cursor(1.0, 1930.0, 10.0), Some(1)),
+            (&plain_primary, macos_cursor(1.0, 3600.0, 1100.0), Some(1)),
+        ];
+        for (layout, (x, y), expected) in cases {
+            assert_eq!(
+                monitor_under_cursor(layout, x, y, Platform::MacOs),
+                expected.map(MonitorId),
+                "{x},{y}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_windows_cursor_is_looked_up_in_pixels() {
+        let layout = layout_of(vec![
+            monitor(1, 0.0, 1920.0, 1080.0, 2.0),
+            monitor(2, 3840.0, 1920.0, 1080.0, 1.0),
+        ]);
+        for (x, y, expected) in [
+            (3839.0, 2159.0, Some(1)),
+            (3840.0, 10.0, Some(2)),
+            (3840.0, 1080.0, None),
+        ] {
+            assert_eq!(
+                monitor_under_cursor(&layout, x, y, Platform::Windows),
+                expected.map(MonitorId),
+                "{x},{y}"
+            );
+        }
     }
 
     fn size(width: f64, height: f64) -> LogicalSize {
