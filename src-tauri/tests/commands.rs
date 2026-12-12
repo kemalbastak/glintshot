@@ -2708,6 +2708,98 @@ fn discard_closes_without_second_prompt() {
     assert!(asked.lock().unwrap().is_empty());
 }
 
+fn busy_probe(
+    h: &Harness,
+    id: EditorId,
+) -> (Arc<Mutex<Vec<bool>>>, impl Fn() + Send + Sync + use<>) {
+    let editors = Arc::clone(&h.state().editors);
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&seen);
+    let probe = move || {
+        let busy = matches!(editors.request_close(id), CloseDecision::Busy);
+        sink.lock().unwrap().push(busy);
+    };
+    (seen, probe)
+}
+
+#[test]
+fn a_close_request_while_discard_is_carried_out_is_busy() {
+    let h = harness(PermissionState::Granted);
+    let id = h.dirty_editor(5);
+    let (seen, probe) = busy_probe(&h, id);
+    h.ui.set_hook(UiMethod::CloseEditor, Arc::new(probe));
+    h.dialogs.choose(CloseChoice::Discard);
+    assert_eq!(
+        h.invoke("editor-1", "editor_close", json!({})),
+        Ok(Value::Null)
+    );
+    assert_eq!(*seen.lock().unwrap(), [true]);
+    assert_eq!(h.dialogs.calls().len(), 1);
+    assert_eq!(h.ui.count(UiMethod::CloseEditor), 1);
+}
+
+#[test]
+fn a_close_request_while_save_is_requested_is_busy_and_free_afterwards() {
+    let h = harness(PermissionState::Granted);
+    let id = h.dirty_editor(5);
+    let (seen, probe) = busy_probe(&h, id);
+    h.windows["editor-1"].listen("editor:save-requested", move |_| probe());
+    h.dialogs.choose(CloseChoice::Save);
+    assert_eq!(
+        h.invoke("editor-1", "editor_close", json!({})),
+        Ok(Value::Null)
+    );
+    assert_eq!(*seen.lock().unwrap(), [true]);
+    assert_eq!(h.dialogs.calls().len(), 1);
+    assert_eq!(h.ui.count(UiMethod::CloseEditor), 0);
+    assert!(h.state().editors.set_dirty(id, 2, false));
+    assert_eq!(
+        h.invoke("editor-1", "editor_close", json!({})),
+        Ok(Value::Null)
+    );
+    assert_eq!(h.ui.count(UiMethod::CloseEditor), 1);
+    assert_eq!(h.dialogs.calls().len(), 1);
+}
+
+#[test]
+fn a_failed_or_panicking_discard_leaves_an_editor_that_can_be_closed() {
+    let h = harness(PermissionState::Granted);
+    let id = h.dirty_editor(5);
+    h.dialogs.choose(CloseChoice::Discard);
+    h.ui.set_fail(UiMethod::CloseEditor, true);
+    assert_eq!(
+        h.invoke("editor-1", "editor_close", json!({})),
+        Ok(Value::Null)
+    );
+    assert!(matches!(
+        h.state().editors.request_close(id),
+        CloseDecision::Prompt(_)
+    ));
+
+    h.ui.set_fail(UiMethod::CloseEditor, false);
+    h.ui.set_hook(UiMethod::CloseEditor, Arc::new(|| panic!("close failed")));
+    assert_eq!(
+        code(h.invoke("editor-1", "editor_close", json!({}))),
+        "internal"
+    );
+    assert!(matches!(
+        h.state().editors.request_close(id),
+        CloseDecision::Prompt(_)
+    ));
+    assert!(matches!(
+        h.state().editors.request_quit(),
+        QuitDecision::Prompt { dirty: 1, .. }
+    ));
+
+    h.ui.set_hook(UiMethod::CloseEditor, Arc::new(|| {}));
+    assert_eq!(
+        h.invoke("editor-1", "editor_close", json!({})),
+        Ok(Value::Null)
+    );
+    assert_eq!(h.ui.count(UiMethod::CloseEditor), 3);
+    assert_eq!(h.dialogs.calls().len(), 3);
+}
+
 #[test]
 fn cancelling_the_close_prompt_keeps_the_dirty_editor() {
     let h = harness(PermissionState::Granted);

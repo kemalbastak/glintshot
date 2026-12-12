@@ -160,7 +160,6 @@ pub fn prompt_close<R: Runtime>(app: &AppHandle<R>, id: EditorId, guard: PromptG
     };
     let label = editor_label(id);
     let choice = dialogs.unsaved(&label, &entry.title);
-    drop(guard);
     let done = match choice {
         CloseChoice::Save => emit_to(
             app,
@@ -174,6 +173,7 @@ pub fn prompt_close<R: Runtime>(app: &AppHandle<R>, id: EditorId, guard: PromptG
     if let Err(error) = done {
         tracing::warn!(code = "editor_close_choice_failed", editor = id.0, error = %error);
     }
+    drop(guard);
 }
 
 pub fn close<R: Runtime>(app: &AppHandle<R>, id: EditorId) -> Result<(), CommandError> {
