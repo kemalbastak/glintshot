@@ -74,6 +74,7 @@ export function settingsView(
     settings: settingsJson(general),
     resolvedLocale: 'en',
     systemLanguageName: 'English',
+    saveFolderParent: '~/Pictures/',
     saveFolderName: 'Glintshot',
     permission: { screenRecording: 'granted', requestedThisSession: false },
     launchError: null,

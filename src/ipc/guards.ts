@@ -337,6 +337,7 @@ export const isSettingsView = exact<SettingsView>({
   settings: isSettingsJsonV1,
   resolvedLocale: isLocale,
   systemLanguageName: isString,
+  saveFolderParent: isString,
   saveFolderName: isString,
   permission: isPermissionView,
   launchError: nullable(isCommandErrorView),

@@ -41,8 +41,13 @@ pub fn settings_view<R: Runtime>(
         state.platform.permissions.screen_recording(),
         tracker(app)?.requested(),
     );
+    let home = app.path().home_dir();
+    if let Err(error) = &home {
+        tracing::warn!(code = "home_dir_unavailable", error = %error);
+    }
     SettingsView::new(
         &state.settings.get(),
+        home.as_deref().ok(),
         locale,
         i18n::system_locale().as_deref(),
         permission,

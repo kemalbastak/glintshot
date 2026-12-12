@@ -84,8 +84,19 @@ async function chooseFolder(): Promise<void> {
 
     <SettingsSection :title="t('settings.general.saving')">
       <SettingsRow :label="t('settings.general.location')" :error="folderError">
-        <span class="general__folder" data-test="folder" :title="view.saveFolderName">
-          {{ view.saveFolderName }}
+        <span class="general__folder">
+          <span class="general__folder-full" data-test="folder-full">{{
+            general.save.folder
+          }}</span>
+          <span
+            class="general__folder-short"
+            data-test="folder"
+            aria-hidden="true"
+            :title="general.save.folder"
+          >
+            <span class="general__folder-parent">{{ view.saveFolderParent }}</span>
+            <span class="general__folder-name">{{ view.saveFolderName }}</span>
+          </span>
         </span>
         <Button @click="chooseFolder">{{ t('common.change') }}</Button>
       </SettingsRow>
@@ -154,11 +165,34 @@ async function chooseFolder(): Promise<void> {
 }
 
 .general__folder {
+  position: relative;
   min-inline-size: 0;
-  overflow: hidden;
+  max-inline-size: 50%;
   color: var(--text-secondary);
   font-size: 13px;
+}
+
+.general__folder-full {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  overflow-wrap: anywhere;
+}
+
+.general__folder-short {
+  display: flex;
+}
+
+.general__folder-parent,
+.general__folder-name {
+  overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: pre;
+}
+
+.general__folder-name {
+  flex-shrink: 0;
+  max-inline-size: 100%;
 }
 </style>

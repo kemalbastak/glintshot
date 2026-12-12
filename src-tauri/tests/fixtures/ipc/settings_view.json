@@ -7,6 +7,7 @@
     },
     "resolvedLocale": "en",
     "saveFolderName": "Glintshot",
+    "saveFolderParent": "~/Pictures/",
     "settings": {
       "clipboard": {
         "enabled": true,
@@ -122,6 +123,7 @@
     },
     "resolvedLocale": "tr",
     "saveFolderName": "Glintshot",
+    "saveFolderParent": "/Users/me/Pictures/",
     "settings": {
       "clipboard": {
         "enabled": true,

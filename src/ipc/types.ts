@@ -121,6 +121,7 @@ export interface SettingsView {
   settings: SettingsJsonV1;
   resolvedLocale: 'en' | 'tr';
   systemLanguageName: string;
+  saveFolderParent: string;
   saveFolderName: string;
   permission: PermissionView;
   launchError: CommandErrorView | null;

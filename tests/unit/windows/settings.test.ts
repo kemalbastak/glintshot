@@ -98,8 +98,16 @@ describe('settings general tab', () => {
       language: 'system',
       pattern: 'Glintshot {date} {time}',
     });
-    expect(wrapper.get('[data-test="folder"]').text()).toBe('Glintshot');
+    expect(wrapper.get('[data-test="folder"]').text()).toBe('~/Pictures/Glintshot');
     expect(missingAccessibleNames(wrapper.element as Element)).toEqual([]);
+  });
+
+  it('gives the unabbreviated save folder on hover and to assistive technology', async () => {
+    await open(rustDefaults);
+    const shown = wrapper.get('[data-test="folder"]');
+    expect(shown.attributes('title')).toBe('/Users/me/Pictures/Glintshot');
+    expect(shown.attributes('aria-hidden')).toBe('true');
+    expect(wrapper.get('[data-test="folder-full"]').text()).toBe('/Users/me/Pictures/Glintshot');
   });
 
   it.each<[string, () => Promise<unknown>, SettingsPatchView]>([
@@ -263,7 +271,7 @@ describe('settings save folder', () => {
     await button('Change…').trigger('click');
     await flushPromises();
     expect(callsTo('pick_save_folder')).toHaveLength(1);
-    expect(wrapper.get('[data-test="folder"]').text()).toBe('Captures');
+    expect(wrapper.get('[data-test="folder"]').text()).toBe('~/Pictures/Captures');
   });
 
   it.each<[CommandErrorView['code'], string, string[]]>([
@@ -278,7 +286,7 @@ describe('settings save folder', () => {
     responses.pick_save_folder = reject({ code, messageKey, params: {} });
     await button('Change…').trigger('click');
     await flushPromises();
-    expect(wrapper.get('[data-test="folder"]').text()).toBe('Glintshot');
+    expect(wrapper.get('[data-test="folder"]').text()).toBe('~/Pictures/Glintshot');
     expect(alerts()).toEqual(shown);
   });
 
@@ -332,7 +340,7 @@ describe('settings window', () => {
     await open();
     events.broadcast('settings:changed', settingsView({ saveFolderName: 'Elsewhere' }));
     await flushPromises();
-    expect(wrapper.get('[data-test="folder"]').text()).toBe('Elsewhere');
+    expect(wrapper.get('[data-test="folder"]').text()).toBe('~/Pictures/Elsewhere');
   });
 
   it('explains when the settings cannot be loaded', async () => {

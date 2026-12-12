@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 
 use glintshot_core::app_state::{ToolId, ToolState};
 use glintshot_core::capture::controller::CloseReason;
@@ -309,12 +310,28 @@ impl PermissionView {
     }
 }
 
+fn abbreviated_folder(folder: &Path, home: Option<&Path>) -> (String, String) {
+    let inside_home = home.and_then(|home| folder.strip_prefix(home).ok());
+    let shown: PathBuf = inside_home
+        .map_or_else(|| folder.to_path_buf(), |rest| Path::new("~").join(rest))
+        .components()
+        .collect();
+    let name = shown
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let mut parent = shown.to_string_lossy().into_owned();
+    parent.truncate(parent.len().saturating_sub(name.len()));
+    (parent, name)
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SettingsView {
     pub settings: serde_json::Value,
     pub resolved_locale: &'static str,
     pub system_language_name: String,
+    pub save_folder_parent: String,
     pub save_folder_name: String,
     pub permission: PermissionView,
     pub launch_error: Option<CommandError>,
@@ -323,6 +340,7 @@ pub struct SettingsView {
 impl SettingsView {
     pub fn new(
         settings: &Settings,
+        home: Option<&Path>,
         locale: Locale,
         system_locale: Option<&str>,
         permission: PermissionView,
@@ -332,17 +350,14 @@ impl SettingsView {
         let json = serde_json::from_slice(&encoded)
             .map_err(|error| CommandError::internal("settings_view_failed", &error))?;
         let system = resolve(&LanguagePref::System, system_locale);
+        let (save_folder_parent, save_folder_name) =
+            abbreviated_folder(&settings.general.save.folder, home);
         Ok(Self {
             settings: json,
             resolved_locale: locale.tag(),
             system_language_name: native_name(system).to_owned(),
-            save_folder_name: settings
-                .general
-                .save
-                .folder
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_default(),
+            save_folder_parent,
+            save_folder_name,
             permission,
             launch_error: launch_error.map(CommandError::from),
         })
@@ -429,8 +444,6 @@ pub enum FrontendContext {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
-
     use glintshot_core::capture::controller::ToastKey;
     use glintshot_core::settings::HexColor;
     use glintshot_core::settings::StrokeWidth;
@@ -485,6 +498,33 @@ mod tests {
             serde_json::to_value(ToastHideEvent { id: 9 }).unwrap(),
             json!({"id": 9})
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_save_folder_is_abbreviated_only_inside_the_home_directory() {
+        let home = Some(Path::new("/Users/me"));
+        let cases = [
+            (
+                "/Users/me/Documents/Work/Shots",
+                home,
+                "~/Documents/Work/",
+                "Shots",
+            ),
+            ("/Users/me/Shots/", home, "~/", "Shots"),
+            ("/Users/me", home, "", "~"),
+            ("/Users/meryem/Shots", home, "/Users/meryem/", "Shots"),
+            ("/Volumes/Disk/Shots", home, "/Volumes/Disk/", "Shots"),
+            ("/Users/me/Shots", None, "/Users/me/", "Shots"),
+            ("/", home, "/", ""),
+        ];
+        for (folder, home, parent, name) in cases {
+            assert_eq!(
+                abbreviated_folder(Path::new(folder), home),
+                (parent.to_owned(), name.to_owned()),
+                "{folder}"
+            );
+        }
     }
 
     #[test]

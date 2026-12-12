@@ -939,6 +939,19 @@ fn pick_save_folder_persists_the_canonical_folder() {
 }
 
 #[test]
+fn settings_get_abbreviates_a_save_folder_in_the_home_directory() {
+    let h = harness(PermissionState::Granted);
+    let home = h.app.path().home_dir().unwrap();
+    h.state()
+        .settings
+        .set_save_folder(home.join("Work").join("Shots"))
+        .unwrap();
+    let view = h.invoke("settings", "settings_get", json!({})).unwrap();
+    assert_eq!(view["saveFolderParent"], json!("~/Work/"));
+    assert_eq!(view["saveFolderName"], json!("Shots"));
+}
+
+#[test]
 fn overlay_commands_drive_the_capture() {
     let h = harness(PermissionState::Granted);
     assert_eq!(

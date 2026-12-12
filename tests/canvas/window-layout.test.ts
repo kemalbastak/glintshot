@@ -65,6 +65,29 @@ describe('settings layout', () => {
     expect(smallTargets(document.body)).toEqual([]);
   });
 
+  it('shortens a long save folder path but shows its last folder and the row label', () => {
+    const view = settingsView({
+      saveFolderParent: `~/${'Documents/Clients/'.repeat(6)}`,
+      saveFolderName: 'Release screenshots',
+    });
+    const content = document.createElement('div');
+    content.style.width = '456px';
+    document.body.append(content);
+    mountInBrowser(GeneralTab, { view }, [createPinia(), createAppI18n('en')], content);
+    const folder = content.querySelector<HTMLElement>('[data-test="folder"]');
+    const parent = folder?.firstElementChild as HTMLElement;
+    const name = folder?.lastElementChild as HTMLElement;
+    const label = folder?.closest('.row')?.querySelector<HTMLElement>('.row__label');
+    expect(parent.scrollWidth).toBeGreaterThan(parent.clientWidth);
+    expect(name.textContent).toBe('Release screenshots');
+    expect(name.scrollWidth).toBeLessThanOrEqual(name.clientWidth);
+    expect(name.getBoundingClientRect().right).toBeLessThanOrEqual(
+      folder?.getBoundingClientRect().right ?? 0,
+    );
+    expect(label?.getBoundingClientRect().width).toBeGreaterThan(80);
+    expect(content.scrollWidth).toBeLessThanOrEqual(content.clientWidth);
+  });
+
   it('tab-order-focus-visible', async () => {
     settings();
     const reached: string[] = [];

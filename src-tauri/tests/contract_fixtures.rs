@@ -143,9 +143,18 @@ fn fixtures() -> BTreeMap<&'static str, Value> {
         (
             "settings_view",
             samples(&[
-                SettingsView::new(&settings, Locale::En, Some("en-US"), granted, None).unwrap(),
                 SettingsView::new(
                     &settings,
+                    Some(Path::new("/Users/me")),
+                    Locale::En,
+                    Some("en-US"),
+                    granted,
+                    None,
+                )
+                .unwrap(),
+                SettingsView::new(
+                    &settings,
+                    None,
                     Locale::Tr,
                     Some("tr-TR"),
                     not_granted,
@@ -353,6 +362,7 @@ fn settings_patch_fixture_parses_into_core_patches() {
 fn settings_view_reports_launch_error_as_autostart_failed() {
     let view = SettingsView::new(
         &settings(),
+        None,
         Locale::En,
         Some("tr-TR"),
         PermissionView::new(PermissionState::Granted, false),

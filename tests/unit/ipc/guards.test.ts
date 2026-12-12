@@ -114,6 +114,7 @@ const settingsView = {
   settings: settingsJson,
   resolvedLocale: 'tr',
   systemLanguageName: 'Türkçe',
+  saveFolderParent: '~/Pictures/',
   saveFolderName: 'Glintshot',
   permission,
   launchError: null,
