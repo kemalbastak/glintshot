@@ -527,12 +527,21 @@ impl Harness {
         seen
     }
 
-    fn open_editor(&self, shot: u64) -> EditorId {
+    fn open_editor_without_page(&self, shot: u64) -> EditorId {
         let shot = self.state().shots.get(self.insert_shot(shot)).unwrap();
         match editor_windows::open_from(self.app.handle(), shot).unwrap() {
             EditorOpened::Created(id) => id,
             EditorOpened::FocusedSame(id) => panic!("editor {} existed", id.0),
         }
+    }
+
+    fn open_editor(&self, shot: u64) -> EditorId {
+        let id = self.open_editor_without_page(shot);
+        let state = self.state();
+        state
+            .editor_pages
+            .open(id, state.platform.clock.monotonic_ms());
+        id
     }
 
     fn dirty_editor(&self, shot: u64) -> EditorId {
@@ -1726,7 +1735,7 @@ impl<S: tracing::Subscriber> Layer<S> for EditorOpenTimes {
 fn editor_spans_are_recorded(times: &ExportTimes, opens: &EditorOpenTimes) {
     let h = harness(PermissionState::Granted);
     let id = h.open_editor(5);
-    assert_eq!(h.state().editor_pages.page(id, 0).created_ms, 0);
+    assert_eq!(h.state().editor_pages.get(id).unwrap().created_ms, 0);
     h.clock.advance(4_242);
     let painted = |opens: &EditorOpenTimes| {
         let seen = opens.0.lock().unwrap();
@@ -2345,6 +2354,38 @@ fn export_meta(action: &str, revision: u64) -> Value {
 }
 
 #[test]
+fn editor_commands_answer_not_found_without_a_page_and_create_none() {
+    let h = harness(PermissionState::Granted);
+    let id = h.open_editor_without_page(5);
+    assert!(h.state().editors.set_dirty(id, 3, true));
+    let before = h.files();
+    assert_eq!(
+        code(h.invoke("editor-1", "editor_open", json!({}))),
+        "not-found"
+    );
+    assert_eq!(
+        code(h.invoke("editor-1", "editor_painted", json!({}))),
+        "not-found"
+    );
+    for action in ["copy", "save"] {
+        assert_eq!(
+            code(h.export("editor-1", Some(export_meta(action, 3)), vec![3; 8])),
+            "not-found"
+        );
+    }
+    assert!(h.state().editor_pages.get(id).is_none());
+    let entry = h.state().editors.get(id).unwrap();
+    assert_eq!((entry.revision, entry.dirty), (3, true));
+    assert!(
+        h.state()
+            .shots
+            .is_held_by(ShotId(5), ShotHolder::EditorLoading)
+    );
+    assert_eq!(h.files(), before);
+    assert!(h.clipboard.writes().is_empty());
+}
+
+#[test]
 fn editor_commands_reject_other_windows_unknown_editors_and_bad_input() {
     let h = harness(PermissionState::Granted);
     let id = h.open_editor(5);
@@ -2484,6 +2525,7 @@ fn edit_from_the_card_opens_an_editor_that_its_page_loads_and_paints() {
     );
     let id = EditorId(1);
     assert!(h.ui.calls().contains(&UiCall::OpenEditor { id, shot }));
+    h.state().editor_pages.open(id, 0);
     let shots = &h.state().shots;
     assert!(shots.is_held_by(shot, ShotHolder::Editor));
     assert!(shots.is_held_by(shot, ShotHolder::EditorLoading));
@@ -2566,7 +2608,7 @@ fn fifth_editor_is_refused_with_limit_reached_and_keeps_the_card() {
 fn editor_open_resets_revision() {
     let h = harness(PermissionState::Granted);
     let id = h.open_editor(5);
-    let page = h.state().editor_pages.page(id, 0);
+    let page = h.state().editor_pages.get(id).unwrap();
     assert!(!page.opened.load(Ordering::SeqCst));
     h.invoke("editor-1", "editor_open", json!({})).unwrap();
     assert!(page.opened.load(Ordering::SeqCst));
@@ -2592,8 +2634,7 @@ fn editor_open_resets_revision() {
     assert_eq!(stored(), (1, true));
 
     editor_windows::on_destroyed(h.app.handle(), id);
-    let fresh = h.state().editor_pages.page(id, 0);
-    assert!(!fresh.opened.load(Ordering::SeqCst));
+    assert!(h.state().editor_pages.get(id).is_none());
 }
 
 #[test]

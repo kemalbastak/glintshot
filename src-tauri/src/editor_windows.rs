@@ -98,13 +98,21 @@ pub struct EditorPages {
 }
 
 impl EditorPages {
-    pub fn page(&self, id: EditorId, now_ms: u64) -> Arc<EditorPage> {
+    pub fn open(&self, id: EditorId, now_ms: u64) -> Arc<EditorPage> {
         let mut pages = self.pages.lock().unwrap_or_else(PoisonError::into_inner);
         Arc::clone(
             pages
                 .entry(id)
                 .or_insert_with(|| Arc::new(EditorPage::new(now_ms))),
         )
+    }
+
+    pub fn get(&self, id: EditorId) -> Option<Arc<EditorPage>> {
+        self.pages
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&id)
+            .cloned()
     }
 
     pub fn remove(&self, id: EditorId) {
@@ -302,9 +310,15 @@ mod tests {
     #[test]
     fn one_export_runs_per_editor_until_its_slot_is_dropped() {
         let pages = EditorPages::default();
-        let page = pages.page(EditorId(1), 5);
-        let other = pages.page(EditorId(2), 6);
-        assert!(Arc::ptr_eq(&page, &pages.page(EditorId(1), 9)));
+        assert!(pages.get(EditorId(1)).is_none());
+        let page = pages.open(EditorId(1), 5);
+        let other = pages.open(EditorId(2), 6);
+        assert!(Arc::ptr_eq(&page, &pages.open(EditorId(1), 9)));
+        assert!(
+            pages
+                .get(EditorId(1))
+                .is_some_and(|found| Arc::ptr_eq(&page, &found))
+        );
         assert_eq!(page.created_ms, 5);
         let first = page.begin_export();
         assert!(first.is_some());
@@ -313,12 +327,13 @@ mod tests {
         drop(first);
         assert!(page.begin_export().is_some());
         pages.remove(EditorId(1));
-        assert!(!Arc::ptr_eq(&page, &pages.page(EditorId(1), 9)));
+        assert!(pages.get(EditorId(1)).is_none());
+        assert!(pages.get(EditorId(2)).is_some());
     }
 
     #[test]
     fn a_panicking_export_frees_its_slot() {
-        let page = EditorPages::default().page(EditorId(1), 0);
+        let page = EditorPages::default().open(EditorId(1), 0);
         let slot = page.begin_export().unwrap();
         let job = std::thread::spawn(move || {
             let _held = slot;

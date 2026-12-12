@@ -892,7 +892,7 @@ impl<R: Runtime> UiPort for WindowManager<R> {
         let page_opened = managed_state(&self.app)
             .map(|state| {
                 let now = state.platform.clock.monotonic_ms();
-                Arc::clone(&state.editor_pages.page(id, now).opened)
+                Arc::clone(&state.editor_pages.open(id, now).opened)
             })
             .unwrap_or_default();
         let (size, min_size) = editor_window_size(shot.logical_size(), self.primary_work_area());

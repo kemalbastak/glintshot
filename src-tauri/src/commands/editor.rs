@@ -28,16 +28,15 @@ pub async fn editor_open<R: Runtime>(window: WebviewWindow<R>) -> CommandResult<
     if state.shots.get(known.shot).is_none() {
         return Err(CommandError::not_found());
     }
+    let page = state
+        .editor_pages
+        .get(id)
+        .ok_or_else(CommandError::not_found)?;
     let entry = state
         .editors
         .page_opened(id)
         .ok_or_else(CommandError::not_found)?;
-    let now = state.platform.clock.monotonic_ms();
-    state
-        .editor_pages
-        .page(id, now)
-        .opened
-        .store(true, std::sync::atomic::Ordering::SeqCst);
+    page.opened.store(true, std::sync::atomic::Ordering::SeqCst);
     let last_tool = state.app_state.snapshot().last_tool;
     Ok(EditorView {
         editor_id: entry.id.0,
@@ -58,8 +57,12 @@ pub async fn editor_painted<R: Runtime>(window: WebviewWindow<R>) -> CommandResu
     if state.editors.get(id).is_none() {
         return Err(CommandError::not_found());
     }
+    let created = state
+        .editor_pages
+        .get(id)
+        .ok_or_else(CommandError::not_found)?
+        .created_ms;
     let now = state.platform.clock.monotonic_ms();
-    let created = state.editor_pages.page(id, now).created_ms;
     let post = Arc::clone(&state.post);
     let painted = blocking("editor_painted", move || post.editor_painted(id)).await?;
     if !painted {
@@ -184,9 +187,10 @@ pub async fn editor_export<R: Runtime>(
     let state = app_state(&app)?;
     let entry = state.editors.get(id).ok_or_else(CommandError::not_found)?;
     validate_editor_export(&meta, &entry)?;
-    let now = state.platform.clock.monotonic_ms();
-    let page = state.editor_pages.page(id, now);
-    let slot = page
+    let slot = state
+        .editor_pages
+        .get(id)
+        .ok_or_else(CommandError::not_found)?
         .begin_export()
         .ok_or_else(CommandError::invalid_input)?;
     if let Some(ms) = parse_export_ms(header(&request, EXPORT_MS_HEADER)) {
