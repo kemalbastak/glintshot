@@ -60,6 +60,8 @@ export {
 } from './box-handles';
 export type { Direction, Handle } from './box-handles';
 export { MIN_CROP_PX, applyCrop, clampCrop } from './crop';
+export { ZOOM_STEPS, fitViewport, panBy, toImage, toScreen, zoomAt, zoomStep } from './viewport';
+export type { ViewSize, Viewport } from './viewport';
 export { sameContent } from './fingerprint';
 export { hitShape, shapeBounds, shapeFrame } from './hit-test';
 export type { MeasureText } from './hit-test';

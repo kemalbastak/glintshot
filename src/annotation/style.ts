@@ -43,6 +43,8 @@ export const SELECTION_CHROME = Object.freeze({
   lineCssPx: 1.5,
 });
 
+export const CROP_DIM_COLOR = 'rgba(10, 11, 14, 0.55)';
+
 const hexColor = /^#[0-9a-fA-F]{6}$/;
 
 export function arrowHeadSize(strokeWidth: number): number {

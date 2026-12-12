@@ -2,6 +2,8 @@ import Konva from 'konva';
 import { isBaseShape, stepNumbers, type AnnotationDoc } from '../document';
 import { assertFrame, mosaicPatch, mosaicRect } from '../mosaic';
 import type { FramePixels, Shape, ShapeDraft, ShapeId, ShapePreview } from '../types';
+import type { Viewport } from '../viewport';
+import { LayerPlacement } from './layer-placement';
 import { createNode, nodeSpec, updateNode } from './nodes';
 
 export type { FramePixels } from '../types';
@@ -16,6 +18,7 @@ interface Entry {
 
 export class KonvaRenderer {
   private readonly layer: Konva.Layer;
+  private readonly placement: LayerPlacement;
   private readonly scale: number;
   private readonly entries = new Map<ShapeId, Entry>();
   private frameNode: Konva.Image | null = null;
@@ -28,7 +31,13 @@ export class KonvaRenderer {
       throw new RangeError(`scale ${opts.scale}`);
     }
     this.layer = layer;
+    this.placement = new LayerPlacement(layer);
     this.scale = opts.scale;
+  }
+
+  setViewport(v: Viewport | null): void {
+    this.placement.apply(v);
+    this.layer.batchDraw();
   }
 
   setFrame(source: CanvasImageSource, pixels: FramePixels): void {
