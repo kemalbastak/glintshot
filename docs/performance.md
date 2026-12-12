@@ -353,6 +353,52 @@ and restore it afterwards.
 | Desktop           | pending       | pending      | pending                      | pending                       |
 | Fullscreen Safari | pending       | pending      | pending                      | pending                       |
 
+## Spike S12: quit prompt for Dock Quit and log-out
+
+Status: **PENDING (manual)**. Question: does AppKit call an `applicationShouldTerminate:` that is added
+to tao's delegate class after the delegate was set? Pass rule: Dock Quit and log-out end the app at once
+when no editor has unsaved changes, both show the quit prompt when one has, and Cancel keeps the app
+running.
+
+Implemented path, read from the sources: `platform::install_should_terminate` runs once in `setup`. It
+adds `applicationShouldTerminate:` to the class of `NSApp.delegate` with `class_addMethod`, then sets the
+delegate to nil and to the same object again, because AppKit may remember which delegate methods exist.
+The method answers `NSTerminateNow` when no editor is dirty or the app state is missing. Otherwise it
+answers `NSTerminateCancel` and calls `request_quit`, which shows the prompt and ends the app with
+`app.exit(0)` after "Quit without saving". When the method cannot be added, the log holds
+`should_terminate_unavailable` and both paths end the app without a prompt. The tests cover the answer
+for each state of the editors and the prompt itself. They do not show that AppKit calls the method.
+
+Decision rule: if one case below fails, remove the method and record the known limitation
+`L-TERMINATE-PROMPT`. A handler that delays or cancels a log-out without unsaved changes is not
+acceptable.
+
+An editor opens from the Edit button of the quick card, which arrives with the editor page. Until then
+only the two cases without an editor can be run.
+
+1. Start the app as described under "All manual checks that are still open". Check that the log holds no
+   `should_terminate_unavailable` line.
+2. No editor: open Settings so that the Dock icon shows, right-click the icon and choose Quit. The app
+   must end at once.
+3. No editor: start the app again and log out from the Apple menu. The log-out must not wait for
+   Glintshot.
+4. Clean editor: capture an area, press Edit on the card and change nothing. Repeat steps 2 and 3. The
+   result must be the same.
+5. Dirty editor, Dock Quit: open an editor, draw a rectangle and choose Quit from the Dock icon. The
+   prompt "Quit Glintshot?" must name one image. Cancel must keep the app and the editor. Repeat and choose
+   "Quit without saving": the app must end.
+6. Dirty editor, log-out: with a rectangle drawn, log out from the Apple menu. The prompt must show and
+   macOS must report that Glintshot cancelled the log-out. Choose Cancel: the app and the editor must stay.
+   Log out again and choose "Quit without saving": the app must end. macOS does not go on with the
+   log-out by itself, because the first answer was a cancel; log out once more.
+7. Dirty editor, ⌘Q and tray Quit: both must show the same prompt once.
+
+| Case         | Dock Quit | Log-out |
+| ------------ | --------- | ------- |
+| No editor    | pending   | pending |
+| Clean editor | pending   | pending |
+| Dirty editor | pending   | pending |
+
 ## NFR-M1-1: hotkey to painted overlay
 
 Status: **pending (manual)**. The target is p95 ≤ 150 ms over 100 runs. The instrumentation exists: the
@@ -454,6 +500,7 @@ have or a person to judge the result.
 | FR-M1-19                                  | user  | The overlay covers the menu bar and the notch area, and the frozen frame lines up with the screen.                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | FR-M1-33                                  | user  | Save a capture with a mosaic and look at the saved PNG at full size: the covered pixels cannot be recovered.                                                                                                                                                                                                                                                                                                                                                                                                          |
 | FR-M1-34                                  | user  | Type `İ ı ş ğ`, a Japanese IME phrase and an emoji in the text tool and compare the overlay with the saved PNG.                                                                                                                                                                                                                                                                                                                                                                                                       |
+| S12 quit prompt, Dock Quit and log-out    | user  | Follow the steps under Spike S12.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | S10 file dialog on the overlay            | user  | Follow the steps under Spike S10.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | M-EDIT-KEYS                               | user  | Command-C, V, X, A and Z in the text-tool text area and in the file-name field in Settings; Command-W, M and H do nothing in an overlay; Command-A outside the text area selects no text.                                                                                                                                                                                                                                                                                                                             |
 | M-CARD-HOVER                              | user  | With TextEdit in front, hover the card (the 6 s timer pauses) and leave it (the timer resumes).                                                                                                                                                                                                                                                                                                                                                                                                                       |
