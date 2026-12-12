@@ -1,0 +1,108 @@
+# Glintshot
+
+Glintshot is a screenshot tool for macOS that lives in the menu bar. Press a shortcut, drag over the
+part of the screen you want, mark it up, and the result goes to the clipboard and a small preview card.
+It is version 0.1: the capture overlay, the drawing tools, saving, the quick card, Settings (General
+tab only) and the welcome window are in. The clipboard history and window capture come in later
+versions. See `docs/known-limitations.md` for what is missing.
+
+The default shortcut for Capture area is Command-Shift-D.
+
+## Build and run on macOS
+
+Run these two lines in every terminal that builds the app:
+
+```sh
+. "$HOME/.cargo/env"
+export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+```
+
+`DEVELOPER_DIR` is needed because the Command Line Tools linker does not match the newest macOS SDK, so
+linking fails without it. Pointing at the full Xcode app fixes that. The alternative is to keep the
+Command Line Tools and set `SDKROOT` to an older SDK, for example
+`export SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk`.
+
+Then:
+
+```sh
+pnpm install
+pnpm tauri dev
+```
+
+You need Node 24 (see `.node-version`), pnpm 10.6.2 and the Rust toolchain in `rust-toolchain.toml`
+(installed by rustup on first use).
+
+Other commands:
+
+| Command                                               | What it does                                                                   |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------ |
+| `pnpm build`                                          | Builds the web pages into `dist/`. Run it before any `cargo` command.          |
+| `pnpm test`                                           | Unit tests (Vitest). It also needs `cargo` on the path.                        |
+| `pnpm test:canvas`                                    | Drawing tests in WebKit. Run `pnpm exec playwright install webkit` once first. |
+| `pnpm lint`, `pnpm typecheck`                         | Lint and type check.                                                           |
+| `pnpm check:arch`                                     | Architecture checks. It also needs `cargo` on the path.                        |
+| `pnpm check:docs`                                     | Checks that `docs/known-limitations.md` has every entry.                       |
+| `cargo test -p glintshot-core --features mock`        | Core tests. Without `--features mock` the pipeline tests do not run.           |
+| `cargo test -p glintshot-platform`                    | Platform tests.                                                                |
+| `cargo test -p glintshot-app --features test-harness` | App tests.                                                                     |
+
+### Build an installable app
+
+```sh
+pnpm tauri build --bundles app,dmg
+```
+
+The result is in `target/release/bundle/`. The build is signed ad hoc (`signingIdentity` is `-`), so it
+needs no secrets. Two things that can go wrong on a Mac:
+
+- If bundling stops with `option -r not recognized`, a Python `xattr` is shadowing the system one. Run
+  `export PATH="/usr/bin:$PATH"` in that terminal and build again.
+- Making the dmg asks Finder for permission through AppleScript. In a terminal where you cannot answer
+  that prompt, set `CI=true` for the build; the dmg is then built without Finder.
+
+To test the permission flow with a stable signature, build with your own Apple Development identity:
+
+```sh
+APPLE_SIGNING_IDENTITY="<your Apple Development identity>" pnpm tauri build --debug
+```
+
+## Screen Recording permission
+
+macOS only lets an app capture the screen after you allow it under System Settings, Privacy and
+Security, Screen Recording. Glintshot asks the first time you capture. If you refuse, the welcome window
+explains how to turn it on and shows the status once you have. When you run from source, macOS attaches
+the permission to the program that started it (your terminal or the built app), and a rebuild can ask
+again.
+
+## Privacy
+
+Glintshot makes no network connections. There is no updater, no analytics and no remote content: fonts
+and icons are bundled, and the page security policy allows no remote address. The log files in
+`~/Library/Application Support/app.glintshot.Glintshot/logs` record identifiers, kinds, sizes and
+timings only, never image bytes, file contents or capture paths. The data folder is readable by you
+only. Captures are saved only where you choose, by default to a `Glintshot` folder in your Pictures
+folder.
+
+## Menu bar and Dock
+
+The product plan calls for no Dock icon and no app menu. Glintshot installs a small hidden app menu so
+that copy, paste, cut, select all and undo work in text fields. While the Dock icon is visible, because
+Settings or the welcome window is open, the macOS menu bar shows `Glintshot` and `Edit`. Command-W does
+not close those two windows; use the close button in the title bar.
+
+## Bundle identifier
+
+The bundle identifier `app.glintshot.Glintshot` (`src-tauri/tauri.conf.json`) is a placeholder, and the
+final one is not decided yet (open question 6). The data folder name above follows it.
+
+## License
+
+The license is undecided. There is no `LICENSE` file yet, and the crates are not published. See
+`docs/open-question-markers.md`.
+
+## More
+
+- `CONTRIBUTING.md`: how to work on the project.
+- `SECURITY.md`: how to report a security problem.
+- `docs/known-limitations.md`: what 0.1 does not do.
+- `docs/performance.md`: measurements and the manual checks that are still open.

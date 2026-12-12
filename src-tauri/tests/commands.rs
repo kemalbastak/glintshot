@@ -1,4 +1,4 @@
-#![cfg(feature = "test-harness")]
+#![cfg(all(feature = "test-harness", unix))]
 #![allow(clippy::unwrap_used, clippy::panic)]
 
 use std::collections::BTreeMap;

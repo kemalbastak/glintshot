@@ -113,17 +113,18 @@ capability at runtime per label with `Manager::add_capability`. The glob is acce
 `src-tauri/capabilities/overlay.json` keeps `"windows": ["overlay-*"]` and no fallback is applied.
 
 Method (2026-12-12, tauri 2.13.0, tauri-build 2.8.0): `build.rs` calls
-`tauri_build::try_build` with `AppManifest::new().commands(&COMMANDS)` for the 21 commands, and
+`tauri_build::try_build` with `AppManifest::new().commands(&COMMANDS)` for the 21 commands that existed
+then (23 now: `quick_card_ready` and `quick_card_hide` were added), and
 `tauri.conf.json` enables the four capability files through `app.security.capabilities`.
 
-| Check                                                                                                | Result                                                                                         |
-| ---------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| `cargo build` with the four capability files                                                         | accepted; every listed permission resolves                                                     |
-| `src-tauri/gen/schemas/acl-manifests.json` › `__app-acl__`                                           | 42 identifiers: `allow-<command-with-dashes>` and `deny-<command-with-dashes>` per command     |
-| `src-tauri/gen/schemas/capabilities.json` › `overlay.windows`                                        | `["overlay-*"]`                                                                                |
-| Runtime authority from `generate_context!(test = true)` under the mock runtime (`tests/commands.rs`) | `overlay-1` and `overlay-2` reach exactly the overlay commands; an unlisted label reaches none |
-| Real WKWebView, `overlay-1` (overlay harness below)                                                  | `app_info`, `overlay_ready`, `overlay_painted` and `overlay_finish` accepted                   |
-| Real WKWebView, `overlay-1`: `settings_get`, `quick_card_action`, `onboarding_close`                 | rejected, `Command … not allowed by ACL`                                                       |
+| Check                                                                                                | Result                                                                                                  |
+| ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `cargo build` with the four capability files                                                         | accepted; every listed permission resolves                                                              |
+| `src-tauri/gen/schemas/acl-manifests.json` › `__app-acl__`                                           | 42 identifiers then, 46 now: `allow-<command-with-dashes>` and `deny-<command-with-dashes>` per command |
+| `src-tauri/gen/schemas/capabilities.json` › `overlay.windows`                                        | `["overlay-*"]`                                                                                         |
+| Runtime authority from `generate_context!(test = true)` under the mock runtime (`tests/commands.rs`) | `overlay-1` and `overlay-2` reach exactly the overlay commands; an unlisted label reaches none          |
+| Real WKWebView, `overlay-1` (overlay harness below)                                                  | `app_info`, `overlay_ready`, `overlay_painted` and `overlay_finish` accepted                            |
+| Real WKWebView, `overlay-1`: `settings_get`, `quick_card_action`, `onboarding_close`                 | rejected, `Command … not allowed by ACL`                                                                |
 
 ## Overlay harness for S2, S3, S4 and S7 (2026-12-12)
 
@@ -317,13 +318,83 @@ Decision rule: if it fails, try `CGShieldingWindowLevel`.
 
 ## NFR-M1-1: hotkey to painted overlay
 
-Status: **pending, needs instrumentation first**. The target is p95 ≤ 150 ms over 100 runs. The app
-cannot report it today: no code opens the span `hotkey` (`crates/glintshot-core/src/spans.rs`), and
-`src-tauri/src/logging.rs` does not log span durations. S2 covers only the part after the capture.
+Status: **pending (manual)**. The target is p95 ≤ 150 ms over 100 runs. The instrumentation exists: the
+driver logs `hotkey_to_painted_ms` on the `overlay_painted` line
+(`crates/glintshot-core/src/capture/driver.rs:183`) when the first frame is painted. Read it from the log
+of a release build (`~/Library/Application Support/app.glintshot.Glintshot/logs`, files named
+`glintshot*`) while capturing with the real hotkey, the real capturer and the displays awake. No number
+is recorded yet. S2 covers only the part after the capture.
 
 | Runs    | p50 ms  | p95 ms  | Max ms  |
 | ------- | ------- | ------- | ------- |
 | pending | pending | pending | pending |
+
+## NFR-M1-2: capture of one monitor to memory
+
+Target: 80 ms on a 5K display (not available here); 42 ms on the dev display; 40 ms for the
+colour conversion of a synthetic 5K buffer.
+
+| Part                                              | Target    | Measured                              | Date       | Method                                                 |
+| ------------------------------------------------- | --------- | ------------------------------------- | ---------- | ------------------------------------------------------ |
+| Convert a synthetic 5K buffer, Display P3 to sRGB | 40 ms     | 3.63 ms (mean, interval 3.56 to 3.69) | 2026-12-12 | `cargo bench -p glintshot-core`, bench `p3_to_srgb_5k` |
+| Capture and convert, dev display (3456 × 2234)    | 42 ms p95 | pending (manual)                      |            | Spike S1 above: needs the Screen Recording permission  |
+| Capture and convert, 5K display                   | 80 ms     | pending (manual, owner: user)         |            | Spike S1 on a 5K display                               |
+
+## NFR-M1-3: confirm to PNG on the clipboard
+
+Target: p95 ≤ 200 ms over 20 runs for a 1920 × 1080 selection.
+
+| Part                          | Target   | Measured                                 | Date       | Method                                                                                                           |
+| ----------------------------- | -------- | ---------------------------------------- | ---------- | ---------------------------------------------------------------------------------------------------------------- |
+| Crop and encode PNG, 4K frame | none set | 23.07 ms (mean, interval 22.95 to 23.16) | 2026-12-12 | `cargo bench -p glintshot-core`, bench `crop_encode_png_4k`                                                      |
+| Crop and encode PNG, 5K frame | none set | 41.69 ms (mean, interval 41.36 to 41.84) | 2026-12-12 | `cargo bench -p glintshot-core`, bench `crop_encode_png_5k`                                                      |
+| Whole path, 1920 × 1080       | 200 ms   | pending (manual)                         |            | 20 real confirms, read `export_ms` of the `export` span and `main_thread_ms` of the clipboard write from the log |
+
+## NFR-M1-5: memory
+
+Target: 150 MB in total including the web view processes after 5 minutes idle, and the total within
+20 MB of that idle value after 10 captures.
+
+| Part                                        | Target | Measured                                                 | Date       | Method                           |
+| ------------------------------------------- | ------ | -------------------------------------------------------- | ---------- | -------------------------------- |
+| Idle, 5 minutes after launch                | 150 MB | 141.2 to 144.5 MB in six runs (harness, displays asleep) | 2026-12-12 | Spike S4, `footprint`            |
+| 10 finished captures, then 5 minutes        | +20 MB | +14.9, +2.0, +14.1 MB (harness, displays asleep)         | 2026-12-12 | Spike S4, after the card renewal |
+| Displays awake, real capturer and clipboard | both   | pending (manual); the real clipboard may add about 12 MB |            | Manual checks below              |
+
+## NFR-M1-6: cold start to the tray
+
+Target: 1 s from the start of the process to the tray being ready.
+
+Status: **pending (manual)**. The app logs `tray_ready_ms` on the `tray_ready` line
+(`src-tauri/src/setup.rs:66`). Read it from the log of the first start of a release build.
+
+| Runs    | p50 ms  | Max ms  |
+| ------- | ------- | ------- |
+| pending | pending | pending |
+
+## NFR-M1-7: installer size
+
+Target: 15 MB, and 25 MB for the universal macOS build. The universal build runs in CI only; the local
+Apple Silicon file is a lower bound.
+
+| Build                                | Target | Measured              | Date       | Method                                                       |
+| ------------------------------------ | ------ | --------------------- | ---------- | ------------------------------------------------------------ |
+| `Glintshot_0.1.0_aarch64.dmg`, local | 15 MB  | 6.10 MB (5.82 MiB)    | 2026-12-12 | `pnpm tauri build --bundles app,dmg`, then `pnpm check:size` |
+| Universal dmg                        | 25 MB  | pending (CI artifact) |            | `pnpm check:size` in the CI macOS job                        |
+
+The app bundle itself is 19.84 MiB.
+
+## Benchmarks
+
+`cargo bench -p glintshot-core --locked` on the dev Mac (Apple Silicon), 2026-12-12. Mean time with the
+confidence interval criterion reports. The frames are synthetic: 4K is 3840 × 2160, 5K is 5120 × 2880.
+
+| Bench                | Time                      |
+| -------------------- | ------------------------- |
+| `crop_encode_png_4k` | 23.07 ms (22.95 to 23.16) |
+| `crop_encode_png_5k` | 41.69 ms (41.36 to 41.84) |
+| `thumbnail_5k`       | 9.31 ms (9.23 to 9.36)    |
+| `p3_to_srgb_5k`      | 3.63 ms (3.56 to 3.69)    |
 
 ## Manual checks for the overlay
 
@@ -364,3 +435,33 @@ Start the app as described above.
 | FR-M1-12          | Revoke Screen Recording, press ⌘⇧D: onboarding appears; grant it: the status changes                      | pending |
 | FR-M1-8           | A click on a recent capture in the tray shows the card with that image                                    | pending |
 | M-EDIT-KEYS       | ⌘C, ⌘V, ⌘X, ⌘A and ⌘Z work in the file-name field in Settings                                             | pending |
+
+## All manual checks that are still open
+
+Nothing in this list has been run. The overlay checks need a release build started as described under
+"Manual checks for the overlay"; the app asks for Screen Recording permission the first time, so these
+are for a person at the Mac. Owner `user` means the check needs hardware the development Mac does not
+have or a person to judge the result.
+
+| Check                                     | Owner | Steps                                                                                                                                                                                                                     |
+| ----------------------------------------- | ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| S1 capture half                           | user  | Follow "How to finish S1" and fill the capture table.                                                                                                                                                                     |
+| M-SWATCH                                  | user  | Show a Display P3 colour swatch, capture it, paste into Preview, and compare the colour with the source. Apply the S1 decision rule if it differs.                                                                        |
+| S3 flash                                  | user  | 20 captures on a dark and on a light desktop; look for a white or empty flash when the overlay appears.                                                                                                                   |
+| S5 fullscreen apps                        | user  | Follow the steps under Spike S5 for Safari and Preview.                                                                                                                                                                   |
+| FR-M1-19                                  | user  | The overlay covers the menu bar and the notch area, and the frozen frame lines up with the screen.                                                                                                                        |
+| FR-M1-33                                  | user  | Save a capture with a mosaic and look at the saved PNG at full size: the covered pixels cannot be recovered.                                                                                                              |
+| FR-M1-34                                  | user  | Type `İ ı ş ğ`, a Japanese IME phrase and an emoji in the text tool and compare the overlay with the saved PNG.                                                                                                           |
+| M-EDIT-KEYS                               | user  | Command-C, V, X, A and Z in the text-tool text area and in the file-name field in Settings; Command-W, M and H do nothing in an overlay; Command-A outside the text area selects no text.                                 |
+| M-CARD-HOVER                              | user  | With TextEdit in front, hover the card (the 6 s timer pauses) and leave it (the timer resumes).                                                                                                                           |
+| M-PANEL-FRONT                             | user  | `Change…` in Settings opens the folder panel in front of all apps.                                                                                                                                                        |
+| D-M1-8                                    | user  | Two or three monitors, mixed scale, a monitor to the left of the main one, unplugging a monitor during a capture, 5K and 3x4K timings, an Intel Mac, macOS 13 to 15.                                                      |
+| Memory and latency, displays awake        | user  | Release build, real capturer, real clipboard. Idle for 5 minutes, then 10 captures, then 5 minutes; read `footprint`. The real clipboard may add about 12 MB. Read `hotkey_to_painted_ms` for NFR-M1-1 over 100 captures. |
+| No flicker after a renewal                | user  | 2 s after a capture, and after its card is gone, nothing flickers and the focus does not change.                                                                                                                          |
+| Tab order in the real WKWebView           | user  | Tab reaches every toolbar and popover control in the overlay, and every control in Settings and the welcome window.                                                                                                       |
+| Start with the displays asleep, then wake | user  | Start the app with the displays asleep, wake them, and capture.                                                                                                                                                           |
+| Card and toast on two displays            | user  | The card and toast hide correctly and appear on the monitor with the cursor.                                                                                                                                              |
+| Window sizes on a small display           | user  | Settings, the welcome window, the card and the toasts fit a small display.                                                                                                                                                |
+| Network                                   | user  | `nettop` or Little Snitch shows no outbound connection during a 10-minute session of capture, save and Settings.                                                                                                          |
+| One-hour idle soak                        | user  | CPU averaged at most 0.1 %, memory at most 150 MB. The 8-hour soak belongs to M5.                                                                                                                                         |
+| First-run Screen Recording flow           | user  | Start with a stable Apple Development identity (see `README.md`); revoke and grant the permission.                                                                                                                        |

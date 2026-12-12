@@ -1,0 +1,98 @@
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+
+const script = resolve(import.meta.dirname, '..', '..', 'scripts', 'check-known-limitations.mjs');
+const repoRoot = resolve(import.meta.dirname, '..', '..');
+
+const requiredIds = [
+  'E14.1-3',
+  'E14.1-11',
+  'E14.1-12',
+  'E14.2-4',
+  'E14.2-6',
+  ...Array.from({ length: 21 }, (_, index) => `E14.3-${index + 1}`),
+  'E14.4-1',
+  'E14.4-3',
+  'E14.4-5',
+  'L-R-M1-11',
+  'L-WIN-RUNTIME',
+  'L-HW-QA',
+  'L-SETTINGS-CMDW',
+];
+
+let root: string;
+
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), 'glintshot-limits-'));
+});
+
+afterEach(() => {
+  rmSync(root, { recursive: true, force: true });
+});
+
+function writeLimitations(content: string): void {
+  const target = join(root, 'docs', 'known-limitations.md');
+  mkdirSync(dirname(target), { recursive: true });
+  writeFileSync(target, content);
+}
+
+function entry(id: string, target = 'Target: v0.4'): string {
+  return `### ${id} — Title of ${id}\n\n${target}\n\nText.\n`;
+}
+
+function fullDocument(skip: string[] = []): string {
+  return `# Known limitations\n\n${requiredIds
+    .filter((id) => !skip.includes(id))
+    .map((id) => entry(id))
+    .join('\n')}`;
+}
+
+function run(args: string[]): { status: number; out: string } {
+  const result = spawnSync(process.execPath, [script, ...args], { encoding: 'utf8' });
+  return { status: result.status ?? -1, out: `${result.stdout}${result.stderr}` };
+}
+
+describe('check-known-limitations', () => {
+  it('passes when every id has a heading with a target', () => {
+    writeLimitations(fullDocument());
+    const result = run(['--root', root]);
+    expect(result.status).toBe(0);
+    expect(result.out).toContain('0 missing');
+  });
+
+  it.each(requiredIds)('fails and names %s when its heading is missing', (id) => {
+    writeLimitations(fullDocument([id]));
+    const result = run(['--root', root]);
+    expect(result.status).toBe(1);
+    expect(result.out).toContain(id);
+  });
+
+  it('does not accept E14.3-1 for the heading of E14.3-10', () => {
+    writeLimitations(fullDocument(['E14.3-1']));
+    expect(run(['--root', root]).status).toBe(1);
+  });
+
+  it('fails when an entry has no target milestone', () => {
+    const broken = fullDocument().replace(
+      entry('L-HW-QA'),
+      `### L-HW-QA — Title\n\nNo milestone here.\n`,
+    );
+    writeLimitations(broken);
+    const result = run(['--root', root]);
+    expect(result.status).toBe(1);
+    expect(result.out).toContain('L-HW-QA');
+  });
+
+  it('fails when the file is missing', () => {
+    expect(run(['--root', root]).status).toBe(1);
+  });
+
+  it('passes on the repository documentation', () => {
+    const result = run(['--root', repoRoot]);
+    expect(result.out).toContain('0 missing');
+    expect(result.status).toBe(0);
+  });
+});

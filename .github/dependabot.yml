@@ -1,0 +1,27 @@
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      tauri:
+        patterns: ['tauri*']
+      objc2:
+        patterns: ['objc2*']
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    ignore:
+      - dependency-name: typescript
+        update-types: ['version-update:semver-minor', 'version-update:semver-major']
+    groups:
+      vue:
+        patterns: ['vue', 'vue-*', '@vue/*', 'pinia']
+      tooling:
+        patterns: ['vite', 'vitest', '@vitest/*', 'eslint*', 'typescript-eslint', 'prettier']
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
