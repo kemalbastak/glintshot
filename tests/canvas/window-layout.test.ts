@@ -1,10 +1,11 @@
-import { mockConvertFileSrc } from '@tauri-apps/api/mocks';
+import { clearMocks, mockConvertFileSrc, mockIPC } from '@tauri-apps/api/mocks';
 import { createPinia } from 'pinia';
 import { page, userEvent } from 'vitest/browser';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import '../../src/styles/base.css';
 import { createAppI18n } from '../../src/i18n';
 import type { PermissionView, ToastView } from '../../src/ipc/types';
+import OnboardingApp from '../../src/windows/onboarding/OnboardingApp.vue';
 import GeneralTab from '../../src/windows/settings/components/GeneralTab.vue';
 import SettingsNav from '../../src/windows/settings/components/SettingsNav.vue';
 import QuickCard from '../../src/windows/quick-card/components/QuickCard.vue';
@@ -104,5 +105,20 @@ describe('quick card layout', () => {
     mountInBrowser(QuickCard, { card, error: null }, plugins, root);
     expect(root.querySelectorAll('button')).toHaveLength(7);
     expect(smallTargets(root)).toEqual([]);
+  });
+});
+
+describe('onboarding layout', () => {
+  const windowSize = { width: 520, height: 560 };
+
+  afterEach(clearMocks);
+
+  it.each(['en', 'tr'] as const)('fits its window without scrolling: %s', async (locale) => {
+    await page.viewport(windowSize.width, windowSize.height);
+    const missing: PermissionView = { screenRecording: 'notGranted', requestedThisSession: false };
+    mockIPC(() => missing);
+    const host = mountInBrowser(OnboardingApp, {}, [createAppI18n(locale)]);
+    await vi.waitFor(() => expect(host.querySelectorAll('button')).toHaveLength(3));
+    expect(host.querySelector('main')?.getBoundingClientRect().height).toBe(windowSize.height);
   });
 });

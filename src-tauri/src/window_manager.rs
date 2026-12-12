@@ -125,6 +125,28 @@ struct DockWindow {
     url: &'static str,
     title_key: &'static str,
     size: LogicalSize,
+    min_size: Option<LogicalSize>,
+}
+
+const TITLE_BAR_HEIGHT: f64 = 32.0;
+
+impl DockWindow {
+    fn fitted(&self, work_area: Option<LogicalRect>) -> (LogicalSize, Option<LogicalSize>) {
+        let fit = |size: LogicalSize| match work_area {
+            Some(area) => fit_centred(size, area),
+            None => size,
+        };
+        (fit(self.size), self.min_size.map(fit))
+    }
+}
+
+fn fit_centred(content: LogicalSize, work_area: LogicalRect) -> LogicalSize {
+    LogicalSize {
+        width: content.width.min(work_area.width),
+        height: content
+            .height
+            .min(work_area.height - 2.0 * TITLE_BAR_HEIGHT),
+    }
 }
 
 const SETTINGS_WINDOW: DockWindow = DockWindow {
@@ -132,9 +154,13 @@ const SETTINGS_WINDOW: DockWindow = DockWindow {
     url: "windows/settings/index.html",
     title_key: "window.settings",
     size: LogicalSize {
+        width: 880.0,
+        height: 740.0,
+    },
+    min_size: Some(LogicalSize {
         width: 720.0,
         height: 560.0,
-    },
+    }),
 };
 
 const ONBOARDING_WINDOW: DockWindow = DockWindow {
@@ -142,9 +168,10 @@ const ONBOARDING_WINDOW: DockWindow = DockWindow {
     url: "windows/onboarding/index.html",
     title_key: "window.onboarding",
     size: LogicalSize {
-        width: 560.0,
-        height: 620.0,
+        width: 520.0,
+        height: 560.0,
     },
+    min_size: None,
 };
 
 #[derive(Debug, Default)]
@@ -330,18 +357,21 @@ impl<R: Runtime> WindowManager<R> {
         let window = match self.window(spec.label) {
             Some(window) => window,
             None => {
-                let window = WebviewWindowBuilder::new(
+                let (size, min_size) = spec.fitted(self.primary_work_area());
+                let mut builder = WebviewWindowBuilder::new(
                     &self.app,
                     spec.label,
                     WebviewUrl::App(spec.url.into()),
                 )
                 .title(self.translate(spec.title_key))
-                .inner_size(spec.size.width, spec.size.height)
+                .inner_size(size.width, size.height)
                 .center()
                 .content_protected(true)
-                .visible(false)
-                .build()
-                .map_err(tauri_failed("create_window"))?;
+                .visible(false);
+                if let Some(min) = min_size {
+                    builder = builder.min_inner_size(min.width, min.height);
+                }
+                let window = builder.build().map_err(tauri_failed("create_window"))?;
                 let app = self.app.clone();
                 let label = spec.label;
                 window.on_window_event(move |event| {
@@ -368,9 +398,13 @@ impl<R: Runtime> WindowManager<R> {
         }
     }
 
+    fn primary_work_area(&self) -> Option<LogicalRect> {
+        managed_state(&self.app).and_then(|state| primary_area(&state.driver.layout()))
+    }
+
     fn card_area(&self) -> Option<LogicalRect> {
         let stored = self.card().area;
-        stored.or_else(|| managed_state(&self.app).and_then(|s| primary_area(&s.driver.layout())))
+        stored.or_else(|| self.primary_work_area())
     }
 
     fn frame_card(&self, rect: LogicalRect, order_front: bool) -> Result<(), UiError> {
@@ -711,6 +745,45 @@ mod tests {
             layout.monitor_at(logical_cursor(1800.0, 10.0, 1.0)),
             Some(MonitorId(2))
         );
+    }
+
+    fn size(width: f64, height: f64) -> LogicalSize {
+        LogicalSize { width, height }
+    }
+
+    fn work_area(width: f64, height: f64) -> Option<LogicalRect> {
+        Some(LogicalRect {
+            x: 0.0,
+            y: 37.0,
+            width,
+            height,
+        })
+    }
+
+    #[test]
+    fn dock_windows_open_at_the_design_size_when_it_fits() {
+        let design = size(880.0, 740.0);
+        let smallest = size(720.0, 560.0);
+        let onboarding = size(520.0, 560.0);
+        for area in [None, work_area(1728.0, 1010.0)] {
+            assert_eq!(SETTINGS_WINDOW.fitted(area), (design, Some(smallest)));
+            assert_eq!(ONBOARDING_WINDOW.fitted(area), (onboarding, None));
+        }
+    }
+
+    #[test]
+    fn dock_windows_stay_inside_a_small_work_area() {
+        const MACOS_TITLE_BAR: f64 = 32.0;
+        for height in [693.0, 533.0] {
+            for spec in [&SETTINGS_WINDOW, &ONBOARDING_WINDOW] {
+                let (opened, smallest) = spec.fitted(work_area(1024.0, height));
+                let centred_top = (height - opened.height) / 2.0;
+                let bottom = centred_top + MACOS_TITLE_BAR + opened.height;
+                assert!(bottom <= height, "{} {opened:?}", spec.label);
+                assert!(smallest.is_none_or(|min| min.height <= opened.height));
+                assert_eq!(opened.width, spec.size.width);
+            }
+        }
     }
 
     #[test]
