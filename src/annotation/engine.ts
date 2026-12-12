@@ -1,7 +1,8 @@
 import type { AssetStore, ImageAsset } from './assets';
+import { applyCrop, clampCrop } from './crop';
 import { addShape, emptyDoc, removeShape, replaceShape, type AnnotationDoc } from './document';
 import { sameShape } from './fingerprint';
-import { intersect } from './geometry';
+import { intersect, sameBox } from './geometry';
 import { History } from './history';
 import type { MeasureText } from './hit-test';
 import { measureText } from './renderer/nodes';
@@ -139,7 +140,8 @@ export class AnnotationEngine {
   }
 
   get bounds(): Box {
-    return { ...this.area };
+    const { region } = this.doc;
+    return region ? { ...region, x: 0, y: 0 } : { ...this.area };
   }
 
   get snapshot(): EngineSnapshot {
@@ -261,7 +263,7 @@ export class AnnotationEngine {
     assertFinite(visible);
     this.endTextEdit();
     this.cancelDrag();
-    const view = intersect(visible, this.area) ?? this.area;
+    const view = intersect(visible, this.bounds) ?? this.bounds;
     const before = this.doc;
     this.insertedAssets.add(asset.id);
     this.record(addShape(before, { kind: 'image', box: centredIn(view, asset), asset: asset.id }));
@@ -272,6 +274,17 @@ export class AnnotationEngine {
     }
     this.emit();
     return inserted;
+  }
+
+  crop(box: Box): boolean {
+    const crop = this.disposed ? null : clampCrop(box, this.bounds);
+    if (!crop) return false;
+    this.endTextEdit();
+    this.cancelDrag();
+    if (!sameBox(crop, this.bounds)) this.record(applyCrop(this.doc, crop, this.measure));
+    this.selected = null;
+    this.emit();
+    return true;
   }
 
   undo(): void {
@@ -291,13 +304,22 @@ export class AnnotationEngine {
     this.disposed = true;
   }
 
+  private get frame(): Box {
+    const { region } = this.doc;
+    if (!region) return this.area;
+    return { ...this.area, x: this.area.x - region.x, y: this.area.y - region.y };
+  }
+
   private travel(step: () => AnnotationDoc | null): void {
     if (this.disposed) return;
     this.endTextEdit();
     const droppedPreview = this.preview !== null;
     this.cancelDrag();
+    const { region } = this.doc;
     const travelled = step() !== null;
-    if (!this.doc.shapes.some((s) => s.id === this.selected)) this.selected = null;
+    const selectionRemains =
+      this.doc.region === region && this.doc.shapes.some((s) => s.id === this.selected);
+    if (!selectionRemains) this.selected = null;
     if (travelled || droppedPreview) this.emit();
   }
 
@@ -305,7 +327,8 @@ export class AnnotationEngine {
     return {
       style: this.style,
       scale: this.scale,
-      bounds: this.area,
+      bounds: this.bounds,
+      frame: this.frame,
       doc: this.doc,
       selected: this.selected,
       tolerance: this.tolerance,

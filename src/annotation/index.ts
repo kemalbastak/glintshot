@@ -59,6 +59,7 @@ export {
   resizeKeepingRatio,
 } from './box-handles';
 export type { Direction, Handle } from './box-handles';
+export { MIN_CROP_PX, applyCrop, clampCrop } from './crop';
 export { sameContent } from './fingerprint';
 export { hitShape, shapeBounds, shapeFrame } from './hit-test';
 export type { MeasureText } from './hit-test';

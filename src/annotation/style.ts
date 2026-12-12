@@ -20,6 +20,8 @@ export const STROKE_PX: Readonly<Record<StrokeLevel, number>> = Object.freeze({
   thick: 7,
 });
 
+export const PEN_TENSION = 0.5;
+
 export const HIGHLIGHTER: Readonly<{ alpha: 0.45; widthFactor: 4; blend: 'multiply' }> =
   Object.freeze({ alpha: 0.45, widthFactor: 4, blend: 'multiply' } as const);
 

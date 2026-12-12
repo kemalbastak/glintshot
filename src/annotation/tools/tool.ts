@@ -17,6 +17,7 @@ export interface ToolContext {
   style: ToolStyle;
   scale: number;
   bounds: Box;
+  frame: Box;
   doc: AnnotationDoc;
   selected: ShapeId | null;
   tolerance: number;

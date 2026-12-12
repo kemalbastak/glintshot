@@ -29,6 +29,7 @@ const ctx: ToolContext = {
   style: { color: '#4C9AFF', stroke: 'medium', fontSizePt: 18, mosaicIntensity: 6 },
   scale: 2,
   bounds: { x: 0, y: 0, width: 1000, height: 800 },
+  frame: { x: 0, y: 0, width: 1000, height: 800 },
   doc: emptyDoc,
   selected: null,
   tolerance: 8,

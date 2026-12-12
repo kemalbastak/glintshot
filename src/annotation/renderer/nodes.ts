@@ -3,6 +3,7 @@ import {
   ANNOTATION_FONT_FAMILY,
   HIGHLIGHTER,
   MOSAIC_PREVIEW_COLOR,
+  PEN_TENSION,
   STEP_TEXT_COLOR,
   TEXT_LINE_HEIGHT,
 } from '../style';
@@ -95,7 +96,7 @@ export function nodeSpec(
           points: draft.points as number[],
           stroke: draft.color,
           strokeWidth: draft.strokeWidth,
-          tension: 0.5,
+          tension: PEN_TENSION,
         },
       };
     case 'highlighter':

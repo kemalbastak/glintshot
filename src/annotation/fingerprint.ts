@@ -1,4 +1,5 @@
 import type { AnnotationDoc } from './document';
+import { sameBox } from './geometry';
 import type { Box, Shape } from './types';
 
 const fingerprints = new WeakMap<Shape, string>();
@@ -17,8 +18,7 @@ function fingerprint(shape: Shape): string {
 }
 
 function sameRegion(a: Box | null, b: Box | null): boolean {
-  if (a === null || b === null) return a === b;
-  return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
+  return a === null || b === null ? a === b : sameBox(a, b);
 }
 
 export function sameShape(a: Shape, b: Shape): boolean {

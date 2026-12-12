@@ -5,7 +5,7 @@ import type { Box, Pt, Shape } from './types';
 export type MeasureText = (text: string, fontPx: number) => { width: number; height: number };
 type ArrowShape = Extract<Shape, { kind: 'arrow' }>;
 
-function expand(box: Box, by: number): Box {
+export function expand(box: Box, by: number): Box {
   return {
     x: box.x - by,
     y: box.y - by,

@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { AnnotationEngine } from '../../../src/annotation/engine';
 import { SelectTool } from '../../../src/annotation/tools/select';
 import { handlesOf } from '../../../src/annotation/transform';
-import type { Pt, Shape, ToolId } from '../../../src/annotation/types';
+import type { Box, Pt, Shape, ToolId } from '../../../src/annotation/types';
 import { bounds, click, drag, drawn, engineWith, shapeById, written } from '../../setup/engine';
 import { boxOf, docOf, draft, measure, noMods, shift } from '../../setup/shapes';
 
@@ -250,19 +250,26 @@ describe('resizing', () => {
     expect(shapeById(engine, id)).toMatchObject({ box: boxOf(300, 100, 100, 50) });
   });
 
-  it('transforms only the part of a mosaic that lies inside the bounds', () => {
+  it('limits a mosaic by the full frame and not by the visible part', () => {
     const doc = docOf(draft.mosaic(boxOf(-30, 40, 100, 50)));
-    const dragged = (from: Pt, to: Pt, mods = noMods) => {
+    const dragged = (frame: Box, from: Pt, to: Pt, mods = noMods) => {
       const tool = new SelectTool();
       const { style } = engineWith().snapshot;
-      const ctx = { style, scale: 2, bounds, doc, selected: 1, tolerance: 8, measure };
+      const ctx = { style, scale: 2, bounds, frame, doc, selected: 1, tolerance: 8, measure };
       tool.down(from, mods, ctx);
       return tool.up(to, mods, ctx);
     };
-    expect(dragged({ x: 30, y: 65 }, { x: 40, y: 65 })).toMatchObject({
+    const larger = boxOf(-60, -20, 500, 400);
+    expect(dragged(larger, { x: 30, y: 65 }, { x: 40, y: 65 })).toMatchObject({
+      shape: { box: boxOf(-20, 40, 100, 50) },
+    });
+    expect(dragged(larger, { x: 70, y: 90 }, { x: 170, y: 90 }, shift)).toMatchObject({
+      shape: { box: boxOf(-30, 40, 200, 100) },
+    });
+    expect(dragged(bounds, { x: 30, y: 65 }, { x: 40, y: 65 })).toMatchObject({
       shape: { box: boxOf(10, 40, 70, 50) },
     });
-    expect(dragged({ x: 70, y: 90 }, { x: 140, y: 90 }, shift)).toMatchObject({
+    expect(dragged(bounds, { x: 70, y: 90 }, { x: 140, y: 90 }, shift)).toMatchObject({
       shape: { box: boxOf(0, 40, 140, 100) },
     });
   });
