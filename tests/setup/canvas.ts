@@ -1,6 +1,6 @@
 import Konva from 'konva';
 import { afterEach } from 'vitest';
-import type { FramePixels } from '../../src/annotation';
+import type { Box, FramePixels } from '../../src/annotation';
 
 afterEach(() => {
   for (const stage of [...Konva.stages]) stage.destroy();
@@ -40,6 +40,28 @@ export function pixel(
 ): number[] {
   const i = (y * image.width + x) * 4;
   return [image.data[i], image.data[i + 1], image.data[i + 2], image.data[i + 3]] as number[];
+}
+
+export function samePixels(
+  a: { data: ArrayLike<number>; width: number },
+  b: { data: ArrayLike<number>; width: number },
+  box: Box,
+  at: { x: number; y: number } = { x: 0, y: 0 },
+): string[] {
+  const same: string[] = [];
+  for (let y = box.y; y < box.y + box.height; y += 1) {
+    for (let x = box.x; x < box.x + box.width; x += 1) {
+      if (pixel(a, x - at.x, y - at.y).join() === pixel(b, x - at.x, y - at.y).join()) {
+        same.push(`${x},${y}`);
+      }
+    }
+  }
+  return same;
+}
+
+export function frameBitmap(frame: FramePixels): Promise<ImageBitmap> {
+  const data = new Uint8ClampedArray(frame.data);
+  return createImageBitmap(new ImageData(data, frame.width, frame.height));
 }
 
 export function frameCanvas(frame: FramePixels): HTMLCanvasElement {
