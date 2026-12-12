@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::app_state::{AppStateStore, SavedFile};
 use crate::capture::controller::{FinishAction, ToastKey};
+use crate::capture::direct::{DirectCapture, DirectError, DirectSink};
 use crate::capture::export::FinishMeta;
 use crate::capture::layout_cell::LayoutCell;
 use crate::clipboard::{
@@ -13,8 +14,10 @@ use crate::clock::{Clock, LocalDateTime};
 use crate::errors::PlatformError;
 use crate::filename::FilenameContext;
 use crate::fs_port::FsPort;
-use crate::geometry::{MonitorId, MonitorInfo};
-use crate::image_ops::{ImageOpsError, PngSpeed, decode_png, encode_png, encode_tiff};
+use crate::geometry::{MonitorId, MonitorInfo, PhysRect, PhysSize, clamp_rect};
+use crate::image_ops::{
+    ImageOpsError, PngSpeed, crop, decode_png, encode_png, encode_tiff, resize, validate_rgba,
+};
 use crate::quick_card::{AUTO_DISMISS_MS, DismissTimer};
 use crate::recents::{RecentsError, RecentsStore};
 use crate::save::{SaveError, SaveOutcome, SaveRequest, SaveTarget, save_to};
@@ -173,15 +176,44 @@ impl PostCaptureService {
         Ok(self.store(shot, ShotHolder::Pipeline))
     }
 
+    fn build_direct_shot(&self, direct: DirectCapture) -> Result<Arc<Shot>, ImageOpsError> {
+        let monitor_scale = direct.monitor.scale.get();
+        let scale = export_density(monitor_scale, self.saves_full_resolution());
+        let (pixels, size) = crop_frame(direct.rgba, direct.frame_size, direct.rect)?;
+        let (rgba, size) = if scale < monitor_scale {
+            let target = PhysSize {
+                width: logical_side(size.width, monitor_scale),
+                height: logical_side(size.height, monitor_scale),
+            };
+            (resize(&pixels, size.width, size.height, target)?, target)
+        } else {
+            (pixels, size)
+        };
+        let png = encode_png(&rgba, size.width, size.height, PngSpeed::Fast)?;
+        let shot = Shot::new(ShotInit {
+            id: self.next_shot_id(),
+            width: size.width,
+            height: size.height,
+            monitor: Some(direct.monitor.id),
+            created_unix_ms: self.deps.clock.unix_ms(),
+            source_app: direct.source_app,
+            source: direct.source,
+            scale,
+            place: None,
+            rgba,
+            png,
+        });
+        Ok(self.store(shot, ShotHolder::Pipeline))
+    }
+
+    fn saves_full_resolution(&self) -> bool {
+        self.deps.settings.get().editor.save_retina_2x
+    }
+
     fn export_scale(&self, monitor: MonitorId) -> f64 {
-        let full_resolution = self.deps.settings.get().editor.save_retina_2x;
-        self.deps
-            .layout
-            .get()
-            .get(monitor)
-            .map(|m| m.scale.get())
-            .filter(|scale| full_resolution || *scale <= UNSCALED)
-            .unwrap_or(UNSCALED)
+        self.deps.layout.get().get(monitor).map_or(UNSCALED, |m| {
+            export_density(m.scale.get(), self.saves_full_resolution())
+        })
     }
 
     pub fn run(
@@ -720,6 +752,55 @@ fn card_status(report: &PostCaptureReport) -> CardStatus {
     }
 }
 
+impl DirectSink for PostCaptureService {
+    fn deliver(&self, direct: DirectCapture) -> Result<(), DirectError> {
+        let started_ms = self.deps.clock.monotonic_ms();
+        let shot = self
+            .build_direct_shot(direct)
+            .inspect_err(|error| self.report_finish_failure(error))
+            .map_err(DirectError::Image)?;
+        let elapsed_ms = self.deps.clock.monotonic_ms().saturating_sub(started_ms);
+        let export_ms = u32::try_from(elapsed_ms).unwrap_or(u32::MAX);
+        let report = self.run(&shot, FinishAction::Done, Some(export_ms));
+        tracing::debug!(
+            copied = report.copied,
+            card = report.card_shown,
+            errors = report.errors.len(),
+            "direct_delivery_done"
+        );
+        Ok(())
+    }
+}
+
+fn export_density(monitor_scale: f64, full_resolution: bool) -> f64 {
+    if full_resolution {
+        monitor_scale
+    } else {
+        monitor_scale.min(UNSCALED)
+    }
+}
+
+fn logical_side(pixels: u32, scale: f64) -> u32 {
+    ((f64::from(pixels) / scale).round() as u32).max(1)
+}
+
+fn crop_frame(
+    rgba: Vec<u8>,
+    frame: PhysSize,
+    rect: PhysRect,
+) -> Result<(Vec<u8>, PhysSize), ImageOpsError> {
+    validate_rgba(&rgba, frame.width, frame.height)?;
+    let area = clamp_rect(rect, frame);
+    let size = PhysSize {
+        width: area.width,
+        height: area.height,
+    };
+    if size == frame {
+        return Ok((rgba, frame));
+    }
+    Ok((crop(&rgba, frame.width, area)?, size))
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
@@ -861,6 +942,107 @@ mod tests {
                 "{full_resolution} {monitor} {}",
                 shot.scale
             );
+        }
+    }
+
+    fn numbered_frame(width: u32, height: u32) -> Vec<u8> {
+        (0..width * height)
+            .flat_map(|i| [i as u8, 0, 0, 255])
+            .collect()
+    }
+
+    fn direct(info: MonitorInfo, rect: PhysRect, source: ShotSource) -> DirectCapture {
+        DirectCapture {
+            capture: CaptureId(1),
+            rect,
+            source,
+            source_app: Some(finder()),
+            frame_size: info.physical,
+            rgba: numbered_frame(info.physical.width, info.physical.height),
+            monitor: info,
+        }
+    }
+
+    fn phys(x: i32, y: i32, width: u32, height: u32) -> PhysRect {
+        PhysRect {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+
+    #[test]
+    fn direct_delivery_crops_the_frame_and_keeps_the_source() {
+        let rig = rig();
+        let retina = monitor(1, 0.0, 4.0, 3.0, 2.0);
+        let capture = direct(retina, phys(2, 1, 3, 2), ShotSource::Recapture);
+        assert_eq!(rig.service.deliver(capture), Ok(()));
+        let shot = rig.driver.shots.get(ShotId(1)).unwrap();
+        assert_eq!((shot.width, shot.height), (3, 2));
+        let reds: Vec<u8> = shot.pixels().unwrap().chunks(4).map(|p| p[0]).collect();
+        assert_eq!(reds, [10, 11, 12, 18, 19, 20]);
+        assert_eq!(shot.source, ShotSource::Recapture);
+        assert_eq!(shot.source_app, Some(finder()));
+        assert_eq!(shot.monitor, Some(MonitorId(1)));
+        assert!((shot.scale - 2.0).abs() < f64::EPSILON, "{}", shot.scale);
+        assert_eq!(rig.post.clipboard.writes().len(), 1);
+        assert_eq!(rig.post.recents.list().len(), 1);
+        assert!(!rig.driver.shots.release(shot.id, ShotHolder::Pipeline));
+        assert!(rig.driver.shots.release(shot.id, ShotHolder::Card));
+    }
+
+    #[test]
+    fn direct_delivery_halves_a_retina_frame_when_full_resolution_is_off() {
+        for (full_resolution, scale, expected, density) in [
+            (true, 2.0, (8, 6), 2.0),
+            (false, 2.0, (4, 3), 1.0),
+            (false, 1.5, (4, 3), 1.0),
+            (false, 1.0, (4, 3), 1.0),
+            (true, 1.0, (4, 3), 1.0),
+            (false, 0.5, (2, 2), 0.5),
+        ] {
+            let rig = rig();
+            let raw = format!(r#"{{"version":1,"editor":{{"saveRetina2x":{full_resolution}}}}}"#);
+            let service = PostCaptureService::new(PostCaptureDeps {
+                settings: settings_from(&raw),
+                ..rig.post.deps()
+            });
+            let info = monitor(1, 0.0, 4.0, 3.0, scale);
+            let whole = phys(0, 0, info.physical.width, info.physical.height);
+            assert_eq!(
+                service.deliver(direct(info, whole, ShotSource::Full)),
+                Ok(())
+            );
+            let shot = rig.driver.shots.get(ShotId(1)).unwrap();
+            let case = format!("{full_resolution} {scale}");
+            assert_eq!((shot.width, shot.height), expected, "{case}");
+            assert!((shot.scale - density).abs() < f64::EPSILON, "{case}");
+        }
+    }
+
+    #[test]
+    fn failed_direct_delivery_shows_a_toast_and_stores_nothing() {
+        let retina = monitor(1, 0.0, 4.0, 3.0, 2.0);
+        let outside = direct(retina.clone(), phys(8, 0, 4, 4), ShotSource::Full);
+        let mut short = direct(retina, phys(0, 0, 8, 6), ShotSource::Full);
+        short.rgba.pop();
+        for (capture, error) in [
+            (outside, ImageOpsError::ZeroSize),
+            (
+                short,
+                ImageOpsError::BadBuffer {
+                    expected: 192,
+                    actual: 191,
+                },
+            ),
+        ] {
+            let rig = rig();
+            assert_eq!(rig.service.deliver(capture), Err(DirectError::Image(error)));
+            assert_eq!(rig.toast_keys(), [ToastKey::CaptureFailed]);
+            assert_eq!(rig.driver.shots.len(), 0);
+            assert_eq!(rig.post.clipboard.writes().len(), 0);
+            assert!(rig.post.recents.list().is_empty());
         }
     }
 

@@ -1,9 +1,6 @@
-use fast_image_resize::images::{Image, ImageRef};
-use fast_image_resize::{FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer};
-
 use crate::geometry::PhysSize;
 
-use super::{ImageOpsError, PngSpeed, encode_png, validate_rgba};
+use super::{ImageOpsError, PngSpeed, encode_png, resize, validate_rgba};
 
 fn fit(width: u32, height: u32, max: PhysSize) -> PhysSize {
     let scale = (f64::from(max.width) / f64::from(width))
@@ -13,13 +10,6 @@ fn fit(width: u32, height: u32, max: PhysSize) -> PhysSize {
     PhysSize {
         width: side(width, max.width),
         height: side(height, max.height),
-    }
-}
-
-fn resize_failed<E: std::fmt::Display>(error: E) -> ImageOpsError {
-    tracing::warn!(code = "thumbnail_resize_failed", error = %error);
-    ImageOpsError::Encode {
-        format: "thumbnail",
     }
 }
 
@@ -37,13 +27,8 @@ pub fn thumbnail(
     if target.width == width && target.height == height {
         return Ok((encode_png(rgba, width, height, PngSpeed::Fast)?, target));
     }
-    let source = ImageRef::new(width, height, rgba, PixelType::U8x4).map_err(resize_failed)?;
-    let mut scaled = Image::new(target.width, target.height, PixelType::U8x4);
-    let options = ResizeOptions::new().resize_alg(ResizeAlg::Convolution(FilterType::Bilinear));
-    Resizer::new()
-        .resize(&source, &mut scaled, &options)
-        .map_err(resize_failed)?;
-    let png = encode_png(scaled.buffer(), target.width, target.height, PngSpeed::Fast)?;
+    let scaled = resize(rgba, width, height, target)?;
+    let png = encode_png(&scaled, target.width, target.height, PngSpeed::Fast)?;
     Ok((png, target))
 }
 

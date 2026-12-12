@@ -1,4 +1,5 @@
 pub mod controller;
+pub mod direct;
 pub mod driver;
 pub mod export;
 pub mod frame_cache;
