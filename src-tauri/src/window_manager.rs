@@ -954,6 +954,7 @@ mod tests {
 
     use glintshot_core::capture::mock::{layout_of, monitor};
     use glintshot_platform::QueuedRunner;
+    use glintshot_platform::main_thread::MainJob;
 
     use super::*;
 
@@ -1256,6 +1257,44 @@ mod tests {
             Ok(())
         });
         assert_eq!(answer, Ok(None));
+        assert!(!opened.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn a_dialog_the_main_thread_did_not_open_in_time_never_opens() {
+        let parked: Arc<Mutex<Vec<MainJob>>> = Arc::default();
+        let queue = Arc::clone(&parked);
+        let runner = QueuedRunner::with_timeout(
+            Arc::new(move |job| {
+                queue.lock().unwrap().push(job);
+                Ok(())
+            }),
+            Arc::new(|| false),
+            Duration::from_millis(20),
+        );
+        let opened = Arc::new(AtomicBool::new(false));
+        let opens = Arc::clone(&opened);
+        let answer = ask_on_main(
+            &runner,
+            "pick_image",
+            Box::new(|| true),
+            move |answer: Answer<u8>| {
+                opens.store(true, Ordering::SeqCst);
+                answer(1);
+                Ok(())
+            },
+        );
+        assert_eq!(
+            answer,
+            Err(UiError::Tauri {
+                operation: "pick_image"
+            })
+        );
+        let late: Vec<MainJob> = parked.lock().unwrap().drain(..).collect();
+        assert_eq!(late.len(), 1);
+        for job in late {
+            job();
+        }
         assert!(!opened.load(Ordering::SeqCst));
     }
 

@@ -238,6 +238,7 @@ impl FsPort for HookedFs {
 struct Harness {
     app: App<MockRuntime>,
     fs: Arc<HookedFs>,
+    clock: Arc<MockClock>,
     windows: BTreeMap<&'static str, WebviewWindow<MockRuntime>>,
     ui: Arc<MockUi>,
     shell: Arc<MockShell>,
@@ -279,6 +280,7 @@ fn harness_seeded(
         monitor(2, 200.0, 300.0, 200.0, 1.0),
     ]);
     let fs = Arc::new(HookedFs::default());
+    let clock = Arc::new(MockClock::new(0, 1_800_000_000_000, LOCAL));
     let ui = Arc::new(MockUi::new());
     let permissions = Arc::new(MockPermissions::new(permission));
     let autostart = Arc::new(MockAutostart::default());
@@ -292,7 +294,7 @@ fn harness_seeded(
             app_info: Arc::new(MockAppInfo::new(1)),
             system_events: Arc::new(MockSystemEvents::default()),
             sound: Arc::new(MockSound::default()),
-            clock: Arc::new(MockClock::new(0, 1_800_000_000_000, LOCAL)),
+            clock: clock.clone(),
             fs: fs.clone(),
         },
         runner: inline_runner(),
@@ -323,6 +325,7 @@ fn harness_seeded(
     Harness {
         app,
         fs,
+        clock,
         windows,
         ui,
         shell,
@@ -1205,6 +1208,39 @@ fn insert_image_pick_opens_no_dialog_when_the_capture_ends_just_before() {
     assert!(h.shell.calls().is_empty());
     let open = &h.state().flags.image_dialog_open;
     assert!(!open.load(Ordering::SeqCst));
+}
+
+#[test]
+fn insert_image_pick_gives_a_later_capture_neither_the_dialog_nor_its_answer() {
+    let h = harness(PermissionState::Granted);
+    let png = encoded_image(ImageFormat::Png);
+    h.shell.set_image(Some(h.image_file("a.png", &png)));
+    let replaced = |capture: u64| {
+        let driver = Arc::clone(&h.state().driver);
+        let clock = Arc::clone(&h.clock);
+        move || {
+            let capture = CaptureId(capture);
+            let mode = CaptureMode::Area;
+            driver
+                .dispatch(ControllerEvent::Cancel { capture })
+                .unwrap();
+            clock.advance(1_000);
+            driver.dispatch(ControllerEvent::Trigger { mode }).unwrap();
+            assert!(driver.active_capture().is_some_and(|now| now != capture));
+        }
+    };
+
+    h.shell.before_dialog(replaced(h.start_capture()));
+    let refused = h.pick_image(json!({})).unwrap_err();
+    assert_eq!(refused["code"], json!("capture-inactive"));
+    assert!(h.shell.calls().is_empty());
+
+    let second = h.state().driver.active_capture().unwrap();
+    h.shell.while_picking(replaced(second.0));
+    let refused = h.pick_image(json!({})).unwrap_err();
+    assert_eq!(refused["code"], json!("capture-inactive"));
+    assert_eq!(h.shell.calls(), ["pick_image:overlay-1"]);
+    assert_eq!(h.pick_image(json!({})), Ok(png));
 }
 
 #[test]
