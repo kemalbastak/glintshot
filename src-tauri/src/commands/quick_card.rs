@@ -31,6 +31,15 @@ fn card_extent(value: f64) -> CommandResult<f64> {
 }
 
 #[tauri::command]
+pub async fn quick_card_ready<R: Runtime>(window: WebviewWindow<R>) -> CommandResult<()> {
+    require(&window, &[WindowKind::QuickCard])?;
+    let shell = shell(window.app_handle())?;
+    blocking("quick_card_ready", move || shell.quick_card_ready())
+        .await?
+        .map_err(CommandError::from)
+}
+
+#[tauri::command]
 pub async fn quick_card_action<R: Runtime>(
     window: WebviewWindow<R>,
     shot_id: Arg<u64>,

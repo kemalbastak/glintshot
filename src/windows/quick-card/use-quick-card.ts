@@ -172,10 +172,15 @@ export function useQuickCard(content: Readonly<Ref<HTMLElement | null>>): QuickC
     }
   }
 
-  useEvent('quick-card', 'quick-card:show', showCard);
-  useEvent('quick-card', 'quick-card:hide', ({ shotId }) => cardHidden(shotId));
-  useEvent('quick-card', 'toast:show', (toast) => showToast(toast, null));
-  useEvent('quick-card', 'toast:hide', ({ id }) => removeToast(id));
+  const subscriptions = [
+    useEvent('quick-card', 'quick-card:show', showCard),
+    useEvent('quick-card', 'quick-card:hide', ({ shotId }) => cardHidden(shotId)),
+    useEvent('quick-card', 'toast:show', (toast) => showToast(toast, null)),
+    useEvent('quick-card', 'toast:hide', ({ id }) => removeToast(id)),
+  ];
+  Promise.all(subscriptions)
+    .then(() => invokeCommand('quick_card_ready', {}))
+    .catch(report);
 
   const observer = new ResizeObserver(() => {
     if (!isEmpty()) layout.resize();

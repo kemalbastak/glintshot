@@ -21,6 +21,7 @@ use tauri::{
 };
 use tauri_plugin_dialog::DialogExt;
 
+use crate::card_page::{CardPage, CardPageEvent};
 use crate::dto::{
     CaptureBeginEvent, CaptureEndEvent, FrameMetaView, MonitorView, QuickCardHideEvent,
     ToastHideEvent, ToastView, ToolDefaultsView, close_reason_name, platform_name,
@@ -47,6 +48,7 @@ pub const OVERLAY_READY_TIMEOUT: Duration = Duration::from_secs(1);
 
 pub trait WindowShell: Send + Sync {
     fn overlay_ready(&self, monitor: MonitorId);
+    fn quick_card_ready(&self) -> Result<(), UiError>;
     fn resize_quick_card(&self, size: LogicalSize) -> Result<(), UiError>;
     fn ensure_overlays(&self, layout: &MonitorLayout) -> Result<(), UiError>;
     fn close_onboarding(&self) -> Result<(), UiError>;
@@ -184,6 +186,7 @@ pub struct WindowManager<R: Runtime> {
     app: AppHandle<R>,
     runner: TauriMainThread,
     card: Mutex<CardPlacement>,
+    card_page: Mutex<CardPage>,
     readiness: OverlayReadiness,
 }
 
@@ -221,12 +224,54 @@ impl<R: Runtime> WindowManager<R> {
             app,
             runner,
             card: Mutex::new(CardPlacement::default()),
+            card_page: Mutex::new(CardPage::default()),
             readiness: OverlayReadiness::default(),
         }
     }
 
     fn card(&self) -> MutexGuard<'_, CardPlacement> {
         self.card.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn card_page(&self) -> MutexGuard<'_, CardPage> {
+        self.card_page
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn post_to_card_page(&self, event: CardPageEvent) -> Result<(), UiError> {
+        let mut page = self.card_page();
+        match page.post(event) {
+            Some(deliverable) => self.emit_to_card_page(&deliverable),
+            None => Ok(()),
+        }
+    }
+
+    fn emit_to_card_page(&self, event: &CardPageEvent) -> Result<(), UiError> {
+        let app = &self.app;
+        match event {
+            CardPageEvent::ShowCard(view) => {
+                emit_to(app, QUICK_CARD_LABEL, EventName::QuickCardShow, view)
+            }
+            CardPageEvent::HideCard(shot) => emit_to(
+                app,
+                QUICK_CARD_LABEL,
+                EventName::QuickCardHide,
+                &QuickCardHideEvent { shot_id: shot.0 },
+            ),
+            CardPageEvent::ShowToast(spec) => emit_to(
+                app,
+                QUICK_CARD_LABEL,
+                EventName::ToastShow,
+                &ToastView::from(spec),
+            ),
+            CardPageEvent::HideToast(id) => emit_to(
+                app,
+                QUICK_CARD_LABEL,
+                EventName::ToastHide,
+                &ToastHideEvent { id: id.0 },
+            ),
+        }
     }
 
     fn on_main(
@@ -324,6 +369,7 @@ impl<R: Runtime> WindowManager<R> {
             return Ok(window);
         }
         let config = card_window_config();
+        *self.card_page() = CardPage::default();
         let window = WebviewWindowBuilder::new(
             &self.app,
             QUICK_CARD_LABEL,
@@ -593,7 +639,7 @@ impl<R: Runtime> UiPort for WindowManager<R> {
         let area = self.remember_card_monitor(monitor);
         self.card().shot = Some(view.shot_id);
         self.frame_card(place_quick_card(area, CARD_SIZE, CARD_MARGIN), false)?;
-        emit_to(&self.app, QUICK_CARD_LABEL, EventName::QuickCardShow, view)
+        self.post_to_card_page(CardPageEvent::ShowCard(view.clone()))
     }
 
     fn hide_quick_card_view(&self) -> Result<(), UiError> {
@@ -602,12 +648,7 @@ impl<R: Runtime> UiPort for WindowManager<R> {
             return Ok(());
         };
         if let Some(shot) = shot {
-            emit_to(
-                &self.app,
-                QUICK_CARD_LABEL,
-                EventName::QuickCardHide,
-                &QuickCardHideEvent { shot_id: shot.0 },
-            )?;
+            self.post_to_card_page(CardPageEvent::HideCard(shot))?;
         }
         self.on_main("hide_quick_card_view", move || {
             window.hide().map_err(tauri_failed("hide_quick_card"))
@@ -621,24 +662,14 @@ impl<R: Runtime> UiPort for WindowManager<R> {
         {
             self.remember_card_monitor(monitor);
         }
-        emit_to(
-            &self.app,
-            QUICK_CARD_LABEL,
-            EventName::ToastShow,
-            &ToastView::from(spec),
-        )
+        self.post_to_card_page(CardPageEvent::ShowToast(spec.clone()))
     }
 
     fn close_toast(&self, id: ToastId) -> Result<(), UiError> {
         if self.window(QUICK_CARD_LABEL).is_none() {
             return Ok(());
         }
-        emit_to(
-            &self.app,
-            QUICK_CARD_LABEL,
-            EventName::ToastHide,
-            &ToastHideEvent { id: id.0 },
-        )
+        self.post_to_card_page(CardPageEvent::HideToast(id))
     }
 
     fn refresh_tray(&self) -> Result<(), UiError> {
@@ -649,6 +680,14 @@ impl<R: Runtime> UiPort for WindowManager<R> {
 impl<R: Runtime> WindowShell for WindowManager<R> {
     fn overlay_ready(&self, monitor: MonitorId) {
         self.readiness.mark(monitor);
+    }
+
+    fn quick_card_ready(&self) -> Result<(), UiError> {
+        let mut page = self.card_page();
+        page.open()
+            .iter()
+            .map(|event| self.emit_to_card_page(event))
+            .fold(Ok(()), Result::and)
     }
 
     fn resize_quick_card(&self, size: LogicalSize) -> Result<(), UiError> {

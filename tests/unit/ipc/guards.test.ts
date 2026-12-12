@@ -150,6 +150,7 @@ const validResults: Record<CommandName, unknown> = {
   overlay_claim_selection: null,
   overlay_finish: { shotId: 3 },
   remember_tool_state: null,
+  quick_card_ready: null,
   quick_card_action: null,
   quick_card_hover: null,
   quick_card_layout: null,

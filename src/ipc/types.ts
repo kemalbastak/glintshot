@@ -223,6 +223,7 @@ export interface CommandSpec {
   overlay_claim_selection: { args: { captureId: number; monitorId: number }; result: null };
   overlay_finish: { args: never; result: FinishOutcomeView };
   remember_tool_state: { args: { toolState: ToolStateView }; result: null };
+  quick_card_ready: { args: NoArgs; result: null };
   quick_card_action: {
     args: { shotId: number; action: 'save' | 'copy' | 'close' };
     result: QuickCardView | null;

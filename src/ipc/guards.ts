@@ -367,6 +367,7 @@ export const commandResultGuards: { [K in CommandName]: Guard<CommandResult[K]> 
   overlay_claim_selection: isNull,
   overlay_finish: isFinishOutcomeView,
   remember_tool_state: isNull,
+  quick_card_ready: isNull,
   quick_card_action: nullable(isQuickCardView),
   quick_card_hover: isNull,
   quick_card_layout: isNull,

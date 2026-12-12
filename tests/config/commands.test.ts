@@ -46,7 +46,7 @@ function params(command: CommandFn): Array<[string, string]> {
 }
 
 describe('src-tauri commands', () => {
-  it('declares the 21 design commands, all async and typed', () => {
+  it('declares the commands of the build manifest, all async and typed', () => {
     expect(commands.map((c) => c.name).sort()).toEqual([...buildCommands].sort());
     expect(commands.map((c) => c.name).sort()).toEqual(Object.keys(commandResultGuards).sort());
     for (const command of commands) {

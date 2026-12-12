@@ -17,13 +17,14 @@ use crate::window_manager::{
     ONBOARDING_LABEL, QUICK_CARD_LABEL, SETTINGS_LABEL, WindowShell, overlay_label,
 };
 
-pub const COMMANDS: [&str; 21] = [
+pub const COMMANDS: [&str; 22] = [
     "overlay_ready",
     "overlay_painted",
     "overlay_cancel",
     "overlay_claim_selection",
     "overlay_finish",
     "remember_tool_state",
+    "quick_card_ready",
     "quick_card_action",
     "quick_card_hover",
     "quick_card_layout",
@@ -147,6 +148,7 @@ pub fn handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + 
         overlay::overlay_claim_selection,
         overlay::overlay_finish,
         overlay::remember_tool_state,
+        quick_card::quick_card_ready,
         quick_card::quick_card_action,
         quick_card::quick_card_hover,
         quick_card::quick_card_layout,

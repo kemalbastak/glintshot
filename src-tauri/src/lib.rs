@@ -1,6 +1,7 @@
 pub mod app_menu;
 pub mod app_state;
 pub mod autostart;
+pub mod card_page;
 pub mod commands;
 pub mod dto;
 pub mod error;

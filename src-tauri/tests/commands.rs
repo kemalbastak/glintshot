@@ -90,6 +90,11 @@ impl WindowShell for MockShell {
         self.record(format!("overlay_ready:{}", monitor.0));
     }
 
+    fn quick_card_ready(&self) -> Result<(), UiError> {
+        self.record("quick_card_ready".to_owned());
+        Ok(())
+    }
+
     fn resize_quick_card(&self, size: LogicalSize) -> Result<(), UiError> {
         self.record(format!("resize:{}x{}", size.width, size.height));
         Ok(())
@@ -374,6 +379,7 @@ fn capability_acl_scopes_commands_per_window_label() {
         (
             "quick-card",
             &[
+                "quick_card_ready",
                 "quick_card_action",
                 "quick_card_hover",
                 "quick_card_layout",
@@ -438,7 +444,7 @@ fn capability_acl_scopes_commands_per_window_label() {
 #[test]
 fn every_design_command_is_registered() {
     let h = harness(PermissionState::Granted);
-    assert_eq!(COMMANDS.len(), 21);
+    assert_eq!(COMMANDS.len(), 22);
     for cmd in COMMANDS {
         let error = h.invoke("rogue", cmd, json!({})).unwrap_err();
         assert_eq!(error["code"], json!("invalid-input"), "{cmd}: {error}");
@@ -1138,6 +1144,21 @@ fn remember_tool_state_writes_only_changes() {
         Ok(Value::Null)
     );
     assert_eq!(std::fs::metadata(&state_file).unwrap().ino(), written);
+}
+
+#[test]
+fn only_the_quick_card_page_announces_itself_ready() {
+    let h = harness(PermissionState::Granted);
+    for label in ["overlay-1", "settings", "onboarding", "rogue"] {
+        let error = h.invoke(label, "quick_card_ready", json!({})).unwrap_err();
+        assert_eq!(error["code"], json!("invalid-input"), "{label}: {error}");
+    }
+    assert!(h.shell.calls().is_empty());
+    assert_eq!(
+        h.invoke("quick-card", "quick_card_ready", json!({})),
+        Ok(Value::Null)
+    );
+    assert_eq!(h.shell.calls(), ["quick_card_ready"]);
 }
 
 #[test]

@@ -204,6 +204,24 @@ describe('quick card actions', () => {
   });
 });
 
+describe('quick card page start', () => {
+  const names = ['quick-card:show', 'quick-card:hide', 'toast:show', 'toast:hide'] as const;
+
+  it('announces itself once, after it listens to every event', async () => {
+    wrapper.unmount();
+    let listening: boolean[] = [];
+    command.mockReset().mockImplementation((name) => {
+      if (name === 'quick_card_ready') listening = names.map((event) => events.listening(event));
+      return null;
+    });
+    wrapper = mount(QuickCardApp, { global: { plugins: [createAppI18n('en')] } });
+    expect(callsTo('quick_card_ready')).toEqual([]);
+    await flushPromises();
+    expect(callsTo('quick_card_ready')).toHaveLength(1);
+    expect(listening).toEqual([true, true, true, true]);
+  });
+});
+
 describe('quick card window layout', () => {
   it('asks for no layout before something is shown', async () => {
     notifyResize();

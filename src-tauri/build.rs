@@ -5,6 +5,7 @@ const COMMANDS: &[&str] = &[
     "overlay_claim_selection",
     "overlay_finish",
     "remember_tool_state",
+    "quick_card_ready",
     "quick_card_action",
     "quick_card_hover",
     "quick_card_layout",

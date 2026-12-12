@@ -6,6 +6,7 @@
   "permissions": [
     "core:event:allow-listen",
     "core:event:allow-unlisten",
+    "allow-quick-card-ready",
     "allow-quick-card-action",
     "allow-quick-card-hover",
     "allow-quick-card-layout",

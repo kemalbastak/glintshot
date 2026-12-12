@@ -43,6 +43,7 @@ const EXPECTED: Record<string, string[]> = {
     'allow-remember-tool-state',
   ],
   'quick-card': [
+    'allow-quick-card-ready',
     'allow-quick-card-action',
     'allow-quick-card-hover',
     'allow-quick-card-layout',
@@ -113,7 +114,7 @@ describe('capabilities', () => {
   );
 
   it('maps every app permission to a build.rs command and every command to a window', () => {
-    expect(buildCommands).toHaveLength(21);
+    expect(buildCommands).toHaveLength(22);
     const granted = new Set(
       capabilities.flatMap((c) => c.permissions).filter((p) => p.startsWith('allow-')),
     );
