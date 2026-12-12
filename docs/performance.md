@@ -114,7 +114,7 @@ capability at runtime per label with `Manager::add_capability`. The glob is acce
 
 Method (2026-12-12, tauri 2.13.0, tauri-build 2.8.0): `build.rs` calls
 `tauri_build::try_build` with `AppManifest::new().commands(&COMMANDS)` for the 21 commands that existed
-then (23 now: `quick_card_ready` and `quick_card_hide` were added), and
+then (24 now: `quick_card_ready`, `quick_card_hide` and `insert_image_pick` were added), and
 `tauri.conf.json` enables the four capability files through `app.security.capabilities`.
 
 | Check                                                                                                | Result                                                                                                  |
@@ -338,7 +338,8 @@ and restore it afterwards.
 3. Repeat and close the panel with Cancel. Nothing is inserted, and Enter finishes the capture.
 4. Repeat steps 1 to 3 over Safari in native fullscreen.
 5. With two displays, open the panel on one, click the other overlay and press Esc. The panel and both
-   overlays must close. Start a new capture: I must open the panel again.
+   overlays must close, and clicks and typing must reach the app below at once. Start a new capture: I
+   must open the panel again.
 6. Open the panel and unplug the second display. The result must be the same as in step 5.
 
 | Case              | Panel visible | Panel usable | Keyboard back in the overlay | Panel closes with the capture |

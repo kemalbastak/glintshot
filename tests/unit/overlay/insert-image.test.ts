@@ -147,6 +147,20 @@ describe('insert image in the overlay', () => {
     expect(bridge.report).toHaveBeenCalledTimes(refusals.length);
   });
 
+  it('clears the message while the user picks another file', async () => {
+    const made = await selected();
+    const { session, bridge } = made;
+    bridge.pickImage.mockResolvedValueOnce(pngHeader(3_561, 14_041).buffer);
+    session.toggleTool('image');
+    await vi.waitFor(() => expect(session.view.error?.code).toBe('image-invalid'));
+    const dialog = openDialog(made);
+    session.toggleTool('image');
+    expect(session.view.error).toBeNull();
+    dialog.refuse('dialog-cancelled');
+    await settled();
+    expect(session.view.error).toBeNull();
+  });
+
   it('keeps the message of a failed finish', async () => {
     const { session, bridge } = await selected();
     bridge.finish.mockRejectedValue(new GlintError('too-large', 'error.too-large', {}));

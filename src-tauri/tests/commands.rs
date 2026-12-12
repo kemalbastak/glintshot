@@ -1054,12 +1054,14 @@ fn insert_image_pick_returns_the_bytes_of_the_chosen_file() {
 fn insert_image_pick_refuses_files_that_are_no_accepted_image() {
     let h = harness(PermissionState::Granted);
     h.start_capture();
-    let too_long = h.dir.path().join("long.png");
-    std::fs::File::create(&too_long)
+    let png = encoded_image(ImageFormat::Png);
+    let too_long = h.image_file("long.png", &png);
+    std::fs::File::options()
+        .write(true)
+        .open(&too_long)
         .unwrap()
         .set_len(MAX_IMAGE_FILE_BYTES + 1)
         .unwrap();
-    let png = encoded_image(ImageFormat::Png);
     let cases = [
         h.image_file("cut.png", &png[..20]),
         h.image_file("big.jpg", &jpeg_one_pixel_over_the_limit()),
