@@ -245,7 +245,8 @@ installed during a capture, and a quit that cancels a capture installs nothing.
   itself at all. Both wait for spike S20 in [performance.md](performance.md). Until then an update is
   installed with "Restart to update" only.
 - Quit from the Dock and a log-out end Glintshot without installing. The next start deletes the downloaded
-  update and downloads it again. While an update is being installed, Glintshot refuses both.
+  update and downloads it again. If an editor has unsaved changes, both lead to the quit prompt instead, and
+  quitting from there follows the rule for ⌘Q. While an update is being installed, Glintshot refuses both.
 - Windows: if the installer does not start, Glintshot ends without a message. The next start offers the
   version again. **PENDING (Windows)**.
 - A crash during an install can leave folders named `tauri_current_app*` and `tauri_updated_app*` in the

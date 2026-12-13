@@ -167,7 +167,7 @@ mod tests {
     }
 
     #[test]
-    fn an_app_whose_signature_names_no_team_is_left_alone() {
+    fn only_an_app_whose_signature_names_a_team_replaces_itself() {
         let installed = Installed::new();
         let bundle = installed.bundle();
         let executable = bundle.join(EXECUTABLE);
@@ -182,18 +182,22 @@ mod tests {
                 .status();
             assert!(status.unwrap().success());
         };
-        for args in [
-            ["--remove-signature"].as_slice(),
-            &["--force", "--sign", "-"],
+        let ad_hoc = ["--force", "--sign", "-"];
+        let of_a_team = [ad_hoc.as_slice(), &["--team-identifier", "ABCDE12345"]].concat();
+        let unknown = Placement::ManualOnly(ManualReason::Unknown);
+        for (args, bundle_writable, expected) in [
+            (["--remove-signature"].as_slice(), None, unknown),
+            (&ad_hoc, None, unknown),
+            (&of_a_team, Some(true), Placement::Writable),
         ] {
             codesign(args);
             let facts = facts_of(&executable);
             assert_eq!(
                 (facts.parent_writable, facts.bundle_writable),
-                (Some(true), None),
+                (Some(true), bundle_writable),
                 "{args:?}"
             );
-            assert_eq!(judged(&facts), Placement::ManualOnly(ManualReason::Unknown));
+            assert_eq!(judged(&facts), expected, "{args:?}");
         }
     }
 

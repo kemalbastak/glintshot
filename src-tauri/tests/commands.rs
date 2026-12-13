@@ -1006,6 +1006,13 @@ fn invalid_inputs_table_per_command() {
             "invalid-input",
         ),
         ("settings", "insert_image_pick", json!({}), "invalid-input"),
+        ("editor-1", "updater_install", json!({}), "invalid-input"),
+        (
+            "settings",
+            "updater_install",
+            json!({}),
+            "updater-unconfigured",
+        ),
         (
             "overlay-1",
             "insert_image_pick",

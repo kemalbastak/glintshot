@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use glintshot_app::app_state::AppState;
 use glintshot_app::dialogs::Dialogs;
 use glintshot_app::quit::{QuitShell, may_terminate_with, quit_now, restart_now};
-use glintshot_app::setup::{LogGuard, save_before_installer};
+use glintshot_app::setup::{LogGuard, on_exit, save_before_installer};
 use glintshot_app::updater::{BoxFuture, QuitStep, UpdaterDeps};
 use glintshot_app::updater_transport::{ExitWork, InstallFailure, ProgressSink, UpdateTransport};
 use glintshot_core::capture::controller::{CaptureMode, ControllerEvent};
@@ -649,6 +649,7 @@ fn the_exit_work_clears_the_drag_folder_and_closes_the_log_and_leaves_the_rest()
 fn an_end_of_the_app_from_outside_installs_nothing() {
     let flow = Flow::new();
     assert!(may_terminate_with(Some(&flow.rig.state())));
+    on_exit(flow.rig.app.handle());
     assert_eq!(flow.installs(), []);
     assert_eq!(flow.rig.view()["state"], "ready");
 }
