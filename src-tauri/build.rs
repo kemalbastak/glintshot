@@ -1,3 +1,5 @@
+use std::io::Write;
+
 const COMMANDS: &[&str] = &[
     "overlay_ready",
     "overlay_painted",
@@ -38,9 +40,17 @@ const COMMANDS: &[&str] = &[
 ];
 
 fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    writeln!(
+        std::io::stdout(),
+        "cargo:rerun-if-changed=windows-app-manifest.xml"
+    )?;
     tauri_build::try_build(
         tauri_build::Attributes::new()
-            .app_manifest(tauri_build::AppManifest::new().commands(COMMANDS)),
+            .app_manifest(tauri_build::AppManifest::new().commands(COMMANDS))
+            .windows_attributes(
+                tauri_build::WindowsAttributes::new()
+                    .app_manifest(include_str!("windows-app-manifest.xml")),
+            ),
     )?;
     Ok(())
 }
