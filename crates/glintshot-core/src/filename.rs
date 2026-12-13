@@ -4,10 +4,6 @@ use unicode_normalization::UnicodeNormalization;
 
 use crate::clock::LocalDateTime;
 
-mod matcher;
-
-pub use matcher::NameMatcher;
-
 pub const MAX_FILENAME_CHARS: usize = 200;
 
 pub struct FilenameContext<'a> {
@@ -90,57 +86,34 @@ pub fn validate_pattern(pattern: &str) -> Result<(), FilenameError> {
     Ok(())
 }
 
-#[derive(Clone, Copy)]
-enum PatternPart<'a> {
-    Text(&'a str),
-    Date,
-    Time,
-    Counter,
-    App,
-}
-
-const TOKENS: [(&str, PatternPart<'static>); 4] = [
-    ("{date}", PatternPart::Date),
-    ("{time}", PatternPart::Time),
-    ("{n}", PatternPart::Counter),
-    ("{app}", PatternPart::App),
-];
-
-fn pattern_parts(pattern: &str) -> Vec<PatternPart<'_>> {
-    let mut parts = Vec::new();
-    let mut rest = pattern;
-    while let Some(open) = rest.find('{') {
-        let (text, tail) = rest.split_at(open);
-        let token = TOKENS
-            .iter()
-            .find_map(|(token, part)| Some((*part, tail.strip_prefix(token)?)));
-        let (part, after) = token.unwrap_or((PatternPart::Text("{"), &tail[1..]));
-        parts.extend([PatternPart::Text(text), part]);
-        rest = after;
-    }
-    parts.push(PatternPart::Text(rest));
-    parts
-}
-
 pub fn render_pattern(pattern: &str, ctx: &FilenameContext<'_>) -> String {
     let now = ctx.now;
     let mut out = String::with_capacity(pattern.len() + 16);
-    for part in pattern_parts(pattern) {
-        match part {
-            PatternPart::Text(text) => out.push_str(text),
-            PatternPart::Date => {
-                out.push_str(&format!("{:04}-{:02}-{:02}", now.year, now.month, now.day));
-            }
-            PatternPart::Time => {
-                out.push_str(&format!(
-                    "{:02}.{:02}.{:02}",
-                    now.hour, now.minute, now.second
-                ));
-            }
-            PatternPart::Counter => out.push_str(&ctx.counter.to_string()),
-            PatternPart::App => out.push_str(&strip_forbidden(ctx.app.unwrap_or_default())),
-        }
+    let mut rest = pattern;
+    while let Some(open) = rest.find('{') {
+        out.push_str(&rest[..open]);
+        let tail = &rest[open..];
+        rest = if let Some(after) = tail.strip_prefix("{date}") {
+            out.push_str(&format!("{:04}-{:02}-{:02}", now.year, now.month, now.day));
+            after
+        } else if let Some(after) = tail.strip_prefix("{time}") {
+            out.push_str(&format!(
+                "{:02}.{:02}.{:02}",
+                now.hour, now.minute, now.second
+            ));
+            after
+        } else if let Some(after) = tail.strip_prefix("{n}") {
+            out.push_str(&ctx.counter.to_string());
+            after
+        } else if let Some(after) = tail.strip_prefix("{app}") {
+            out.push_str(&strip_forbidden(ctx.app.unwrap_or_default()));
+            after
+        } else {
+            out.push('{');
+            &tail[1..]
+        };
     }
+    out.push_str(rest);
     out
 }
 
@@ -159,10 +132,6 @@ pub fn sanitize_stem(stem: &str, reserve_chars: usize) -> String {
         trim_trailing_dots_spaces(&mut s);
     }
     s
-}
-
-pub fn suffix_reserve(max_suffix: u32, ext: &str) -> usize {
-    format!(" ({max_suffix}).{ext}").chars().count()
 }
 
 pub fn file_name(stem: &str, suffix: u32, ext: &str) -> String {

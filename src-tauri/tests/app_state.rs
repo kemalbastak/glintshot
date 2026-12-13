@@ -519,7 +519,7 @@ mod drag_folder {
     }
 
     #[test]
-    fn the_sweeps_remove_only_regular_files_with_a_name_of_the_app() {
+    fn the_sweeps_remove_regular_files_and_leave_links_and_subfolders() {
         let dir = tempfile::tempdir().unwrap();
         let foreign = dir.path().join("foreign");
         foreign_folder(&foreign);
@@ -533,13 +533,10 @@ mod drag_folder {
         )
         .unwrap();
         symlink(&foreign, folder.join("Glintshot 2026-12-11 09.30.03.png")).unwrap();
-        for name in ["holiday.png", "notes.txt"] {
-            fs::write(folder.join(name), b"x").unwrap();
-        }
         let mut kept = files_in(&folder);
         kept.sort();
         let outside = [contents(&foreign), contents(&subfolder)];
-        let own = [OWN_NAME, "Glintshot 2026-12-11 09.30.00 (2).png"];
+        let own = [OWN_NAME, "Shot 7.png"];
         for name in own {
             fs::write(folder.join(name), b"x").unwrap();
         }

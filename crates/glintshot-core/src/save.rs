@@ -2,7 +2,7 @@ use std::fmt;
 use std::path::{Component, Path, PathBuf};
 
 use crate::app_state::SavedFile;
-use crate::filename::{FilenameContext, file_name, render_pattern, sanitize_stem, suffix_reserve};
+use crate::filename::{FilenameContext, file_name, render_pattern, sanitize_stem};
 use crate::fs_port::{FileStamp, FsError, FsPort};
 use crate::image_ops::{ImageFormat, ImageOpsError, encode};
 
@@ -154,7 +154,7 @@ pub fn save_image(fs: &dyn FsPort, req: &SaveRequest<'_>) -> Result<SaveOutcome,
 }
 
 pub fn pattern_stem(pattern: &str, ctx: &FilenameContext<'_>, ext: &str) -> String {
-    let reserve = suffix_reserve(MAX_COLLISION_SUFFIX, ext);
+    let reserve = format!(" ({MAX_COLLISION_SUFFIX}).{ext}").chars().count();
     sanitize_stem(&render_pattern(pattern, ctx), reserve)
 }
 

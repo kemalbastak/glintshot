@@ -1,5 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
-use std::ffi::OsStr;
+use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -8,11 +7,11 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use crate::app_state::AppStateStore;
 use crate::clock::{Clock, local_or_epoch};
 use crate::errors::PlatformError;
-use crate::filename::{FilenameContext, NameMatcher};
+use crate::filename::FilenameContext;
 use crate::fs_port::{FsError, FsPort};
 use crate::geometry::{LogicalPoint, LogicalSize};
 use crate::image_ops::ImageFormat;
-use crate::save::{MAX_COLLISION_SUFFIX, SaveError, pattern_stem, write_unique};
+use crate::save::{SaveError, pattern_stem, write_unique};
 use crate::settings::SettingsStore;
 use crate::shots::{Shot, ShotHolder, ShotId, ShotStore};
 use crate::ui_port::{ScheduledEvent, Scheduler};
@@ -21,7 +20,6 @@ use crate::ui_port::{ScheduledEvent, Scheduler};
 pub mod mock;
 
 pub const DRAG_CLEANUP_MS: u64 = 30_000;
-const FILE_FORMAT: ImageFormat = ImageFormat::Png;
 const MAX_SWEPT_FILES: usize = 10_000;
 const PREVIEW_MAX: LogicalSize = LogicalSize {
     width: 180.0,
@@ -150,7 +148,6 @@ struct DragFiles {
     last_token: u64,
     active: Option<Session>,
     dropped: BTreeMap<u64, PathBuf>,
-    written: BTreeSet<PathBuf>,
 }
 
 pub struct DragOut {
@@ -219,7 +216,6 @@ impl DragOut {
         let mut files = self.lock();
         files.last_token += 1;
         let token = files.last_token;
-        files.written.insert(file.clone());
         files.active = Some(Session {
             token,
             shot,
@@ -266,9 +262,7 @@ impl DragOut {
 
     fn remove(&self, file: &Path) {
         match self.deps.fs.remove_file(file) {
-            Ok(()) | Err(FsError::NotFound) => {
-                self.lock().written.remove(file);
-            }
+            Ok(()) | Err(FsError::NotFound) => {}
             Err(error) => tracing::warn!(code = "drag_cleanup_failed", error = %error),
         }
     }
@@ -294,7 +288,7 @@ impl DragOut {
             app: shot.source_app.as_ref().map(|app| app.name.as_str()),
         };
         let pattern = deps.settings.get().general.save.filename_pattern;
-        let ext = FILE_FORMAT.extension();
+        let ext = ImageFormat::Png.extension();
         let stem = pattern_stem(&pattern, &ctx, ext);
         write_unique(deps.fs.as_ref(), &deps.dir, &stem, ext, shot.png(), true)
             .map(|(_, path)| path)
@@ -315,41 +309,22 @@ impl DragOut {
     }
 
     pub fn sweep(&self) {
-        let (forgotten, written) = {
+        let forgotten = {
             let mut files = self.lock();
             files.dropped.clear();
-            (files.active.take(), files.written.clone())
+            files.active.take()
         };
         drop(forgotten);
         let DragOutDeps { fs, dir, .. } = &self.deps;
         let listed = fs
             .require_unlinked_dir(dir)
             .and_then(|()| fs.list_files(dir, MAX_SWEPT_FILES));
-        let files = match listed {
-            Ok(files) => files,
-            Err(FsError::NotFound) => return,
-            Err(error) => {
-                tracing::warn!(code = "drag_sweep_failed", error = %error);
-                return;
-            }
-        };
-        let names = self.file_names();
-        files
-            .iter()
-            .filter(|file| written.contains(*file) || has_name_of(file, &names))
-            .for_each(|file| self.remove(file));
+        match listed {
+            Ok(files) => files.iter().for_each(|file| self.remove(file)),
+            Err(FsError::NotFound) => {}
+            Err(error) => tracing::warn!(code = "drag_sweep_failed", error = %error),
+        }
     }
-
-    fn file_names(&self) -> NameMatcher {
-        let pattern = self.deps.settings.get().general.save.filename_pattern;
-        NameMatcher::new(&pattern, MAX_COLLISION_SUFFIX, FILE_FORMAT.extension())
-    }
-}
-
-fn has_name_of(file: &Path, names: &NameMatcher) -> bool {
-    file.file_name()
-        .and_then(OsStr::to_str)
-        .is_some_and(|name| names.matches(name))
 }
 
 fn preview(shot: &Shot, at: LogicalPoint) -> Result<DragPreview, DragOutError> {
@@ -870,19 +845,16 @@ mod tests {
     }
 
     #[test]
-    fn sweep_removes_every_file_of_the_app_and_forgets_the_active_drag() {
+    fn sweep_removes_every_file_and_forgets_the_active_drag() {
         let rig = Rig::with_card();
         rig.start(A).unwrap();
         rig.source().end(0, DragEnd::Dropped);
         rig.start(A).unwrap();
-        let foreign = path("holiday.png");
-        for file in [&path("Glintshot 2026-12-10 12.00.00.png"), &foreign] {
-            rig.post.fs.add_file(file, b"x");
-        }
+        rig.post.fs.add_file(&path("left over.png"), b"x");
         rig.post.fs.add_file(Path::new("/data/state.bak"), b"x");
 
         rig.post.drag.sweep();
-        assert_eq!(rig.files(), [foreign]);
+        assert_eq!(rig.files(), [] as [PathBuf; 0]);
         assert!(rig.post.fs.file(Path::new("/data/state.bak")).is_some());
         assert!(!rig.drag_holds(A));
 
@@ -894,12 +866,11 @@ mod tests {
     }
 
     #[test]
-    fn sweep_knows_the_files_of_this_run_after_the_pattern_has_changed() {
+    fn sweep_removes_a_file_that_an_earlier_pattern_named() {
         let rig = Rig::with_card();
         rig.start(A).unwrap();
         let [dropped] = rig.files().try_into().unwrap();
         rig.source().end(0, DragEnd::Dropped);
-        rig.start(A).unwrap();
         let pattern = SettingsPatch::SetFilenamePattern("Shot {n}".to_owned());
         rig.post.settings.apply(pattern).unwrap();
         rig.post
@@ -910,11 +881,9 @@ mod tests {
 
         rig.post.fs.clear_faults();
         let earlier = "Glintshot 2026-12-10 12.00.00.png";
-        for name in [earlier, "Shot 7.png"] {
-            rig.post.fs.add_file(&path(name), b"x");
-        }
+        rig.post.fs.add_file(&path(earlier), b"x");
         rig.post.drag.sweep();
-        assert_eq!(rig.files(), [path(earlier)]);
+        assert_eq!(rig.files(), [] as [PathBuf; 0]);
     }
 
     #[test]
