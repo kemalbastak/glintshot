@@ -116,16 +116,20 @@ function onCanvas(
   layers: readonly BaseLayer[],
   area: Box,
 ): Uint8ClampedArray<ArrayBuffer> {
-  const plan = planCanvas(frame, layers, area);
+  const firstImage = layers.findIndex((layer) => layer.kind === 'image');
+  const belowImages = layers.slice(0, firstImage);
+  const fromImages = layers.slice(firstImage);
+  const plan = planCanvas(frame, fromImages, area);
   const { x, y, width, height } = plan.canvas;
   const canvas = Konva.Util.createCanvasElement();
   canvas.width = width;
   canvas.height = height;
   const ctx = context2d(canvas);
-  ctx.putImageData(new ImageData(copyRows(frame, plan.canvas), width, height), 0, 0);
+  const background = fromFrame(frame, belowImages, plan.canvas);
+  ctx.putImageData(new ImageData(background, width, height), 0, 0);
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
-  for (const [i, layer] of layers.entries()) {
+  for (const [i, layer] of fromImages.entries()) {
     if (layer.kind === 'image') {
       const { box } = layer;
       ctx.drawImage(layer.source, box.x - x, box.y - y, box.width, box.height);
