@@ -8,8 +8,8 @@ use glintshot_app::dto::{
     FinishSourceView, FrameMetaView, MonitorView, PermissionView, PinView, PinZoomView,
     PixelRectView, QuickCardHideEvent, QuickCardView, SelectionClaimedEvent, SettingsPatchView,
     SettingsView, ShortcutPressedEvent, ShowTabEvent, ToastHideEvent, ToastResultView, ToastView,
-    ToolDefaultsView, ToolStateView, capture_intent_name, close_reason_name, overlay_mode_name,
-    windows_on,
+    ToolDefaultsView, ToolStateView, UpdaterView, capture_intent_name, close_reason_name,
+    overlay_mode_name, windows_on,
 };
 use glintshot_app::error::{CommandError, ErrorCode};
 use glintshot_core::capture::CaptureId;
@@ -29,7 +29,7 @@ use glintshot_core::image_ops::ImageFormat;
 use glintshot_core::ocr::ReadOutcome;
 use glintshot_core::settings::{
     ArrowStyle, LanguagePref, MosaicMode, Platform, Settings, SettingsPatch, Shortcuts,
-    StrokeWidth, encode,
+    StrokeWidth, Updates, encode,
 };
 use glintshot_core::shortcut::rules::{ALL_TOOL_KEYS, ToolKey};
 use glintshot_core::shortcut::{ALL_SHORTCUTS, ShortcutId};
@@ -37,10 +37,13 @@ use glintshot_core::shots::ShotId;
 use glintshot_core::system::{AutostartError, PermissionState};
 use glintshot_core::tray_model::SettingsTab;
 use glintshot_core::ui_port::{ToastAction, ToastId, ToastSpec};
+use glintshot_core::updater::{
+    AfterInstall, CheckFailure, Offer, Origin, ReadyActivity, ReadyProblem, UpdaterState,
+};
 use serde::Serialize;
 use serde_json::{Value, json};
 
-const TS_ERROR_CODES: [&str; 26] = [
+const TS_ERROR_CODES: [&str; 28] = [
     "invalid-input",
     "not-found",
     "capture-inactive",
@@ -66,6 +69,8 @@ const TS_ERROR_CODES: [&str; 26] = [
     "shortcut-in-use",
     "tool-key-invalid",
     "tool-key-duplicate",
+    "updater-busy",
+    "updater-unconfigured",
     "internal",
 ];
 
@@ -155,6 +160,174 @@ fn quick_cards() -> Vec<QuickCardView> {
         status,
     })
     .collect()
+}
+
+fn offer(version: &str) -> Offer {
+    Offer {
+        version: version.to_owned(),
+        notes: Some("Faster captures".to_owned()),
+    }
+}
+
+fn waiting(activity: Option<ReadyActivity>, problem: Option<ReadyProblem>) -> UpdaterState {
+    UpdaterState::Ready {
+        version: "0.4.0".to_owned(),
+        activity,
+        problem,
+    }
+}
+
+fn updater_view(state: &UpdaterState, auto_download: bool) -> UpdaterView {
+    let switches = Updates {
+        auto_check: true,
+        auto_download,
+    };
+    UpdaterView::new(state, switches, Some(1_765_500_002_000))
+}
+
+fn updater_states() -> Vec<(UpdaterState, Value)> {
+    let version = || "0.4.0".to_owned();
+    let failed = |reason| UpdaterState::CheckFailed { reason };
+    vec![
+        (UpdaterState::Unconfigured, json!({"state": "unconfigured"})),
+        (UpdaterState::Idle, json!({"state": "idle"})),
+        (
+            UpdaterState::Checking {
+                origin: Origin::Button,
+            },
+            json!({"state": "checking"}),
+        ),
+        (
+            UpdaterState::Available {
+                offer: offer("0.4.0"),
+            },
+            json!({"state": "available", "version": "0.4.0", "notes": "Faster captures"}),
+        ),
+        (
+            UpdaterState::Downloading {
+                offer: offer("0.4.0"),
+                origin: Origin::Automatic,
+                percent: Some(42),
+            },
+            json!({
+                "state": "downloading", "version": "0.4.0", "notes": "Faster captures",
+                "percent": 42
+            }),
+        ),
+        (
+            waiting(None, None),
+            json!({"state": "ready", "version": "0.4.0", "installsOnQuit": true}),
+        ),
+        (
+            waiting(Some(ReadyActivity::Checking), None),
+            json!({
+                "state": "ready", "version": "0.4.0", "installsOnQuit": true,
+                "activity": "checking"
+            }),
+        ),
+        (
+            waiting(
+                Some(ReadyActivity::Downloading {
+                    offer: offer("0.5.0"),
+                    percent: Some(7),
+                }),
+                None,
+            ),
+            json!({
+                "state": "ready", "version": "0.4.0", "installsOnQuit": true,
+                "activity": "downloading", "percent": 7
+            }),
+        ),
+        (
+            waiting(None, Some(ReadyProblem::Check(CheckFailure::Offline))),
+            json!({
+                "state": "ready", "version": "0.4.0", "installsOnQuit": true,
+                "problem": "offline"
+            }),
+        ),
+        (
+            waiting(
+                None,
+                Some(ReadyProblem::BadSignature {
+                    version: "0.5.0".to_owned(),
+                }),
+            ),
+            json!({
+                "state": "ready", "version": "0.4.0", "installsOnQuit": true,
+                "problem": "signature", "problemVersion": "0.5.0"
+            }),
+        ),
+        (
+            UpdaterState::Installing {
+                version: version(),
+                then: AfterInstall::Restart,
+            },
+            json!({"state": "ready", "version": "0.4.0", "activity": "installing"}),
+        ),
+        (
+            UpdaterState::ManualOnly { version: version() },
+            json!({"state": "manual-only", "version": "0.4.0"}),
+        ),
+        (
+            failed(CheckFailure::Offline),
+            json!({"state": "check-failed", "problem": "offline"}),
+        ),
+        (
+            failed(CheckFailure::Server),
+            json!({"state": "check-failed", "problem": "server"}),
+        ),
+        (
+            failed(CheckFailure::Invalid),
+            json!({"state": "check-failed", "problem": "invalid"}),
+        ),
+        (
+            failed(CheckFailure::Download),
+            json!({"state": "check-failed", "problem": "download"}),
+        ),
+        (
+            UpdaterState::SignatureInvalid { version: version() },
+            json!({
+                "state": "signature-invalid", "problem": "signature",
+                "problemVersion": "0.4.0"
+            }),
+        ),
+        (
+            UpdaterState::InstallFailed { version: version() },
+            json!({"state": "install-failed", "version": "0.4.0"}),
+        ),
+    ]
+}
+
+#[test]
+fn every_updater_state_has_its_view() {
+    for (state, expected) in updater_states() {
+        let mut whole = json!({
+            "activity": null, "installsOnQuit": false, "version": null, "notes": null,
+            "percent": null, "problem": null, "problemVersion": null,
+            "lastCheck": 1_765_500_002_000_u64
+        });
+        for (key, value) in expected.as_object().unwrap() {
+            whole[key] = value.clone();
+        }
+        let view = serde_json::to_value(updater_view(&state, true)).unwrap();
+        assert_eq!(view, whole, "{state:?}");
+    }
+}
+
+#[test]
+fn an_update_is_installed_on_quit_only_with_both_switches_on() {
+    for (auto_check, auto_download, expected) in [
+        (true, true, true),
+        (true, false, false),
+        (false, true, false),
+    ] {
+        let switches = Updates {
+            auto_check,
+            auto_download,
+        };
+        let view = UpdaterView::new(&waiting(None, None), switches, None);
+        assert_eq!(view.installs_on_quit, expected);
+    }
 }
 
 #[allow(clippy::unwrap_used)]
@@ -444,6 +617,16 @@ fn fixtures() -> BTreeMap<&'static str, Value> {
         (
             "shortcut_pressed_event",
             samples(&ALL_SHORTCUTS.map(|id| ShortcutPressedEvent { id: id.as_str() })),
+        ),
+        (
+            "updater_view",
+            samples(
+                &updater_states()
+                    .into_iter()
+                    .map(|(state, _)| updater_view(&state, true))
+                    .chain([updater_view(&waiting(None, None), false)])
+                    .collect::<Vec<_>>(),
+            ),
         ),
     ])
 }

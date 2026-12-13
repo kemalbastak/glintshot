@@ -167,7 +167,8 @@ impl Rig {
             }
             ScheduledEvent::CardTick { .. }
             | ScheduledEvent::ToastExpire { .. }
-            | ScheduledEvent::DragCleanup { .. } => None,
+            | ScheduledEvent::DragCleanup { .. }
+            | ScheduledEvent::Updater { .. } => None,
         }
     }
 

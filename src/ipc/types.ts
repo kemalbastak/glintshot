@@ -41,6 +41,8 @@ export type ErrorCode =
   | 'shortcut-in-use'
   | 'tool-key-invalid'
   | 'tool-key-duplicate'
+  | 'updater-busy'
+  | 'updater-unconfigured'
   | 'internal';
 export interface CommandErrorView {
   code: ErrorCode;
@@ -276,6 +278,30 @@ export interface AppInfoView {
   locale: 'en' | 'tr';
   windowLabel: string;
 }
+export type UpdaterStateName =
+  | 'unconfigured'
+  | 'idle'
+  | 'checking'
+  | 'available'
+  | 'downloading'
+  | 'ready'
+  | 'manual-only'
+  | 'check-failed'
+  | 'signature-invalid'
+  | 'install-failed';
+export type UpdaterActivity = 'checking' | 'downloading' | 'installing';
+export type UpdaterProblem = 'offline' | 'server' | 'invalid' | 'download' | 'signature';
+export interface UpdaterView {
+  state: UpdaterStateName;
+  activity: UpdaterActivity | null;
+  installsOnQuit: boolean;
+  version: string | null;
+  notes: string | null;
+  percent: number | null;
+  problem: UpdaterProblem | null;
+  problemVersion: string | null;
+  lastCheck: number | null;
+}
 export type FrontendContext =
   'overlay' | 'quick-card' | 'settings' | 'onboarding' | 'editor' | 'pin';
 export interface QuickCardHideEvent {
@@ -392,6 +418,9 @@ export interface CommandSpec {
   pin_menu: { args: NoArgs; result: null };
   pin_action: { args: { action: PinAction }; result: null };
   shortcut_recording: { args: { active: boolean }; result: null };
+  updater_state: { args: NoArgs; result: UpdaterView };
+  updater_check: { args: NoArgs; result: UpdaterView };
+  updater_download: { args: NoArgs; result: UpdaterView };
 }
 export type CommandName = keyof CommandSpec;
 export type CommandArgs = { [K in CommandName]: CommandSpec[K]['args'] };
@@ -413,6 +442,7 @@ export interface EventSpec {
   'tools:changed': ToolDefaultsView;
   'settings:show-tab': SettingsShowTabEvent;
   'shortcut:pressed': ShortcutPressedEvent;
+  'updater:changed': UpdaterView;
 }
 export type EventName = keyof EventSpec;
 export type EventPayload = EventSpec;

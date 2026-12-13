@@ -1,4 +1,5 @@
 pub mod app_info;
+pub mod app_placement;
 pub mod capture;
 pub mod clipboard;
 pub mod clock;

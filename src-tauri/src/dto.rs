@@ -14,12 +14,13 @@ use glintshot_core::pin::PinAction;
 use glintshot_core::post_capture::{CardAction, EditorSaved};
 use glintshot_core::settings::{
     ArrowStyle, HexColor, LanguagePref, MosaicMode, Platform, Settings, SettingsPatch,
-    ShortcutPair, Shortcuts, StrokeWidth, ToolKeys, encode,
+    ShortcutPair, Shortcuts, StrokeWidth, ToolKeys, Updates, encode,
 };
 use glintshot_core::shortcut::ShortcutId;
 use glintshot_core::shortcut::rules::ToolKey;
 use glintshot_core::system::{AutostartError, PermissionState};
 use glintshot_core::ui_port::{ToastAction, ToastSpec};
+use glintshot_core::updater::{CheckFailure, ReadyActivity, ReadyProblem, UpdaterState};
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize};
 
@@ -359,6 +360,171 @@ impl From<ReadOutcome> for FinishOutcomeView {
             ReadOutcome::Cancelled => (TextStatus::Cancelled, 0),
         };
         Self::Text { status, chars }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum UpdaterStateName {
+    Unconfigured,
+    Idle,
+    Checking,
+    Available,
+    Downloading,
+    Ready,
+    ManualOnly,
+    CheckFailed,
+    SignatureInvalid,
+    InstallFailed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum UpdaterActivity {
+    Checking,
+    Downloading,
+    Installing,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum UpdaterProblem {
+    Offline,
+    Server,
+    Invalid,
+    Download,
+    Signature,
+}
+
+impl From<CheckFailure> for UpdaterProblem {
+    fn from(reason: CheckFailure) -> Self {
+        match reason {
+            CheckFailure::Offline => Self::Offline,
+            CheckFailure::Server => Self::Server,
+            CheckFailure::Invalid => Self::Invalid,
+            CheckFailure::Download => Self::Download,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdaterView {
+    pub state: UpdaterStateName,
+    pub activity: Option<UpdaterActivity>,
+    pub installs_on_quit: bool,
+    pub version: Option<String>,
+    pub notes: Option<String>,
+    pub percent: Option<u8>,
+    pub problem: Option<UpdaterProblem>,
+    pub problem_version: Option<String>,
+    pub last_check: Option<u64>,
+}
+
+impl UpdaterView {
+    fn plain(state: UpdaterStateName) -> Self {
+        Self {
+            state,
+            activity: None,
+            installs_on_quit: false,
+            version: None,
+            notes: None,
+            percent: None,
+            problem: None,
+            problem_version: None,
+            last_check: None,
+        }
+    }
+
+    pub fn unconfigured() -> Self {
+        Self::plain(UpdaterStateName::Unconfigured)
+    }
+
+    pub fn new(state: &UpdaterState, switches: Updates, last_check: Option<u64>) -> Self {
+        let installs_on_quit = switches.auto_check && switches.auto_download;
+        Self {
+            last_check,
+            ..Self::of(state, installs_on_quit)
+        }
+    }
+
+    fn of(state: &UpdaterState, installs_on_quit: bool) -> Self {
+        use UpdaterStateName as Name;
+        match state {
+            UpdaterState::Unconfigured => Self::plain(Name::Unconfigured),
+            UpdaterState::Idle => Self::plain(Name::Idle),
+            UpdaterState::Checking { .. } => Self::plain(Name::Checking),
+            UpdaterState::Available { offer } => Self {
+                version: Some(offer.version.clone()),
+                notes: offer.notes.clone(),
+                ..Self::plain(Name::Available)
+            },
+            UpdaterState::Downloading { offer, percent, .. } => Self {
+                version: Some(offer.version.clone()),
+                notes: offer.notes.clone(),
+                percent: *percent,
+                ..Self::plain(Name::Downloading)
+            },
+            UpdaterState::Ready {
+                version,
+                activity,
+                problem,
+            } => Self {
+                installs_on_quit,
+                ..Self::waiting(version, activity.as_ref(), problem.as_ref())
+            },
+            UpdaterState::Installing { version, .. } => Self {
+                version: Some(version.clone()),
+                activity: Some(UpdaterActivity::Installing),
+                ..Self::plain(Name::Ready)
+            },
+            UpdaterState::ManualOnly { version } => Self {
+                version: Some(version.clone()),
+                ..Self::plain(Name::ManualOnly)
+            },
+            UpdaterState::CheckFailed { reason } => Self {
+                problem: Some((*reason).into()),
+                ..Self::plain(Name::CheckFailed)
+            },
+            UpdaterState::SignatureInvalid { version } => Self {
+                problem: Some(UpdaterProblem::Signature),
+                problem_version: Some(version.clone()),
+                ..Self::plain(Name::SignatureInvalid)
+            },
+            UpdaterState::InstallFailed { version } => Self {
+                version: Some(version.clone()),
+                ..Self::plain(Name::InstallFailed)
+            },
+        }
+    }
+
+    fn waiting(
+        version: &str,
+        activity: Option<&ReadyActivity>,
+        problem: Option<&ReadyProblem>,
+    ) -> Self {
+        let (activity, percent) = match activity {
+            None => (None, None),
+            Some(ReadyActivity::Checking) => (Some(UpdaterActivity::Checking), None),
+            Some(ReadyActivity::Downloading { percent, .. }) => {
+                (Some(UpdaterActivity::Downloading), *percent)
+            }
+        };
+        let (problem, problem_version) = match problem {
+            None => (None, None),
+            Some(ReadyProblem::Check(reason)) => (Some((*reason).into()), None),
+            Some(ReadyProblem::BadSignature { version }) => {
+                (Some(UpdaterProblem::Signature), Some(version.clone()))
+            }
+        };
+        Self {
+            activity,
+            version: Some(version.to_owned()),
+            percent,
+            problem,
+            problem_version,
+            ..Self::plain(UpdaterStateName::Ready)
+        }
     }
 }
 

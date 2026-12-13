@@ -17,6 +17,7 @@ import {
   isSettingsView,
   isToastResultView,
   isToastView,
+  isUpdaterView,
 } from '../../../src/ipc/guards';
 import type { CommandName, EventName } from '../../../src/ipc/types';
 
@@ -145,6 +146,18 @@ const toast = {
   action: { id: 'chooseFolder', labelKey: 'toast.action.chooseFolder' },
 };
 
+const updaterView = {
+  state: 'ready',
+  activity: 'downloading',
+  installsOnQuit: true,
+  version: '0.4.0',
+  notes: null,
+  percent: 42,
+  problem: 'signature',
+  problemVersion: '0.5.0',
+  lastCheck: 1_765_500_002_000,
+};
+
 const validEvents: Record<EventName, unknown> = {
   'capture:begin': captureBegin,
   'capture:reading': { captureId: 4 },
@@ -161,6 +174,7 @@ const validEvents: Record<EventName, unknown> = {
   'tools:changed': captureBegin.tools,
   'settings:show-tab': { tab: 'shortcuts' },
   'shortcut:pressed': { id: 'openRecent' },
+  'updater:changed': updaterView,
 };
 
 const editorView = {
@@ -230,6 +244,9 @@ const validResults: Record<CommandName, unknown> = {
   pin_menu: null,
   pin_action: null,
   shortcut_recording: null,
+  updater_state: updaterView,
+  updater_check: updaterView,
+  updater_download: updaterView,
 };
 
 function without(value: Record<string, unknown>, key: string): Record<string, unknown> {
@@ -537,6 +554,22 @@ describe('dto guards', () => {
     expect(isPermissionView({ ...permission, screenRecording: 'denied' })).toBe(false);
     expect(isAppInfoView({ ...(validResults.app_info as object), platform: 'linux' })).toBe(false);
     expect(isFinishOutcomeView({ kind: 'shot', shotId: -3 })).toBe(false);
+  });
+
+  it('an updater view has a known state, activity and problem, and a whole percentage', () => {
+    for (const invalid of [
+      { ...updaterView, state: 'installing' },
+      { ...updaterView, activity: 'ready' },
+      { ...updaterView, installsOnQuit: null },
+      { ...updaterView, version: 4 },
+      { ...updaterView, percent: 101 },
+      { ...updaterView, percent: 4.5 },
+      { ...updaterView, problem: 'unknown' },
+      { ...updaterView, lastCheck: -1 },
+      without(updaterView, 'problemVersion'),
+    ]) {
+      expect(isUpdaterView(invalid), JSON.stringify(invalid)).toBe(false);
+    }
   });
 
   it('a finish is a shot or the state of a text, never the text itself', () => {

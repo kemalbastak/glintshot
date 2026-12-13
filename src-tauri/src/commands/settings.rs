@@ -150,6 +150,10 @@ fn apply_patch<R: Runtime>(
         SettingsPatch::SetShortcut { .. }
         | SettingsPatch::ResetShortcuts
         | SettingsPatch::RestoreShortcuts(_) => change_shortcuts(&state, patch)?,
+        SettingsPatch::SetAutoCheck(_) | SettingsPatch::SetAutoDownload(_) => {
+            state.settings.apply(patch)?;
+            state.updater.follow_switches();
+        }
         _ => {
             state.settings.apply(patch)?;
         }

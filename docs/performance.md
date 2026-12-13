@@ -795,6 +795,37 @@ measured for the box before it. In two runs of 10 s Pixelate is now drawn at 57.
 time to complete a whole 14.7 MP image after the pointer stops: 1020 ms at most, before 503 ms. With the same rule
 Blur was drawn at 59.4 and 57.6 fps and was complete after 218 ms at most.
 
+## Spike S19: the updater plugin in the test harness
+
+Status: **pass**, completely in the harness: a server on `127.0.0.1` and a key pair in memory. Nothing
+contacted the network, so the hosts of a real check are still **PENDING (manual)**, row `M3-NETWORK`. The
+Windows part is type-checked only, **PENDING (Windows)**.
+
+Question: which headers does `tauri-plugin-updater` 2.14.1 send, is a build without a key safe, does an abort
+end the download, and is the log clean? The tests that keep the answers are in `src-tauri/tests/updater.rs`.
+
+| Question (2026-12-13, debug build)          | Pass rule                       | Result                                                                                                                      |
+| ------------------------------------------- | ------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| Headers of a check and of a download        | `accept`, `host`, `user-agent`  | exactly these three; the agent is `tauri-plugin-updater/2.14.1`; one `GET` each, no query, no `Referer` after a redirect    |
+| Connections of a build without a usable key | 0                               | 0; the plugin is not registered. Registering it opens no connection either                                                  |
+| Abort of a running download                 | server sees the close in ≤ 1 s  | 0.13 ms after the task was aborted                                                                                          |
+| Log                                         | addresses never reach our files | no logger of the `log` crate is installed; a test logger saw 47 records with addresses and a planted one, our file had none |
+| Redirect from `https` to `http`             | refused                         | refused with `https_only(true)`, 0 requests at the target; with `https_only(false)` the same redirect was followed          |
+
+The redirect was tried once by hand against a local TLS server with a throw-away certificate. The test suite
+has no TLS server; it checks that a client for `https` refuses an `http` address.
+
+A broken `latest.json` arrives as a decoding error of `reqwest` with a `serde_json` source, not as
+`Serialization`. It counts as invalid; a reply that breaks off has another source and counts as a server error.
+
+Start (NFR-M3-6): the updater starts after the `tray_ready` line, so it adds nothing to that time. The step
+itself, over 50 starts each in a debug build on the same machine:
+
+| Build                | p50      | Max      |
+| -------------------- | -------- | -------- |
+| without a usable key | 0.014 ms | 0.285 ms |
+| with the updater     | 0.064 ms | 0.840 ms |
+
 ## Spike S23: merged lines with the real engine
 
 Status: **the merge passes: no line was lost, cut or doubled. The pass rule taken literally fails in 1 of
@@ -1143,7 +1174,7 @@ have or a person to judge the result.
 | Start with the displays asleep, then wake | user  | Start the app with the displays asleep, wake them, and capture.                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | Card and toast on two displays            | user  | The card and toast hide correctly and appear on the monitor with the cursor.                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | Window sizes on a small display           | user  | Settings, the welcome window, the card and the toasts fit a small display.                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| Network                                   | user  | `nettop` or Little Snitch shows no outbound connection during a 10-minute session of capture, save and Settings.                                                                                                                                                                                                                                                                                                                                                                                                      |
+| Network                                   | user  | `nettop` or Little Snitch shows connections to GitHub only, and only for an update check or download, during a 10-minute session of capture, save and Settings. A build without an update key shows none.                                                                                                                                                                                                                                                                                                             |
 | One-hour idle soak                        | user  | CPU averaged at most 0.1 %, memory at most 150 MB. The 8-hour soak belongs to M5.                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | First-run Screen Recording flow           | user  | Start with a stable Apple Development identity (see `README.md`); revoke and grant the permission.                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | FR-M1-41                                  | user  | Type in TextEdit while the card appears and disappears: no keystroke is lost and TextEdit stays frontmost.                                                                                                                                                                                                                                                                                                                                                                                                            |

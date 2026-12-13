@@ -43,6 +43,7 @@ import type {
   ToolDefaultsView,
   ToolId,
   ToolStateView,
+  UpdaterView,
   WindowRectView,
 } from './types';
 
@@ -143,6 +144,8 @@ export const isErrorCode = literal<ErrorCode>(
   'shortcut-in-use',
   'tool-key-invalid',
   'tool-key-duplicate',
+  'updater-busy',
+  'updater-unconfigured',
   'internal',
 );
 const isLastTool = literal<LastToolId>(
@@ -485,6 +488,28 @@ export const isAppInfoView = exact<AppInfoView>({
   locale: isLocale,
   windowLabel: isString,
 });
+export const isUpdaterView = exact<UpdaterView>({
+  state: literal(
+    'unconfigured',
+    'idle',
+    'checking',
+    'available',
+    'downloading',
+    'ready',
+    'manual-only',
+    'check-failed',
+    'signature-invalid',
+    'install-failed',
+  ),
+  activity: nullable(literal('checking', 'downloading', 'installing')),
+  installsOnQuit: isBool,
+  version: nullable(isString),
+  notes: nullable(isString),
+  percent: nullable(intIn(0, 100)),
+  problem: nullable(literal('offline', 'server', 'invalid', 'download', 'signature')),
+  problemVersion: nullable(isString),
+  lastCheck: nullable(isUint),
+});
 
 export const eventGuards: { [E in EventName]: Guard<EventPayload[E]> } = {
   'capture:begin': isCaptureBeginEvent,
@@ -502,6 +527,7 @@ export const eventGuards: { [E in EventName]: Guard<EventPayload[E]> } = {
   'tools:changed': isToolDefaults,
   'settings:show-tab': isSettingsShowTabEvent,
   'shortcut:pressed': isShortcutPressedEvent,
+  'updater:changed': isUpdaterView,
 };
 
 export const commandResultGuards: { [K in CommandName]: Guard<CommandResult[K]> } = {
@@ -541,4 +567,7 @@ export const commandResultGuards: { [K in CommandName]: Guard<CommandResult[K]> 
   pin_menu: isNull,
   pin_action: isNull,
   shortcut_recording: isNull,
+  updater_state: isUpdaterView,
+  updater_check: isUpdaterView,
+  updater_download: isUpdaterView,
 };

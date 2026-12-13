@@ -17,7 +17,9 @@ credited in the release notes if you wish.
 ## What is in scope
 
 - Anything that lets another program or web page read a capture, a saved file or the log files.
-- Anything that makes the app open a network connection. Version 0.2 makes none.
+- Anything that makes the app open a network connection of another kind than the update check. Glintshot
+  only contacts GitHub to check for updates; you can turn this off.
+- A way to make the app accept an update that is not signed with the release key, or an older version.
 - A way to run commands from the app's pages that the capability files do not allow.
 
 ## Supported versions

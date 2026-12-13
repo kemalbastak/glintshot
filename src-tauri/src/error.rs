@@ -12,6 +12,7 @@ use glintshot_core::save::SaveError;
 use glintshot_core::settings::SettingsError;
 use glintshot_core::system::AutostartError;
 use glintshot_core::ui_port::UiError;
+use glintshot_core::updater::RequestRefused;
 use serde::Serialize;
 
 use crate::hotkeys::ShortcutPatchError;
@@ -47,11 +48,13 @@ pub enum ErrorCode {
     ShortcutInUse,
     ToolKeyInvalid,
     ToolKeyDuplicate,
+    UpdaterBusy,
+    UpdaterUnconfigured,
     Internal,
 }
 
 impl ErrorCode {
-    pub const ALL: [ErrorCode; 26] = [
+    pub const ALL: [ErrorCode; 28] = [
         Self::InvalidInput,
         Self::NotFound,
         Self::CaptureInactive,
@@ -77,6 +80,8 @@ impl ErrorCode {
         Self::ShortcutInUse,
         Self::ToolKeyInvalid,
         Self::ToolKeyDuplicate,
+        Self::UpdaterBusy,
+        Self::UpdaterUnconfigured,
         Self::Internal,
     ];
 
@@ -107,6 +112,8 @@ impl ErrorCode {
             Self::ShortcutInUse => "error.shortcut-in-use",
             Self::ToolKeyInvalid => "error.tool-key-invalid",
             Self::ToolKeyDuplicate => "error.tool-key-duplicate",
+            Self::UpdaterBusy => "error.updater-busy",
+            Self::UpdaterUnconfigured => "error.updater-unconfigured",
             Self::Internal => "error.internal",
         }
     }
@@ -275,6 +282,16 @@ impl From<PlatformError> for CommandError {
 impl From<UiError> for CommandError {
     fn from(error: UiError) -> Self {
         Self::internal("ui_failed", &error)
+    }
+}
+
+impl From<RequestRefused> for CommandError {
+    fn from(refused: RequestRefused) -> Self {
+        Self::new(match refused {
+            RequestRefused::Busy => ErrorCode::UpdaterBusy,
+            RequestRefused::Unconfigured => ErrorCode::UpdaterUnconfigured,
+            RequestRefused::NotNow => ErrorCode::InvalidInput,
+        })
     }
 }
 

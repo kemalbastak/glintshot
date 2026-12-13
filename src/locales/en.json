@@ -258,6 +258,8 @@
   "error.shortcut-in-use": "Another app already uses this shortcut.",
   "error.tool-key-invalid": "A tool key must be one letter or digit.",
   "error.tool-key-duplicate": "Another tool already uses this key.",
+  "error.updater-busy": "Glintshot can't do this while a capture or an update is running.",
+  "error.updater-unconfigured": "Updates are not available in this build.",
   "error.internal": "Something went wrong.",
   "error.generic": "Something went wrong. Please try again."
 }

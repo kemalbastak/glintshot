@@ -829,6 +829,9 @@ fn capability_acl_scopes_commands_per_window_label() {
                 "permission_status",
                 "open_screen_recording_settings",
                 "shortcut_recording",
+                "updater_state",
+                "updater_check",
+                "updater_download",
             ],
         ),
         (
@@ -864,6 +867,7 @@ fn capability_acl_scopes_commands_per_window_label() {
         "plugin:autostart|enable",
         "plugin:global-shortcut|register",
         "plugin:window|close",
+        "plugin:updater|check",
     ] {
         assert!(
             matches!(
@@ -878,7 +882,7 @@ fn capability_acl_scopes_commands_per_window_label() {
 #[test]
 fn every_design_command_is_registered() {
     let h = harness(PermissionState::Granted);
-    assert_eq!(COMMANDS.len(), 36);
+    assert_eq!(COMMANDS.len(), 39);
     for cmd in COMMANDS {
         let error = h.invoke("rogue", cmd, json!({})).unwrap_err();
         assert_eq!(error["code"], json!("invalid-input"), "{cmd}: {error}");

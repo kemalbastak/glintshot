@@ -23,6 +23,7 @@ use glintshot_core::shots::ShotStore;
 use glintshot_core::system::{Autostart, AutostartError};
 use glintshot_core::toasts::ToastRegistry;
 use glintshot_core::ui_port::{Scheduler, UiPort};
+use glintshot_core::updater::UpdaterEvent;
 use glintshot_platform::{MainThreadRunner, PlatformServices};
 
 use crate::dto::ToolDefaultsView;
@@ -30,6 +31,7 @@ use crate::editor_windows::EditorPages;
 use crate::hotkeys::{HotkeyServiceImpl, LiveShortcuts, ShortcutLock};
 use crate::i18n;
 use crate::paths::AppPaths;
+use crate::updater::UpdaterSlot;
 
 pub struct AppState {
     pub settings: Arc<SettingsStore>,
@@ -52,6 +54,7 @@ pub struct AppState {
     pub translator: RwLock<Translator>,
     pub flags: Arc<AppFlags>,
     pub paths: AppPaths,
+    pub updater: Arc<UpdaterSlot>,
 }
 
 impl AppState {
@@ -306,6 +309,7 @@ pub fn assemble_state(parts: StateParts) -> Result<AppState, SetupError> {
             .save
             .folder,
     }));
+    let updater = Arc::new(UpdaterSlot::default());
     let driver = Arc::new(CaptureDriver::new(
         DriverDeps {
             capturer: Arc::clone(&services.capturer),
@@ -321,7 +325,10 @@ pub fn assemble_state(parts: StateParts) -> Result<AppState, SetupError> {
             direct: Arc::clone(&post) as Arc<dyn DirectSink>,
             last_area: Arc::clone(&app_state) as Arc<dyn LastAreaSource>,
             enrich_layout,
-            on_idle: Arc::new(|| {}),
+            on_idle: {
+                let updater = Arc::clone(&updater);
+                Arc::new(move || updater.tell_later(UpdaterEvent::CaptureIdle))
+            },
         },
         ControllerConfig::default(),
         layout,
@@ -356,5 +363,6 @@ pub fn assemble_state(parts: StateParts) -> Result<AppState, SetupError> {
         translator: RwLock::new(translator),
         flags,
         paths,
+        updater,
     })
 }

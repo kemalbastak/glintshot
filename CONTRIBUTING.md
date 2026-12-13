@@ -60,5 +60,5 @@ offered in the language list.
 
 Dependabot proposes updates once a week for Cargo, npm and GitHub Actions. TypeScript stays on the
 `~6.0.3` line because `typescript-eslint` does not support a newer one yet. Do not add an HTTP client
-crate: the app makes no network connections, and `cargo deny` and `tests/config/manifests.test.ts`
+crate: only the updater may use the network, and `cargo deny` and `tests/config/manifests.test.ts`
 both check this.

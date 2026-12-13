@@ -258,6 +258,8 @@
   "error.shortcut-in-use": "Bu kısayolu başka bir uygulama kullanıyor.",
   "error.tool-key-invalid": "Araç tuşu tek bir harf veya rakam olmalı.",
   "error.tool-key-duplicate": "Bu tuşu başka bir araç kullanıyor.",
+  "error.updater-busy": "Glintshot, bir yakalama veya güncelleme sürerken bunu yapamaz.",
+  "error.updater-unconfigured": "Bu sürümde güncelleme kullanılamıyor.",
   "error.internal": "Bir şeyler ters gitti.",
   "error.generic": "Bir şeyler ters gitti. Lütfen tekrar deneyin."
 }

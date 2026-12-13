@@ -3,6 +3,7 @@ use std::time::Duration;
 use glintshot_core::capture::controller::ControllerEvent;
 use glintshot_core::shots::ShotId;
 use glintshot_core::ui_port::{ScheduledEvent, Scheduler, ToastId};
+use glintshot_core::updater::UpdaterEvent;
 use tauri::{AppHandle, Runtime};
 
 use crate::app_state::AppState;
@@ -14,6 +15,7 @@ pub enum ScheduledTarget {
     CardTick { shot: ShotId, generation: u64 },
     ToastExpire(ToastId),
     DragCleanup(u64),
+    Updater { generation: u64 },
 }
 
 pub fn route(ev: ScheduledEvent) -> ScheduledTarget {
@@ -32,6 +34,7 @@ pub fn route(ev: ScheduledEvent) -> ScheduledTarget {
         }
         ScheduledEvent::ToastExpire { id } => ScheduledTarget::ToastExpire(id),
         ScheduledEvent::DragCleanup { token } => ScheduledTarget::DragCleanup(token),
+        ScheduledEvent::Updater { generation } => ScheduledTarget::Updater { generation },
     }
 }
 
@@ -50,6 +53,9 @@ pub fn deliver(state: &AppState, ev: ScheduledEvent) {
         }
         ScheduledTarget::ToastExpire(id) => state.post.toast_expired(id),
         ScheduledTarget::DragCleanup(token) => state.drag.cleanup_due(token),
+        ScheduledTarget::Updater { generation } => {
+            state.updater.tell(UpdaterEvent::TimerFired { generation });
+        }
     }
 }
 
@@ -132,6 +138,10 @@ mod tests {
         assert_eq!(
             route(ScheduledEvent::DragCleanup { token: 6 }),
             ScheduledTarget::DragCleanup(6)
+        );
+        assert_eq!(
+            route(ScheduledEvent::Updater { generation: 7 }),
+            ScheduledTarget::Updater { generation: 7 }
         );
     }
 }

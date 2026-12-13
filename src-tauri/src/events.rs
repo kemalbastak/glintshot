@@ -20,10 +20,11 @@ pub enum EventName {
     ToolsChanged,
     SettingsShowTab,
     ShortcutPressed,
+    UpdaterChanged,
 }
 
 impl EventName {
-    pub const ALL: [EventName; 15] = [
+    pub const ALL: [EventName; 16] = [
         EventName::CaptureBegin,
         EventName::CaptureReading,
         EventName::CaptureEnd,
@@ -39,6 +40,7 @@ impl EventName {
         EventName::ToolsChanged,
         EventName::SettingsShowTab,
         EventName::ShortcutPressed,
+        EventName::UpdaterChanged,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -58,6 +60,7 @@ impl EventName {
             Self::ToolsChanged => "tools:changed",
             Self::SettingsShowTab => "settings:show-tab",
             Self::ShortcutPressed => "shortcut:pressed",
+            Self::UpdaterChanged => "updater:changed",
         }
     }
 }
@@ -93,7 +96,7 @@ pub fn broadcast<R: Runtime, T: Serialize>(
 mod tests {
     use super::*;
 
-    const TS_EVENTS: [&str; 15] = [
+    const TS_EVENTS: [&str; 16] = [
         "capture:begin",
         "capture:reading",
         "capture:end",
@@ -109,6 +112,7 @@ mod tests {
         "tools:changed",
         "settings:show-tab",
         "shortcut:pressed",
+        "updater:changed",
     ];
 
     #[test]

@@ -24,6 +24,9 @@ pub mod reopen;
 pub mod scheduler;
 pub mod setup;
 pub mod tray;
+pub mod updater;
+pub mod updater_cache;
+pub mod updater_transport;
 pub mod window_manager;
 pub mod windows_folder;
 

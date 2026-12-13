@@ -28,6 +28,9 @@ const FORBIDDEN = [
   'clipboard-manager:',
   'global-shortcut:',
   'autostart:',
+  'updater:',
+  'opener:',
+  'shell:',
   'core:window:',
   'core:webview:',
 ];
@@ -60,6 +63,9 @@ const EXPECTED: Record<string, string[]> = {
     'allow-shortcut-recording',
     'allow-permission-status',
     'allow-open-screen-recording-settings',
+    'allow-updater-state',
+    'allow-updater-check',
+    'allow-updater-download',
   ],
   editor: [
     'allow-editor-open',
@@ -158,7 +164,7 @@ describe('capabilities', () => {
   });
 
   it('maps every app permission to a build.rs command and every command to a window', () => {
-    expect(buildCommands).toHaveLength(36);
+    expect(buildCommands).toHaveLength(39);
     const granted = new Set(
       capabilities.flatMap((c) => c.permissions).filter((p) => p.startsWith('allow-')),
     );

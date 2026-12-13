@@ -7,11 +7,15 @@ use glintshot_platform::fs::make_file_private;
 use tracing_appender::non_blocking::WorkerGuard;
 use tracing_appender::rolling::{RollingFileAppender, Rotation};
 use tracing_subscriber::EnvFilter;
+use tracing_subscriber::filter::{FilterFn, filter_fn};
 use tracing_subscriber::fmt::format::FmtSpan;
+use tracing_subscriber::layer::SubscriberExt;
+use tracing_subscriber::util::SubscriberInitExt;
 
 const LOG_FILE_PREFIX: &str = "glintshot";
 const MAX_LOG_FILES: usize = 7;
 const DEFAULT_FILTER: &str = "info";
+const CRATES_THAT_LOG_ADDRESSES: [&str; 3] = ["tauri_plugin_updater", "reqwest", "hyper_util"];
 const SECONDS_PER_DAY: u64 = 86_400;
 
 #[derive(Debug, thiserror::Error)]
@@ -42,10 +46,19 @@ pub fn init(logs_dir: &Path) -> Result<WorkerGuard, LoggingError> {
         .with_writer(writer)
         .with_span_events(FmtSpan::CLOSE)
         .with_ansi(false)
+        .finish()
+        .with(without_addresses())
         .try_init()
         .map_err(|_| LoggingError::AlreadyInitialised)?;
     make_log_files_private(logs_dir);
     Ok(guard)
+}
+
+fn without_addresses() -> FilterFn {
+    filter_fn(|metadata| {
+        let source = metadata.target().split("::").next();
+        !source.is_some_and(|name| CRATES_THAT_LOG_ADDRESSES.contains(&name))
+    })
 }
 
 fn utc_day() -> u64 {
@@ -237,6 +250,27 @@ mod tests {
             "{log}"
         );
         assert!(!log.contains("missing-logs"), "{log}");
+    }
+
+    #[test]
+    fn no_directive_turns_on_the_crates_that_log_addresses() {
+        let captured = CapturedLog::default();
+        let writer = captured.clone();
+        let directives = "trace,reqwest::connect=trace,hyper_util=trace,tauri_plugin_updater=trace";
+        let subscriber = tracing_subscriber::fmt()
+            .with_env_filter(EnvFilter::new(directives))
+            .with_writer(move || writer.clone())
+            .finish()
+            .with(without_addresses());
+        tracing::subscriber::with_default(subscriber, || {
+            tracing::error!(target: "reqwest::connect", "SENTINEL");
+            tracing::error!(target: "hyper_util::client::legacy", "SENTINEL");
+            tracing::error!(target: "tauri_plugin_updater::updater", "SENTINEL");
+            tracing::trace!("our own line");
+        });
+        let log = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
+        assert!(log.contains("our own line"), "{log}");
+        assert!(!log.contains("SENTINEL"), "{log}");
     }
 
     #[test]

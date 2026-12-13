@@ -47,6 +47,7 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = [
     "NSRange",
     "NSString",
     "NSURL",
+    "NSValue",
 ] }
 objc2-vision = { version = "=0.3.2", default-features = false, features = [
     "std",

@@ -23,7 +23,7 @@ ignore = true
 [bans]
 multiple-versions = "warn"
 deny = [
-    { crate = "reqwest" },
+    { crate = "reqwest", wrappers = ["tauri-plugin-updater"] },
     { crate = "ureq" },
     { crate = "isahc" },
     { crate = "surf" },

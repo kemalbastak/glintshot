@@ -1,0 +1,211 @@
+[
+  {
+    "activity": null,
+    "installsOnQuit": false,
+    "lastCheck": 1765500002000,
+    "notes": null,
+    "percent": null,
+    "problem": null,
+    "problemVersion": null,
+    "state": "unconfigured",
+    "version": null
+  },
+  {
+    "activity": null,
+    "installsOnQuit": false,
+    "lastCheck": 1765500002000,
+    "notes": null,
+    "percent": null,
+    "problem": null,
+    "problemVersion": null,
+    "state": "idle",
+    "version": null
+  },
+  {
+    "activity": null,
+    "installsOnQuit": false,
+    "lastCheck": 1765500002000,
+    "notes": null,
+    "percent": null,
+    "problem": null,
+    "problemVersion": null,
+    "state": "checking",
+    "version": null
+  },
+  {
+    "activity": null,
+    "installsOnQuit": false,
+    "lastCheck": 1765500002000,
+    "notes": "Faster captures",
+    "percent": null,
+    "problem": null,
+    "problemVersion": null,
+    "state": "available",
+    "version": "0.4.0"
+  },
+  {
+    "activity": null,
+    "installsOnQuit": false,
+    "lastCheck": 1765500002000,
+    "notes": "Faster captures",
+    "percent": 42,
+    "problem": null,
+    "problemVersion": null,
+    "state": "downloading",
+    "version": "0.4.0"
+  },
+  {
+    "activity": null,
+    "installsOnQuit": true,
+    "lastCheck": 1765500002000,
+    "notes": null,
+    "percent": null,
+    "problem": null,
+    "problemVersion": null,
+    "state": "ready",
+    "version": "0.4.0"
+  },
+  {
+    "activity": "checking",
+    "installsOnQuit": true,
+    "lastCheck": 1765500002000,
+    "notes": null,
+    "percent": null,
+    "problem": null,
+    "problemVersion": null,
+    "state": "ready",
+    "version": "0.4.0"
+  },
+  {
+    "activity": "downloading",
+    "installsOnQuit": true,
+    "lastCheck": 1765500002000,
+    "notes": null,
+    "percent": 7,
+    "problem": null,
+    "problemVersion": null,
+    "state": "ready",
+    "version": "0.4.0"
+  },
+  {
+    "activity": null,
+    "installsOnQuit": true,
+    "lastCheck": 1765500002000,
+    "notes": null,
+    "percent": null,
+    "problem": "offline",
+    "problemVersion": null,
+    "state": "ready",
+    "version": "0.4.0"
+  },
+  {
+    "activity": null,
+    "installsOnQuit": true,
+    "lastCheck": 1765500002000,
+    "notes": null,
+    "percent": null,
+    "problem": "signature",
+    "problemVersion": "0.5.0",
+    "state": "ready",
+    "version": "0.4.0"
+  },
+  {
+    "activity": "installing",
+    "installsOnQuit": false,
+    "lastCheck": 1765500002000,
+    "notes": null,
+    "percent": null,
+    "problem": null,
+    "problemVersion": null,
+    "state": "ready",
+    "version": "0.4.0"
+  },
+  {
+    "activity": null,
+    "installsOnQuit": false,
+    "lastCheck": 1765500002000,
+    "notes": null,
+    "percent": null,
+    "problem": null,
+    "problemVersion": null,
+    "state": "manual-only",
+    "version": "0.4.0"
+  },
+  {
+    "activity": null,
+    "installsOnQuit": false,
+    "lastCheck": 1765500002000,
+    "notes": null,
+    "percent": null,
+    "problem": "offline",
+    "problemVersion": null,
+    "state": "check-failed",
+    "version": null
+  },
+  {
+    "activity": null,
+    "installsOnQuit": false,
+    "lastCheck": 1765500002000,
+    "notes": null,
+    "percent": null,
+    "problem": "server",
+    "problemVersion": null,
+    "state": "check-failed",
+    "version": null
+  },
+  {
+    "activity": null,
+    "installsOnQuit": false,
+    "lastCheck": 1765500002000,
+    "notes": null,
+    "percent": null,
+    "problem": "invalid",
+    "problemVersion": null,
+    "state": "check-failed",
+    "version": null
+  },
+  {
+    "activity": null,
+    "installsOnQuit": false,
+    "lastCheck": 1765500002000,
+    "notes": null,
+    "percent": null,
+    "problem": "download",
+    "problemVersion": null,
+    "state": "check-failed",
+    "version": null
+  },
+  {
+    "activity": null,
+    "installsOnQuit": false,
+    "lastCheck": 1765500002000,
+    "notes": null,
+    "percent": null,
+    "problem": "signature",
+    "problemVersion": "0.4.0",
+    "state": "signature-invalid",
+    "version": null
+  },
+  {
+    "activity": null,
+    "installsOnQuit": false,
+    "lastCheck": 1765500002000,
+    "notes": null,
+    "percent": null,
+    "problem": null,
+    "problemVersion": null,
+    "state": "install-failed",
+    "version": "0.4.0"
+  },
+  {
+    "activity": null,
+    "installsOnQuit": false,
+    "lastCheck": 1765500002000,
+    "notes": null,
+    "percent": null,
+    "problem": null,
+    "problemVersion": null,
+    "state": "ready",
+    "version": "0.4.0"
+  }
+]

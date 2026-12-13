@@ -92,8 +92,12 @@ again.
 
 ## Privacy
 
-Glintshot makes no network connections. There is no updater, no analytics and no remote content: fonts
-and icons are bundled, and the page security policy allows no remote address. The log files in
+Glintshot only contacts GitHub to check for updates; you can turn this off. About once a day it asks for
+one file that names the newest version, and downloads that version if it is newer than yours. The requests
+contain neither your version of Glintshot nor anything that identifies you, but GitHub sees your IP address
+and which file you download. An update is only accepted if its signature matches. A build without an update key, such as one
+you build from source, makes no connection at all. There are no analytics and no remote content: fonts and
+icons are bundled, and the page security policy allows no remote address. The log files in
 `~/Library/Application Support/app.glintshot.Glintshot/logs` record identifiers, kinds, sizes and
 timings only, never image bytes, file contents or capture paths. The data folder is readable by you
 only (on macOS; Windows has no such modes, see `L-WIN-MODES` in `docs/known-limitations.md`). The captures you save go only where you choose, by default to a `Glintshot` folder in your Pictures

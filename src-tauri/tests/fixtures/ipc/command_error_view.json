@@ -125,6 +125,16 @@
     "params": {}
   },
   {
+    "code": "updater-busy",
+    "messageKey": "error.updater-busy",
+    "params": {}
+  },
+  {
+    "code": "updater-unconfigured",
+    "messageKey": "error.updater-unconfigured",
+    "params": {}
+  },
+  {
     "code": "internal",
     "messageKey": "error.internal",
     "params": {}

@@ -9,7 +9,8 @@ use glintshot_core::capture::driver::LayoutEnricher;
 use glintshot_core::drag_out::DragSource;
 use glintshot_core::geometry::{LogicalRect, MonitorLayout, apply_work_areas};
 use glintshot_core::system::{Autostart, PermissionState, SystemEvent};
-use glintshot_core::ui_port::{UiPort, close_toast_window};
+use glintshot_core::ui_port::{Scheduler, UiPort, close_toast_window};
+use glintshot_core::updater::UpdaterEvent;
 use glintshot_platform::{MainThreadRunner, current_platform};
 use tauri::{App, AppHandle, Manager, Runtime};
 use tokio::sync::mpsc;
@@ -24,6 +25,7 @@ use crate::editor_windows::SavedEvents;
 use crate::hotkeys::{self, PluginRegistrar};
 use crate::main_thread::TauriMainThread;
 use crate::scheduler::{TauriScheduler, run_blocking};
+use crate::updater::start_updater;
 use crate::window_manager::{WindowManager, WindowShell};
 use crate::{i18n, logging, managed_state, paths, platform, tray};
 
@@ -52,13 +54,14 @@ pub fn setup<R: Runtime>(app: &mut App<R>, started: Instant) -> anyhow::Result<(
     let windows = Arc::new(WindowManager::new(handle.clone()));
     app.manage(Arc::clone(&windows));
     app.manage(Arc::clone(&windows) as Arc<dyn WindowShell>);
+    let scheduler: Arc<dyn Scheduler> = Arc::new(TauriScheduler::new(handle.clone()));
     let state = assemble_state(StateParts {
         services,
         runner,
         ui: Arc::clone(&windows) as Arc<dyn UiPort>,
         saved: Arc::new(SavedEvents::new(handle.clone())),
         drag: card_drag_source(&handle, &windows),
-        scheduler: Arc::new(TauriScheduler::new(handle.clone())),
+        scheduler: Arc::clone(&scheduler),
         registrar: Arc::new(PluginRegistrar::new(handle.clone())),
         autostart: Arc::new(PluginAutostart::new(handle.clone())),
         enrich_layout: work_area_enricher(handle.clone()),
@@ -100,6 +103,7 @@ pub fn setup<R: Runtime>(app: &mut App<R>, started: Instant) -> anyhow::Result<(
             &state.flags,
         );
     }
+    start_updater(&handle, &state, scheduler);
     show_settings_reset(&state);
     Ok(())
 }
@@ -202,7 +206,7 @@ pub async fn pump_system_events(
     }
 }
 
-fn subscribe_system_events<R: Runtime>(app: &AppHandle<R>, state: &AppState) {
+pub fn subscribe_system_events<R: Runtime>(app: &AppHandle<R>, state: &AppState) {
     let (tx, rx) = mpsc::channel(SYSTEM_EVENT_QUEUE);
     let sink = Arc::new(move |event: SystemEvent| {
         if let Err(error) = tx.try_send(event) {
@@ -214,8 +218,10 @@ fn subscribe_system_events<R: Runtime>(app: &AppHandle<R>, state: &AppState) {
         return;
     }
     let driver = Arc::clone(&state.driver);
+    let updater = Arc::clone(&state.updater);
     tauri::async_runtime::spawn(pump_system_events(rx, DISPLAY_DEBOUNCE, move |action| {
         let driver = Arc::clone(&driver);
+        let updater = Arc::clone(&updater);
         match action {
             SystemAction::RefreshMonitors => run_blocking("refresh_monitors", move || {
                 if let Err(error) = driver.refresh_monitors() {
@@ -226,6 +232,7 @@ fn subscribe_system_events<R: Runtime>(app: &AppHandle<R>, state: &AppState) {
                 if let Err(error) = driver.dispatch(ControllerEvent::DidWake) {
                     tracing::warn!(code = "did_wake_dispatch_failed", error = %error);
                 }
+                updater.tell(UpdaterEvent::Woke);
             }),
         }
     }));

@@ -29,6 +29,7 @@ import {
   isToastView,
   isToolDefaults,
   isToolStateView,
+  isUpdaterView,
   type Guard,
 } from '../../../src/ipc/guards';
 import type { ErrorCode, SettingsPatchView } from '../../../src/ipc/types';
@@ -98,6 +99,7 @@ const guards: Record<string, Guard<unknown>> = {
   toast_view: isToastView,
   tool_state_view: isToolStateView,
   tools_changed_event: isToolDefaults,
+  updater_view: isUpdaterView,
 };
 
 function fixture(name: string): unknown[] {
@@ -121,12 +123,12 @@ describe('Rust DTO contract fixtures', () => {
     for (const sample of samples) expect(guard(sample), JSON.stringify(sample)).toBe(true);
   });
 
-  it('covers all 26 error codes in TS order', () => {
+  it('covers all 28 error codes in TS order', () => {
     const codes = fixture('command_error_view')
-      .slice(0, 26)
+      .slice(0, 28)
       .map((sample) => (sample as { code: ErrorCode }).code);
     expect(codes.every(isErrorCode)).toBe(true);
-    expect(new Set(codes).size).toBe(26);
+    expect(new Set(codes).size).toBe(28);
     expect(codes.slice(7, 9)).toEqual(['clipboard-failed', 'clipboard-busy']);
     expect(codes.slice(15)).toEqual([
       'image-invalid',
@@ -139,6 +141,8 @@ describe('Rust DTO contract fixtures', () => {
       'shortcut-in-use',
       'tool-key-invalid',
       'tool-key-duplicate',
+      'updater-busy',
+      'updater-unconfigured',
       'internal',
     ]);
   });

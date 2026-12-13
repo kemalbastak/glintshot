@@ -6,6 +6,7 @@ pub mod permissions;
 pub mod pin;
 pub mod quick_card;
 pub mod settings;
+pub mod updater;
 
 use std::sync::Arc;
 
@@ -24,7 +25,7 @@ use crate::window_manager::{
     ONBOARDING_LABEL, QUICK_CARD_LABEL, SETTINGS_LABEL, WindowShell, overlay_label,
 };
 
-pub const COMMANDS: [&str; 36] = [
+pub const COMMANDS: [&str; 39] = [
     "overlay_ready",
     "overlay_painted",
     "overlay_cancel",
@@ -61,6 +62,9 @@ pub const COMMANDS: [&str; 36] = [
     "pin_menu",
     "pin_action",
     "shortcut_recording",
+    "updater_state",
+    "updater_check",
+    "updater_download",
 ];
 
 pub type CommandResult<T> = Result<T, CommandError>;
@@ -200,6 +204,9 @@ pub fn handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + 
         settings::settings_update,
         settings::pick_save_folder,
         settings::shortcut_recording,
+        updater::updater_state,
+        updater::updater_check,
+        updater::updater_download,
         permissions::permission_status,
         permissions::request_screen_recording,
         permissions::open_screen_recording_settings,

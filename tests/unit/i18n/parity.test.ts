@@ -29,6 +29,8 @@ const errorCodes = [
   'shortcut-in-use',
   'tool-key-invalid',
   'tool-key-duplicate',
+  'updater-busy',
+  'updater-unconfigured',
   'internal',
 ];
 
