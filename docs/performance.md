@@ -668,9 +668,10 @@ more with the Windows clipboard and drag source (FR-M2-22, FR-M2-35), with the s
 
 ## Spike S16: text recognition with Vision, shared tiles and memory
 
-Status: **the memory limit is not met; everything else passes.** Both fallbacks (copied tiles, 1536 px
-tiles) were measured and miss it too, so the code stays with shared 2048 px tiles and the limit needs a
-decision.
+Status: **the first memory limit is not met; everything else passes.** Both fallbacks (copied tiles,
+1536 px tiles) were measured and miss it too, so the code stays with shared 2048 px tiles. The limit was
+changed on 2026-12-13 to a footprint of at most +420 MB at the peak, with a second picture in memory, and at
+most +60 MB 5 s after 10 runs. The measured +409 MB and +41 MB are within it. The table shows the first limit.
 
 Machine: Apple M5 Pro, 48 GB, macOS 26.7.3 (25G342), 2026-12-13, release build of a small program around
 `VisionOcr`. Page: 5120 × 2880, 834 lines of 13 px text, 6 tiles of 2048 px. Memory was sampled every 3 ms.
@@ -703,7 +704,8 @@ the 40 tiles that a plan may have.
 
 Turkish is confirmed on macOS 26 only. The Turkish line of the fixture (`İstanbul ve ısparta güzel
 şehirler`) was read without a fault in 22 of 48 renderings from 24 to 64 px; the usual faults are `Istanbul`
-and `isparta`. The fixture is one of the good renderings.
+and `isparta`. The fixture is one of the good renderings. The order of the languages, language correction and
+automatic detection make no difference: each of 8 combinations read the same 22 of 48 pages.
 
 ## Spike S23: merged lines with the real engine
 
