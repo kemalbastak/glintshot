@@ -16,7 +16,7 @@ use glintshot_platform::window_native::win_policy::{
     focus_after_menu, is_cloaked, settle, skips_transitions,
 };
 use tauri::menu::Menu;
-use tauri::{App, AppHandle, Manager, Runtime, WebviewWindow};
+use tauri::{App, AppHandle, Manager, RunEvent, Runtime, WebviewWindow};
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Dwm::{
     DWMWA_CLOAK, DWMWA_TRANSITIONS_FORCEDISABLED, DWMWINDOWATTRIBUTE, DwmSetWindowAttribute,
@@ -47,6 +47,10 @@ const _: () = assert!(SHOW_WINDOW == SWP_SHOWWINDOW.0);
 pub fn set_accessory<R: Runtime>(_app: &mut App<R>) {}
 
 pub fn set_dock_visible<R: Runtime>(_app: &AppHandle<R>, _on: bool) {}
+
+pub fn reopened(_event: &RunEvent) -> Option<bool> {
+    None
+}
 
 fn post_outside_events<R: Runtime>(
     app: &AppHandle<R>,

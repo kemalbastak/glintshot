@@ -20,6 +20,7 @@ pub mod pin_windows;
 pub mod platform;
 pub mod protocol;
 pub mod quit;
+pub mod reopen;
 pub mod scheduler;
 pub mod setup;
 pub mod tray;
@@ -50,7 +51,11 @@ pub fn run() -> anyhow::Result<()> {
                 quit::request_quit(app);
             }
             RunEvent::Exit => setup::on_exit(app),
-            _ => {}
+            event => {
+                if let Some(has_visible_windows) = platform::reopened(&event) {
+                    reopen::on_reopen(app, has_visible_windows);
+                }
+            }
         });
     Ok(())
 }

@@ -195,6 +195,8 @@ impl<R: Runtime> Dialogs for NativeDialogs<R> {
     }
 }
 
+pub struct StartupFailed;
+
 struct StartupFailedText {
     title: String,
     body: String,
@@ -203,6 +205,7 @@ struct StartupFailedText {
 type OnClosed = Box<dyn FnOnce() + Send>;
 
 pub fn startup_failed<R: Runtime>(app: &AppHandle<R>) {
+    app.manage(StartupFailed);
     if let Err(error) = platform::activate_app(app) {
         tracing::warn!(code = "startup_dialog_activate_failed", error = %error);
     }

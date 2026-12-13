@@ -744,10 +744,53 @@ fn usable_area(monitor: &MonitorInfo) -> LogicalRect {
     monitor.work_area.unwrap_or(monitor.logical)
 }
 
+fn is_dock_window(label: &str) -> bool {
+    DOCK_WINDOWS.contains(&label) || label.starts_with(EDITOR_PREFIX)
+}
+
 pub fn needs_dock<'a>(open: impl IntoIterator<Item = &'a str>, closing: &str) -> bool {
     open.into_iter()
         .filter(|label| *label != closing)
-        .any(|label| DOCK_WINDOWS.contains(&label) || label.starts_with(EDITOR_PREFIX))
+        .any(is_dock_window)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DockWindows {
+    Closed,
+    Minimized,
+    Shown,
+}
+
+fn open_dock_windows<R: Runtime>(app: &AppHandle<R>) -> Vec<WebviewWindow<R>> {
+    let mut windows = app.webview_windows();
+    windows.retain(|label, _| is_dock_window(label));
+    windows.into_values().collect()
+}
+
+pub(crate) fn dock_windows<R: Runtime>(app: &AppHandle<R>) -> DockWindows {
+    let windows = open_dock_windows(app);
+    if windows.is_empty() {
+        return DockWindows::Closed;
+    }
+    let is_minimized = |window: &WebviewWindow<R>| {
+        window.is_minimized().unwrap_or_else(|error| {
+            tracing::warn!(code = "window_minimized_failed", error = %error);
+            false
+        })
+    };
+    if windows.iter().all(is_minimized) {
+        DockWindows::Minimized
+    } else {
+        DockWindows::Shown
+    }
+}
+
+pub(crate) fn restore_dock_windows<R: Runtime>(app: &AppHandle<R>) {
+    for window in open_dock_windows(app) {
+        if let Err(error) = window.unminimize().and_then(|()| window.set_focus()) {
+            tracing::warn!(code = "restore_window_failed", error = %error);
+        }
+    }
 }
 
 pub(crate) fn sync_dock<R: Runtime>(app: &AppHandle<R>, closing: &str) {

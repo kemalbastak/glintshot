@@ -12,7 +12,7 @@ use glintshot_app::app_state::{AppState, StateParts, assemble_state};
 use glintshot_app::card_page::{CardPage, CardPageEvent, CardPageHold};
 use glintshot_app::commands::COMMANDS;
 use glintshot_app::commands::overlay::build_finished_shot;
-use glintshot_app::dialogs::Dialogs;
+use glintshot_app::dialogs::{Dialogs, StartupFailed};
 use glintshot_app::editor_windows::{self, EditorOpened, SavedEvents};
 use glintshot_app::error::ErrorCode;
 use glintshot_app::hotkeys::shortcut_pressed;
@@ -20,6 +20,7 @@ use glintshot_app::paths::AppPaths;
 use glintshot_app::pin_windows;
 use glintshot_app::protocol::serve;
 use glintshot_app::quit::{QuitShell, may_terminate, may_terminate_with, quit_now};
+use glintshot_app::reopen::{ReopenAction, planned, reopen};
 use glintshot_app::tray;
 use glintshot_app::window_manager::{
     RescalePin, StillWanted, WindowManager, WindowShell, on_settings_window_event,
@@ -409,6 +410,15 @@ fn harness_seeded(
     context: tauri::Context<MockRuntime>,
     seed: impl FnOnce(&AppPaths),
 ) -> Harness {
+    harness_with_windows(&LABELS, permission, context, seed)
+}
+
+fn harness_with_windows(
+    labels: &[&'static str],
+    permission: PermissionState,
+    context: tauri::Context<MockRuntime>,
+    seed: impl FnOnce(&AppPaths),
+) -> Harness {
     let dir = tempfile::tempdir().unwrap();
     let paths = AppPaths::in_dirs(&dir.path().join("data"), &dir.path().join("pictures"));
     seed(&paths);
@@ -459,9 +469,9 @@ fn harness_seeded(
         .manage(dialogs.clone() as Arc<dyn Dialogs>)
         .build(context)
         .unwrap();
-    let windows = LABELS
-        .into_iter()
-        .map(|label| {
+    let windows = labels
+        .iter()
+        .map(|&label| {
             let window = WebviewWindowBuilder::new(&app, label, WebviewUrl::default())
                 .build()
                 .unwrap();
@@ -3819,6 +3829,60 @@ fn quit_cancels_active_capture_first() {
     assert_eq!(*active.lock().unwrap(), Some(None));
     assert_eq!(shell.calls(), ["activate"]);
     assert_eq!(h.dialogs.calls(), ["quit:1"]);
+}
+
+fn harness_showing(labels: &[&'static str]) -> Harness {
+    let context = mock_context(noop_assets());
+    harness_with_windows(labels, PermissionState::Granted, context, |_| {})
+}
+
+#[test]
+fn reopening_the_app_opens_settings_also_while_a_pin_or_card_is_visible() {
+    for has_visible_windows in [false, true] {
+        let h = harness_showing(&["overlay-1", "quick-card", "pin-1"]);
+        reopen(h.app.handle(), has_visible_windows);
+        assert!(h.app.get_webview_window("settings").is_some());
+    }
+}
+
+#[test]
+fn reopening_the_app_with_an_open_editor_opens_no_settings_window() {
+    let h = harness_showing(&["quick-card", "editor-1"]);
+    let app = h.app.handle();
+    assert_eq!(planned(app, true), ReopenAction::Nothing);
+    assert_eq!(planned(app, false), ReopenAction::RestoreWindows);
+    for has_visible_windows in [false, true] {
+        reopen(app, has_visible_windows);
+        assert!(h.app.get_webview_window("settings").is_none());
+    }
+}
+
+#[test]
+fn reopening_the_app_during_a_capture_does_nothing() {
+    let h = harness_showing(&["overlay-1", "overlay-2"]);
+    let app = h.app.handle();
+    let capture = CaptureId(h.start_capture());
+    assert_eq!(planned(app, true), ReopenAction::Nothing);
+    reopen(app, true);
+    assert!(h.app.get_webview_window("settings").is_none());
+    h.state()
+        .driver
+        .dispatch(ControllerEvent::Cancel { capture })
+        .unwrap();
+    assert_eq!(planned(app, true), ReopenAction::OpenSettings);
+}
+
+#[test]
+fn reopening_an_app_that_did_not_start_does_nothing() {
+    let without_state = mock_app();
+    reopen(without_state.handle(), false);
+    assert!(without_state.webview_windows().is_empty());
+
+    let h = harness_showing(&[]);
+    assert_eq!(planned(h.app.handle(), false), ReopenAction::OpenSettings);
+    h.app.manage(StartupFailed);
+    reopen(h.app.handle(), false);
+    assert!(h.app.webview_windows().is_empty());
 }
 
 #[test]

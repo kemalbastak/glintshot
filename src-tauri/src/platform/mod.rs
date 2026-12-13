@@ -11,7 +11,7 @@ pub use macos::{
     STARTUP_ACTIVATION_POLICY, activate_app, apply_card_policy, apply_overlay_policy,
     apply_pin_policy, dismiss_overlay, drag_source, end_sheet, focus_window, hide_window,
     install_should_terminate, is_main_thread, keep_out_of_captures, order_front_regardless,
-    popup_menu, set_accessory, set_alpha, set_dock_visible, set_frame_exact,
+    popup_menu, reopened, set_accessory, set_alpha, set_dock_visible, set_frame_exact,
 };
 #[cfg(target_os = "windows")]
 pub use thread_name::is_main_thread;
@@ -19,6 +19,6 @@ pub use thread_name::is_main_thread;
 pub use windows::{
     activate_app, apply_card_policy, apply_overlay_policy, apply_pin_policy, dismiss_overlay,
     drag_source, end_sheet, focus_window, hide_window, install_should_terminate,
-    keep_out_of_captures, order_front_regardless, popup_menu, set_accessory, set_alpha,
+    keep_out_of_captures, order_front_regardless, popup_menu, reopened, set_accessory, set_alpha,
     set_dock_visible, set_frame_exact,
 };

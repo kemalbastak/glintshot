@@ -18,7 +18,7 @@ use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
 use objc2::{MainThreadMarker, sel};
 use objc2_app_kit::NSApplication;
 use tauri::menu::Menu;
-use tauri::{ActivationPolicy, App, AppHandle, Manager, Runtime, WebviewWindow};
+use tauri::{ActivationPolicy, App, AppHandle, Manager, RunEvent, Runtime, WebviewWindow};
 
 use super::menu_slot::schedule_menu;
 use crate::main_thread::TauriMainThread;
@@ -34,6 +34,16 @@ pub fn set_accessory<R: Runtime>(app: &mut App<R>) {
 pub fn set_dock_visible<R: Runtime>(app: &AppHandle<R>, on: bool) {
     if let Err(error) = app.set_dock_visibility(on) {
         tracing::warn!(code = "dock_visibility_failed", on, error = %error);
+    }
+}
+
+pub fn reopened(event: &RunEvent) -> Option<bool> {
+    match event {
+        RunEvent::Reopen {
+            has_visible_windows,
+            ..
+        } => Some(*has_visible_windows),
+        _ => None,
     }
 }
 

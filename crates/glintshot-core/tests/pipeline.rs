@@ -1431,6 +1431,27 @@ fn windows_are_listed_while_the_frames_are_captured() {
 }
 
 #[test]
+fn a_capture_runs_from_the_trigger_until_the_overlays_close() {
+    let rig = Rig::new();
+    assert!(!rig.driver.is_capturing());
+    let gate = rig.mocks.capturer.block_next();
+    let worker = {
+        let driver = Arc::clone(&rig.driver);
+        std::thread::spawn(move || driver.dispatch(AREA_TRIGGER))
+    };
+    gate.wait_entered();
+    let before_the_overlays = rig.driver.is_capturing();
+    gate.release();
+    assert_eq!(worker.join().unwrap(), Ok(()));
+    assert!(before_the_overlays);
+    assert!(rig.driver.is_capturing());
+    rig.driver
+        .dispatch(ControllerEvent::Cancel { capture: FIRST })
+        .unwrap();
+    assert!(!rig.driver.is_capturing());
+}
+
+#[test]
 fn the_window_list_has_its_own_span() {
     let rig = Rig::new();
     let ((), trace) = common::capture_trace(|| {

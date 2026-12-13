@@ -226,6 +226,10 @@ impl CaptureDriver {
         }
     }
 
+    pub fn is_capturing(&self) -> bool {
+        recovered(&self.controller).phase().capture().is_some()
+    }
+
     fn step(
         &self,
         ev: ControllerEvent,
