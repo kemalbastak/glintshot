@@ -21,6 +21,7 @@ export interface QuickCardBindings {
   act: (action: CardAction) => Promise<void>;
   dragCard: (at: PressPoint) => Promise<void>;
   hoverCard: (hovering: boolean) => void;
+  moveOnCard: () => void;
   hoverToast: (id: number, hovering: boolean) => void;
   dismissToast: (id: number) => void;
   chooseFolder: (id: number) => Promise<void>;
@@ -71,6 +72,10 @@ export function useQuickCard(content: Readonly<Ref<HTMLElement | null>>): QuickC
     cardHovered = hovering;
     if (!card.value) return;
     invokeCommand('quick_card_hover', { shotId: card.value.shotId, hovering }).catch(report);
+  }
+
+  function moveOnCard(): void {
+    if (!cardHovered) hoverCard(true);
   }
 
   function showCard(view: QuickCardView): void {
@@ -132,7 +137,9 @@ export function useQuickCard(content: Readonly<Ref<HTMLElement | null>>): QuickC
     } finally {
       running.delete(key);
     }
-    if (card.value?.shotId === shotId) cardError.value = error;
+    if (card.value?.shotId !== shotId) return;
+    cardError.value = error;
+    if (!error && cardHovered) hoverCard(false);
   }
 
   function stopTimer(id: number): void {
@@ -233,6 +240,7 @@ export function useQuickCard(content: Readonly<Ref<HTMLElement | null>>): QuickC
     act,
     dragCard,
     hoverCard,
+    moveOnCard,
     hoverToast,
     dismissToast,
     chooseFolder,

@@ -262,8 +262,9 @@ describe('quick card drag', () => {
     await move(103, 52);
     expect(drags()).toEqual([]);
     await move(96, 50);
-    await move(60, 50);
     expect(drags()).toEqual([{ shotId: 12, x: 100, y: 50 }]);
+    await move(60, 50);
+    expect(drags()).toHaveLength(1);
   });
 
   it('starts only from the thumbnail', async () => {
@@ -275,7 +276,7 @@ describe('quick card drag', () => {
   });
 
   it.each([
-    ['another button', 2, null, 2],
+    ['another button', 2, null, 3],
     ['a released button', 0, 'pointerup', 1],
     ['a cancelled pointer', 0, 'pointercancel', 1],
     ['a release outside the window', 0, null, 0],
@@ -329,6 +330,49 @@ describe('quick card drag', () => {
     await move(160, 90);
     expect(drags()).toHaveLength(2);
     expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+  });
+
+  it('stops counting as hovered with a drag until the pointer moves on the card again', async () => {
+    await send('quick-card:show', copied);
+    const hovers = () => callsTo('quick_card_hover').map(({ hovering }) => hovering);
+    const card = wrapper.get('[data-test="card"]');
+    await card.trigger('mouseenter');
+    await card.trigger('mousemove');
+    expect(hovers()).toEqual([true]);
+    await press();
+    await move(160, 90);
+    expect(hovers()).toEqual([true, false]);
+    await card.trigger('mousemove');
+    await card.trigger('mousemove');
+    expect(hovers()).toEqual([true, false, true]);
+  });
+
+  it('stays hovered when the drag does not start', async () => {
+    await send('quick-card:show', copied);
+    await wrapper.get('[data-test="card"]').trigger('mouseenter');
+    command.mockImplementationOnce(() => {
+      throw failure('drag-failed');
+    });
+    await press();
+    await move(160, 90);
+    expect(drags()).toHaveLength(1);
+    expect(callsTo('quick_card_hover')).toEqual([{ shotId: 12, hovering: true }]);
+  });
+
+  it('leaves the hover of the next card alone when an older drag starts late', async () => {
+    let start: (result: null) => void = () => undefined;
+    await send('quick-card:show', copied);
+    await wrapper.get('[data-test="card"]').trigger('mouseenter');
+    command.mockReturnValueOnce(new Promise((resolve) => (start = resolve)));
+    await press();
+    await move(160, 90);
+    await send('quick-card:show', { ...copied, shotId: 13 });
+    start(null);
+    await flushPromises();
+    expect(callsTo('quick_card_hover')).toEqual([
+      { shotId: 12, hovering: true },
+      { shotId: 13, hovering: true },
+    ]);
   });
 
   it('asks once while a drag starts and keeps its failure away from the next card', async () => {

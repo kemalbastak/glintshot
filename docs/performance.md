@@ -586,8 +586,8 @@ ups() { swift -e 'import CoreGraphics; print(CGEventSource.counterForEventType(.
    Run `ups` again: the count is higher. The file has the name that Save would give it. Do this three times;
    the third time start from a fullscreen app.
 2. During a drag keep the button pressed for 10 s: the card stays. After the drop the card goes within 6 s,
-   also when the pointer does not come back to it. If it stays until the pointer visits the card again, the
-   page did not see the pointer leave: write that down.
+   also when the pointer does not come back to it. If it stays until the pointer visits the card again, write
+   that down. Cancel a drag over the card with Esc and move the pointer on the card: the card stays.
 3. Drop on a rich text window of TextEdit, on an upload field in a browser and on a chat app. The app that
    was in front before the drag stays in front, and the card never gets the keyboard.
 4. Slow target: keep the file over a Finder folder until it springs open, wait 20 s in all and drop it.

@@ -25,7 +25,9 @@ mod session {
 
     pub fn is_asked_for(args: &[String]) -> bool {
         let mut filters = args.iter().filter(|arg| !arg.starts_with('-')).peekable();
-        args.iter().any(|arg| arg == "--ignored")
+        let has = |flag| args.iter().any(|arg| arg == flag);
+        has("--ignored")
+            && !has("--list")
             && (filters.peek().is_none() || filters.any(|filter| NAME.contains(filter.as_str())))
     }
 

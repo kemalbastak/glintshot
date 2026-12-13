@@ -377,13 +377,17 @@ mod tests {
     fn the_window_is_looked_up_only_while_the_button_is_pressed() {
         let asked = Arc::default();
         let source = inline_source(&asked);
+        let by_button = || {
+            if NSEvent::pressedMouseButtons() & 1 == 1 {
+                (Err(DragError::WindowMissing), 1)
+            } else {
+                (Err(DragError::NotPressed), 0)
+            }
+        };
+        let before = by_button();
         let begun = source.begin(Path::new(FILE), &preview(), Box::new(|_| {}));
         let outcome = (begun, asked.load(Ordering::SeqCst));
-        let by_button = [
-            (Err(DragError::NotPressed), 0),
-            (Err(DragError::WindowMissing), 1),
-        ];
-        assert!(by_button.contains(&outcome), "{outcome:?}");
+        assert!([before, by_button()].contains(&outcome), "{outcome:?}");
         assert!(!source.is_active());
     }
 

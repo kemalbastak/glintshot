@@ -12,6 +12,7 @@ const {
   act,
   dragCard,
   hoverCard,
+  moveOnCard,
   hoverToast,
   dismissToast,
   chooseFolder,
@@ -34,6 +35,7 @@ const {
       @action="act"
       @drag="dragCard"
       @mouseenter="hoverCard(true)"
+      @mousemove="moveOnCard"
       @mouseleave="hoverCard(false)"
     />
   </div>
