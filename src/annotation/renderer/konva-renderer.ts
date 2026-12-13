@@ -2,11 +2,14 @@ import Konva from 'konva';
 import type { AssetStore } from '../assets';
 import { documentArea } from '../base-layer';
 import { emptyDoc, isBaseShape, stepNumbers, type AnnotationDoc } from '../document';
+import { sameBox } from '../geometry';
 import { assertFrame } from '../mosaic';
-import type { FramePixels, Shape, ShapeDraft, ShapeId, ShapePreview } from '../types';
+import type { Box, FramePixels, Shape, ShapeDraft, ShapeId, ShapePreview } from '../types';
 import type { Viewport } from '../viewport';
 import { CoveredFrame } from './covered-frame';
+import { DraftPreview, type MakeDraft, type MosaicShapeDraft } from './draft-preview';
 import { LayerPlacement } from './layer-placement';
+import { MosaicDraft, withMargin } from './mosaic-draft';
 import { createNode, imageConfig, nodeSpec, updateNode } from './nodes';
 import { wholePixelClip } from './whole-pixel-clip';
 
@@ -32,11 +35,20 @@ function sameShapes(a: readonly Shape[], b: readonly Shape[]): boolean {
   return a.length === b.length && a.every((shape, i) => shape === b[i]);
 }
 
+function drawnMosaic(preview: ShapePreview | null): MosaicShapeDraft | null {
+  return preview?.kind === 'mosaic' && !('id' in preview) ? preview : null;
+}
+
+function sameCover(a: Box | null, b: Box | null): boolean {
+  return a === b || (a !== null && b !== null && sameBox(a, b));
+}
+
 export class KonvaRenderer {
   private readonly layer: Konva.Layer;
   private readonly placement: LayerPlacement;
   private readonly scale: number;
   private readonly assets: AssetStore | undefined;
+  private readonly makeDraft: MakeDraft;
   private readonly entries = new Map<ShapeId, Entry>();
   private readonly coveredFrame = new CoveredFrame();
   private frameNode: Konva.Image | null = null;
@@ -44,10 +56,12 @@ export class KonvaRenderer {
   private source: CanvasImageSource | null = null;
   private covered: AnnotationDoc = emptyDoc;
   private coveredIsStale = false;
+  private draftCover: Box | null = null;
+  private draft: DraftPreview | null = null;
   private previewDraft: ShapeDraft | null = null;
   private previewNode: ContentNode | null = null;
 
-  constructor(layer: Konva.Layer, opts: { scale: number; assets?: AssetStore }) {
+  constructor(layer: Konva.Layer, opts: { scale: number; assets?: AssetStore; draft?: MakeDraft }) {
     if (!Number.isFinite(opts.scale) || opts.scale <= 0) {
       throw new RangeError(`scale ${opts.scale}`);
     }
@@ -55,6 +69,10 @@ export class KonvaRenderer {
     this.placement = new LayerPlacement(layer);
     this.scale = opts.scale;
     this.assets = opts.assets;
+    this.makeDraft = opts.draft ?? ((compose) => new MosaicDraft(compose));
+    layer.on('beforeDraw.draft', () => {
+      if (this.draft && !this.draft.advance()) layer.batchDraw();
+    });
   }
 
   get shownFrame(): CanvasImageSource | null {
@@ -94,11 +112,17 @@ export class KonvaRenderer {
     const shapes = movedInPlace
       ? doc.shapes.map((s) => (s.id === movedInPlace.id ? movedInPlace : s))
       : doc.shapes;
-    this.cover(doc, shapes.slice(0, lastMosaic + 1).filter(isBaseShape));
-    let reorder = false;
+    const drawn = drawnMosaic(preview);
+    const lastCovered = drawn ? shapes.length - 1 : lastMosaic;
+    this.cover(
+      doc,
+      shapes.slice(0, lastCovered + 1).filter(isBaseShape),
+      drawn && withMargin(drawn.box),
+    );
+    let reorder = this.updateDraft(doc, drawn);
     const live = new Set<ShapeId>();
     for (const [index, shape] of shapes.entries()) {
-      if (index <= lastMosaic && isBaseShape(shape)) continue;
+      if (index <= lastCovered && isBaseShape(shape)) continue;
       live.add(shape.id);
       const step = numbers.get(shape.id);
       const entry = this.entries.get(shape.id);
@@ -128,6 +152,10 @@ export class KonvaRenderer {
   destroy(): void {
     for (const entry of this.entries.values()) entry.node.destroy();
     this.entries.clear();
+    this.layer.off('beforeDraw.draft');
+    this.draft?.destroy();
+    this.draft = null;
+    this.draftCover = null;
     this.previewNode?.destroy();
     this.previewNode = null;
     this.previewDraft = null;
@@ -141,31 +169,47 @@ export class KonvaRenderer {
     this.coveredFrame.clear();
   }
 
-  private cover(doc: AnnotationDoc, shapes: readonly Shape[]): void {
-    if (doc.region !== this.covered.region || !sameShapes(shapes, this.covered.shapes)) {
+  private cover(doc: AnnotationDoc, shapes: readonly Shape[], draftCover: Box | null): void {
+    const sameDoc = doc.region === this.covered.region && sameShapes(shapes, this.covered.shapes);
+    if (!sameDoc || !sameCover(draftCover, this.draftCover)) {
       this.covered = { ...doc, shapes };
+      this.draftCover = draftCover;
       this.coveredIsStale = true;
     }
     if (this.coveredIsStale) this.showFrame();
   }
 
   private showFrame(): void {
-    const { covered, frame, frameNode, source } = this;
+    const { covered, draftCover, frame, frameNode, source } = this;
     if (!frameNode || !frame || !source) return;
     const shown = documentArea(frame, covered);
-    const hasMosaic = shown !== null && covered.shapes.length > 0;
+    const composed = shown !== null && (covered.shapes.length > 0 || draftCover !== null);
     frameNode.visible(shown !== null);
     this.layer.clipFunc(wholePixelClip(shown?.width ?? 0, shown?.height ?? 0));
     if (shown) {
-      const image = hasMosaic
-        ? this.coveredFrame.paint(frame, covered, this.assets, shown)
+      const image = composed
+        ? this.coveredFrame.paint(frame, covered, this.assets, shown, draftCover)
         : source;
       frameNode.image(image);
       frameNode.size({ width: shown.width, height: shown.height });
-      frameNode.crop(covered.region && !hasMosaic ? shown : { x: 0, y: 0, width: 0, height: 0 });
+      frameNode.crop(covered.region && !composed ? shown : { x: 0, y: 0, width: 0, height: 0 });
     }
-    if (!hasMosaic) this.coveredFrame.clear();
+    if (!composed) this.coveredFrame.clear();
     this.coveredIsStale = false;
+  }
+
+  private updateDraft(doc: AnnotationDoc, drawn: MosaicShapeDraft | null): boolean {
+    const { draft, frame } = this;
+    if (drawn && draft?.shows(doc, drawn)) {
+      draft.resize(drawn);
+      return false;
+    }
+    draft?.destroy();
+    this.draft =
+      drawn && frame
+        ? new DraftPreview({ frame, doc, assets: this.assets }, drawn, this.makeDraft)
+        : null;
+    return draft !== this.draft;
   }
 
   private updatePreview(preview: ShapeDraft | null): boolean {
@@ -200,7 +244,8 @@ export class KonvaRenderer {
       const node = this.entries.get(shape.id)?.node;
       if (node) (isBaseShape(shape) ? baseNodes : others).push(node);
     }
-    const ordered = [this.frameNode, ...baseNodes, ...others, this.previewNode].filter(
+    const drawn = this.draft?.node ?? null;
+    const ordered = [this.frameNode, ...baseNodes, drawn, ...others, this.previewNode].filter(
       (n): n is ContentNode => n !== null,
     );
     this.layer.removeChildren();

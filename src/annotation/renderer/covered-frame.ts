@@ -2,8 +2,9 @@ import Konva from 'konva';
 import type { AssetStore } from '../assets';
 import { composeBase, regionOrigin } from '../base-layer';
 import type { AnnotationDoc } from '../document';
-import { intersect } from '../geometry';
-import type { Box, FramePixels, Shape } from '../types';
+import { intersect, without } from '../geometry';
+import { MOSAIC_COVER_COLOR } from '../style';
+import type { Box, FramePixels, Pt, Shape } from '../types';
 
 interface Painted {
   canvas: HTMLCanvasElement;
@@ -11,6 +12,7 @@ interface Painted {
   frame: FramePixels;
   area: Box;
   doc: AnnotationDoc;
+  cover: Box | null;
 }
 
 function emptyCanvas({ width, height }: Box): Pick<Painted, 'canvas' | 'context'> {
@@ -42,6 +44,17 @@ function changedBoxes(before: readonly Shape[], after: readonly Shape[]): Box[] 
   );
 }
 
+function within(area: Box, at: Pt, box: Box): Box | null {
+  return intersect({ ...box, x: box.x + at.x, y: box.y + at.y }, area);
+}
+
+function fill({ context, area }: Pick<Painted, 'context' | 'area'>, boxes: readonly Box[]): void {
+  context.fillStyle = MOSAIC_COVER_COLOR;
+  for (const { x, y, width, height } of boxes) {
+    context.fillRect(x - area.x, y - area.y, width, height);
+  }
+}
+
 export class CoveredFrame {
   private painted: Painted | null = null;
 
@@ -50,25 +63,32 @@ export class CoveredFrame {
     doc: AnnotationDoc,
     assets: AssetStore | undefined,
     area: Box,
+    draft: Box | null = null,
   ): HTMLCanvasElement {
+    const at = regionOrigin(doc);
+    const cover = draft && within(area, at, draft);
     const last = this.painted;
     if (last?.frame !== frame || last.doc.region !== doc.region) {
       const pixels = composeBase(frame, doc, assets, area);
       const made = emptyCanvas(area);
       made.context.putImageData(new ImageData(pixels, area.width, area.height), 0, 0);
+      if (cover) fill({ ...made, area }, [cover]);
       this.clear();
-      this.painted = { ...made, frame, area, doc };
+      this.painted = { ...made, frame, area, doc, cover };
       return made.canvas;
     }
     this.painted = null;
-    const at = regionOrigin(doc);
-    for (const changed of changedBoxes(last.doc.shapes, doc.shapes)) {
-      const box = intersect({ ...changed, x: changed.x + at.x, y: changed.y + at.y }, area);
-      if (!box) continue;
+    const uncovered = last.cover;
+    const changed = changedBoxes(last.doc.shapes, doc.shapes)
+      .flatMap((box) => within(area, at, box) ?? [])
+      .filter((box) => !uncovered || without(box, uncovered).length > 0);
+    const stale = uncovered ? [uncovered, ...changed] : changed;
+    for (const box of stale.flatMap((part) => without(part, cover))) {
       const pixels = new ImageData(composeBase(frame, doc, assets, box), box.width, box.height);
       last.context.putImageData(pixels, box.x - area.x, box.y - area.y);
     }
-    this.painted = { ...last, doc };
+    if (cover) fill(last, without(cover, uncovered));
+    this.painted = { ...last, doc, cover };
     return last.canvas;
   }
 

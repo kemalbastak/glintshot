@@ -27,6 +27,7 @@ export const HIGHLIGHTER: Readonly<{ alpha: 0.45; widthFactor: 4; blend: 'multip
 
 export const STEP_TEXT_COLOR = '#FFFFFF';
 export const MOSAIC_PREVIEW_COLOR = '#FFFFFF';
+export const MOSAIC_COVER_COLOR = '#808080';
 export const ANNOTATION_FONT_FAMILY = 'Inter, system-ui, sans-serif';
 export const TEXT_LINE_HEIGHT = 1.25;
 export const MAX_TEXT_LENGTH = 2000;

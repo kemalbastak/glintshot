@@ -53,6 +53,19 @@ export function intersect(a: Box, b: Box): Box | null {
   return { x, y, width: right - x, height: bottom - y };
 }
 
+export function without(a: Box, b: Box | null): Box[] {
+  const hole = b && intersect(a, b);
+  if (!hole) return [a];
+  const right = hole.x + hole.width;
+  const bottom = hole.y + hole.height;
+  return [
+    { ...a, height: hole.y - a.y },
+    { ...a, y: bottom, height: a.y + a.height - bottom },
+    { ...hole, x: a.x, width: hole.x - a.x },
+    { ...hole, x: right, width: a.x + a.width - right },
+  ].filter(({ width, height }) => width > 0 && height > 0);
+}
+
 export function roundBox(b: Box): Box {
   const x = Math.round(b.x);
   const y = Math.round(b.y);

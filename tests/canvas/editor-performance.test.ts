@@ -1,3 +1,4 @@
+import Konva from 'konva';
 import { clearMocks } from '@tauri-apps/api/mocks';
 import { page } from 'vitest/browser';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -6,12 +7,24 @@ import { createAppI18n } from '../../src/i18n';
 import type { ToolId } from '../../src/ipc/types';
 import EditorApp from '../../src/windows/editor/EditorApp.vue';
 import { mountInBrowser } from '../setup/browser-mount';
-import { noiseFrame } from '../setup/canvas';
+import { KonvaRenderer, fitViewport } from '../../src/annotation';
+import type { Box, FramePixels } from '../../src/annotation';
+import { sameBox } from '../../src/annotation/geometry';
+import {
+  MosaicDraft,
+  type ComposeBand,
+  type DraftPicture,
+} from '../../src/annotation/renderer/mosaic-draft';
+import { frameBitmap, noiseFrame, stageFactory } from '../setup/canvas';
+import { editing } from '../setup/export';
+import { noMods } from '../setup/shapes';
 import { editorView, makeEditor, onImage, serveShot } from '../setup/editor';
 
 const WINDOW = { width: 1512, height: 850 };
 const GESTURE_MS = 10_000;
 const OPENINGS = 20;
+const LARGE = { width: 5120, height: 2880 };
+const STOPS = 12;
 
 beforeAll(async () => {
   await page.viewport(WINDOW.width, WINDOW.height);
@@ -21,6 +34,39 @@ afterEach(() => {
   vi.unstubAllGlobals();
   clearMocks();
 });
+
+class WatchedDraft extends MosaicDraft {
+  shownBox: Box | null = null;
+
+  override step(): DraftPicture {
+    const picture = super.step();
+    this.shownBox = picture.done ? (picture.patch?.box ?? null) : null;
+    return picture;
+  }
+}
+
+function drawingBlur(frame: FramePixels, source: ImageBitmap) {
+  const layer = new Konva.Layer({ listening: false });
+  layer.getCanvas().setPixelRatio(2);
+  stageFactory(WINDOW.width, WINDOW.height).add(layer);
+  const drafts: WatchedDraft[] = [];
+  const draft = (compose: ComposeBand): WatchedDraft => {
+    const made = new WatchedDraft(compose);
+    drafts.push(made);
+    return made;
+  };
+  const renderer = new KonvaRenderer(layer, { scale: 2, draft });
+  renderer.setFrame(source, frame);
+  renderer.setViewport(fitViewport(frame, WINDOW));
+  const engine = editing(frame, undefined, 'blur');
+  engine.setDefaults({ fontSizePt: 18, mosaicIntensity: 6 });
+  engine.subscribe((_snapshot, doc, preview) => renderer.render(doc, preview));
+  engine.setTool('mosaic');
+  engine.pointerDown({ x: 0, y: 0 }, noMods);
+  const shows = (box: Box): boolean =>
+    drafts.some(({ shownBox }) => shownBox !== null && sameBox(shownBox, box));
+  return { moveTo: (x: number, y: number) => engine.pointerMove({ x, y }, noMods), shows };
+}
 
 function mounted(size: { width: number; height: number }) {
   const made = makeEditor(editorView(size));
@@ -61,9 +107,8 @@ describe('editor performance', () => {
   });
 
   it('pans and zooms a 14.7 MP image with annotations at 50 fps or more', async () => {
-    const size = { width: 5120, height: 2880 };
-    serveShot(noiseFrame(size.width, size.height).data);
-    const { session } = mounted(size);
+    serveShot(noiseFrame(LARGE.width, LARGE.height).data);
+    const { session } = mounted(LARGE);
     await session.start();
     const tools: ToolId[] = ['rect', 'mosaic', 'arrow', 'highlighter', 'ellipse', 'mosaic'];
     for (const [i, tool] of tools.entries()) {
@@ -91,5 +136,40 @@ describe('editor performance', () => {
       `editor pan and zoom ${fps.toFixed(1)} fps, p95 gap ${percentile(gaps, 0.95).toFixed(1)} ms, max ${Math.max(...gaps).toFixed(1)} ms`,
     );
     withinLimit(fps >= 50, `pan and zoom ${fps.toFixed(1)} fps is under 50 fps`);
+  });
+
+  it('draws a new Blur over a whole 14.7 MP image at 50 fps or more and completes it within 250 ms', async () => {
+    const frame = noiseFrame(LARGE.width, LARGE.height);
+    const { moveTo, shows } = drawingBlur(frame, await frameBitmap(frame));
+    const gaps: number[] = [];
+    const startedAt = await nextFrame();
+    let last = startedAt;
+    while (last - startedAt < GESTURE_MS) {
+      const turn = Math.cos((last - startedAt) / 200);
+      moveTo(LARGE.width - 60 + 60 * turn, LARGE.height - 40 + 40 * turn);
+      const now = await nextFrame();
+      gaps.push(now - last);
+      last = now;
+    }
+    const fps = (gaps.length * 1000) / (last - startedAt);
+    const completions: number[] = [];
+    for (let stop = 1; stop <= STOPS; stop += 1) {
+      for (let move = 0; move < 10 + stop; move += 1) {
+        moveTo(LARGE.width - move, LARGE.height);
+        await nextFrame();
+      }
+      const box = { x: 0, y: 0, width: LARGE.width - 100, height: LARGE.height - stop };
+      const stoppedAt = performance.now();
+      moveTo(box.width, box.height);
+      do await nextFrame();
+      while (!shows(box));
+      completions.push(performance.now() - stoppedAt);
+    }
+    const slowest = Math.max(...completions);
+    console.info(
+      `new Blur ${fps.toFixed(1)} fps, p95 gap ${percentile(gaps, 0.95).toFixed(1)} ms, max ${Math.max(...gaps).toFixed(1)} ms, complete p50 ${percentile(completions, 0.5).toFixed(0)} ms, max ${slowest.toFixed(0)} ms after the pointer stops`,
+    );
+    withinLimit(fps >= 50, `a new Blur at ${fps.toFixed(1)} fps is under 50 fps`);
+    withinLimit(slowest <= 250, `a new Blur is complete after ${slowest.toFixed(0)} ms`);
   });
 });

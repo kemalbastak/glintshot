@@ -1,11 +1,13 @@
 import Konva from 'konva';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { AssetStore, KonvaRenderer, applyCrop, emptyDoc } from '../../src/annotation';
+import { AssetStore, KonvaRenderer, applyCrop, emptyDoc, intersect } from '../../src/annotation';
 import type { AnnotationDoc, Box, MosaicMode, Shape, ShapeDraft } from '../../src/annotation';
 import { composeBase } from '../../src/annotation/base-layer';
+import { isBaseShape } from '../../src/annotation/document';
 import { copyRows } from '../../src/annotation/mosaic';
 import { frameBitmap, frameCanvas, noiseFrame, samePixels, stageFactory } from '../setup/canvas';
 import { editorExport, wholeOf } from '../setup/export';
+import { randomIn } from '../setup/pixels';
 import { MODES } from '../setup/redaction';
 import { drawInSoftware, drawnSources, sourceDifference } from '../setup/screen';
 import { boxOf, docOf, draft, measure } from '../setup/shapes';
@@ -59,6 +61,20 @@ function differences(a: ArrayLike<number>, b: ArrayLike<number>): number {
 function covered(doc: AnnotationDoc): AnnotationDoc | null {
   const last = doc.shapes.map(({ kind }) => kind).lastIndexOf('mosaic');
   return last < 0 ? null : { ...doc, shapes: doc.shapes.slice(0, last + 1) };
+}
+
+function outsideDraft(image: ImageData, area: Box, { x, y, width, height }: Box): ImageData {
+  const out = new ImageData(new Uint8ClampedArray(image.data), image.width, image.height);
+  const cover = intersect(
+    { x: x - 1 + area.x, y: y - 1 + area.y, width: width + 2, height: height + 2 },
+    area,
+  );
+  if (!cover) return out;
+  for (let row = cover.y - area.y; row < cover.y - area.y + cover.height; row += 1) {
+    const from = (row * out.width + cover.x - area.x) * 4;
+    for (let i = from; i < from + cover.width * 4; i += 4) out.data.set([128, 128, 128, 255], i);
+  }
+  return out;
 }
 
 function randomEdits(seed: number): () => AnnotationDoc {
@@ -124,6 +140,42 @@ describe('the covered frame', () => {
       close();
     }
     expect(compared).toBeGreaterThan(500);
+    expect(found).toEqual([]);
+  });
+
+  it('holds the same pixels around a mosaic that is being drawn and neutral ones under it', () => {
+    drawInSoftware();
+    const found: string[] = [];
+    for (let run = 1; run <= 20; run += 1) {
+      const next = randomEdits(run * 6997);
+      const random = randomIn(run);
+      const { layer, renderer, close } = screen();
+      for (let step = 1; step <= 25; step += 1) {
+        const doc = next();
+        const area = doc.region ?? wholeOf(frame);
+        const base = { ...doc, shapes: doc.shapes.filter(isBaseShape) };
+        const { width, height } = area;
+        const composed = new ImageData(composeBase(frame, base, store, area), width, height);
+        for (let move = 0; move < random(4); move += 1) {
+          const box = boxOf(random(width - 9), random(height - 9), 1 + random(8), 1 + random(8));
+          const large = { ...box, width: width - box.x, height: height - box.y };
+          const at = move % 2 === 0 ? large : box;
+          renderer.render(doc, mosaicOf(at, 9, 'blur'));
+          layer.draw();
+          const [shown] = drawnSources(layer);
+          const wrong = sourceDifference(shown ? [shown] : [], [outsideDraft(composed, area, at)]);
+          if (wrong) found.push(`run ${run}, step ${step}, move ${move}: ${wrong}`);
+        }
+        if (random(2) === 0) continue;
+        renderer.render(doc, null);
+        const left = covered(doc);
+        if (!left) continue;
+        const expected = new ImageData(composeBase(frame, left, store, area), width, height);
+        const wrong = sourceDifference(drawnSources(layer).slice(0, 1), [expected]);
+        if (wrong) found.push(`run ${run}, step ${step}, released: ${wrong}`);
+      }
+      close();
+    }
     expect(found).toEqual([]);
   });
 

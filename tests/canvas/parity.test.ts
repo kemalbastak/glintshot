@@ -1,16 +1,33 @@
+import Konva from 'konva';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { addShape, applyCrop, AssetStore, emptyDoc, exportSelection } from '../../src/annotation';
+import {
+  addShape,
+  applyCrop,
+  AssetStore,
+  emptyDoc,
+  exportSelection,
+  KonvaRenderer,
+} from '../../src/annotation';
 import type {
   AnnotationDoc,
   ExportedBitmap,
   FramePixels,
   MosaicMode,
   ShapeDraft,
+  Viewport,
 } from '../../src/annotation';
 import { measureText } from '../../src/annotation/renderer/nodes';
-import { frameBitmap, noiseFrame, pixel, solidFrame, stageFactory } from '../setup/canvas';
+import {
+  frameBitmap,
+  frameCanvas,
+  noiseFrame,
+  pixel,
+  solidFrame,
+  stageFactory,
+} from '../setup/canvas';
 import { editorExport } from '../setup/export';
 import { MODES } from '../setup/redaction';
+import { drawInSoftware } from '../setup/screen';
 import { boxOf, draft } from '../setup/shapes';
 
 const selection = boxOf(60, 40, 150, 100);
@@ -122,4 +139,74 @@ describe('export parity', () => {
     const alone = await overlayExport(white, single);
     expect(out.data.subarray(40 * 150 * 4)).toEqual(alone.data.subarray(40 * 150 * 4));
   });
+});
+
+describe('drawing a new mosaic', () => {
+  const view = { width: 200, height: 120 };
+
+  function screenOf(frame: FramePixels, opts: { contentScale: number; viewport?: Viewport }) {
+    const { contentScale, viewport } = opts;
+    const layer = new Konva.Layer({ listening: false, scaleX: contentScale, scaleY: contentScale });
+    layer.getCanvas().setPixelRatio(2);
+    stageFactory(view.width, view.height).add(layer);
+    const renderer = new KonvaRenderer(layer, { scale: 2, assets: store });
+    renderer.setFrame(frameCanvas(frame), frame);
+    if (viewport) renderer.setViewport(viewport);
+    return (doc: AnnotationDoc, preview: ShapeDraft): ImageData => {
+      renderer.render(doc, null);
+      renderer.render(doc, preview);
+      layer.draw();
+      const ctx = layer.getCanvas()._canvas.getContext('2d');
+      if (!ctx) throw new Error('2d canvas context unavailable');
+      return ctx.getImageData(0, 0, view.width * 2, view.height * 2);
+    };
+  }
+
+  it.each(MODES)('looks the same in the overlay and the editor with %s', async (mode) => {
+    drawInSoftware();
+    const frame = noiseFrame(300, 200, 3);
+    const doc = await everyKind(mode);
+    const box = boxOf(85, 62, 90, 55);
+    const drawn = draft.mosaic(box, mode);
+    const overlay = screenOf(frame, { contentScale: 0.5 })(doc, drawn);
+    const editor = screenOf(frame, { contentScale: 1, viewport: { zoom: 0.5, x: 0, y: 0 } });
+    expect(editor(doc, drawn).data).toEqual(overlay.data);
+  });
+
+  it.each(MODES)(
+    'shows %s with the pixels of the export, at their size and enlarged',
+    async (mode) => {
+      drawInSoftware();
+      const frame = noiseFrame(300, 200, 3);
+      const picture = docOf(draft.mosaic(boxOf(90, 60, 60, 50), 'pixelate'), {
+        kind: 'image',
+        box: boxOf(110, 50, 60, 40),
+        asset: store.add(await frameBitmap(noiseFrame(60, 40, 12))).id,
+      });
+      const doc = cropped(picture);
+      const box = boxOf(21, 13, 100, 71);
+      const drawn = draft.mosaic(box, mode);
+      const committed = addShape(doc, drawn);
+      const out = await editorExport(frame, committed, store);
+      for (const zoom of [0.5, 1]) {
+        const at = { zoom, x: 0, y: 0 };
+        const during = screenOf(frame, { contentScale: 1, viewport: at })(doc, drawn);
+        const canvas = frameCanvas({ ...out, data: new Uint8ClampedArray(out.data) });
+        const ctx = document.createElement('canvas').getContext('2d');
+        if (!ctx) throw new Error('2d canvas context unavailable');
+        const [width, height] = [out.width * zoom * 2, out.height * zoom * 2];
+        Object.assign(ctx.canvas, { width, height });
+        ctx.drawImage(canvas, 0, 0, width, height);
+        const expected = ctx.getImageData(0, 0, width, height);
+        const wrong: string[] = [];
+        for (let y = (box.y + 2) * zoom * 2; y < (box.y + box.height - 2) * zoom * 2; y += 1) {
+          for (let x = (box.x + 2) * zoom * 2; x < (box.x + box.width - 2) * zoom * 2; x += 1) {
+            if (pixel(during, x, y).join() !== pixel(expected, x, y).join())
+              wrong.push(`${x},${y}`);
+          }
+        }
+        expect(wrong, `zoom ${zoom * 2}`).toEqual([]);
+      }
+    },
+  );
 });

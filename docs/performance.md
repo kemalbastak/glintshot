@@ -765,6 +765,33 @@ cargo test -p glintshot-platform --test ocr_macos --locked s17 -- --nocapture
 36 px, median of 5 exports: Pixelate 453 ms, Blur 120 ms, Solid 45 ms. The limit for Blur is 1.2 times the time
 of Pixelate.
 
+## Spike S18: a new Blur while it is drawn
+
+Status: **page side pass (canvas test)**; the look in the real app is **PENDING (manual)**, row
+`M3-BLUR-LOOK`, and on Windows **PENDING (Windows)**, row `M3-BLUR-LOOK-WIN`. Pass rule: a new Blur over a
+whole 14.7 MP image is drawn at 50 fps or more, the picture is complete within 250 ms after the pointer stops
+(NFR-M3-4), and two frames that differ only inside the box give the same screen at every zoom and pixel ratio.
+
+Method: `tests/canvas/editor-performance.test.ts` (`pnpm test:canvas`), Playwright WebKit, pixel ratio 2, window
+1512 × 850, dev Mac (Apple M5 Pro), RGBA noise of 5120 × 2880, cells of 36 px. The box covers the whole image and
+changes on every animation frame for 10 s. Then the pointer stops 12 times at different moments of the
+computation. The pixels are checked by `tests/canvas/mosaic-draft.test.ts` with tolerance 0: zoom 1/64, 10, 25,
+33, 50, 67, 100, 110, 150, 400 and 800 %, pixel ratios 1, 1.25 and 2.
+
+| Date       | Part                                 | Target   | Run 1                              | Run 2                              |
+| ---------- | ------------------------------------ | -------- | ---------------------------------- | ---------------------------------- |
+| 2026-12-13 | Draw a new Blur for 10 s             | ≥ 50 fps | 59.7 fps, p95 gap 26 ms, max 42 ms | 59.8 fps, p95 gap 26 ms, max 44 ms |
+| 2026-12-13 | Complete after the pointer stops, 12 | ≤ 250 ms | p50 181 ms, max 210 ms             | p50 181 ms, max 215 ms             |
+
+Decision: the budget stays at 8 ms per animation frame and the cover at one image pixel around the box. No
+fallback is needed. One band of 180 rows (0.9 MP) takes 4.8 ms, so a frame computes two. A box that is less than half done
+when the pointer rests is left for the newest box; without this rule the slowest stop took 238 ms and 262 ms in
+two runs.
+
+The other modes have no limit of their own. In two runs of 5 s with the same box, Solid was drawn at 60 fps.
+Pixelate was drawn at 40 fps and was complete after 503 ms at most, because filling its cells takes about 26 ms
+for 1 MP.
+
 ## Spike S23: merged lines with the real engine
 
 Status: **the merge passes: no line was lost, cut or doubled. The pass rule taken literally fails in 1 of
