@@ -761,6 +761,18 @@ pub enum DockWindows {
     Shown,
 }
 
+impl DockWindows {
+    fn from_minimized(minimized: &[bool]) -> Self {
+        if minimized.is_empty() {
+            Self::Closed
+        } else if minimized.iter().all(|is_minimized| *is_minimized) {
+            Self::Minimized
+        } else {
+            Self::Shown
+        }
+    }
+}
+
 fn open_dock_windows<R: Runtime>(app: &AppHandle<R>) -> Vec<WebviewWindow<R>> {
     let mut windows = app.webview_windows();
     windows.retain(|label, _| is_dock_window(label));
@@ -768,21 +780,14 @@ fn open_dock_windows<R: Runtime>(app: &AppHandle<R>) -> Vec<WebviewWindow<R>> {
 }
 
 pub(crate) fn dock_windows<R: Runtime>(app: &AppHandle<R>) -> DockWindows {
-    let windows = open_dock_windows(app);
-    if windows.is_empty() {
-        return DockWindows::Closed;
-    }
     let is_minimized = |window: &WebviewWindow<R>| {
         window.is_minimized().unwrap_or_else(|error| {
             tracing::warn!(code = "window_minimized_failed", error = %error);
             false
         })
     };
-    if windows.iter().all(is_minimized) {
-        DockWindows::Minimized
-    } else {
-        DockWindows::Shown
-    }
+    let minimized: Vec<bool> = open_dock_windows(app).iter().map(is_minimized).collect();
+    DockWindows::from_minimized(&minimized)
 }
 
 pub(crate) fn restore_dock_windows<R: Runtime>(app: &AppHandle<R>) {
@@ -1913,6 +1918,23 @@ mod tests {
         assert!(needs_dock(["editor-1", "editor-2"], "editor-1"));
         assert!(needs_dock(["editor-1", "settings"], "editor-1"));
         assert!(!needs_dock(["editor-1", "quick-card"], "editor-1"));
+    }
+
+    #[test]
+    fn dock_windows_count_as_minimized_only_when_all_of_them_are() {
+        for (minimized, windows) in [
+            (&[][..], DockWindows::Closed),
+            (&[true], DockWindows::Minimized),
+            (&[true, true], DockWindows::Minimized),
+            (&[true, false], DockWindows::Shown),
+            (&[false], DockWindows::Shown),
+        ] {
+            assert_eq!(
+                DockWindows::from_minimized(minimized),
+                windows,
+                "{minimized:?}"
+            );
+        }
     }
 
     #[test]

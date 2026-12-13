@@ -103,8 +103,9 @@ Glintshot also keeps the last 3 captures for Recent captures in the tray menu, a
 `~/Library/Application Support/app.glintshot.Glintshot/recents`. Hiding something in the editor changes
 what you then save or copy from the editor. It does not change the recent capture, which stays as it was
 before the edit, or what was copied to the clipboard when you captured, which stays there until something
-replaces it. A fourth capture deletes the oldest recent one. To remove them all, quit Glintshot and delete
-the PNG files in that folder. See `L-EDIT-ORIGINAL` in `docs/known-limitations.md`.
+replaces it. Open pins, and files that you dragged out or saved before the edit, can also still show it. A
+fourth capture deletes the oldest recent one. To remove them all, quit Glintshot and delete the PNG files in
+that folder. See `L-EDIT-ORIGINAL` in `docs/known-limitations.md` for the details and the folder on Windows.
 
 ## Menu bar and Dock
 

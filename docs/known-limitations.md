@@ -74,13 +74,14 @@ Target: not scheduled
 The hidden app menu has no Close Window item, and these windows have no permission to close
 themselves from a key press. Use the close button in the title bar.
 
-### L-MENU-BAR — The menu bar shows Glintshot and Edit while Settings is open
+### L-MENU-BAR — The menu bar shows Glintshot and Edit while the Dock icon is visible
 
 Target: not scheduled
 
 The product plan says the app has no app menu. Glintshot installs a small hidden app menu so that copy,
-paste, cut, select all and undo work in text fields. While the Dock icon is visible, because Settings or
-the welcome window is open, the macOS menu bar shows `Glintshot` and `Edit`.
+paste, cut, select all and undo work in text fields. While the Dock icon is visible, because an editor,
+Settings or the welcome window is open, the macOS menu bar shows `Glintshot` and `Edit`. Pins alone show
+no Dock icon.
 
 ### L-OCR-ROW — The Shortcuts tab shows a row for text capture that does nothing
 
@@ -115,18 +116,29 @@ from the editor no longer shows it. Copies that were made before the edit still 
 
 - Recent captures. Glintshot keeps the last 3 captures as they were when you finished them, before any edit
   in the editor. On macOS they are PNG files in
-  `~/Library/Application Support/app.glintshot.Glintshot/recents`. They stay there when you quit, and the
+  `~/Library/Application Support/app.glintshot.Glintshot/recents`; on Windows the folder is
+  `%APPDATA%\app.glintshot.Glintshot\recents` (unverified). They stay there when you quit, and the
   oldest one is deleted when a fourth capture is made. The app has no button that removes them. To remove
   them yourself, quit Glintshot, delete the PNG files in that folder (in Finder, choose Go › Go to Folder and
   paste the path) and start Glintshot again.
 - The clipboard. With "Copy to clipboard automatically" on, which is the default, or after Copy, the capture
   from before the edit stays on the clipboard until something else is copied. Copy in the editor replaces it
-  with the edited image.
-- Pins and dragged files. A pin that is already open, and a file that you already dragged out of the card,
-  show the capture from before the edit. The editor itself has no Pin and no drag out.
-- Saved files. Save in the editor replaces the file that was saved from the same capture, unless that file
-  was changed in the meantime; then it writes a new file. Save as writes to the place you choose; an
-  earlier file somewhere else stays as it is.
+  with the edited image. A clipboard manager, or a clipboard history of the system, can keep the older image
+  after that.
+- Pins. A pin that is already open shows the capture from before the edit, and Copy and Save in its menu use
+  that capture. The editor itself has no Pin and no drag out.
+- The quick card. Edit on the card closes it. If you open the editor from Recent captures while the card of
+  the same capture is still on the screen, the card still copies, saves and drags the capture from before the
+  edit.
+- Dragged files. A file that you already dragged out of the card stays where you dropped it. Glintshot's own
+  copy in the `drag` folder is removed within a minute after the drag, or at the next start if Glintshot
+  crashed before that (see `L-DRAG-FOLDER`).
+- Saved files. Save in the editor replaces the last file that was saved from the same capture before the
+  editor opened. If there is no such file, or it was changed, moved or deleted in the meantime, Save writes a
+  new file. Every other file that you saved from the capture stays as it is, also one that you save from a pin
+  or the card while the editor is open. Save as writes to the place you choose.
+- The message after a failed save. "Choose folder…" on it saves the capture that failed to save, also when
+  you have edited that capture since.
 
 A mosaic that you draw in the capture overlay, before you finish the capture, is already part of all of
 these.

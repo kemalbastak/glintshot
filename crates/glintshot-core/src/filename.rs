@@ -245,7 +245,8 @@ mod tests {
             assert!(is_reserved(name), "{name}");
         }
         for name in [
-            "", "CONSOLE", "LPT10", "COM¹0", "COM⁴", "LPT⁰", "xCON", "AUX_", "com", ".con",
+            "", "CONSOLE", "COM10", "LPT10", "COMPANY", "COM¹0", "COM⁴", "LPT⁰", "xCON", "AUX_",
+            "com", ".con",
         ] {
             assert!(!is_reserved(name), "{name}");
         }
