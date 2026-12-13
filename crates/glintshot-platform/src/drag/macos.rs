@@ -100,17 +100,27 @@ pub fn start_session(
         window.windowNumber(),
     )?;
     let source = DragOrigin::new(window.mtm(), on_end);
-    let begin = AssertUnwindSafe(|| {
+    begin_from(&source, |source| {
         view.beginDraggingSessionWithItems_event_source(
             &NSArray::from_retained_slice(&[item]),
             &event,
-            ProtocolObject::from_ref(&*source),
+            ProtocolObject::from_ref(source),
         )
-    });
-    objc2::exception::catch(begin).map_err(|_| {
-        source.retire();
-        unavailable("drag_session")
     })
+}
+
+fn begin_from<S>(
+    source: &DragOrigin,
+    begin: impl FnOnce(&DragOrigin) -> S,
+) -> Result<S, DragError> {
+    let begin = AssertUnwindSafe(|| begin(source));
+    match catch_unwind(|| objc2::exception::catch(begin)) {
+        Ok(Ok(session)) => Ok(session),
+        Ok(Err(_)) | Err(_) => {
+            source.retire();
+            Err(unavailable("drag_session"))
+        }
+    }
 }
 
 fn unavailable(operation: &'static str) -> DragError {
@@ -251,6 +261,7 @@ mod tests {
 
     use glintshot_core::geometry::{LogicalPoint, LogicalSize};
     use glintshot_core::image_ops::{PngSpeed, encode_png};
+    use objc2::exception::Exception;
 
     use super::*;
     use crate::main_thread::QueuedRunner;
@@ -363,6 +374,33 @@ mod tests {
             other.retire();
             assert_eq!(origins(), 0);
         }
+    }
+
+    fn exception() -> Retained<Exception> {
+        unsafe { Retained::cast_unchecked(NSObject::new()) }
+    }
+
+    #[test]
+    fn a_session_that_appkit_refuses_is_a_failed_start_and_its_origin_is_let_go() {
+        let refusals: [(&str, fn()); 2] = [
+            ("nil", || panic!("unexpected NULL")),
+            ("exception", || objc2::exception::throw(exception())),
+        ];
+        for (name, refuse) in refusals {
+            let seen = Rc::new(Cell::new(None));
+            let report = Rc::clone(&seen);
+            let other = test_origin(|_| {});
+            let origin = test_origin(move |end| report.set(Some(end)));
+            let begun = begin_from(&origin, |_| refuse());
+            assert_eq!(begun, Err(unavailable("drag_session")), "{name}");
+            assert_eq!(origins(), 1, "{name}");
+            assert_eq!(seen.get(), None, "{name}");
+            other.retire();
+        }
+        let origin = test_origin(|_| {});
+        assert_eq!(begin_from(&origin, |_| 7), Ok(7));
+        assert_eq!(origins(), 1);
+        origin.retire();
     }
 
     #[test]

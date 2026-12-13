@@ -46,6 +46,20 @@ impl EndSink {
     }
 }
 
+struct Start<'a> {
+    sessions: &'a Sessions,
+    id: u64,
+    has_begun: bool,
+}
+
+impl Drop for Start<'_> {
+    fn drop(&mut self) {
+        if !self.has_begun {
+            drop(self.sessions.take(self.id));
+        }
+    }
+}
+
 impl Sessions {
     pub fn is_active(&self, button_ups: u32) -> bool {
         let table = self.lock();
@@ -71,9 +85,14 @@ impl Sessions {
             sessions: Arc::clone(self),
             id,
         };
-        native.begin(file, preview, sink).inspect_err(|_| {
-            drop(self.take(id));
-        })
+        let mut start = Start {
+            sessions: self,
+            id,
+            has_begun: false,
+        };
+        native.begin(file, preview, sink)?;
+        start.has_begun = true;
+        Ok(())
     }
 
     fn open(&self, button_ups: u32, on_end: OnEnd) -> u64 {
@@ -185,6 +204,49 @@ mod tests {
         native.begun()[0].1.end(DragEnd::Dropped);
         assert_eq!(rig.ends(), []);
         assert_eq!(Arc::strong_count(&rig.ends), 1);
+    }
+
+    #[test]
+    fn a_begin_that_panics_leaves_no_session_and_the_next_one_works() {
+        let rig = Rig::default();
+        let native = MockNativeDrag::panicking(7);
+        let unwound = catch_unwind(AssertUnwindSafe(|| rig.begin(&native, 1)));
+        assert!(unwound.is_err());
+        assert!(!rig.sessions.is_active(7));
+        assert_eq!(Arc::strong_count(&rig.ends), 1);
+        native.begun()[0].1.end(DragEnd::Dropped);
+        assert_eq!(rig.ends(), []);
+
+        let next = MockNativeDrag::pressed(7);
+        assert_eq!(rig.begin(&next, 2), Ok(()));
+        assert!(rig.sessions.is_active(7));
+        next.begun()[0].1.end(DragEnd::Dropped);
+        assert_eq!(rig.ends(), [(2, DragEnd::Dropped)]);
+    }
+
+    #[test]
+    fn a_begin_that_fails_leaves_the_session_that_replaced_it_alone() {
+        struct Nested(Arc<Sessions>);
+        impl NativeDrag for Nested {
+            fn button_ups(&self) -> u32 {
+                1
+            }
+            fn is_pressed(&self) -> bool {
+                true
+            }
+            fn begin(&self, file: &Path, _: &DragPreview, _: EndSink) -> Result<(), DragError> {
+                let inner = MockNativeDrag::pressed(2);
+                self.0.begin(&inner, file, &preview(), Box::new(|_| {}))?;
+                Err(DragError::WindowMissing)
+            }
+        }
+        let rig = Rig::default();
+        let nested = Nested(Arc::clone(&rig.sessions));
+        let begun = rig
+            .sessions
+            .begin(&nested, Path::new(FILE), &preview(), Box::new(|_| {}));
+        assert_eq!(begun, Err(DragError::WindowMissing));
+        assert!(rig.sessions.is_active(2));
     }
 
     #[test]

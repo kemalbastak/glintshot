@@ -10,6 +10,7 @@ pub struct MockNativeDrag {
     button_ups: u32,
     is_pressed: bool,
     fail: Option<DragError>,
+    panics: bool,
     begun: Mutex<Vec<(PathBuf, EndSink)>>,
 }
 
@@ -17,6 +18,13 @@ impl MockNativeDrag {
     pub fn failing(button_ups: u32, error: DragError) -> Self {
         Self {
             fail: Some(error),
+            ..Self::pressed(button_ups)
+        }
+    }
+
+    pub fn panicking(button_ups: u32) -> Self {
+        Self {
+            panics: true,
             ..Self::pressed(button_ups)
         }
     }
@@ -51,6 +59,7 @@ impl NativeDrag for MockNativeDrag {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push((file.to_owned(), sink));
+        assert!(!self.panics, "begin failed");
         self.fail.map_or(Ok(()), Err)
     }
 }
