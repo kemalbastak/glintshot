@@ -99,7 +99,7 @@ describe('recording a shortcut', () => {
     ['KeyD', { shift: true }, 'Shift+D'],
     ['KeyD', {}, 'D'],
   ])('commits the physical key %s with %j as %s', (code, held, text) => {
-    expect(recorderStep(recording, down(press(code, held, 'ğ')), 'shortcut')).toEqual(
+    expect(recorderStep(recording, down(press(code, held, 'w')), 'shortcut')).toEqual(
       committed(text),
     );
   });

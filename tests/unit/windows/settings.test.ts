@@ -425,6 +425,9 @@ describe('settings window', () => {
     await pattern().setValue('/');
     await flushPromises();
     expect(alerts()).toHaveLength(2);
+    events.emitTo('settings', 'settings:show-tab', { tab: 'general' });
+    await flushPromises();
+    expect(alerts()).toHaveLength(2);
     await button('Editor').trigger('click');
     expect(alerts()).toEqual([]);
     await button('General').trigger('click');

@@ -55,7 +55,7 @@ use glintshot_core::system::mock::{
     MockAppInfo, MockAutostart, MockPermissions, MockSound, MockSystemEvents,
 };
 use glintshot_core::system::{Autostart, AutostartError, PermissionState};
-use glintshot_core::tray_model::{MenuEntry, MenuItemId};
+use glintshot_core::tray_model::{MenuEntry, MenuItemId, SettingsTab};
 use glintshot_core::ui_port::mock::{MockScheduler, MockUi, UiCall, UiMethod};
 use glintshot_core::ui_port::{ScheduledEvent, ToastAction, UiError, UiPort};
 use glintshot_platform::fs::StdFs;
@@ -2812,6 +2812,26 @@ fn a_shortcut_pressed_while_recording_goes_to_the_settings_page() {
     }
     assert_eq!(h.ui.count(UiMethod::PresentOverlays), 1);
     assert_eq!(pressed.lock().unwrap().len(), 2);
+}
+
+#[test]
+fn an_open_settings_window_is_told_which_tab_to_show() {
+    let h = harness(PermissionState::Granted);
+    let shown = h.window_events("settings", "settings:show-tab");
+    let elsewhere = h.window_events("onboarding", "settings:show-tab");
+    let manager = WindowManager::new(h.app.handle().clone());
+    for tab in [
+        SettingsTab::Shortcuts,
+        SettingsTab::Editor,
+        SettingsTab::General,
+    ] {
+        assert_eq!(manager.open_settings(tab), Ok(()));
+    }
+    assert_eq!(
+        *shown.lock().unwrap(),
+        ["shortcuts", "editor", "general"].map(|tab| json!({ "tab": tab }))
+    );
+    assert!(elsewhere.lock().unwrap().is_empty());
 }
 
 #[test]

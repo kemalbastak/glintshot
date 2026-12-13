@@ -199,10 +199,12 @@ describe('editor tab', () => {
 
   it('follows settings changed elsewhere', async () => {
     await open();
+    await hex().setValue('red');
     const view = settingsView({ editor: { defaultColor: '#12AB9F', strokeWidth: 'thin' } });
     page.events.broadcast('settings:changed', view);
     await flushPromises();
     expect(swatches()).toEqual([]);
+    expect(hex().attributes('aria-invalid')).toBe('false');
     expect(hex().element.value).toBe('#12AB9F');
     expect(option('Stroke width', 'Thin').attributes('aria-pressed')).toBe('true');
     expect(page.patches()).toEqual([]);
@@ -210,8 +212,11 @@ describe('editor tab', () => {
 
   it('pixelate can be chosen again', async () => {
     await open(settingsView({ editor: { mosaic: { mode: 'blur', intensity: 4 } } }));
+    page.responses.settings_update = () => new Promise(() => undefined);
     await option('Mosaic type', 'Pixelate').trigger('click');
     await flushPromises();
+    expect(option('Mosaic type', 'Pixelate').attributes('aria-pressed')).toBe('true');
+    expect(slider().element.value).toBe('4');
     expect(page.patches()).toEqual([{ op: 'setMosaicMode', value: 'pixelate' }]);
   });
 

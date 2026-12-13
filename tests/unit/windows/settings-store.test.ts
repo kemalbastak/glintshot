@@ -71,15 +71,18 @@ describe('changing settings', () => {
     expect(store.error).toBeNull();
   });
 
-  it('a refused shortcut is handed to its row and shown nowhere else', async () => {
+  it.each<ErrorCode>([
+    'shortcut-needs-modifier',
+    'shortcut-duplicate',
+    'shortcut-reserved',
+    'shortcut-in-use',
+    'tool-key-invalid',
+    'tool-key-duplicate',
+  ])('%s is handed to its row and shown nowhere else', async (code) => {
     const outcome = store.apply(recordShortcut);
     await flush();
-    waiting[0]?.refuse('shortcut-in-use');
-    await expect(outcome).resolves.toEqual({
-      code: 'shortcut-in-use',
-      messageKey: 'error.shortcut-in-use',
-      params: {},
-    });
+    waiting[0]?.refuse(code);
+    await expect(outcome).resolves.toEqual({ code, messageKey: `error.${code}`, params: {} });
     expect(store.error).toBeNull();
     expect(store.view).toEqual(settingsView());
     expect(reported).toEqual([]);
@@ -109,5 +112,15 @@ describe('changing settings', () => {
     await outcome;
     expect(store.view?.settings.editor.saveRetina2x).toBe(true);
     expect(store.view?.permission).toEqual(permission);
+  });
+
+  it('a refused change keeps settings that arrived meanwhile', async () => {
+    const outcome = store.apply({ op: 'setStrokeWidth', value: 'thick' });
+    await flush();
+    const newer = settingsView({ editor: { fontSizePt: 32 } });
+    store.view = newer;
+    waiting[0]?.refuse('internal');
+    await outcome;
+    expect(store.view).toEqual(newer);
   });
 });

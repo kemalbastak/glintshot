@@ -155,6 +155,7 @@ describe('recording a shortcut', () => {
     await open();
     await record(AREA);
     expect(cap(AREA)).toBe('Press the keys…');
+    expect(page.button(AREA).classes()).toContain('cap--recording');
     expect(document.activeElement).toBe(page.button(AREA).element);
     await press('MetaLeft', { metaKey: true });
     expect(cap(AREA)).toBe('⌘');
@@ -209,6 +210,7 @@ describe('recording a shortcut', () => {
       { op: 'setShortcut', value: { id: 'captureArea', accelerator: null, acceptReserved: false } },
     ]);
     expect(cap(AREA)).toBe('Assign shortcut');
+    expect(page.button(AREA).classes()).toContain('cap--unassigned');
   });
 
   it('keeps every key from the page, ignores repeats and lets go afterwards', async () => {
@@ -340,14 +342,28 @@ describe('a shortcut that cannot be taken', () => {
     expect(page.alerts()).toEqual([]);
   });
 
+  it('Esc takes the explanation away', async () => {
+    await open();
+    page.reject({ code: 'shortcut-in-use', messageKey: 'shortcuts.error.inUse' });
+    await record(AREA);
+    await press('KeyX', { metaKey: true });
+    expect(page.alerts()).toHaveLength(1);
+    await press('Escape');
+    expect(page.alerts()).toEqual([]);
+    expect(page.patches()).toHaveLength(1);
+  });
+
   it('a system shortcut is stored only after "Use anyway"', async () => {
     await open();
     page.reject({ code: 'shortcut-reserved', messageKey: 'shortcuts.warning.reserved' });
     await record(AREA);
     await press('Digit4', { metaKey: true, shiftKey: true });
     expect(cap(AREA)).toBe('⌘⇧4');
+    expect(page.button(AREA).classes()).toContain('cap--warning');
     expect(wrapper.get('.row__warning').text()).toContain('Conflicts with a system shortcut');
     expect(page.recordingCalls()).toEqual([true, false]);
+    (page.button('Use anyway').element as HTMLElement).focus();
+    await flushPromises();
 
     page.responses.settings_update = () =>
       settingsView({ shortcuts: { captureArea: { mac: 'Cmd+Shift+4', win: null } } });
@@ -370,6 +386,7 @@ describe('a shortcut that cannot be taken', () => {
     page.reject({ code: 'shortcut-reserved', messageKey: 'shortcuts.warning.reserved' });
     await record(AREA);
     await press('Digit4', { metaKey: true, shiftKey: true });
+    (page.button('Use anyway').element as HTMLElement).focus();
     await drop();
     await flushPromises();
     expect(cap(AREA)).toBe('⌘⇧D');
@@ -480,6 +497,32 @@ describe('reset to defaults', () => {
     expect(cap(AREA)).toBe('⌘X');
     expect(page.has('Undo')).toBe(false);
     expect(document.activeElement).toBe(page.button('Reset to defaults').element);
+  });
+
+  it('does nothing while a recorded shortcut is being saved', async () => {
+    await openChanged();
+    let finish: (view: SettingsView) => void = () => undefined;
+    page.responses.settings_update = () => new Promise((done) => (finish = done));
+    await page.button(AREA).trigger('click');
+    key('keydown', 'KeyY', { metaKey: true });
+    await vi.advanceTimersByTimeAsync(0);
+    await reset();
+    finish(settingsView({ shortcuts: { captureArea: { mac: 'Cmd+Y', win: null } } }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ops()).toEqual(['setShortcut']);
+    expect(cap(AREA)).toBe('⌘Y');
+  });
+
+  it('takes the explanation of a refused shortcut away', async () => {
+    await openChanged();
+    page.reject({ code: 'shortcut-in-use', messageKey: 'shortcuts.error.inUse' });
+    await page.button(AREA).trigger('click');
+    key('keydown', 'KeyY', { metaKey: true });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(page.alerts()).toHaveLength(1);
+    page.responses.settings_update = () => settingsView();
+    await reset();
+    expect(page.alerts()).toEqual([]);
   });
 
   it('the offer ends after 8 seconds', async () => {
