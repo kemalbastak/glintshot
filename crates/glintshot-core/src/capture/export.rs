@@ -185,6 +185,7 @@ mod tests {
             ("done", FinishAction::Done),
             ("save", FinishAction::Save),
             ("pin", FinishAction::Pin),
+            ("ocr", FinishAction::Ocr),
         ] {
             let parsed = parse_finish_meta(&header(&[("action", json!(action))]));
             assert_eq!(parsed.map(|m| m.action), Ok(expected));

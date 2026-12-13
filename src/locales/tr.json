@@ -124,6 +124,8 @@
   "toast.imageInvalid": "Bu resim eklenemiyor. En fazla 50 megapiksel PNG, JPEG veya WebP kullan.",
   "toast.tooManyEditors": "Önce bir düzenleyiciyi kapat. En fazla 4 tane açılabilir.",
   "toast.tooManyPins": "Önce bir sabiti kapat. En fazla 12 tane açılabilir.",
+  "toast.ocrTimeout": "Metni okumak çok uzun sürdü. Daha küçük bir alan dene.",
+  "toast.ocrFailed": "Metin okunamadı",
   "toast.action.chooseFolder": "Klasör seç…",
   "toast.dismiss": "Kapat",
 

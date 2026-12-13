@@ -18,7 +18,7 @@ use crate::shots::ShotStore;
 use crate::system::PermissionState;
 use crate::system::mock::{MockAppInfo, MockPermissions, MockSystemEvents};
 use crate::toasts::ToastRegistry;
-use crate::ui_port::mock::{MockScheduler, MockUi};
+use crate::ui_port::mock::{MockScheduler, MockUi, UiHook};
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -315,17 +315,26 @@ impl HotkeyService for MockHotkeys {
 #[derive(Default)]
 pub struct MockDirectSink {
     delivered: Mutex<Vec<DirectCapture>>,
+    hook: Mutex<Option<UiHook>>,
 }
 
 impl MockDirectSink {
     pub fn delivered(&self) -> Vec<DirectCapture> {
         lock(&self.delivered).clone()
     }
+
+    pub fn set_hook(&self, hook: UiHook) {
+        *lock(&self.hook) = Some(hook);
+    }
 }
 
 impl DirectSink for MockDirectSink {
     fn deliver(&self, direct: DirectCapture) -> Result<(), DirectError> {
         lock(&self.delivered).push(direct);
+        let hook = lock(&self.hook).clone();
+        if let Some(hook) = hook {
+            hook();
+        }
         Ok(())
     }
 }
@@ -406,6 +415,7 @@ impl DriverMocks {
             direct: self.direct.clone(),
             last_area: self.last_area.clone(),
             enrich_layout,
+            on_idle: Arc::new(|| {}),
         }
     }
 }

@@ -58,6 +58,7 @@ const captureBegin = {
   platform: 'macos',
   cursorHere: true,
   mode: 'window',
+  intent: 'capture',
   windows: [{ id: 42, x: 0, y: 50, width: 1600, height: 1200 }],
 };
 const pair = (mac: string | null, win: string | null = null) => ({ mac, win });
@@ -144,7 +145,8 @@ const toast = {
 
 const validEvents: Record<EventName, unknown> = {
   'capture:begin': captureBegin,
-  'capture:end': { captureId: 4, reason: 'paintTimeout' },
+  'capture:reading': { captureId: 4 },
+  'capture:end': { captureId: 4, reason: 'read-timeout' },
   'overlay:selection-claimed': { captureId: 4, monitorId: 1 },
   'quick-card:show': quickCard,
   'quick-card:hide': { shotId: 3 },
@@ -287,6 +289,13 @@ describe('event guards', () => {
     ).toBe(false);
     expect(guard({ ...captureBegin, monitor: { ...monitor, scale: 0 } })).toBe(false);
     expect(guard({ ...captureBegin, monitor: without(monitor, 'logical') })).toBe(false);
+  });
+
+  it('capture:begin names one of the two intents', () => {
+    const guard = eventGuards['capture:begin'];
+    expect(guard({ ...captureBegin, intent: 'text' })).toBe(true);
+    expect(guard({ ...captureBegin, intent: 'ocr' })).toBe(false);
+    expect(guard(without(captureBegin, 'intent'))).toBe(false);
   });
 
   it('capture:begin accepts up to 256 window rects and nothing but rects', () => {
@@ -450,7 +459,13 @@ describe('dto guards', () => {
 
   it('ToastView and ToastResultView follow their unions', () => {
     expect(isToastView({ ...toast, action: null })).toBe(true);
-    for (const key of ['toast.tooManyEditors', 'toast.tooManyPins', 'error.generic']) {
+    for (const key of [
+      'toast.tooManyEditors',
+      'toast.tooManyPins',
+      'toast.ocrTimeout',
+      'toast.ocrFailed',
+      'error.generic',
+    ]) {
       expect(isToastView({ ...toast, key, action: null }), key).toBe(true);
     }
     expect(isToastView({ ...toast, key: 'toast.unknown' })).toBe(false);

@@ -73,6 +73,7 @@ pub fn plan(action: FinishAction, after: &AfterCapture) -> Vec<PostStep> {
         .flatten()
         .collect(),
         FinishAction::Pin => vec![PostStep::OpenPin],
+        FinishAction::Ocr => return Vec::new(),
     };
     steps.extend([PostStep::RecordRecent, PostStep::RefreshTray]);
     steps
@@ -3259,6 +3260,14 @@ mod tests {
                 ],
                 "{settings:?}"
             );
+        }
+    }
+
+    #[test]
+    fn text_capture_has_no_post_capture_step_whatever_the_settings_say() {
+        for bits in 0..8 {
+            let settings = after(bits & 1 != 0, bits & 2 != 0, bits & 4 != 0);
+            assert_eq!(plan(FinishAction::Ocr, &settings), [], "{settings:?}");
         }
     }
 

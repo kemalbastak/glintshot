@@ -5,7 +5,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use glintshot_core::capture::CaptureId;
-use glintshot_core::capture::controller::{CloseReason, OverlayMode};
+use glintshot_core::capture::controller::{CaptureIntent, CloseReason, OverlayMode};
 use glintshot_core::capture::frame_cache::FrameMeta;
 use glintshot_core::capture::window_list::WindowTarget;
 use glintshot_core::editor::EditorEntry;
@@ -29,9 +29,9 @@ use tauri_plugin_dialog::{DialogExt, FilePath};
 
 use crate::card_page::{CardPage, CardPageEvent, CardPageHold, EmptyPage};
 use crate::dto::{
-    CaptureBeginEvent, CaptureEndEvent, FrameMetaView, MonitorView, QuickCardHideEvent,
-    ShowTabEvent, ToastHideEvent, ToastView, ToolDefaultsView, close_reason_name,
-    overlay_mode_name, platform_name, windows_on,
+    CaptureBeginEvent, CaptureEndEvent, CaptureReadingEvent, FrameMetaView, MonitorView,
+    QuickCardHideEvent, ShowTabEvent, ToastHideEvent, ToastView, ToolDefaultsView,
+    capture_intent_name, close_reason_name, overlay_mode_name, platform_name, windows_on,
 };
 use crate::editor_windows::{
     EDITOR_PREFIX, editor_label, editor_window_size, on_close_requested, on_destroyed,
@@ -856,6 +856,7 @@ impl<R: Runtime> UiPort for WindowManager<R> {
         &self,
         capture: CaptureId,
         mode: OverlayMode,
+        intent: CaptureIntent,
         frames: &[FrameMeta],
         windows: &[WindowTarget],
         layout: &MonitorLayout,
@@ -893,6 +894,7 @@ impl<R: Runtime> UiPort for WindowManager<R> {
                 platform: platform_label,
                 cursor_here: cursor == Some(monitor.id),
                 mode: overlay_mode_name(mode),
+                intent: capture_intent_name(intent),
                 windows: windows_on(monitor.id, windows),
             };
             emit_to(&self.app, window.label(), EventName::CaptureBegin, &event)?;
@@ -913,6 +915,21 @@ impl<R: Runtime> UiPort for WindowManager<R> {
             }
             Ok(())
         })
+    }
+
+    fn overlays_reading(&self, capture: CaptureId) -> Result<(), UiError> {
+        let reading = CaptureReadingEvent {
+            capture_id: capture.0,
+        };
+        for overlay in self.overlays() {
+            emit_to(
+                &self.app,
+                overlay.label(),
+                EventName::CaptureReading,
+                &reading,
+            )?;
+        }
+        Ok(())
     }
 
     fn close_overlays(&self, capture: CaptureId, reason: &CloseReason) -> Result<(), UiError> {
@@ -1243,6 +1260,8 @@ mod tests {
     use glintshot_core::capture::mock::{layout_of, monitor};
     use glintshot_platform::QueuedRunner;
     use glintshot_platform::main_thread::MainJob;
+    #[cfg(feature = "test-harness")]
+    use tauri::Listener;
 
     use super::*;
 
@@ -1670,6 +1689,31 @@ mod tests {
         let mut dismissed = dismissed.lock().unwrap().clone();
         dismissed.sort();
         assert_eq!(dismissed, ["overlay-1", "overlay-2"]);
+    }
+
+    #[cfg(feature = "test-harness")]
+    #[test]
+    fn every_overlay_and_no_other_window_hears_that_text_is_read() {
+        let app = tauri::test::mock_app();
+        let (manager, _) = manager_with_overlays(&app);
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        for label in ["overlay-1", "overlay-2", QUICK_CARD_LABEL] {
+            let sink = Arc::clone(&heard);
+            app.get_webview_window(label)
+                .unwrap()
+                .listen("capture:reading", move |event| {
+                    let payload = event.payload().to_owned();
+                    sink.lock().unwrap().push((label, payload));
+                });
+        }
+        manager.overlays_reading(CaptureId(4)).unwrap();
+        let mut heard = heard.lock().unwrap().clone();
+        heard.sort_unstable();
+        let payload = r#"{"captureId":4}"#.to_owned();
+        assert_eq!(
+            heard,
+            [("overlay-1", payload.clone()), ("overlay-2", payload)]
+        );
     }
 
     #[cfg(feature = "test-harness")]

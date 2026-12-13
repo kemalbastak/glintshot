@@ -4,16 +4,19 @@ mod common;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use glintshot_core::app_state::{AppStateStore, LastArea};
 use glintshot_core::capture::controller::{
-    CaptureMode, CloseReason, ControllerConfig, ControllerEvent, FinishAction, OverlayMode,
-    ToastKey,
+    CaptureIntent, CaptureMode, CloseReason, ControllerConfig, ControllerEvent, FinishAction,
+    OverlayMode, ReadState, ToastKey,
 };
-use glintshot_core::capture::driver::{CaptureDriver, DriverDeps, DriverError, LayoutEnricher};
+use glintshot_core::capture::driver::{
+    CaptureDriver, DriverDeps, DriverError, InstallGuard, LayoutEnricher, ReadGuard,
+};
 use glintshot_core::capture::export::{FinishMeta, FinishSource};
 use glintshot_core::capture::layout_cell::LayoutCell;
 use glintshot_core::capture::mock::{
@@ -155,6 +158,9 @@ impl Rig {
             ScheduledEvent::StageTimeout { capture } => {
                 Some(ControllerEvent::StageTimeout { capture })
             }
+            ScheduledEvent::ReadTimeout { capture } => {
+                Some(ControllerEvent::ReadTimeout { capture })
+            }
             ScheduledEvent::CardTick { .. }
             | ScheduledEvent::ToastExpire { .. }
             | ScheduledEvent::DragCleanup { .. } => None,
@@ -192,6 +198,7 @@ fn trigger_captures_presents_and_reveals_on_paint() {
         [UiCall::PresentOverlays {
             capture: FIRST,
             mode: OverlayMode::Area,
+            intent: CaptureIntent::Capture,
             frames,
             windows: Vec::new(),
             layout: two_monitors()
@@ -647,6 +654,7 @@ fn a_start_without_monitors_reads_them_at_the_next_capture() {
         Some(&UiCall::PresentOverlays {
             capture,
             mode: OverlayMode::Area,
+            intent: CaptureIntent::Capture,
             frames: rig.mocks.frames.metas(capture).unwrap(),
             windows: Vec::new(),
             layout: enriched(two_monitors())
@@ -1363,6 +1371,25 @@ fn recapture_without_a_usable_area_opens_the_area_overlay() {
 }
 
 #[test]
+fn a_text_capture_opens_the_area_overlay_of_every_monitor_for_text() {
+    let rig = Rig::new();
+    run_mode(&rig, CaptureMode::Text);
+    assert_eq!(
+        rig.mocks.ui.calls(),
+        [UiCall::PresentOverlays {
+            capture: FIRST,
+            mode: OverlayMode::Area,
+            intent: CaptureIntent::Text,
+            frames: rig.mocks.frames.metas(FIRST).unwrap(),
+            windows: Vec::new(),
+            layout: two_monitors()
+        }]
+    );
+    assert_eq!(rig.mocks.frames.metas(FIRST).unwrap().len(), 2);
+    assert_eq!(rig.mocks.direct.delivered(), []);
+}
+
+#[test]
 fn overlays_receive_the_windows_of_other_apps() {
     for (mode, overlay) in [
         (CaptureMode::Area, OverlayMode::Area),
@@ -1721,4 +1748,342 @@ fn each_prd_trait_exercised_through_its_mock() {
     let injector: &dyn PasteInjector = &paste;
     assert_eq!(injector.paste(&finder(), PasteMode::Normal), Ok(()));
     assert_eq!(paste.pastes(), [(412, PasteMode::Normal)]);
+}
+
+const READ_LIMIT_MS: u64 = 13_000;
+const FINISH_ACTIONS: [FinishAction; 5] = [
+    FinishAction::Done,
+    FinishAction::Copy,
+    FinishAction::Save,
+    FinishAction::Pin,
+    FinishAction::Ocr,
+];
+
+#[allow(clippy::expect_used)]
+fn elsewhere<T: Send + 'static>(
+    driver: &Arc<CaptureDriver>,
+    ask: impl FnOnce(&CaptureDriver) -> T + Send + 'static,
+) -> T {
+    let (tx, rx) = mpsc::channel();
+    let driver = Arc::clone(driver);
+    std::thread::spawn(move || tx.send(ask(&driver)));
+    rx.recv_timeout(HOOK_TIMEOUT)
+        .expect("controller lock is held while an effect runs")
+}
+
+#[allow(clippy::unwrap_used)]
+impl Rig {
+    fn reading() -> (Self, ReadGuard) {
+        let rig = Self::new();
+        rig.open_overlay();
+        let guard = rig.driver.begin_reading(FIRST, READ_LIMIT_MS);
+        (rig, guard.unwrap().unwrap())
+    }
+
+    fn with_idle_count() -> (Self, Arc<AtomicUsize>) {
+        let mut rig = Self::new();
+        let idles = Arc::new(AtomicUsize::new(0));
+        let told = Arc::clone(&idles);
+        rig.driver = Arc::new_cyclic(|driver: &Weak<CaptureDriver>| {
+            let driver = Weak::clone(driver);
+            let on_idle = Arc::new(move || {
+                let driver = driver.upgrade().unwrap();
+                assert!(!elsewhere(&driver, CaptureDriver::is_busy));
+                told.fetch_add(1, Ordering::SeqCst);
+            });
+            let deps = DriverDeps {
+                on_idle,
+                ..rig.mocks.deps(menu_bar_enricher())
+            };
+            let cell = LayoutCell::new(two_monitors());
+            CaptureDriver::new(deps, ControllerConfig::default(), cell)
+        });
+        (rig, idles)
+    }
+}
+
+#[test]
+fn a_read_is_armed_before_the_overlays_show_it() {
+    let rig = Rig::new();
+    rig.open_overlay();
+    let armed = Arc::new(Mutex::new(Vec::new()));
+    let record = Arc::clone(&armed);
+    let scheduler = Arc::clone(&rig.mocks.scheduler);
+    rig.mocks.ui.set_hook(
+        UiMethod::OverlaysReading,
+        Arc::new(move || record.lock().unwrap().extend(scheduler.scheduled().pop())),
+    );
+    let guard = rig.driver.begin_reading(FIRST, READ_LIMIT_MS).unwrap();
+    assert!(guard.is_some());
+    assert_eq!(
+        *armed.lock().unwrap(),
+        [(
+            READ_LIMIT_MS,
+            ScheduledEvent::ReadTimeout { capture: FIRST }
+        )]
+    );
+    assert_eq!(
+        rig.mocks.ui.calls().last(),
+        Some(&UiCall::OverlaysReading { capture: FIRST })
+    );
+    assert_eq!(rig.mocks.frames.len(), 0);
+    assert_eq!(rig.driver.active_capture(), Some(FIRST));
+    assert_eq!(rig.driver.selectable_capture(), None);
+    assert_eq!(rig.driver.read_state(FIRST), ReadState::Reading);
+}
+
+#[test]
+fn a_read_started_before_the_second_page_painted_keeps_its_frame_until_the_end() {
+    let rig = Rig::new();
+    rig.trigger();
+    rig.paint(FIRST, 1);
+    assert_eq!(rig.driver.selectable_capture(), Some(FIRST));
+    let guard = rig.driver.begin_reading(FIRST, READ_LIMIT_MS).unwrap();
+    let kept = rig.mocks.frames.metas(FIRST).unwrap();
+    assert!(kept.iter().any(|frame| frame.monitor == MonitorId(2)));
+    rig.paint(FIRST, 2);
+    assert_eq!(rig.count(UiMethod::RevealOverlay), 1);
+    assert_eq!(guard.unwrap().finish(), Ok(true));
+    assert_eq!(rig.mocks.frames.len(), 0);
+}
+
+#[test]
+fn a_refused_read_gets_no_guard_and_leaves_the_running_read_alone() {
+    let idle = Rig::new();
+    assert!(
+        idle.driver
+            .begin_reading(FIRST, READ_LIMIT_MS)
+            .unwrap()
+            .is_none()
+    );
+    let (rig, guard) = Rig::reading();
+    assert!(
+        rig.driver
+            .begin_reading(FIRST, READ_LIMIT_MS)
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(rig.driver.read_state(FIRST), ReadState::Reading);
+    assert_eq!(guard.finish(), Ok(true));
+}
+
+#[test]
+fn finish_tells_whether_this_call_closed_the_capture() {
+    for action in FINISH_ACTIONS {
+        let reads = action == FinishAction::Ocr;
+        let (reading, _guard) = Rig::reading();
+        assert_eq!(
+            reading.driver.finish(FIRST, action),
+            Ok(reads),
+            "{action:?}"
+        );
+        assert_eq!(reading.count(UiMethod::CloseOverlays), usize::from(reads));
+
+        let active = Rig::new();
+        active.open_overlay();
+        let answers = [(); 2].map(|()| active.driver.finish(FIRST, action));
+        assert_eq!(answers, [Ok(!reads), Ok(false)], "{action:?}");
+        assert_eq!(active.count(UiMethod::CloseOverlays), usize::from(!reads));
+    }
+}
+
+#[test]
+fn a_read_over_its_limit_closes_once_and_its_late_end_does_nothing() {
+    let (rig, guard) = Rig::reading();
+    let timeout = std::iter::from_fn(|| rig.fire_timeout())
+        .find(|event| matches!(event, ControllerEvent::ReadTimeout { .. }))
+        .unwrap();
+    rig.driver.dispatch(timeout).unwrap();
+    assert_eq!(rig.driver.read_state(FIRST), ReadState::TimedOut);
+    assert_eq!(guard.finish(), Ok(false));
+    drop(guard);
+    assert_eq!(rig.toast_keys(), [ToastKey::OcrTimeout]);
+    assert_eq!(rig.count(UiMethod::CloseOverlays), 1);
+    assert_eq!(rig.driver.active_capture(), None);
+}
+
+#[test]
+fn a_read_cannot_outlive_its_guard() {
+    type Leave = fn(ReadGuard);
+    let panicking: Leave = |guard| {
+        let joined = std::thread::spawn(move || {
+            let _guard = guard;
+            panic!("reader");
+        })
+        .join();
+        assert!(joined.is_err());
+    };
+    let finished: Leave = |guard| assert_eq!(guard.finish(), Ok(true));
+    for (name, leave, toasts) in [
+        ("dropped", drop as Leave, vec![ToastKey::OcrFailed]),
+        ("panicked", panicking, vec![ToastKey::OcrFailed]),
+        ("finished", finished, vec![]),
+    ] {
+        let (rig, guard) = Rig::reading();
+        leave(guard);
+        assert_eq!(rig.driver.active_capture(), None, "{name}");
+        assert_eq!(rig.count(UiMethod::CloseOverlays), 1, "{name}");
+        assert_eq!(rig.toast_keys(), toasts, "{name}");
+    }
+}
+
+#[test]
+fn a_cancelled_read_shows_nothing() {
+    let (rig, guard) = Rig::reading();
+    rig.driver
+        .dispatch(ControllerEvent::Cancel { capture: FIRST })
+        .unwrap();
+    assert_eq!(rig.driver.read_state(FIRST), ReadState::Ended);
+    drop(guard);
+    assert_eq!(rig.toast_keys(), []);
+    assert_eq!(rig.count(UiMethod::CloseOverlays), 1);
+}
+
+#[test]
+fn the_driver_is_busy_until_the_overlays_are_closed_and_tells_it_once() {
+    for mode in [CaptureMode::Area, CaptureMode::Text] {
+        let (rig, idles) = Rig::with_idle_count();
+        assert!(!rig.driver.is_busy());
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let (record, told) = (Arc::clone(&seen), Arc::clone(&idles));
+        let driver = Arc::clone(&rig.driver);
+        rig.mocks.ui.set_hook(
+            UiMethod::CloseOverlays,
+            Arc::new(move || {
+                let late = ControllerEvent::PaintTimeout { capture: FIRST };
+                elsewhere(&driver, move |driver| driver.dispatch(late)).unwrap();
+                let busy = elsewhere(&driver, CaptureDriver::is_busy);
+                record
+                    .lock()
+                    .unwrap()
+                    .push((busy, told.load(Ordering::SeqCst)));
+            }),
+        );
+        run_mode(&rig, mode);
+        rig.paint(FIRST, 1);
+        rig.paint(FIRST, 2);
+        assert!(rig.driver.is_busy(), "{mode:?}");
+        if mode == CaptureMode::Text {
+            let guard = rig.driver.begin_reading(FIRST, READ_LIMIT_MS).unwrap();
+            assert!(rig.driver.is_busy());
+            assert_eq!(idles.load(Ordering::SeqCst), 0);
+            assert_eq!(guard.unwrap().finish(), Ok(true));
+        } else {
+            assert_eq!(rig.driver.finish(FIRST, FinishAction::Done), Ok(true));
+        }
+        assert_eq!(*seen.lock().unwrap(), [(true, 0)], "{mode:?}");
+        assert!(!rig.driver.is_busy(), "{mode:?}");
+        while let Some(stale) = rig.fire_timeout() {
+            rig.driver.dispatch(stale).unwrap();
+        }
+        assert_eq!(idles.load(Ordering::SeqCst), 1, "{mode:?}");
+    }
+}
+
+#[test]
+fn a_direct_delivery_keeps_the_driver_busy_and_closed_for_an_install() {
+    for mode in [CaptureMode::Full, CaptureMode::Recapture] {
+        let (rig, idles) = Rig::with_idle_count();
+        let stored = area_on(2, (5, 3), px(1, 1, 3, 2));
+        rig.mocks.last_area.set(Some(stored));
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let (record, told) = (Arc::clone(&seen), Arc::clone(&idles));
+        let driver = Arc::clone(&rig.driver);
+        rig.mocks.direct.set_hook(Arc::new(move || {
+            record.lock().unwrap().push((
+                driver.active_capture(),
+                driver.is_busy(),
+                driver.close_for_install().is_none(),
+                told.load(Ordering::SeqCst),
+            ));
+        }));
+        run_mode(&rig, mode);
+        assert_eq!(*seen.lock().unwrap(), [(None, true, true, 0)], "{mode:?}");
+        assert!(!rig.driver.is_busy(), "{mode:?}");
+        assert_eq!(idles.load(Ordering::SeqCst), 1, "{mode:?}");
+    }
+}
+
+#[test]
+fn a_capture_that_fails_to_start_also_ends_idle() {
+    let (rig, idles) = Rig::with_idle_count();
+    rig.mocks
+        .capturer
+        .push_script(CaptureScript::Err(CaptureError::NoMonitors));
+    rig.trigger();
+    assert!(!rig.driver.is_busy());
+    assert_eq!(idles.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn captures_stay_closed_only_while_an_install_guard_lives() {
+    type Leave = fn(InstallGuard);
+    let panicking: Leave = |guard| {
+        let joined = std::thread::spawn(move || {
+            let _guard = guard;
+            panic!("install");
+        })
+        .join();
+        assert!(joined.is_err());
+    };
+    for leave in [drop as Leave, panicking] {
+        let rig = Rig::new();
+        let guard = rig.driver.close_for_install().unwrap();
+        rig.trigger();
+        assert_eq!(rig.mocks.capturer.capture_calls(), 0);
+        assert!(!rig.driver.is_busy());
+        leave(guard);
+        rig.trigger();
+        assert_eq!(rig.mocks.capturer.capture_calls(), 1);
+        assert!(rig.driver.close_for_install().is_none());
+    }
+    let (reading, _guard) = Rig::reading();
+    assert!(reading.driver.close_for_install().is_none());
+}
+
+#[test]
+fn one_of_two_install_guards_keeps_captures_closed() {
+    let rig = Rig::new();
+    let first = rig.driver.close_for_install();
+    let second = rig.driver.close_for_install();
+    drop(first);
+    rig.trigger();
+    assert_eq!(rig.mocks.capturer.capture_calls(), 0);
+    drop(second);
+}
+
+#[test]
+fn an_install_and_a_trigger_never_both_win() {
+    let rig = Rig::new();
+    let stop = Arc::new(AtomicBool::new(false));
+    let worker = {
+        let (driver, clock) = (Arc::clone(&rig.driver), Arc::clone(&rig.mocks.clock));
+        let stop = Arc::clone(&stop);
+        std::thread::spawn(move || {
+            while !stop.load(Ordering::SeqCst) {
+                clock.advance(301);
+                driver.dispatch(AREA_TRIGGER).unwrap();
+                if let Some(capture) = driver.active_capture() {
+                    driver
+                        .dispatch(ControllerEvent::Cancel { capture })
+                        .unwrap();
+                }
+            }
+        })
+    };
+    let (mut installs, mut refusals) = (0, 0);
+    let mut overlapped = false;
+    while !overlapped && (installs < 300_000 || refusals < 1_000) {
+        match rig.driver.close_for_install() {
+            Some(guard) => {
+                overlapped = rig.driver.is_busy();
+                drop(guard);
+                installs += 1;
+            }
+            None => refusals += 1,
+        }
+    }
+    stop.store(true, Ordering::SeqCst);
+    worker.join().unwrap();
+    assert!(!overlapped, "a capture runs although an install has begun");
 }

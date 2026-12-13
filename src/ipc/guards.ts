@@ -2,6 +2,7 @@ import type {
   AppInfoView,
   CaptureBeginEvent,
   CaptureEndEvent,
+  CaptureReadingEvent,
   CardStatusView,
   CommandErrorView,
   CommandName,
@@ -220,12 +221,21 @@ export const isCaptureBeginEvent = exact<CaptureBeginEvent>({
   platform: isPlatform,
   cursorHere: isBool,
   mode: literal('area', 'window'),
+  intent: literal('capture', 'text'),
   windows: arrayOf(isWindowRect, MAX_WINDOWS),
 });
 export const isCaptureEndEvent = exact<CaptureEndEvent>({
   captureId: isUint,
-  reason: literal('finished', 'cancelled', 'displayChanged', 'failed', 'paintTimeout'),
+  reason: literal(
+    'finished',
+    'cancelled',
+    'displayChanged',
+    'failed',
+    'paintTimeout',
+    'read-timeout',
+  ),
 });
+export const isCaptureReadingEvent = exact<CaptureReadingEvent>({ captureId: isUint });
 export const isSelectionClaimedEvent = exact<SelectionClaimedEvent>({
   captureId: isUint,
   monitorId: isUint,
@@ -235,7 +245,7 @@ export const isFinishMetaView = exact<FinishMetaView>({
   monitor: isUint,
   width: intIn(1, MAX_EXPORT_DIM),
   height: intIn(1, MAX_EXPORT_DIM),
-  action: literal('done', 'copy', 'save', 'pin'),
+  action: literal('done', 'copy', 'save', 'pin', 'ocr'),
   rect: isPixelRect,
   source: literal('area', 'window'),
 });
@@ -309,6 +319,8 @@ const isToastKey = literal<ToastKey>(
   'toast.imageInvalid',
   'toast.tooManyEditors',
   'toast.tooManyPins',
+  'toast.ocrTimeout',
+  'toast.ocrFailed',
   'error.generic',
 );
 export const isToastView = exact<ToastView>({
@@ -448,6 +460,7 @@ export const isAppInfoView = exact<AppInfoView>({
 
 export const eventGuards: { [E in EventName]: Guard<EventPayload[E]> } = {
   'capture:begin': isCaptureBeginEvent,
+  'capture:reading': isCaptureReadingEvent,
   'capture:end': isCaptureEndEvent,
   'overlay:selection-claimed': isSelectionClaimedEvent,
   'quick-card:show': isQuickCardView,

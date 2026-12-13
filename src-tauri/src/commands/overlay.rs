@@ -1,9 +1,11 @@
 use std::sync::Arc;
 
+use glintshot_core::app_state::LastArea;
 use glintshot_core::capture::CaptureId;
-use glintshot_core::capture::controller::ControllerEvent;
+use glintshot_core::capture::controller::{ControllerEvent, FinishAction};
+use glintshot_core::capture::driver::CaptureDriver;
 use glintshot_core::capture::export::{
-    FinishMeta, confirmed_area, parse_finish_meta, validate_export,
+    ExportError, FinishMeta, confirmed_area, parse_finish_meta, validate_export,
 };
 use glintshot_core::geometry::MonitorId;
 use glintshot_core::post_capture::PostCaptureService;
@@ -105,7 +107,7 @@ pub async fn overlay_claim_selection<R: Runtime>(
     let monitor = MonitorId(monitor_id.get()?);
     same_monitor(caller, monitor)?;
     let app = window.app_handle();
-    require_active(app_state(app)?.driver.active_capture(), capture)?;
+    require_active(app_state(app)?.driver.selectable_capture(), capture)?;
     broadcast(
         app,
         EventName::SelectionClaimed,
@@ -147,6 +149,47 @@ pub fn build_finished_shot(
     })
 }
 
+fn refused_finish(action: FinishAction) -> CommandError {
+    tracing::warn!(code = "finish_refused", action = action.as_str());
+    CommandError::new(ErrorCode::CaptureInactive)
+}
+
+pub struct FinishRequest {
+    pub meta: FinishMeta,
+    pub rgba: Vec<u8>,
+    pub area: Option<LastArea>,
+    pub export_ms: Option<u32>,
+}
+
+pub fn finish_capture(
+    driver: &CaptureDriver,
+    post: &PostCaptureService,
+    request: FinishRequest,
+) -> CommandResult<FinishOutcomeView> {
+    let FinishRequest {
+        meta,
+        rgba,
+        area,
+        export_ms,
+    } = request;
+    let accepted = meta.action != FinishAction::Ocr && driver.finish(meta.capture, meta.action)?;
+    if !accepted {
+        return Err(refused_finish(meta.action));
+    }
+    let shot = build_finished_shot(post, &meta, rgba, driver.previous_app())?;
+    let report = post.run(&shot, meta.action, export_ms);
+    if let Some(area) = area {
+        post.remember_area(area);
+    }
+    tracing::debug!(
+        copied = report.copied,
+        card = report.card_shown,
+        errors = report.errors.len(),
+        "post_capture_done"
+    );
+    Ok(FinishOutcomeView { shot_id: shot.id.0 })
+}
+
 #[tauri::command]
 pub async fn overlay_finish<R: Runtime>(
     window: WebviewWindow<R>,
@@ -157,7 +200,12 @@ pub async fn overlay_finish<R: Runtime>(
     let state = app_state(window.app_handle())?;
     let layout = state.driver.layout();
     let monitor = layout.get(meta.monitor);
-    validate_export(&meta, state.driver.active_capture(), monitor, len)?;
+    validate_export(&meta, state.driver.selectable_capture(), monitor, len).map_err(|error| {
+        match error {
+            ExportError::CaptureNotActive => refused_finish(meta.action),
+            error => error.into(),
+        }
+    })?;
     let area = monitor.and_then(|monitor| confirmed_area(&meta, monitor));
     let export_ms = parse_export_ms(header(&request, EXPORT_MS_HEADER));
     let rgba = match request.body() {
@@ -167,23 +215,13 @@ pub async fn overlay_finish<R: Runtime>(
     let driver = Arc::clone(&state.driver);
     let post = Arc::clone(&state.post);
     blocking("overlay_finish", move || {
-        require_active(driver.active_capture(), meta.capture)?;
-        driver.dispatch(ControllerEvent::Finish {
-            capture: meta.capture,
-            action: meta.action,
-        })?;
-        let shot = build_finished_shot(&post, &meta, rgba, driver.previous_app())?;
-        let report = post.run(&shot, meta.action, export_ms);
-        if let Some(area) = area {
-            post.remember_area(area);
-        }
-        tracing::debug!(
-            copied = report.copied,
-            card = report.card_shown,
-            errors = report.errors.len(),
-            "post_capture_done"
-        );
-        Ok(FinishOutcomeView { shot_id: shot.id.0 })
+        let request = FinishRequest {
+            meta,
+            rgba,
+            area,
+            export_ms,
+        };
+        finish_capture(&driver, &post, request)
     })
     .await?
 }

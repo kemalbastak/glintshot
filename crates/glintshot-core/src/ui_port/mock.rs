@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use super::{ScheduledEvent, Scheduler, ToastId, ToastSpec, UiError, UiPort};
 use crate::capture::CaptureId;
-use crate::capture::controller::{CloseReason, OverlayMode};
+use crate::capture::controller::{CaptureIntent, CloseReason, OverlayMode};
 use crate::capture::frame_cache::FrameMeta;
 use crate::capture::window_list::WindowTarget;
 use crate::editor::EditorEntry;
@@ -22,6 +22,7 @@ pub enum UiMethod {
     HideQuickCard,
     PresentOverlays,
     RevealOverlay,
+    OverlaysReading,
     CloseOverlays,
     RebuildOverlays,
     OpenOnboarding,
@@ -43,6 +44,7 @@ impl UiMethod {
             Self::HideQuickCard => "hide_quick_card",
             Self::PresentOverlays => "present_overlays",
             Self::RevealOverlay => "reveal_overlay",
+            Self::OverlaysReading => "overlays_reading",
             Self::CloseOverlays => "close_overlays",
             Self::RebuildOverlays => "rebuild_overlays",
             Self::OpenOnboarding => "open_onboarding",
@@ -66,6 +68,7 @@ pub enum UiCall {
     PresentOverlays {
         capture: CaptureId,
         mode: OverlayMode,
+        intent: CaptureIntent,
         frames: Vec<FrameMeta>,
         windows: Vec<WindowTarget>,
         layout: MonitorLayout,
@@ -73,6 +76,9 @@ pub enum UiCall {
     RevealOverlay {
         monitor: MonitorId,
         focus: bool,
+    },
+    OverlaysReading {
+        capture: CaptureId,
     },
     CloseOverlays {
         capture: CaptureId,
@@ -120,6 +126,7 @@ impl UiCall {
             Self::HideQuickCard => UiMethod::HideQuickCard,
             Self::PresentOverlays { .. } => UiMethod::PresentOverlays,
             Self::RevealOverlay { .. } => UiMethod::RevealOverlay,
+            Self::OverlaysReading { .. } => UiMethod::OverlaysReading,
             Self::CloseOverlays { .. } => UiMethod::CloseOverlays,
             Self::RebuildOverlays { .. } => UiMethod::RebuildOverlays,
             Self::OpenOnboarding => UiMethod::OpenOnboarding,
@@ -241,6 +248,7 @@ impl UiPort for MockUi {
         &self,
         capture: CaptureId,
         mode: OverlayMode,
+        intent: CaptureIntent,
         frames: &[FrameMeta],
         windows: &[WindowTarget],
         layout: &MonitorLayout,
@@ -248,6 +256,7 @@ impl UiPort for MockUi {
         self.record(UiCall::PresentOverlays {
             capture,
             mode,
+            intent,
             frames: frames.to_vec(),
             windows: windows.to_vec(),
             layout: layout.clone(),
@@ -256,6 +265,10 @@ impl UiPort for MockUi {
 
     fn reveal_overlay(&self, monitor: MonitorId, focus: bool) -> Result<(), UiError> {
         self.record(UiCall::RevealOverlay { monitor, focus })
+    }
+
+    fn overlays_reading(&self, capture: CaptureId) -> Result<(), UiError> {
+        self.record(UiCall::OverlaysReading { capture })
     }
 
     fn close_overlays(&self, capture: CaptureId, reason: &CloseReason) -> Result<(), UiError> {

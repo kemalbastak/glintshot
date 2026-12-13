@@ -54,5 +54,19 @@
     },
     "source": "window",
     "width": 1120
+  },
+  {
+    "action": "ocr",
+    "capture": 4,
+    "height": 680,
+    "monitor": 1,
+    "rect": {
+      "height": 680,
+      "width": 1120,
+      "x": 400,
+      "y": 210
+    },
+    "source": "area",
+    "width": 1120
   }
 ]

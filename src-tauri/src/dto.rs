@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use glintshot_core::app_state::{ToolId, ToolState};
-use glintshot_core::capture::controller::{CloseReason, OverlayMode};
+use glintshot_core::capture::controller::{CaptureIntent, CloseReason, OverlayMode};
 use glintshot_core::capture::frame_cache::{FrameEncoding, FrameMeta};
 use glintshot_core::capture::window_list::WindowTarget;
 use glintshot_core::filename::validate_pattern;
@@ -154,6 +154,13 @@ pub fn overlay_mode_name(mode: OverlayMode) -> &'static str {
     }
 }
 
+pub fn capture_intent_name(intent: CaptureIntent) -> &'static str {
+    match intent {
+        CaptureIntent::Capture => "capture",
+        CaptureIntent::Text => "text",
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct WindowRectView {
     pub id: u32,
@@ -193,6 +200,7 @@ pub struct CaptureBeginEvent {
     pub platform: &'static str,
     pub cursor_here: bool,
     pub mode: &'static str,
+    pub intent: &'static str,
     pub windows: Vec<WindowRectView>,
 }
 
@@ -203,6 +211,7 @@ pub fn close_reason_name(reason: &CloseReason) -> &'static str {
         CloseReason::DisplayChanged => "displayChanged",
         CloseReason::Failed => "failed",
         CloseReason::PaintTimeout => "paintTimeout",
+        CloseReason::ReadTimeout => "read-timeout",
     }
 }
 
@@ -211,6 +220,12 @@ pub fn close_reason_name(reason: &CloseReason) -> &'static str {
 pub struct CaptureEndEvent {
     pub capture_id: u64,
     pub reason: &'static str,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CaptureReadingEvent {
+    pub capture_id: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -269,6 +284,7 @@ pub enum FinishActionView {
     Copy,
     Save,
     Pin,
+    Ocr,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -990,13 +1006,20 @@ mod tests {
             CloseReason::DisplayChanged,
             CloseReason::Failed,
             CloseReason::PaintTimeout,
+            CloseReason::ReadTimeout,
         ]
         .iter()
         .map(close_reason_name)
         .collect();
         assert_eq!(
             names,
-            ["cancelled", "displayChanged", "failed", "paintTimeout"]
+            [
+                "cancelled",
+                "displayChanged",
+                "failed",
+                "paintTimeout",
+                "read-timeout"
+            ]
         );
         assert_eq!(
             serde_json::to_value(CaptureEndEvent {

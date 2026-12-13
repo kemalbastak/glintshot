@@ -2,5 +2,9 @@
   {
     "captureId": 4,
     "reason": "finished"
+  },
+  {
+    "captureId": 4,
+    "reason": "read-timeout"
   }
 ]

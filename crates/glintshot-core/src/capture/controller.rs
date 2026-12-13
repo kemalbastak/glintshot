@@ -14,6 +14,22 @@ pub enum CaptureMode {
     Window,
     Full,
     Recapture,
+    Text,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CaptureIntent {
+    Capture,
+    Text,
+}
+
+impl CaptureMode {
+    fn intent(self) -> CaptureIntent {
+        match self {
+            Self::Text => CaptureIntent::Text,
+            Self::Area | Self::Window | Self::Full | Self::Recapture => CaptureIntent::Capture,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,6 +94,9 @@ pub enum Phase {
     Active {
         capture: CaptureId,
     },
+    Reading {
+        capture: CaptureId,
+    },
 }
 
 impl Phase {
@@ -87,7 +106,8 @@ impl Phase {
             Self::HidingCard { capture, .. }
             | Self::Capturing { capture, .. }
             | Self::Presenting { capture, .. }
-            | Self::Active { capture } => Some(*capture),
+            | Self::Active { capture }
+            | Self::Reading { capture } => Some(*capture),
         }
     }
 }
@@ -99,6 +119,19 @@ pub enum FinishAction {
     Copy,
     Save,
     Pin,
+    Ocr,
+}
+
+impl FinishAction {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Done => "done",
+            Self::Copy => "copy",
+            Self::Save => "save",
+            Self::Pin => "pin",
+            Self::Ocr => "ocr",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -108,6 +141,14 @@ pub enum CloseReason {
     DisplayChanged,
     Failed,
     PaintTimeout,
+    ReadTimeout,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReadState {
+    Reading,
+    TimedOut,
+    Ended,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -149,6 +190,16 @@ pub enum ControllerEvent {
         capture: CaptureId,
         action: FinishAction,
     },
+    ReadText {
+        capture: CaptureId,
+        limit_ms: u64,
+    },
+    ReadTimeout {
+        capture: CaptureId,
+    },
+    ReadFailed {
+        capture: CaptureId,
+    },
     Cancel {
         capture: CaptureId,
     },
@@ -171,6 +222,8 @@ pub enum ToastKey {
     ImageInvalid,
     TooManyEditors,
     TooManyPins,
+    OcrTimeout,
+    OcrFailed,
     ActionFailed,
 }
 
@@ -187,6 +240,8 @@ impl ToastKey {
             Self::ImageInvalid => "toast.imageInvalid",
             Self::TooManyEditors => "toast.tooManyEditors",
             Self::TooManyPins => "toast.tooManyPins",
+            Self::OcrTimeout => "toast.ocrTimeout",
+            Self::OcrFailed => "toast.ocrFailed",
             Self::ActionFailed => "error.generic",
         }
     }
@@ -205,6 +260,7 @@ pub enum Effect {
     PresentOverlays {
         capture: CaptureId,
         mode: OverlayMode,
+        intent: CaptureIntent,
         frames: Vec<FrameMeta>,
         windows: Vec<WindowTarget>,
     },
@@ -226,6 +282,13 @@ pub enum Effect {
     ArmStageTimeout {
         capture: CaptureId,
         after_ms: u64,
+    },
+    ArmReadTimeout {
+        capture: CaptureId,
+        after_ms: u64,
+    },
+    ShowReading {
+        capture: CaptureId,
     },
     CloseOverlays {
         capture: CaptureId,
@@ -252,6 +315,7 @@ pub struct CaptureController {
     last_trigger_ms: Option<u64>,
     next_capture_id: u64,
     focus_monitor: Option<MonitorId>,
+    timed_out_read: Option<CaptureId>,
 }
 
 impl CaptureController {
@@ -262,11 +326,22 @@ impl CaptureController {
             last_trigger_ms: None,
             next_capture_id: 1,
             focus_monitor: None,
+            timed_out_read: None,
         }
     }
 
     pub fn phase(&self) -> &Phase {
         &self.phase
+    }
+
+    pub fn read_state(&self, capture: CaptureId) -> ReadState {
+        if self.is_reading(capture) {
+            ReadState::Reading
+        } else if self.timed_out_read == Some(capture) {
+            ReadState::TimedOut
+        } else {
+            ReadState::Ended
+        }
     }
 
     pub fn handle(&mut self, now_ms: u64, gates: &Gates, ev: ControllerEvent) -> Vec<Effect> {
@@ -323,13 +398,32 @@ impl CaptureController {
                 effects
             }
             ControllerEvent::Finish { capture, action } => {
-                if !self.overlays_open(capture) {
+                let accepted = match action {
+                    FinishAction::Ocr => self.is_reading(capture),
+                    FinishAction::Done
+                    | FinishAction::Copy
+                    | FinishAction::Save
+                    | FinishAction::Pin => self.overlays_open(capture),
+                };
+                if !accepted {
                     return Vec::new();
                 }
                 self.close(capture, CloseReason::Finished(action))
             }
+            ControllerEvent::ReadText { capture, limit_ms } => self.on_read_text(capture, limit_ms),
+            ControllerEvent::ReadTimeout { capture } => {
+                let effects =
+                    self.abandon_read(capture, CloseReason::ReadTimeout, ToastKey::OcrTimeout);
+                if !effects.is_empty() {
+                    self.timed_out_read = Some(capture);
+                }
+                effects
+            }
+            ControllerEvent::ReadFailed { capture } => {
+                self.abandon_read(capture, CloseReason::Failed, ToastKey::OcrFailed)
+            }
             ControllerEvent::Cancel { capture } => {
-                if !self.overlays_open(capture) {
+                if !self.overlays_open(capture) && !self.is_reading(capture) {
                     return Vec::new();
                 }
                 self.close(capture, CloseReason::Cancelled)
@@ -399,14 +493,17 @@ impl CaptureController {
         result: Result<CaptureOutput, CaptureError>,
         cursor: Option<MonitorId>,
     ) -> Vec<Effect> {
-        if !matches!(self.phase, Phase::Capturing { capture: c, .. } if c == capture) {
-            let stale = self.phase.capture() != Some(capture);
-            return if stale && result.is_ok() {
-                vec![Effect::FreeFrames { capture }]
-            } else {
-                Vec::new()
-            };
-        }
+        let intent = match self.phase {
+            Phase::Capturing { capture: c, mode } if c == capture => mode.intent(),
+            _ => {
+                let stale = self.phase.capture() != Some(capture);
+                return if stale && result.is_ok() {
+                    vec![Effect::FreeFrames { capture }]
+                } else {
+                    Vec::new()
+                };
+            }
+        };
         self.phase = Phase::Idle;
         let (mode, frames, windows) = match result {
             Ok(CaptureOutput::Overlay {
@@ -448,6 +545,7 @@ impl CaptureController {
             Effect::PresentOverlays {
                 capture,
                 mode,
+                intent,
                 frames,
                 windows,
             },
@@ -481,6 +579,43 @@ impl CaptureController {
             monitor,
             focus: self.focus_monitor == Some(monitor),
         }]
+    }
+
+    fn on_read_text(&mut self, capture: CaptureId, limit_ms: u64) -> Vec<Effect> {
+        if !self.overlays_open(capture) {
+            return Vec::new();
+        }
+        let every_page_painted = matches!(self.phase, Phase::Active { .. });
+        self.phase = Phase::Reading { capture };
+        let mut effects = vec![
+            Effect::ArmReadTimeout {
+                capture,
+                after_ms: limit_ms,
+            },
+            Effect::ShowReading { capture },
+        ];
+        if every_page_painted {
+            effects.push(Effect::FreeFrames { capture });
+        }
+        effects
+    }
+
+    fn abandon_read(
+        &mut self,
+        capture: CaptureId,
+        reason: CloseReason,
+        toast: ToastKey,
+    ) -> Vec<Effect> {
+        if !self.is_reading(capture) {
+            return Vec::new();
+        }
+        let mut effects = self.close(capture, reason);
+        effects.push(Effect::Toast(toast));
+        effects
+    }
+
+    fn is_reading(&self, capture: CaptureId) -> bool {
+        self.phase == Phase::Reading { capture }
     }
 
     fn before_overlays(&self, capture: CaptureId) -> bool {
@@ -614,12 +749,20 @@ mod tests {
             rig
         }
 
+        fn in_reading() -> Self {
+            let mut rig = Self::in_active();
+            rig.send(READ);
+            assert_eq!(rig.phase(), Phase::Reading { capture: ID });
+            rig
+        }
+
         fn non_idle() -> Vec<(&'static str, Self)> {
             vec![
                 ("hiding_card", Self::in_hiding_card()),
                 ("capturing", Self::in_capturing()),
                 ("presenting", Self::in_presenting()),
                 ("active", Self::in_active()),
+                ("reading", Self::in_reading()),
             ]
         }
     }
@@ -628,11 +771,17 @@ mod tests {
     const TRIGGER: ControllerEvent = ControllerEvent::Trigger {
         mode: CaptureMode::Area,
     };
-    const MODES: [CaptureMode; 4] = [
+    const LIMIT_MS: u64 = 13_000;
+    const READ: ControllerEvent = ControllerEvent::ReadText {
+        capture: ID,
+        limit_ms: LIMIT_MS,
+    };
+    const MODES: [CaptureMode; 5] = [
         CaptureMode::Area,
         CaptureMode::Window,
         CaptureMode::Full,
         CaptureMode::Recapture,
+        CaptureMode::Text,
     ];
 
     fn layout() -> MonitorLayout {
@@ -844,9 +993,31 @@ mod tests {
                 Effect::PresentOverlays {
                     capture: ID,
                     mode,
+                    intent: CaptureIntent::Capture,
                     frames: metas(ID, &[1]),
                     windows
                 }
+            );
+        }
+    }
+
+    #[test]
+    fn only_a_text_capture_presents_overlays_for_text() {
+        for (gates, mode, expected) in [
+            (OPEN, CaptureMode::Text, CaptureIntent::Text),
+            (CARD_VISIBLE, CaptureMode::Text, CaptureIntent::Text),
+            (OPEN, CaptureMode::Recapture, CaptureIntent::Capture),
+        ] {
+            let mut rig = Rig::with(gates);
+            start(&mut rig, mode);
+            rig.send(ControllerEvent::QuickCardHidden { capture: ID });
+            let effects = rig.send(captured(ID, Ok(metas(ID, &[1])), None));
+            assert!(
+                matches!(
+                    effects[0],
+                    Effect::PresentOverlays { intent, .. } if intent == expected
+                ),
+                "{mode:?} {effects:?}"
             );
         }
     }
@@ -1044,6 +1215,7 @@ mod tests {
                 Effect::PresentOverlays {
                     capture: ID,
                     mode: OverlayMode::Area,
+                    intent: CaptureIntent::Capture,
                     frames,
                     windows: Vec::new()
                 },
@@ -1313,7 +1485,7 @@ mod tests {
 
     #[test]
     fn cancel_closes_frees_and_reactivates() {
-        for mut rig in [Rig::in_presenting(), Rig::in_active()] {
+        for mut rig in [Rig::in_presenting(), Rig::in_active(), Rig::in_reading()] {
             assert_eq!(
                 rig.send(ControllerEvent::Cancel { capture: ID }),
                 [
@@ -1343,6 +1515,139 @@ mod tests {
             );
             assert_eq!(rig.phase(), before);
         }
+    }
+
+    fn closed(reason: CloseReason) -> Vec<Effect> {
+        vec![
+            Effect::CloseOverlays {
+                capture: ID,
+                reason,
+            },
+            Effect::FreeFrames { capture: ID },
+            Effect::ReactivatePreviousApp,
+        ]
+    }
+
+    #[test]
+    fn reading_arms_its_limit_first_and_frees_the_frames_only_when_every_page_has_painted() {
+        let arm = Effect::ArmReadTimeout {
+            capture: ID,
+            after_ms: LIMIT_MS,
+        };
+        let show = Effect::ShowReading { capture: ID };
+        let mut partly_painted = Rig::in_presenting();
+        partly_painted.send(painted(ID, 1));
+        for (mut rig, expected) in [
+            (
+                Rig::in_active(),
+                vec![
+                    arm.clone(),
+                    show.clone(),
+                    Effect::FreeFrames { capture: ID },
+                ],
+            ),
+            (partly_painted, vec![arm, show]),
+        ] {
+            assert_eq!(rig.send(READ), expected);
+            assert_eq!(rig.phase(), Phase::Reading { capture: ID });
+        }
+    }
+
+    #[test]
+    fn text_is_read_only_from_an_open_overlay_and_once() {
+        for mut rig in [
+            Rig::new(),
+            Rig::in_hiding_card(),
+            Rig::in_capturing(),
+            Rig::in_reading(),
+        ] {
+            let before = rig.phase();
+            assert_eq!(rig.send(READ), [], "{before:?}");
+            assert_eq!(rig.phase(), before);
+        }
+    }
+
+    #[test]
+    fn only_the_reader_finishes_a_read_and_it_finishes_nothing_else() {
+        let finish = |action| ControllerEvent::Finish {
+            capture: ID,
+            action,
+        };
+        let mut reading = Rig::in_reading();
+        for action in [
+            FinishAction::Done,
+            FinishAction::Copy,
+            FinishAction::Save,
+            FinishAction::Pin,
+        ] {
+            assert_eq!(reading.send(finish(action)), [], "{action:?}");
+            assert_eq!(reading.phase(), Phase::Reading { capture: ID });
+        }
+        assert_eq!(
+            reading.send(finish(FinishAction::Ocr)),
+            closed(CloseReason::Finished(FinishAction::Ocr))
+        );
+        assert_eq!(reading.phase(), Phase::Idle);
+        for mut rig in [Rig::in_presenting(), Rig::in_active()] {
+            let before = rig.phase();
+            assert_eq!(rig.send(finish(FinishAction::Ocr)), []);
+            assert_eq!(rig.phase(), before);
+        }
+    }
+
+    #[test]
+    fn a_read_that_ends_without_text_closes_with_its_own_toast() {
+        for (event, reason, toast) in [
+            (
+                ControllerEvent::ReadTimeout { capture: ID },
+                CloseReason::ReadTimeout,
+                ToastKey::OcrTimeout,
+            ),
+            (
+                ControllerEvent::ReadFailed { capture: ID },
+                CloseReason::Failed,
+                ToastKey::OcrFailed,
+            ),
+        ] {
+            let mut expected = closed(reason);
+            expected.push(Effect::Toast(toast));
+            assert_eq!(Rig::in_reading().send(event.clone()), expected);
+            assert_eq!(Rig::in_active().send(event), []);
+        }
+    }
+
+    #[test]
+    fn late_paints_and_their_failures_do_not_disturb_a_read() {
+        let mut rig = Rig::in_presenting();
+        rig.send(painted(ID, 1));
+        rig.send(READ);
+        for event in [
+            painted(ID, 2),
+            ControllerEvent::PaintTimeout { capture: ID },
+            ControllerEvent::EffectFailed {
+                capture: ID,
+                effect: FailedEffect::RevealOverlay,
+            },
+        ] {
+            assert_eq!(rig.send(event.clone()), [], "{event:?}");
+            assert_eq!(rig.phase(), Phase::Reading { capture: ID });
+        }
+    }
+
+    #[test]
+    fn read_state_tells_a_timeout_from_every_other_end() {
+        let mut rig = Rig::in_active();
+        assert_eq!(rig.controller.read_state(ID), ReadState::Ended);
+        rig.send(READ);
+        assert_eq!(rig.controller.read_state(ID), ReadState::Reading);
+        assert_eq!(rig.controller.read_state(CaptureId(2)), ReadState::Ended);
+        rig.send(ControllerEvent::ReadTimeout { capture: ID });
+        assert_eq!(rig.controller.read_state(ID), ReadState::TimedOut);
+        assert_eq!(rig.controller.read_state(CaptureId(2)), ReadState::Ended);
+
+        let mut cancelled = Rig::in_reading();
+        cancelled.send(ControllerEvent::Cancel { capture: ID });
+        assert_eq!(cancelled.controller.read_state(ID), ReadState::Ended);
     }
 
     #[test]
@@ -1463,6 +1768,12 @@ mod tests {
                 capture: stale,
                 action: FinishAction::Done,
             },
+            ControllerEvent::ReadText {
+                capture: stale,
+                limit_ms: LIMIT_MS,
+            },
+            ControllerEvent::ReadTimeout { capture: stale },
+            ControllerEvent::ReadFailed { capture: stale },
             ControllerEvent::Cancel { capture: stale },
         ];
         let mut rigs = vec![("idle", Rig::new())];
@@ -1546,6 +1857,23 @@ mod tests {
                         capture: ID,
                         action: FinishAction::Done,
                     },
+                    display.clone(),
+                ],
+            ),
+            (
+                "reading",
+                Some(Effect::ArmReadTimeout {
+                    capture: ID,
+                    after_ms: LIMIT_MS,
+                }),
+                vec![
+                    ControllerEvent::ReadTimeout { capture: ID },
+                    ControllerEvent::ReadFailed { capture: ID },
+                    ControllerEvent::Finish {
+                        capture: ID,
+                        action: FinishAction::Ocr,
+                    },
+                    ControllerEvent::Cancel { capture: ID },
                     display,
                 ],
             ),
@@ -1559,11 +1887,14 @@ mod tests {
                     OPEN
                 });
                 let mut seen = rig.send(TRIGGER);
-                if name == "presenting" || name == "active" {
+                if ["presenting", "active", "reading"].contains(&name) {
                     seen.extend(rig.send(captured(ID, Ok(metas(ID, &[1])), None)));
                 }
-                if name == "active" {
+                if ["active", "reading"].contains(&name) {
                     seen.extend(rig.send(painted(ID, 1)));
+                }
+                if name == "reading" {
+                    seen.extend(rig.send(READ));
                 }
                 assert_ne!(rig.phase(), Phase::Idle, "{name}");
                 if let Some(armed) = &armed {
@@ -1590,6 +1921,8 @@ mod tests {
         assert_eq!(ToastKey::ImageInvalid.i18n_key(), "toast.imageInvalid");
         assert_eq!(ToastKey::TooManyEditors.i18n_key(), "toast.tooManyEditors");
         assert_eq!(ToastKey::TooManyPins.i18n_key(), "toast.tooManyPins");
+        assert_eq!(ToastKey::OcrTimeout.i18n_key(), "toast.ocrTimeout");
+        assert_eq!(ToastKey::OcrFailed.i18n_key(), "toast.ocrFailed");
         assert_eq!(ToastKey::ActionFailed.i18n_key(), "error.generic");
     }
 }

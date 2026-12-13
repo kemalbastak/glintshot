@@ -319,6 +319,7 @@ pub fn assemble_state(parts: StateParts) -> Result<AppState, SetupError> {
             direct: Arc::clone(&post) as Arc<dyn DirectSink>,
             last_area: Arc::clone(&app_state) as Arc<dyn LastAreaSource>,
             enrich_layout,
+            on_idle: Arc::new(|| {}),
         },
         ControllerConfig::default(),
         layout,

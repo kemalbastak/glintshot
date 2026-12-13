@@ -1,12 +1,12 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::ScopedJoinHandle;
 
 use super::controller::{
     CaptureController, CaptureMode, CaptureOutput, ControllerConfig, ControllerEvent, Effect,
-    FailedEffect, Gates, OverlayMode, Phase, ToastKey,
+    FailedEffect, FinishAction, Gates, OverlayMode, Phase, ReadState, ToastKey,
 };
 use super::direct::{DirectCapture, DirectError, DirectSink};
 use super::frame_cache::{FrameCache, FrameMeta};
@@ -44,6 +44,7 @@ pub struct DriverDeps {
     pub direct: Arc<dyn DirectSink>,
     pub last_area: Arc<dyn LastAreaSource>,
     pub enrich_layout: LayoutEnricher,
+    pub on_idle: Arc<dyn Fn() + Send + Sync>,
 }
 
 pub trait HotkeyService: Send + Sync {
@@ -96,6 +97,23 @@ pub struct CaptureDriver {
     measured: Mutex<Option<(CaptureId, HotkeyPress)>>,
     capture_in_flight: AtomicBool,
     close_in_flight: AtomicBool,
+    deliveries: AtomicUsize,
+    install_guards: AtomicUsize,
+    idle_due: AtomicBool,
+}
+
+struct Step<'a> {
+    effects: Vec<Effect>,
+    _closing: Option<FlagGuard<'a>>,
+    _delivering: Option<CountGuard<'a>>,
+}
+
+impl Step<'_> {
+    const IGNORED: Self = Self {
+        effects: Vec::new(),
+        _closing: None,
+        _delivering: None,
+    };
 }
 
 fn recovered<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -112,6 +130,9 @@ impl CaptureDriver {
             measured: Mutex::new(None),
             capture_in_flight: AtomicBool::new(false),
             close_in_flight: AtomicBool::new(false),
+            deliveries: AtomicUsize::new(0),
+            install_guards: AtomicUsize::new(0),
+            idle_due: AtomicBool::new(false),
         }
     }
 
@@ -141,37 +162,67 @@ impl CaptureDriver {
     ) -> Result<(), DriverError> {
         let span = press.span.clone();
         span.in_scope(|| self.run_events(ControllerEvent::Trigger { mode }, Some(press)))
+            .map(|_accepted| ())
     }
 
     pub fn dispatch(&self, ev: ControllerEvent) -> Result<(), DriverError> {
-        self.run_events(ev, None)
+        self.run_events(ev, None).map(|_accepted| ())
     }
 
     fn run_events(
         &self,
         ev: ControllerEvent,
-        mut press: Option<HotkeyPress>,
-    ) -> Result<(), DriverError> {
+        press: Option<HotkeyPress>,
+    ) -> Result<bool, DriverError> {
         let mut queue = FollowUps::default();
-        let mut next = Some(ev);
-        while let Some(ev) = next {
-            let (effects, _closing) = self.step(ev)?;
-            if let Some(press) = press.take() {
-                self.measure_accepted(press, &effects);
-            }
-            let (timers, rest): (Vec<Effect>, Vec<Effect>) =
-                effects.into_iter().partition(arms_timeout);
-            for effect in timers.into_iter().chain(rest) {
-                self.run(effect, &mut queue);
-            }
-            next = queue.pop();
+        let accepted = self.run_event(ev, press, &mut queue)?;
+        while let Some(ev) = queue.pop() {
+            self.run_event(ev, None, &mut queue)?;
         }
         self.forget_unpainted_press();
         if queue.overflowed {
             tracing::error!(code = "effect_loop_limit");
             return Err(DriverError::EffectLoopLimit);
         }
-        Ok(())
+        Ok(accepted)
+    }
+
+    fn run_event(
+        &self,
+        ev: ControllerEvent,
+        press: Option<HotkeyPress>,
+        queue: &mut FollowUps,
+    ) -> Result<bool, DriverError> {
+        let mut step = self.step(ev)?;
+        let effects = std::mem::take(&mut step.effects);
+        let accepted = !effects.is_empty();
+        if let Some(press) = press {
+            self.measure_accepted(press, &effects);
+        }
+        let (timers, rest): (Vec<Effect>, Vec<Effect>) =
+            effects.into_iter().partition(arms_timeout);
+        for effect in timers.into_iter().chain(rest) {
+            self.run(effect, queue);
+        }
+        drop(step);
+        self.announce_idle();
+        Ok(accepted)
+    }
+
+    fn announce_idle(&self) {
+        let due = {
+            let controller = recovered(&self.controller);
+            !self.busy(&controller) && self.idle_due.swap(false, Ordering::SeqCst)
+        };
+        if due {
+            (self.deps.on_idle)();
+        }
+    }
+
+    fn busy(&self, controller: &CaptureController) -> bool {
+        controller.phase().capture().is_some()
+            || self.close_in_flight.load(Ordering::SeqCst)
+            || self.deliveries.load(Ordering::SeqCst) > 0
     }
 
     fn measure_accepted(&self, press: HotkeyPress, effects: &[Effect]) {
@@ -221,7 +272,9 @@ impl CaptureDriver {
 
     pub fn active_capture(&self) -> Option<CaptureId> {
         match recovered(&self.controller).phase() {
-            Phase::Presenting { capture, .. } | Phase::Active { capture } => Some(*capture),
+            Phase::Presenting { capture, .. }
+            | Phase::Active { capture }
+            | Phase::Reading { capture } => Some(*capture),
             Phase::Idle | Phase::HidingCard { .. } | Phase::Capturing { .. } => None,
         }
     }
@@ -230,10 +283,52 @@ impl CaptureDriver {
         recovered(&self.controller).phase().capture().is_some()
     }
 
-    fn step(
-        &self,
-        ev: ControllerEvent,
-    ) -> Result<(Vec<Effect>, Option<FlagGuard<'_>>), DriverError> {
+    pub fn finish(&self, capture: CaptureId, action: FinishAction) -> Result<bool, DriverError> {
+        self.run_events(ControllerEvent::Finish { capture, action }, None)
+    }
+
+    pub fn begin_reading(
+        self: &Arc<Self>,
+        capture: CaptureId,
+        limit_ms: u64,
+    ) -> Result<Option<ReadGuard>, DriverError> {
+        let accepted = self.run_events(ControllerEvent::ReadText { capture, limit_ms }, None)?;
+        Ok(accepted.then(|| ReadGuard {
+            driver: Arc::clone(self),
+            capture,
+        }))
+    }
+
+    pub fn read_state(&self, capture: CaptureId) -> ReadState {
+        recovered(&self.controller).read_state(capture)
+    }
+
+    pub fn selectable_capture(&self) -> Option<CaptureId> {
+        match recovered(&self.controller).phase() {
+            Phase::Presenting { capture, .. } | Phase::Active { capture } => Some(*capture),
+            Phase::Idle
+            | Phase::HidingCard { .. }
+            | Phase::Capturing { .. }
+            | Phase::Reading { .. } => None,
+        }
+    }
+
+    pub fn is_busy(&self) -> bool {
+        self.busy(&recovered(&self.controller))
+    }
+
+    pub fn close_for_install(self: &Arc<Self>) -> Option<InstallGuard> {
+        let controller = recovered(&self.controller);
+        if self.busy(&controller) {
+            return None;
+        }
+        self.install_guards.fetch_add(1, Ordering::SeqCst);
+        Some(InstallGuard {
+            driver: Arc::clone(self),
+        })
+    }
+
+    fn step(&self, ev: ControllerEvent) -> Result<Step<'_>, DriverError> {
         let is_trigger = matches!(ev, ControllerEvent::Trigger { .. });
         let gates = if is_trigger {
             self.gates()
@@ -242,15 +337,28 @@ impl CaptureDriver {
         };
         let now_ms = self.deps.clock.monotonic_ms();
         let mut controller = self.controller.lock().map_err(|_| DriverError::Poisoned)?;
-        if is_trigger && self.close_in_flight.load(Ordering::SeqCst) {
-            return Ok((Vec::new(), None));
+        let closed = self.close_in_flight.load(Ordering::SeqCst)
+            || self.install_guards.load(Ordering::SeqCst) > 0;
+        if is_trigger && closed {
+            return Ok(Step::IGNORED);
         }
         let effects = controller.handle(now_ms, &gates, ev);
+        if controller.phase().capture().is_some() {
+            self.idle_due.store(true, Ordering::SeqCst);
+        }
         let closing = effects.iter().any(closes_overlays).then(|| {
             self.close_in_flight.store(true, Ordering::SeqCst);
             FlagGuard(&self.close_in_flight)
         });
-        Ok((effects, closing))
+        let delivering = effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::DeliverDirect { .. }))
+            .then(|| CountGuard::new(&self.deliveries));
+        Ok(Step {
+            effects,
+            _closing: closing,
+            _delivering: delivering,
+        })
     }
 
     fn gates(&self) -> Gates {
@@ -285,13 +393,15 @@ impl CaptureDriver {
             Effect::PresentOverlays {
                 capture,
                 mode,
+                intent,
                 frames,
                 windows,
             } => {
                 let layout = self.layout();
                 let span = tracing::info_span!(SPAN_OVERLAY_SHOW, monitors = frames.len());
-                let presented = span
-                    .in_scope(|| ui.present_overlays(capture, mode, &frames, &windows, &layout));
+                let presented = span.in_scope(|| {
+                    ui.present_overlays(capture, mode, intent, &frames, &windows, &layout)
+                });
                 if let Err(error) = presented {
                     tracing::error!(code = "present_overlays_failed", error = %error);
                     queue.push(ControllerEvent::EffectFailed {
@@ -322,6 +432,13 @@ impl CaptureDriver {
                 .deps
                 .scheduler
                 .schedule(after_ms, ScheduledEvent::StageTimeout { capture }),
+            Effect::ArmReadTimeout { capture, after_ms } => self
+                .deps
+                .scheduler
+                .schedule(after_ms, ScheduledEvent::ReadTimeout { capture }),
+            Effect::ShowReading { capture } => {
+                log_failure("overlays_reading", ui.overlays_reading(capture));
+            }
             Effect::CloseOverlays { capture, reason } => {
                 log_failure("close_overlays", ui.close_overlays(capture, &reason));
             }
@@ -336,7 +453,7 @@ impl CaptureDriver {
                     );
                 }
             }
-            Effect::Toast(key) => self.toast(key),
+            Effect::Toast(key) => self.show_toast(key),
             Effect::RebuildOverlays { diff, layout } => {
                 log_failure("rebuild_overlays", ui.rebuild_overlays(&layout, &diff));
             }
@@ -406,7 +523,9 @@ impl CaptureDriver {
         }
         let _in_flight = FlagGuard(&self.capture_in_flight);
         match mode {
-            CaptureMode::Area => self.capture_overlays(capture, OverlayMode::Area, layout),
+            CaptureMode::Area | CaptureMode::Text => {
+                self.capture_overlays(capture, OverlayMode::Area, layout)
+            }
             CaptureMode::Window => self.capture_overlays(capture, OverlayMode::Window, layout),
             CaptureMode::Full => {
                 let monitor = cursor
@@ -499,7 +618,7 @@ impl CaptureDriver {
         if let Err(error) = delivered {
             tracing::error!(code = "direct_delivery_failed", error = %error);
             if error == DirectError::FrameMissing {
-                self.toast(ToastKey::CaptureFailed);
+                self.show_toast(ToastKey::CaptureFailed);
             }
         }
     }
@@ -558,7 +677,7 @@ impl CaptureDriver {
             })
     }
 
-    fn toast(&self, key: ToastKey) {
+    pub fn show_toast(&self, key: ToastKey) {
         let (spec, evicted) = self.deps.toasts.open(key, BTreeMap::new(), None);
         let layout = self.layout();
         let monitor = self
@@ -576,6 +695,37 @@ impl CaptureDriver {
     }
 }
 
+pub struct ReadGuard {
+    driver: Arc<CaptureDriver>,
+    capture: CaptureId,
+}
+
+impl ReadGuard {
+    pub fn finish(&self) -> Result<bool, DriverError> {
+        self.driver.finish(self.capture, FinishAction::Ocr)
+    }
+}
+
+impl Drop for ReadGuard {
+    fn drop(&mut self) {
+        let capture = self.capture;
+        let closed = self
+            .driver
+            .dispatch(ControllerEvent::ReadFailed { capture });
+        log_failure("close_abandoned_read", closed);
+    }
+}
+
+pub struct InstallGuard {
+    driver: Arc<CaptureDriver>,
+}
+
+impl Drop for InstallGuard {
+    fn drop(&mut self) {
+        self.driver.install_guards.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 const UNREAD_GATES: Gates = Gates {
     permission: PermissionState::Granted,
     session: SessionState::Active,
@@ -587,6 +737,21 @@ struct FlagGuard<'a>(&'a AtomicBool);
 impl Drop for FlagGuard<'_> {
     fn drop(&mut self) {
         self.0.store(false, Ordering::SeqCst);
+    }
+}
+
+struct CountGuard<'a>(&'a AtomicUsize);
+
+impl<'a> CountGuard<'a> {
+    fn new(count: &'a AtomicUsize) -> Self {
+        count.fetch_add(1, Ordering::SeqCst);
+        Self(count)
+    }
+}
+
+impl Drop for CountGuard<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
@@ -612,7 +777,9 @@ fn closes_overlays(effect: &Effect) -> bool {
 fn arms_timeout(effect: &Effect) -> bool {
     matches!(
         effect,
-        Effect::ArmPaintTimeout { .. } | Effect::ArmStageTimeout { .. }
+        Effect::ArmPaintTimeout { .. }
+            | Effect::ArmStageTimeout { .. }
+            | Effect::ArmReadTimeout { .. }
     )
 }
 

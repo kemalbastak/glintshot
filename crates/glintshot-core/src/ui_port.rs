@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use crate::capture::CaptureId;
-use crate::capture::controller::{CloseReason, OverlayMode, ToastKey};
+use crate::capture::controller::{CaptureIntent, CloseReason, OverlayMode, ToastKey};
 use crate::capture::frame_cache::FrameMeta;
 use crate::capture::window_list::WindowTarget;
 use crate::editor::EditorEntry;
@@ -44,11 +44,13 @@ pub trait UiPort: Send + Sync {
         &self,
         capture: CaptureId,
         mode: OverlayMode,
+        intent: CaptureIntent,
         frames: &[FrameMeta],
         windows: &[WindowTarget],
         layout: &MonitorLayout,
     ) -> Result<(), UiError>;
     fn reveal_overlay(&self, monitor: MonitorId, focus: bool) -> Result<(), UiError>;
+    fn overlays_reading(&self, capture: CaptureId) -> Result<(), UiError>;
     fn close_overlays(&self, capture: CaptureId, reason: &CloseReason) -> Result<(), UiError>;
     fn rebuild_overlays(&self, layout: &MonitorLayout, diff: &TopologyDiff) -> Result<(), UiError>;
     fn cursor_monitor(&self, layout: &MonitorLayout) -> Option<MonitorId>;
@@ -75,6 +77,7 @@ pub fn close_toast_window(ui: &dyn UiPort, id: ToastId) {
 pub enum ScheduledEvent {
     PaintTimeout { capture: CaptureId },
     StageTimeout { capture: CaptureId },
+    ReadTimeout { capture: CaptureId },
     CardTick { shot: ShotId, generation: u64 },
     ToastExpire { id: ToastId },
     DragCleanup { token: u64 },

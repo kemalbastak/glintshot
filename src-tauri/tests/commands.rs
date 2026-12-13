@@ -5,16 +5,16 @@ use std::collections::BTreeMap;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Barrier, Mutex};
 use std::time::{Duration, Instant};
 
 use glintshot_app::app_state::{AppState, StateParts, assemble_state};
 use glintshot_app::card_page::{CardPage, CardPageEvent, CardPageHold};
 use glintshot_app::commands::COMMANDS;
-use glintshot_app::commands::overlay::build_finished_shot;
+use glintshot_app::commands::overlay::{FinishRequest, build_finished_shot, finish_capture};
 use glintshot_app::dialogs::{Dialogs, StartupFailed};
 use glintshot_app::editor_windows::{self, EditorOpened, SavedEvents};
-use glintshot_app::error::ErrorCode;
+use glintshot_app::error::{CommandError, ErrorCode};
 use glintshot_app::hotkeys::shortcut_pressed;
 use glintshot_app::paths::AppPaths;
 use glintshot_app::pin_windows;
@@ -1819,6 +1819,157 @@ fn overlay_finish_runs_post_capture_once_and_accepts_export_ms() {
         )),
         "capture-inactive"
     );
+}
+
+#[derive(Clone, Default)]
+struct Warnings(Arc<Mutex<Vec<BTreeMap<&'static str, String>>>>);
+
+struct EventFields<'a>(&'a mut BTreeMap<&'static str, String>);
+
+impl Visit for EventFields<'_> {
+    fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
+        self.0.insert(field.name(), format!("{value:?}"));
+    }
+
+    fn record_str(&mut self, field: &Field, value: &str) {
+        self.0.insert(field.name(), value.to_owned());
+    }
+}
+
+impl<S: tracing::Subscriber> Layer<S> for Warnings {
+    fn on_event(&self, event: &tracing::Event<'_>, _ctx: Context<'_, S>) {
+        if *event.metadata().level() == tracing::Level::WARN {
+            let mut fields = BTreeMap::new();
+            event.record(&mut EventFields(&mut fields));
+            self.0.lock().unwrap().push(fields);
+        }
+    }
+}
+
+const ACTIONS: [&str; 5] = ["done", "copy", "save", "pin", "ocr"];
+
+fn area_meta(capture: u64, action: &str) -> Value {
+    changed(meta(capture, 1, 4, 2), "", "action", json!(action))
+}
+
+fn assert_nothing_written(h: &Harness, before: &BTreeMap<PathBuf, Vec<u8>>, ctx: &str) {
+    let state = h.state();
+    assert_eq!(state.shots.len(), 0, "{ctx}");
+    assert_eq!(h.clipboard.writes().len(), 0, "{ctx}");
+    assert_eq!(h.files(), *before, "{ctx}");
+    assert_eq!(h.ui.count(UiMethod::ShowQuickCard), 0, "{ctx}");
+    assert_eq!(h.ui.count(UiMethod::OpenPin), 0, "{ctx}");
+    assert!(state.recents.list().is_empty(), "{ctx}");
+    assert_eq!(state.app_state.snapshot().last_area, None, "{ctx}");
+}
+
+#[test]
+fn a_finish_the_capture_does_not_accept_writes_nothing() {
+    for reading in [true, false] {
+        let h = harness(PermissionState::Granted);
+        let capture = h.start_capture();
+        let driver = Arc::clone(&h.state().driver);
+        let guard = driver.begin_reading(CaptureId(capture), 10_000).unwrap();
+        if !reading {
+            drop(guard);
+            assert_eq!(driver.active_capture(), None);
+        }
+        let before = h.files();
+        for action in ACTIONS {
+            let ctx = format!("{action} reading={reading}");
+            let finish = area_meta(capture, action);
+            let answer = h.finish("overlay-1", Some(finish.clone()), vec![200; 32], None);
+            assert_eq!(code(answer), "capture-inactive", "{ctx}");
+
+            let request = FinishRequest {
+                meta: parse_finish_meta(&finish.to_string()).unwrap(),
+                rgba: vec![200; 32],
+                area: Some(area_on_the_first_monitor(FINISHED_RECT)),
+                export_ms: None,
+            };
+            let warnings = Warnings::default();
+            let refused = tracing::subscriber::with_default(
+                tracing_subscriber::registry().with(warnings.clone()),
+                || finish_capture(&driver, &h.state().post, request),
+            );
+            assert_eq!(
+                refused.unwrap_err(),
+                CommandError::new(ErrorCode::CaptureInactive),
+                "{ctx}"
+            );
+            let logged = BTreeMap::from([
+                ("code", "finish_refused".to_owned()),
+                ("action", action.to_owned()),
+            ]);
+            assert_eq!(*warnings.0.lock().unwrap(), [logged], "{ctx}");
+            assert_nothing_written(&h, &before, &ctx);
+        }
+        assert_eq!(driver.active_capture().is_some(), reading);
+    }
+}
+
+#[test]
+fn text_is_never_finished_through_the_picture_pipeline() {
+    let h = harness(PermissionState::Granted);
+    let capture = h.start_capture();
+    let before = h.files();
+    let finish = area_meta(capture, "ocr");
+    let answer = h.finish("overlay-1", Some(finish), vec![200; 32], None);
+    assert_eq!(code(answer), "capture-inactive");
+    assert_nothing_written(&h, &before, "ocr");
+    assert_eq!(h.state().driver.active_capture(), Some(CaptureId(capture)));
+}
+
+#[test]
+fn two_finishes_at_the_same_moment_give_one_output() {
+    let h = harness(PermissionState::Granted);
+    for round in 1..=50 {
+        let capture = h.start_capture();
+        let start = Arc::new(Barrier::new(2));
+        let workers = [(); 2].map(|()| {
+            let (driver, post) = (Arc::clone(&h.state().driver), Arc::clone(&h.state().post));
+            let start = Arc::clone(&start);
+            let finish = area_meta(capture, "copy").to_string();
+            std::thread::spawn(move || {
+                let request = FinishRequest {
+                    meta: parse_finish_meta(&finish).unwrap(),
+                    rgba: vec![200; 32],
+                    area: None,
+                    export_ms: None,
+                };
+                start.wait();
+                finish_capture(&driver, &post, request).is_ok()
+            })
+        });
+        let accepted = workers.map(|worker| worker.join().unwrap());
+        assert_eq!(accepted.iter().filter(|ok| **ok).count(), 1, "{round}");
+        assert_eq!(h.clipboard.writes().len(), round);
+        h.clock.advance(301);
+    }
+}
+
+#[test]
+fn a_selection_cannot_be_claimed_while_text_is_read() {
+    let h = harness(PermissionState::Granted);
+    let capture = h.start_capture();
+    let claims = h.events("overlay:selection-claimed");
+    let guard = h
+        .state()
+        .driver
+        .begin_reading(CaptureId(capture), 10_000)
+        .unwrap();
+    let claim = json!({"captureId": capture, "monitorId": 1});
+    assert_eq!(
+        code(h.invoke("overlay-1", "overlay_claim_selection", claim)),
+        "capture-inactive"
+    );
+    assert_eq!(*claims.lock().unwrap(), [] as [Value; 0]);
+    assert_eq!(
+        h.invoke("overlay-1", "overlay_cancel", json!({"captureId": capture})),
+        Ok(Value::Null)
+    );
+    assert_eq!(h.state().driver.active_capture(), None);
+    drop(guard);
 }
 
 fn finish_area(h: &Harness, source: &str) -> Option<LastArea> {

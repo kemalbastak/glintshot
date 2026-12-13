@@ -76,6 +76,7 @@ export interface ToolDefaultsView {
   saveRetina2x: boolean;
 }
 export type OverlayMode = 'area' | 'window';
+export type CaptureIntent = 'capture' | 'text';
 export interface PixelRectView {
   x: number;
   y: number;
@@ -93,19 +94,23 @@ export interface CaptureBeginEvent {
   platform: Platform;
   cursorHere: boolean;
   mode: OverlayMode;
+  intent: CaptureIntent;
   windows: WindowRectView[];
 }
 export type CloseReasonView =
-  'finished' | 'cancelled' | 'displayChanged' | 'failed' | 'paintTimeout';
+  'finished' | 'cancelled' | 'displayChanged' | 'failed' | 'paintTimeout' | 'read-timeout';
 export interface CaptureEndEvent {
   captureId: number;
   reason: CloseReasonView;
+}
+export interface CaptureReadingEvent {
+  captureId: number;
 }
 export interface SelectionClaimedEvent {
   captureId: number;
   monitorId: number;
 }
-export type FinishAction = 'done' | 'copy' | 'save' | 'pin';
+export type FinishAction = 'done' | 'copy' | 'save' | 'pin' | 'ocr';
 export type FinishSource = 'area' | 'window';
 export interface FinishMetaView {
   capture: number;
@@ -186,6 +191,8 @@ export type ToastKey =
   | 'toast.imageInvalid'
   | 'toast.tooManyEditors'
   | 'toast.tooManyPins'
+  | 'toast.ocrTimeout'
+  | 'toast.ocrFailed'
   | 'error.generic';
 export interface ToastActionView {
   id: 'chooseFolder';
@@ -374,6 +381,7 @@ export type CommandResult = { [K in CommandName]: CommandSpec[K]['result'] };
 
 export interface EventSpec {
   'capture:begin': CaptureBeginEvent;
+  'capture:reading': CaptureReadingEvent;
   'capture:end': CaptureEndEvent;
   'overlay:selection-claimed': SelectionClaimedEvent;
   'quick-card:show': QuickCardView;

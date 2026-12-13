@@ -6,6 +6,7 @@ use glintshot_core::ui_port::UiError;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EventName {
     CaptureBegin,
+    CaptureReading,
     CaptureEnd,
     SelectionClaimed,
     QuickCardShow,
@@ -22,8 +23,9 @@ pub enum EventName {
 }
 
 impl EventName {
-    pub const ALL: [EventName; 14] = [
+    pub const ALL: [EventName; 15] = [
         EventName::CaptureBegin,
+        EventName::CaptureReading,
         EventName::CaptureEnd,
         EventName::SelectionClaimed,
         EventName::QuickCardShow,
@@ -42,6 +44,7 @@ impl EventName {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::CaptureBegin => "capture:begin",
+            Self::CaptureReading => "capture:reading",
             Self::CaptureEnd => "capture:end",
             Self::SelectionClaimed => "overlay:selection-claimed",
             Self::QuickCardShow => "quick-card:show",
@@ -90,8 +93,9 @@ pub fn broadcast<R: Runtime, T: Serialize>(
 mod tests {
     use super::*;
 
-    const TS_EVENTS: [&str; 14] = [
+    const TS_EVENTS: [&str; 15] = [
         "capture:begin",
+        "capture:reading",
         "capture:end",
         "overlay:selection-claimed",
         "quick-card:show",

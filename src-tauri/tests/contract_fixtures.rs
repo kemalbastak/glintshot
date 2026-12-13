@@ -2,17 +2,20 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use glintshot_app::dto::{
-    AppInfoView, CaptureBeginEvent, CaptureEndEvent, CardStatus, EditorExportActionView,
-    EditorExportMetaView, EditorExportView, EditorSaveRequestedEvent, EditorSavedEvent, EditorView,
-    FinishActionView, FinishMetaView, FinishOutcomeView, FinishSourceView, FrameMetaView,
-    MonitorView, PermissionView, PinView, PinZoomView, PixelRectView, QuickCardHideEvent,
-    QuickCardView, SelectionClaimedEvent, SettingsPatchView, SettingsView, ShortcutPressedEvent,
-    ShowTabEvent, ToastHideEvent, ToastResultView, ToastView, ToolDefaultsView, ToolStateView,
-    overlay_mode_name, windows_on,
+    AppInfoView, CaptureBeginEvent, CaptureEndEvent, CaptureReadingEvent, CardStatus,
+    EditorExportActionView, EditorExportMetaView, EditorExportView, EditorSaveRequestedEvent,
+    EditorSavedEvent, EditorView, FinishActionView, FinishMetaView, FinishOutcomeView,
+    FinishSourceView, FrameMetaView, MonitorView, PermissionView, PinView, PinZoomView,
+    PixelRectView, QuickCardHideEvent, QuickCardView, SelectionClaimedEvent, SettingsPatchView,
+    SettingsView, ShortcutPressedEvent, ShowTabEvent, ToastHideEvent, ToastResultView, ToastView,
+    ToolDefaultsView, ToolStateView, capture_intent_name, close_reason_name, overlay_mode_name,
+    windows_on,
 };
 use glintshot_app::error::{CommandError, ErrorCode};
 use glintshot_core::capture::CaptureId;
-use glintshot_core::capture::controller::{FinishAction, OverlayMode, ToastKey};
+use glintshot_core::capture::controller::{
+    CaptureIntent, CloseReason, FinishAction, OverlayMode, ToastKey,
+};
 use glintshot_core::capture::export::{
     FinishMeta, FinishSource, MAX_FINISH_META_BYTES, parse_finish_meta,
 };
@@ -251,6 +254,7 @@ fn fixtures() -> BTreeMap<&'static str, Value> {
                 finish_meta(FinishActionView::Copy, FinishSourceView::Window),
                 finish_meta(FinishActionView::Save, FinishSourceView::Area),
                 finish_meta(FinishActionView::Pin, FinishSourceView::Window),
+                finish_meta(FinishActionView::Ocr, FinishSourceView::Area),
             ]),
         ),
         (
@@ -312,10 +316,15 @@ fn fixtures() -> BTreeMap<&'static str, Value> {
             "capture_begin_event",
             samples(
                 &[
-                    (OverlayMode::Area, Vec::new()),
-                    (OverlayMode::Window, vec![window(42, 0), window(17, 400)]),
+                    (OverlayMode::Area, CaptureIntent::Capture, Vec::new()),
+                    (
+                        OverlayMode::Window,
+                        CaptureIntent::Capture,
+                        vec![window(42, 0), window(17, 400)],
+                    ),
+                    (OverlayMode::Area, CaptureIntent::Text, Vec::new()),
                 ]
-                .map(|(mode, windows)| CaptureBeginEvent {
+                .map(|(mode, intent, windows)| CaptureBeginEvent {
                     capture_id: 4,
                     monitor: MonitorView::from(&display),
                     frame: FrameMetaView::from(&frame),
@@ -323,16 +332,27 @@ fn fixtures() -> BTreeMap<&'static str, Value> {
                     platform: "macos",
                     cursor_here: true,
                     mode: overlay_mode_name(mode),
+                    intent: capture_intent_name(intent),
                     windows: windows_on(MonitorId(1), &windows),
                 }),
             ),
         ),
         (
             "capture_end_event",
-            samples(&[CaptureEndEvent {
-                capture_id: 4,
-                reason: "finished",
-            }]),
+            samples(
+                &[
+                    CloseReason::Finished(FinishAction::Done),
+                    CloseReason::ReadTimeout,
+                ]
+                .map(|reason| CaptureEndEvent {
+                    capture_id: 4,
+                    reason: close_reason_name(&reason),
+                }),
+            ),
+        ),
+        (
+            "capture_reading_event",
+            samples(&[CaptureReadingEvent { capture_id: 4 }]),
         ),
         (
             "selection_claimed_event",
@@ -504,6 +524,7 @@ fn finish_meta_view_is_the_core_export_header() {
         (FinishActionView::Copy, FinishAction::Copy),
         (FinishActionView::Save, FinishAction::Save),
         (FinishActionView::Pin, FinishAction::Pin),
+        (FinishActionView::Ocr, FinishAction::Ocr),
     ] {
         for (source, core_source) in [
             (FinishSourceView::Area, FinishSource::Area),

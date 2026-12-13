@@ -24,6 +24,9 @@ pub fn route(ev: ScheduledEvent) -> ScheduledTarget {
         ScheduledEvent::StageTimeout { capture } => {
             ScheduledTarget::Driver(ControllerEvent::StageTimeout { capture })
         }
+        ScheduledEvent::ReadTimeout { capture } => {
+            ScheduledTarget::Driver(ControllerEvent::ReadTimeout { capture })
+        }
         ScheduledEvent::CardTick { shot, generation } => {
             ScheduledTarget::CardTick { shot, generation }
         }
@@ -107,6 +110,10 @@ mod tests {
         assert_eq!(
             route(ScheduledEvent::StageTimeout { capture }),
             ScheduledTarget::Driver(ControllerEvent::StageTimeout { capture })
+        );
+        assert_eq!(
+            route(ScheduledEvent::ReadTimeout { capture }),
+            ScheduledTarget::Driver(ControllerEvent::ReadTimeout { capture })
         );
         assert_eq!(
             route(ScheduledEvent::CardTick {

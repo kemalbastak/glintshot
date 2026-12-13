@@ -155,6 +155,8 @@ const inventory = [
     'imageInvalid',
     'tooManyEditors',
     'tooManyPins',
+    'ocrTimeout',
+    'ocrFailed',
     'action.chooseFolder',
     'dismiss',
   ].map((t) => `toast.${t}`),
