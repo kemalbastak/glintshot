@@ -45,6 +45,8 @@ use glintshot_core::geometry::{
 use glintshot_core::i18n::Locale;
 use glintshot_core::image_ops::{ImageFormat, encode};
 use glintshot_core::image_probe::MAX_IMAGE_FILE_BYTES;
+use glintshot_core::ocr::OcrOutput;
+use glintshot_core::ocr::mock::MockOcr;
 use glintshot_core::pin::{PinEntry, PinId, PinMenuItem};
 use glintshot_core::post_capture::mock::MockSavedSink;
 use glintshot_core::post_capture::{EditorSaved, SavedSink};
@@ -446,6 +448,7 @@ fn harness_with_windows(
             sound: Arc::new(MockSound::default()),
             clock: clock.clone(),
             fs: fs.clone(),
+            ocr: Arc::new(MockOcr::new(Vec::new(), Ok(OcrOutput::default()))),
         },
         runner: inline_runner(),
         ui: ui.clone(),

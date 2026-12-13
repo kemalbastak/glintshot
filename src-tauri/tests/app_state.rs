@@ -27,6 +27,8 @@ use glintshot_core::fs_port::FsError;
 use glintshot_core::fs_port::mock::{FsOp, MockFs};
 use glintshot_core::geometry::{LogicalPoint, MonitorId, PhysRect};
 use glintshot_core::i18n::Locale;
+use glintshot_core::ocr::OcrOutput;
+use glintshot_core::ocr::mock::MockOcr;
 use glintshot_core::post_capture::mock::MockSavedSink;
 use glintshot_core::settings::Platform;
 use glintshot_core::shortcut::ShortcutId;
@@ -75,6 +77,7 @@ fn parts(dir: &Path, ui: Arc<MockUi>, system_locale: Option<&str>) -> StateParts
             sound: Arc::new(MockSound::default()),
             clock: Arc::new(MockClock::new(0, 1_800_000_000_000, LOCAL)),
             fs: Arc::new(StdFs),
+            ocr: Arc::new(MockOcr::new(Vec::new(), Ok(OcrOutput::default()))),
         },
         runner: inline_runner(),
         ui,

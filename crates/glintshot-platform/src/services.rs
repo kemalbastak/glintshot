@@ -5,6 +5,7 @@ use glintshot_core::clipboard::ClipboardBackend;
 use glintshot_core::clock::Clock;
 use glintshot_core::errors::PlatformError;
 use glintshot_core::fs_port::FsPort;
+use glintshot_core::ocr::OcrEngine;
 use glintshot_core::settings::Platform;
 use glintshot_core::system::{AppInfoProvider, PermissionProbe, SoundPlayer, SystemEvents};
 
@@ -19,6 +20,7 @@ pub struct PlatformServices {
     pub sound: Arc<dyn SoundPlayer>,
     pub clock: Arc<dyn Clock>,
     pub fs: Arc<dyn FsPort>,
+    pub ocr: Arc<dyn OcrEngine>,
 }
 
 #[cfg(target_os = "macos")]
@@ -34,6 +36,7 @@ pub fn services(runner: Arc<dyn MainThreadRunner>) -> Result<PlatformServices, P
         sound: Arc::new(crate::sound::NsSoundPlayer::new(runner)),
         clock: Arc::new(crate::clock::SystemClock::new()),
         fs: Arc::new(crate::fs::StdFs),
+        ocr: Arc::new(crate::ocr::VisionOcr),
     })
 }
 
@@ -48,6 +51,7 @@ pub fn services(_runner: Arc<dyn MainThreadRunner>) -> Result<PlatformServices, 
         sound: Arc::new(crate::sound::AliasSoundPlayer),
         clock: Arc::new(crate::clock::SystemClock::new()),
         fs: Arc::new(crate::fs::StdFs),
+        ocr: Arc::new(crate::ocr::WinRtOcr),
     })
 }
 
@@ -64,10 +68,10 @@ pub fn current_platform() -> Platform {
 #[cfg(test)]
 mod tests {
     use glintshot_core::clipboard::PasteInjector;
-    use glintshot_core::ocr::OcrEngine;
+    use glintshot_core::ocr::OCR_TILE_SIDE;
 
     use super::*;
-    use crate::ocr::UnsupportedOcr;
+    use crate::main_thread::QueuedRunner;
     use crate::paste::UnsupportedPaste;
 
     #[test]
@@ -81,8 +85,15 @@ mod tests {
     }
 
     #[test]
-    fn text_recognition_and_paste_report_unsupported() {
-        assert!(UnsupportedOcr.supported_languages().is_err());
+    fn the_services_have_an_engine_that_reads_text() {
+        let runner = QueuedRunner::new(Arc::new(|_| Ok(())), Arc::new(|| true));
+        let services = services(Arc::new(runner)).unwrap();
+        let side = services.ocr.max_side().unwrap();
+        assert!((1..=OCR_TILE_SIDE).contains(&side));
+    }
+
+    #[test]
+    fn paste_reports_unsupported() {
         assert!(UnsupportedPaste.is_available().is_err());
     }
 }
