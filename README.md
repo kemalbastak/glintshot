@@ -1,12 +1,27 @@
 # Glintshot
 
-Glintshot is a screenshot tool for macOS that lives in the menu bar. Press a shortcut, drag over the
-part of the screen you want, mark it up, and the result goes to the clipboard and a small preview card.
-It is version 0.1: the capture overlay, the drawing tools, saving, the quick card, Settings (General
-tab only) and the welcome window are in. The clipboard history and window capture come in later
-versions. See `docs/known-limitations.md` for what is missing.
+Glintshot is a screenshot tool that lives in the menu bar of macOS. A Windows version is written but has
+not been run yet (see "What is verified"). Press a shortcut, drag over the part of the screen you want, mark it up, and the result goes to the
+clipboard and a small preview card.
 
-The default shortcut for Capture area is Command-Shift-D.
+It is version 0.2. In it: capture of an area, of a window, of the full screen and of the last area
+again, the drawing tools, saving, the quick card (with Edit, Pin and drag out), the editor, pinned
+captures, Settings (General, Shortcuts and Editor tabs) and the welcome window. The clipboard history and
+text capture come in later versions. See `docs/known-limitations.md` for what is missing.
+
+The default shortcut for Capture area is Command-Shift-D on macOS. The planned default on Windows is
+Ctrl-Shift-D, unverified.
+
+## What is verified
+
+| Platform | State                                                                                                                                                                                                                                                                                                                 |
+| -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| macOS    | Built and tested on one Mac (Apple Silicon, macOS 26). The automated tests pass. The checks that need a person, the Screen Recording permission or other hardware are listed in `docs/performance.md` and have not been run. Dragging a capture out of the card (S9) is implemented and waiting for its manual check. |
+| Windows  | Implemented, not verified. The code type-checks for `x86_64-pc-windows-msvc` on the Mac and its decisions are covered by tests that run on the Mac. It has never run on Windows. A Windows list for a person with a Windows 10 21H2 or Windows 11 PC is in `docs/performance.md`.                                     |
+
+The CI workflow in `.github/workflows/ci.yml` has never run, because nothing was pushed. The Windows job
+and the WebDriver smoke job (`e2e/windows-smoke.mjs`, non-blocking) are written but have not run either.
+See `L-WIN-RUNTIME` in `docs/known-limitations.md` for the Windows items one by one.
 
 ## Build and run on macOS
 
@@ -80,7 +95,7 @@ Glintshot makes no network connections. There is no updater, no analytics and no
 and icons are bundled, and the page security policy allows no remote address. The log files in
 `~/Library/Application Support/app.glintshot.Glintshot/logs` record identifiers, kinds, sizes and
 timings only, never image bytes, file contents or capture paths. The data folder is readable by you
-only. Captures are saved only where you choose, by default to a `Glintshot` folder in your Pictures
+only (on macOS; Windows has no such modes, see `L-WIN-MODES` in `docs/known-limitations.md`). Captures are saved only where you choose, by default to a `Glintshot` folder in your Pictures
 folder.
 
 ## Menu bar and Dock
@@ -104,5 +119,5 @@ The license is undecided. There is no `LICENSE` file yet, and the crates are not
 
 - `CONTRIBUTING.md`: how to work on the project.
 - `SECURITY.md`: how to report a security problem.
-- `docs/known-limitations.md`: what 0.1 does not do.
+- `docs/known-limitations.md`: what 0.2 does not do.
 - `docs/performance.md`: measurements and the manual checks that are still open.

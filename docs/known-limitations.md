@@ -1,16 +1,55 @@
 # Known limitations
 
-Things Glintshot 0.1 does not do, or does differently from what you might expect. Each entry names the
+Things Glintshot 0.2 does not do, or does differently from what you might expect. Each entry names the
 version that is planned to deal with it. `pnpm check:docs` fails if an entry is missing.
 
-## What 0.1 does and does not cover
+## What 0.2 does and does not cover
 
-### L-WIN-RUNTIME — Windows only compiles
+### L-WIN-RUNTIME — Windows is implemented but unverified
 
-Target: v0.2
+Target: checked by a person with a Windows PC, see the Windows list in `docs/performance.md`
 
-The workspace builds on Windows in CI, but nothing has been run or tested there. Do not expect capture,
-shortcuts, the tray or the clipboard to work on Windows in 0.1.
+The code for Windows is written, and it type-checks for `x86_64-pc-windows-msvc` on the development Mac.
+Nothing of it has ever run on Windows, and the CI workflow that would build and test it on Windows has
+never run either, because nothing was pushed. None of the items below is verified. Do not rely on any of
+them until the Windows list has been run.
+
+- FR-M2-30, capture of monitors: capture with Windows.Graphics.Capture and a GDI fallback, pixel sizes at
+  125, 150 and 175 %, monitors with different scales, a monitor to the left of or above the main one.
+  The app manifest declares Per-Monitor-V2 awareness.
+- FR-M2-31, window list: which windows are offered, their bounds without the invisible border, and their
+  order from front to back.
+- FR-M2-32, shortcuts and system events: registering `Ctrl+Shift+D`, lock and unlock, sleep and wake,
+  display changes.
+- FR-M2-33, window policy: overlay over full screen apps, cards and pins that do not take the focus, and
+  keeping every window out of captures.
+- FR-M2-34, tray and start: tray icon and menu, a second start, launch at login, the name of the app that
+  was captured, the capture sound.
+- FR-M2-35, clipboard and folders: writing an image to the clipboard, the default save folder, the data
+  folder.
+- FR-M2-36, page addresses: frames and shots loaded from `http://glintshot.localhost`.
+- FR-M2-22, drag out of the quick card: see `L-DRAG-OUT-WIN`.
+- FR-M2-37, CI and the WebDriver smoke script: authored, never run.
+
+The decisions inside each item are covered by tests that run on the Mac with fixtures and mocks. They show
+that the code is right for the cases that were written down. They do not show that Windows behaves as
+the code assumes.
+
+### L-WIN-UNVERIFIED-LIST — The Windows checks are one list
+
+Target: checked by a person with a Windows PC
+
+Every Windows behaviour that could not be proven on the Mac is a row in the Windows list in
+`docs/performance.md`, most doubtful rows first. A row stays unverified until someone has run it on a
+Windows 10 21H2 or Windows 11 PC and written the result down. Windows on ARM is not claimed.
+
+### L-WIN-MODES — No private file modes on Windows
+
+Target: not scheduled
+
+On macOS the data folder is made readable by you only (modes 0700 and 0600). Windows has no such modes.
+Glintshot relies on the access rights that the user profile already has (`%APPDATA%` is private to the
+user, SYSTEM and Administrators), and it does not change them. Unverified on Windows.
 
 ### L-HW-QA — Some hardware setups were checked only with test data
 
@@ -43,7 +82,119 @@ The product plan says the app has no app menu. Glintshot installs a small hidden
 paste, cut, select all and undo work in text fields. While the Dock icon is visible, because Settings or
 the welcome window is open, the macOS menu bar shows `Glintshot` and `Edit`.
 
-## Capture
+### L-OCR-ROW — The Shortcuts tab shows a row for text capture that does nothing
+
+Target: v0.3
+
+The row for capturing text is shown so that the layout will not change later. No shortcut is registered
+for it, and there is no text capture in 0.2.
+
+### L-EDITOR-V03 — Some options of the Editor tab are disabled
+
+Target: v0.3
+
+The curved and double-headed arrow, and the Blur and Solid modes of the mosaic, are shown but disabled
+with a "v0.3" hint. A stored value for them is kept, and arrows are drawn straight and mosaics are
+pixelated.
+
+### L-CAPS — At most 4 editors and 12 pins are open at once
+
+Target: not scheduled
+
+While four editors are open, a fifth is not opened: the oldest editor without unsaved changes is brought
+to the front instead, and if all four have unsaved changes, the request is refused. Pinning a 13th capture shows "Close a pin first. Up to
+12 can be open." The limits keep the memory of open windows bounded. How much memory
+12 open pins use is not measured yet (Spike S13 in `docs/performance.md`).
+
+### L-LAYER-ORDER — Vector shapes are always above images and mosaics
+
+Target: not scheduled
+
+In the editor, inserted images and mosaics form one base layer in the order you made them, and arrows,
+rectangles, lines, pen strokes, highlights, text and steps are always drawn above it. You cannot put an
+arrow below an inserted image. This is on purpose: a mosaic has to destroy the pixels of an image that
+was inserted before it, and an image drawn above a mosaic would show them again.
+
+### L-HANDLE-AREA — The handles of a selection are easy to grab, also while a tool is active
+
+Target: not scheduled
+
+In the capture overlay the handle of a selection can be grabbed from 36 px outside and 9 px inside its
+edge while a drawing tool is active (36 px inside when no tool is active). The small inside reach keeps
+a click near the edge from moving the selection when you meant to draw. The values are in
+`src/windows/overlay/session.ts` (`HANDLE_TARGET_CSS_PX`, `REACH_WHILE_DRAWING_CSS_PX`). Behaviour is
+unchanged from 0.1.
+
+### L-RESERVED-KEYS — System shortcuts may not reach the shortcut recorder
+
+Target: checked by the project owner, Spike S14 in `docs/performance.md`
+
+Unverified. While you record a shortcut, Glintshot warns about combinations that macOS keeps for itself,
+such as `⌘⇧4` and `⌘Space`, and offers "Use anyway". The warning only appears if macOS hands the key
+press to the Settings window. Whether it does has not been tried on a Mac (S14 is `PENDING (manual)`).
+If macOS acts on the key first, the warning only shows once the system shortcut is switched off in System
+Settings.
+
+### L-TERMINATE-PROMPT — Quit from the Dock and log-out may not ask about unsaved edits
+
+Target: checked by the project owner, Spike S12 in `docs/performance.md`
+
+Unverified. With an editor that has unsaved changes, `⌘Q` and Quit in the tray menu show the quit prompt.
+For Quit from the Dock icon and for log-out, Glintshot adds `applicationShouldTerminate:` to the app
+delegate at start-up. Whether macOS calls it has not been tried on a Mac (S12 is `PENDING (manual)`). If
+it does not, these two paths end the app without the prompt and unsaved edits are lost. If the check shows
+that a clean log-out is delayed, the method is removed and this limitation stays.
+
+### L-KEY-PHYSICAL — Shortcuts follow the physical key and show its US name
+
+Target: not scheduled
+
+A recorded shortcut is stored by the position of the key, with the name that key has on a US keyboard. On
+a Turkish keyboard the key with `ş` is shown as `;`, and a key that exists only on your layout cannot be
+recorded.
+
+### L-KEY-COPY-COMBO — No warning for combinations such as ⌘C
+
+Target: not scheduled
+
+The recorder warns about combinations that the system reserves. It does not warn about combinations that
+other apps use for common actions, such as `⌘C`, `⌘V` or `Ctrl+C`. A global shortcut on one of them would
+stop that action in every app.
+
+### L-KEY-AZERTY — On an AZERTY keyboard the digits come only from the number pad
+
+Target: not scheduled
+
+The key for a drawing tool is the character that the key types. On an AZERTY keyboard the top row types
+symbols (`&`, `é`) and only Shift gives a digit, so a digit as a tool key can only be recorded from the
+number pad.
+
+### L-DRAG-OUT-MAC — Dragging a capture out of the card is not proven on macOS
+
+Target: checked by the project owner, Spike S9 in `docs/performance.md`
+
+Dragging the picture on the quick card to Finder, a chat or a browser is implemented, and waiting for the
+manual check. It starts the drag with an event that Glintshot makes itself, and whether macOS accepts it
+has not been tried (S9 is `PENDING (manual)`). If it fails, the card shows "Couldn't start the drag." and
+Copy and Save still work.
+
+### L-DRAG-OUT-WIN — Dragging a capture out of the card is unverified on Windows
+
+Target: checked by a person with a Windows PC
+
+Unverified. On Windows the drag is started through the Shell. Windows chooses the image under the pointer
+itself, so it is not the thumbnail of the card. A touch screen or a pen is not promised, because OLE does
+not promise it. A drop on a window of Glintshot itself (an editor, a pin or the card) is possible on
+Windows; on macOS it is refused. Nothing of this has run on Windows.
+
+### L-DRAG-FOLDER — The drag folder is emptied and a linked one is refused
+
+Target: not scheduled
+
+The files that are dragged out live in the `drag` folder in the data folder. Glintshot empties that
+folder when it starts and when it quits, and removes each file within a minute after the drag. Do not keep
+anything in it. If the folder is a link (a symbolic link, or a junction on Windows), Glintshot refuses to
+drag instead of following it, and the drag does not start.
 
 ### E14.1-3 — Selection across monitors
 
@@ -51,26 +202,6 @@ Target: after v1
 
 One selection stays on one monitor. A selection that is dragged past the edge is clamped to the monitor
 where it started. Stitching a capture across monitors is not planned for v1.
-
-### E14.1-11 — Window capture and what it excludes
-
-Target: v0.2
-
-Window capture does not exist in 0.1, so the rules for what a window capture excludes are not defined
-yet.
-
-### E14.1-12 — Capture the last area again when its monitor is gone
-
-Target: v0.2
-
-Capturing the last area again is not in 0.1.
-
-### E14.2-4 — A click without a drag does not pick the window under the cursor
-
-Target: v0.2
-
-A click with less than 2 px of movement cancels the capture. Picking the window under the cursor
-arrives with window capture.
 
 ### E14.4-1 — Starting a second copy with command-line arguments
 
@@ -160,7 +291,10 @@ Content copied by an app that is not in front.
 
 Target: v0.4
 
-Another Windows app holding the clipboard open.
+Another Windows app holding the clipboard open. The writing side exists in 0.2: when the clipboard is
+busy, Glintshot tries again after 10, 20, 40 and 80 ms and then reports that the copy failed. That has not
+run on Windows (see `L-WIN-RUNTIME`). What the history does when the clipboard is busy while it reads is
+part of the history in v0.4.
 
 ### E14.3-12 — The Windows clipboard history shortcut
 

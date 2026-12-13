@@ -10,9 +10,6 @@ const file = join(root, 'docs', 'known-limitations.md');
 
 const requiredIds = [
   'E14.1-3',
-  'E14.1-11',
-  'E14.1-12',
-  'E14.2-4',
   ...Array.from({ length: 21 }, (_, index) => `E14.3-${index + 1}`),
   'E14.4-1',
   'E14.4-3',
@@ -21,6 +18,21 @@ const requiredIds = [
   'L-WIN-RUNTIME',
   'L-HW-QA',
   'L-SETTINGS-CMDW',
+  'L-WIN-UNVERIFIED-LIST',
+  'L-WIN-MODES',
+  'L-DRAG-OUT-WIN',
+  'L-DRAG-OUT-MAC',
+  'L-DRAG-FOLDER',
+  'L-OCR-ROW',
+  'L-EDITOR-V03',
+  'L-CAPS',
+  'L-LAYER-ORDER',
+  'L-HANDLE-AREA',
+  'L-RESERVED-KEYS',
+  'L-TERMINATE-PROMPT',
+  'L-KEY-PHYSICAL',
+  'L-KEY-COPY-COMBO',
+  'L-KEY-AZERTY',
 ];
 
 if (!existsSync(file)) {

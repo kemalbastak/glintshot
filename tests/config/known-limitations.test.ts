@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -7,11 +7,9 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 const script = resolve(import.meta.dirname, '..', '..', 'scripts', 'check-known-limitations.mjs');
 const repoRoot = resolve(import.meta.dirname, '..', '..');
 
+const removedIds = ['E14.1-11', 'E14.1-12', 'E14.2-4', 'E14.2-6', 'L-MENU-EDIT'];
 const requiredIds = [
   'E14.1-3',
-  'E14.1-11',
-  'E14.1-12',
-  'E14.2-4',
   ...Array.from({ length: 21 }, (_, index) => `E14.3-${index + 1}`),
   'E14.4-1',
   'E14.4-3',
@@ -20,6 +18,21 @@ const requiredIds = [
   'L-WIN-RUNTIME',
   'L-HW-QA',
   'L-SETTINGS-CMDW',
+  'L-WIN-UNVERIFIED-LIST',
+  'L-WIN-MODES',
+  'L-DRAG-OUT-WIN',
+  'L-DRAG-OUT-MAC',
+  'L-DRAG-FOLDER',
+  'L-OCR-ROW',
+  'L-EDITOR-V03',
+  'L-CAPS',
+  'L-LAYER-ORDER',
+  'L-HANDLE-AREA',
+  'L-RESERVED-KEYS',
+  'L-TERMINATE-PROMPT',
+  'L-KEY-PHYSICAL',
+  'L-KEY-COPY-COMBO',
+  'L-KEY-AZERTY',
 ];
 
 let root: string;
@@ -114,6 +127,17 @@ describe('check-known-limitations', () => {
     const result = run(['--root', root]);
     expect(result.status).toBe(1);
     expect(result.out).toContain('L-HW-QA');
+  });
+
+  it.each(removedIds)('does not ask for %s any more', (id) => {
+    writeLimitations(fullDocument());
+    expect(run(['--root', root]).out).not.toContain(id);
+    expect(readFileSync(script, 'utf8')).not.toContain(`'${id}'`);
+  });
+
+  it('finds none of the removed entries in the repository documentation', () => {
+    const text = readFileSync(join(repoRoot, 'docs', 'known-limitations.md'), 'utf8');
+    for (const id of removedIds) expect(text).not.toContain(`### ${id} `);
   });
 
   it('passes on the repository documentation', () => {

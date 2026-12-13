@@ -17,7 +17,7 @@ credited in the release notes if you wish.
 ## What is in scope
 
 - Anything that lets another program or web page read a capture, a saved file or the log files.
-- Anything that makes the app open a network connection. Version 0.1 makes none.
+- Anything that makes the app open a network connection. Version 0.2 makes none.
 - A way to run commands from the app's pages that the capability files do not allow.
 
 ## Supported versions
