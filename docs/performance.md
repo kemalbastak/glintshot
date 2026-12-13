@@ -557,10 +557,11 @@ What the tests show, without a drag:
 
 They do not show that AppKit starts the session. `drag_session_starts`
 (`crates/glintshot-platform/tests/drag_session/macos.rs`) asks AppKit for a real session and was not run,
-because it takes over the pointer of the Mac. To run it, let go of the mouse and type:
+because it takes over the pointer of the Mac. It starts only with `GLINTSHOT_REAL_DRAG=1`, so a run of all
+ignored tests leaves the pointer alone. To run it, let go of the mouse and type:
 
 ```sh
-. "$HOME/.cargo/env" && export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer && cargo test -p glintshot-platform --features contract --locked --test drag_session -- --ignored
+. "$HOME/.cargo/env" && export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer && GLINTSHOT_REAL_DRAG=1 cargo test -p glintshot-platform --features contract --locked --test drag_session -- --ignored
 ```
 
 It passes when it prints `S9 session=` and `ok`.

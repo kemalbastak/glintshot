@@ -9,6 +9,9 @@
 )]
 
 #[cfg(target_os = "macos")]
+mod opt_in;
+
+#[cfg(target_os = "macos")]
 mod session {
     use std::path::Path;
 
@@ -20,16 +23,6 @@ mod session {
     use objc2::{MainThreadMarker, MainThreadOnly};
     use objc2_app_kit::{NSApplication, NSBackingStoreType, NSWindow, NSWindowStyleMask};
     use objc2_foundation::{NSPoint, NSRect, NSSize};
-
-    pub const NAME: &str = "drag_session_starts";
-
-    pub fn is_asked_for(args: &[String]) -> bool {
-        let mut filters = args.iter().filter(|arg| !arg.starts_with('-')).peekable();
-        let has = |flag| args.iter().any(|arg| arg == flag);
-        has("--ignored")
-            && !has("--list")
-            && (filters.peek().is_none() || filters.any(|filter| NAME.contains(filter.as_str())))
-    }
 
     fn hidden_window(mtm: MainThreadMarker) -> Retained<NSWindow> {
         let frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(300.0, 200.0));
@@ -71,16 +64,18 @@ mod session {
 
 #[cfg(target_os = "macos")]
 fn main() {
+    use opt_in::{NAME, VARIABLE, is_asked_for};
+
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if !session::is_asked_for(&args) {
-        println!("test {} ... ignored, starts a real drag", session::NAME);
+    if !is_asked_for(&args, std::env::var_os(VARIABLE).as_deref()) {
+        println!("test {NAME} ... ignored, starts a real drag, needs --ignored and {VARIABLE}=1");
         return;
     }
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("drag.png");
     std::fs::write(&file, b"x").unwrap();
     session::drag_session_starts(&file);
-    println!("test {} ... ok", session::NAME);
+    println!("test {NAME} ... ok");
 }
 
 #[cfg(not(target_os = "macos"))]
