@@ -7,6 +7,9 @@ use crate::redact::Redacted;
 
 #[cfg(any(test, feature = "mock"))]
 pub mod mock;
+mod tiles;
+
+pub use tiles::{OCR_MAX_TILES, Tile, TilePlan, tile_plan, time_limit_ms};
 
 pub const OCR_MAX_PIXELS: u64 = 100_000_000;
 pub const OCR_TILE_SIDE: u32 = 2_048;
