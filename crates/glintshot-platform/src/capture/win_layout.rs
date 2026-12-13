@@ -1,5 +1,6 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Mutex, PoisonError};
+use std::time::Instant;
 
 use glintshot_core::capture::window_list::RawWindow;
 use glintshot_core::capture::{
@@ -74,11 +75,48 @@ pub fn desktop_origin(monitor: &MonitorInfo) -> (i32, i32) {
 
 const BYTES_PER_PIXEL: u64 = 4;
 
-fn gdi_error(operation: &'static str, detail: &str) -> CaptureError {
+pub fn backend_error(operation: &'static str, detail: &str) -> CaptureError {
     CaptureError::Backend {
         operation,
         detail: detail.to_owned(),
     }
+}
+
+pub fn rect_from_edges(left: i32, top: i32, right: i32, bottom: i32) -> SignedPxRect {
+    let (x, y) = (i64::from(left), i64::from(top));
+    SignedPxRect {
+        x,
+        y,
+        width: i64::from(right) - x,
+        height: i64::from(bottom) - y,
+    }
+}
+
+const DEVICE_PREFIX: &str = r"\\.\";
+
+pub fn device_name(device: &[u16]) -> String {
+    let end = device.iter().position(|&unit| unit == 0);
+    let name = String::from_utf16_lossy(&device[..end.unwrap_or(device.len())]);
+    name.strip_prefix(DEVICE_PREFIX)
+        .map_or_else(|| name.clone(), str::to_owned)
+}
+
+pub fn timed_capture(
+    backend: &'static str,
+    monitor: &MonitorInfo,
+    capture: impl FnOnce(&MonitorInfo) -> Result<Frame, CaptureError>,
+) -> Result<Frame, CaptureError> {
+    let started = Instant::now();
+    let frame = capture(monitor)?;
+    tracing::debug!(
+        backend,
+        monitor = monitor.id.0,
+        width = frame.width,
+        height = frame.height,
+        capture_ms = started.elapsed().as_secs_f64() * 1_000.0,
+        "capture_monitor"
+    );
+    Ok(frame)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -103,8 +141,9 @@ impl GdiArea {
             });
         }
         let bytes = check_monitor_budget(monitor)? * BYTES_PER_PIXEL;
-        let side =
-            |v: i64| i32::try_from(v).map_err(|_| gdi_error("gdi_area", "coordinate out of range"));
+        let side = |v: i64| {
+            i32::try_from(v).map_err(|_| backend_error("gdi_area", "coordinate out of range"))
+        };
         let height = side(frame.height)?;
         Ok(Self {
             x: side(frame.x)?,
@@ -114,7 +153,7 @@ impl GdiArea {
             top_down_height: -height,
             lines: size.height,
             bytes: usize::try_from(bytes)
-                .map_err(|_| gdi_error("gdi_area", "buffer size out of range"))?,
+                .map_err(|_| backend_error("gdi_area", "buffer size out of range"))?,
         })
     }
 
@@ -122,7 +161,10 @@ impl GdiArea {
         if u32::try_from(copied) == Ok(self.lines) {
             Ok(())
         } else {
-            Err(gdi_error("gdi_read_pixels", "not all lines were copied"))
+            Err(backend_error(
+                "gdi_read_pixels",
+                "not all lines were copied",
+            ))
         }
     }
 }
@@ -300,7 +342,7 @@ mod tests {
     use std::cell::RefCell;
     use std::sync::Barrier;
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     use glintshot_core::capture::mock::MockCapturer;
     use glintshot_core::capture::window_list::{WindowTarget, window_targets};
@@ -751,6 +793,52 @@ mod tests {
                 ..
             })
         ));
+    }
+
+    #[test]
+    fn edges_become_a_rect_without_overflow() {
+        assert_eq!(
+            rect_from_edges(-1920, 40, 0, 1120),
+            px(-1920, 40, 1920, 1080)
+        );
+        assert_eq!(
+            rect_from_edges(i32::MIN, i32::MAX, i32::MAX, i32::MIN),
+            px(-2_147_483_648, 2_147_483_647, 4_294_967_295, -4_294_967_295)
+        );
+    }
+
+    #[test]
+    fn a_device_name_ends_at_the_first_zero_and_loses_its_prefix() {
+        let units = |text: &str| -> Vec<u16> { text.encode_utf16().collect() };
+        for (device, expected) in [
+            ("\\\\.\\DISPLAY12\0\0old", "DISPLAY12"),
+            ("\\\\.\\DISPLAY1", "DISPLAY1"),
+            ("WinDisc\0", "WinDisc"),
+            ("\0", ""),
+        ] {
+            assert_eq!(device_name(&units(device)), expected);
+        }
+    }
+
+    #[test]
+    fn a_frame_is_logged_with_its_backend_and_size_but_not_the_monitor_name() {
+        let layout = small_desktop();
+        let monitor = &layout.monitors()[1];
+        let (frame, log) = capture_trace(|| timed_capture("gdi", monitor, full_frame));
+        assert_eq!(frame, full_frame(monitor));
+        for part in [
+            "backend=\"gdi\"",
+            "monitor=2",
+            "width=25",
+            "height=15",
+            "capture_ms=",
+        ] {
+            assert!(log.contains(part), "{part} in {log}");
+        }
+        assert!(!log.contains("DISPLAY"), "{log}");
+
+        let (failed, log) = capture_trace(|| timed_capture("gdi", monitor, |_| Err(GONE)));
+        assert_eq!((failed, log.as_str()), (Err(GONE), ""));
     }
 
     const OWN_PID: u32 = 9100;
