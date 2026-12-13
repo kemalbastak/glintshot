@@ -15,6 +15,10 @@ path = "tests/drag_session/macos.rs"
 harness = false
 required-features = ["contract"]
 
+[[test]]
+name = "ocr_macos"
+path = "tests/ocr/macos.rs"
+
 [dependencies]
 glintshot-core = { path = "../glintshot-core" }
 tracing = "0.1.44"
@@ -30,14 +34,29 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = [
     "NSCalendar",
     "NSData",
     "NSDate",
+    "NSDictionary",
     "NSDistributedNotificationCenter",
+    "NSEnumerator",
+    "NSError",
     "NSGeometry",
+    "NSLocale",
     "NSNotification",
     "NSObject",
     "NSOperation",
     "NSProcessInfo",
+    "NSRange",
     "NSString",
     "NSURL",
+] }
+objc2-vision = { version = "=0.3.2", default-features = false, features = [
+    "std",
+    "objc2-core-foundation",
+    "objc2-core-graphics",
+    "VNObservation",
+    "VNRecognizeTextRequest",
+    "VNRequest",
+    "VNRequestHandler",
+    "VNTypes",
 ] }
 objc2-app-kit = { version = "0.3.2", default-features = false, features = [
     "std",
@@ -120,7 +139,13 @@ tempfile = "3.23.0"
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt", "std"] }
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
-objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSApplication"] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = [
+    "NSApplication",
+    "NSAttributedString",
+    "NSFont",
+    "NSStringDrawing",
+    "objc2-core-graphics",
+] }
 objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["CFDate"] }
 
 [lints]
