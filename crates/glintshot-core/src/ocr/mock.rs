@@ -61,11 +61,19 @@ struct OcrState {
     releases: u32,
 }
 
-#[derive(Debug)]
 pub struct MockOcr {
     languages: Vec<String>,
     state: Mutex<OcrState>,
     changed: Condvar,
+}
+
+impl fmt::Debug for MockOcr {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("MockOcr")
+            .field("languages", &self.languages.len())
+            .field("state", &self.state)
+            .finish_non_exhaustive()
+    }
 }
 
 impl MockOcr {

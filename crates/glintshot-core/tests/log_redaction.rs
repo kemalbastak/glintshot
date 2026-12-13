@@ -473,6 +473,125 @@ fn sentinel_never_logged_by_pins() {
 
 #[cfg(feature = "mock")]
 #[test]
+fn sentinel_never_logged_by_text_recognition() {
+    use std::sync::Arc;
+
+    use glintshot_core::errors::PlatformError;
+    use glintshot_core::geometry::PhysRect;
+    use glintshot_core::ocr::mock::{MockOcr, OcrScript};
+    use glintshot_core::ocr::{
+        OCR_MAX_BOXES_PER_TILE, OCR_MAX_TEXT_BYTES, OCR_TILE_SIDE, OcrEngine, OcrError, OcrLine,
+        OcrOutput, OcrRequest, OcrWord, join_lines, merge_lines, tile_plan,
+    };
+
+    const SENTINEL: &str = "SENTINEL-TEXT-7f3a";
+    const LANGUAGE: &str = "SENTINEL-LANGUAGE-7f3a";
+
+    let bounds = PhysRect {
+        x: 1_377,
+        y: 77,
+        width: 97,
+        height: 27,
+    };
+    let line = |text: &str| OcrLine {
+        text: Redacted::new(text.to_owned()),
+        bounds,
+        words: vec![OcrWord {
+            text: Redacted::new(text.to_owned()),
+            bounds,
+        }],
+    };
+    let output = |text: &str| OcrOutput {
+        lines: vec![line(text)],
+    };
+    let languages = vec![LANGUAGE.to_owned()];
+    let mock = MockOcr::new(languages.clone(), Ok(output(SENTINEL)));
+    let plan = tile_plan(2_880, 700, OCR_TILE_SIDE);
+    let pixels = Arc::new(SENTINEL.as_bytes().repeat(8));
+
+    let read = || {
+        let mut parts = Vec::new();
+        for tile in &plan.tiles {
+            let request = OcrRequest {
+                pixels: &pixels,
+                stride: 2_880 * 4,
+                tile: tile.rect,
+                languages: &languages,
+                word_seams: &[bounds],
+            };
+            let answer = mock.recognize(&request, &|| false);
+            tracing::info!(request = ?request, answer = ?answer, "ocr");
+            match answer {
+                Ok(output) => parts.push((*tile, output)),
+                Err(error) => {
+                    tracing::warn!(error = %error, "ocr_failed");
+                    return None;
+                }
+            }
+        }
+        let lines = merge_lines(parts);
+        let text = join_lines(&lines);
+        tracing::info!(lines = ?lines, text = ?text, "ocr_text");
+        text
+    };
+
+    let ((), trace) = common::capture_trace(|| {
+        assert_eq!(read().unwrap().expose(), SENTINEL);
+
+        mock.set_output(Ok(output(" \t")));
+        assert_eq!(read(), None);
+
+        for error in [
+            OcrError::NoEngine,
+            OcrError::LanguageUnavailable,
+            OcrError::ImageTooLarge,
+            OcrError::Cancelled,
+            OcrError::Panicked,
+            OcrError::Platform(PlatformError::Unavailable { operation: "ocr" }),
+        ] {
+            mock.push_script(OcrScript::Answer(Err(error)));
+            assert_eq!(read(), None);
+            assert!(!format!("{error:?}").contains("7f3a"));
+        }
+
+        let most_lines = OCR_MAX_BOXES_PER_TILE / 2;
+        let crowded = OcrOutput {
+            lines: (0..=most_lines)
+                .map(|index| {
+                    let mut line = line(SENTINEL);
+                    line.bounds.y = i32::try_from(index).unwrap() * 30;
+                    line
+                })
+                .collect(),
+        };
+        assert_eq!(
+            merge_lines(vec![(plan.tiles[0], crowded)]).len(),
+            most_lines
+        );
+
+        let long = Redacted::new(SENTINEL.repeat(OCR_MAX_TEXT_BYTES / SENTINEL.len() + 1));
+        let joined = join_lines(&[long]).unwrap();
+        assert_eq!(joined.expose().len(), OCR_MAX_TEXT_BYTES);
+
+        tracing::info!(mock = ?mock, recorded = ?mock.requests(), plan = ?plan, "ocr_mock");
+    });
+
+    for code in ["ocr_output_cut", "ocr_text_cut", "ocr_failed", "ocr_mock"] {
+        assert!(trace.text.contains(code), "{code}: {}", trace.text);
+    }
+    let bytes = format!("{:?}", &SENTINEL.as_bytes()[..4]);
+    let pixel_list = bytes.trim_matches(['[', ']']);
+    for secret in ["SENTINEL", "7f3a", "x: 1377", "width: 97", pixel_list] {
+        assert!(
+            !trace.text.contains(secret),
+            "{secret} leaked into the log:\n{}",
+            trace.text
+        );
+    }
+}
+
+#[cfg(feature = "mock")]
+#[test]
 fn sentinel_never_logged_by_drags() {
     use std::path::Path;
     use std::sync::Arc;
