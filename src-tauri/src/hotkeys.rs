@@ -52,6 +52,14 @@ impl<R: Runtime> ShortcutRegistrar for PluginRegistrar<R> {
             .map_err(unavailable(combo))
     }
 
+    fn unregister(&self, _id: ShortcutId, accel: &Accelerator) -> Result<(), HotkeyError> {
+        let combo = plugin_string(accel);
+        self.app
+            .global_shortcut()
+            .unregister(combo.as_str())
+            .map_err(unavailable(combo))
+    }
+
     fn unregister_all(&self) -> Result<(), HotkeyError> {
         self.app
             .global_shortcut()

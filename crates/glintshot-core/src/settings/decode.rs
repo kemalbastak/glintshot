@@ -182,7 +182,7 @@ fn tool_key(v: Value) -> Parsed<char> {
     let s = v.as_str().ok_or(WarningReason::WrongType)?;
     let mut chars = s.chars();
     match (chars.next(), chars.next()) {
-        (Some(c @ 'A'..='Z'), None) => Ok(c),
+        (Some(c @ ('A'..='Z' | '0'..='9')), None) => Ok(c),
         _ => Err(WarningReason::OutOfRange),
     }
 }

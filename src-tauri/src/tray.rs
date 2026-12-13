@@ -103,7 +103,7 @@ pub fn on_menu<R: Runtime>(app: &AppHandle<R>, id: MenuId) {
     };
     match menu_action(&item) {
         MenuAction::Trigger(mode) => hotkeys::trigger_capture(app, mode),
-        MenuAction::OpenSettings => window_manager::open_settings_from(app),
+        MenuAction::OpenSettings { .. } => window_manager::open_settings_from(app),
         MenuAction::OpenOnboarding => {
             if let Some(state) = managed_state(app)
                 && let Err(error) = state.ui.open_onboarding()

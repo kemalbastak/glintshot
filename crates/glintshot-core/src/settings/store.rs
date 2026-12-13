@@ -129,7 +129,13 @@ impl SettingsStore {
     }
 
     pub fn apply(&self, patch: SettingsPatch) -> Result<Settings, SettingsError> {
-        self.update(|s| patch.apply_to(s))
+        self.update(|s| patch.apply_to(s, self.platform))
+    }
+
+    pub fn preview(&self, patch: SettingsPatch) -> Result<Settings, SettingsError> {
+        let mut next = self.get();
+        patch.apply_to(&mut next, self.platform)?;
+        Ok(next)
     }
 
     pub fn set_save_folder(&self, folder: PathBuf) -> Result<Settings, SettingsError> {
@@ -175,6 +181,7 @@ mod tests {
     use crate::fs_port::mock::{FsOp, MockFs};
     use crate::image_ops::ImageFormat;
     use crate::settings::{LanguagePref, decode};
+    use crate::shortcut::ShortcutId;
 
     const NOW_MS: u64 = 1_800_000_000_000;
     const PICTURES: &str = "/Users/t/Pictures";
@@ -396,6 +403,49 @@ mod tests {
         assert_eq!(store.get(), expected);
         assert_eq!(on_disk(&fs), expected);
         assert_eq!(fs.count(FsOp::WriteAtomic), 8);
+    }
+
+    #[test]
+    fn shortcut_and_editor_patches_persist_for_the_platform_of_the_store() {
+        for platform in [Platform::MacOs, Platform::Windows] {
+            let fs = Arc::new(MockFs::new());
+            let (store, _) =
+                SettingsStore::load(path(), fs.clone(), clock(), platform, Path::new(PICTURES))
+                    .unwrap();
+            let patch = SettingsPatch::SetShortcut {
+                id: ShortcutId::CaptureArea,
+                accelerator: Some("Ctrl+Alt+A".to_owned()),
+                accept_reserved: false,
+            };
+            store.apply(patch).unwrap();
+            store.apply(SettingsPatch::SetFontSize(32)).unwrap();
+            let mut expected = defaults();
+            expected
+                .shortcuts
+                .capture_area
+                .set(platform, Some("Ctrl+Alt+A".to_owned()));
+            expected.editor.font_size_pt = 32;
+            assert_eq!(store.get(), expected);
+            assert_eq!(on_disk(&fs), expected);
+        }
+    }
+
+    #[test]
+    fn a_preview_is_checked_but_neither_kept_nor_written() {
+        let fs = Arc::new(MockFs::new());
+        let (store, _) = open(&fs).unwrap();
+        let writes = fs.count(FsOp::WriteAtomic);
+        let preview = store.preview(SettingsPatch::SetMosaicIntensity(9)).unwrap();
+        assert_eq!(preview.editor.mosaic_intensity, 9);
+        assert_eq!(
+            store.preview(SettingsPatch::SetMosaicIntensity(0)),
+            Err(SettingsError::Invalid {
+                field: "editor.mosaic.intensity",
+                reason: "out of range",
+            })
+        );
+        assert_eq!(store.get(), defaults());
+        assert_eq!(fs.count(FsOp::WriteAtomic), writes);
     }
 
     #[test]

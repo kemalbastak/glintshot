@@ -1,4 +1,6 @@
 use crate::fs_port::FsError;
+use crate::shortcut::ShortcutId;
+use crate::shortcut::rules::ToolKey;
 
 mod decode;
 mod encode;
@@ -12,7 +14,7 @@ pub(crate) use decode::{Obj, Reader, color, named, number};
 pub use encode::encode;
 pub use migrate::migrate;
 pub(crate) use migrate::migrate_with;
-pub use patch::SettingsPatch;
+pub use patch::{FONT_SIZES_PT, SettingsPatch};
 pub(crate) use schema::named_enum;
 pub use schema::{
     AfterCapture, ArrowStyle, ClipboardSettings, ClipboardTypes, Editor, ExcludedApp, Extras,
@@ -43,6 +45,16 @@ pub enum SettingsError {
     },
     #[error("cannot migrate settings from version {from}")]
     Migration { from: u32 },
+    #[error("shortcut needs a modifier")]
+    ShortcutNeedsModifier,
+    #[error("shortcut is already used by {}", .0.as_str())]
+    ShortcutDuplicate(ShortcutId),
+    #[error("shortcut is reserved by the system")]
+    ShortcutReserved,
+    #[error("tool key is not one letter or digit")]
+    ToolKeyInvalid,
+    #[error("tool key is already used by {}", .0.as_str())]
+    ToolKeyDuplicate(ToolKey),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

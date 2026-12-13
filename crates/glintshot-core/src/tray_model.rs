@@ -2,7 +2,7 @@ use crate::app_state::RecentEntry;
 use crate::capture::controller::CaptureMode;
 use crate::i18n::Translator;
 use crate::recents::MAX_RECENTS;
-use crate::settings::{Platform, ShortcutPair, Shortcuts};
+use crate::settings::{Platform, ShortcutPair, Shortcuts, named_enum};
 use crate::shortcut::{self, menu_accelerator};
 use crate::shots::ShotId;
 use crate::system::PermissionState;
@@ -45,9 +45,22 @@ pub struct TrayState {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SettingsTab {
+    General,
+    Shortcuts,
+    Editor,
+}
+
+named_enum!(SettingsTab {
+    General => "general",
+    Shortcuts => "shortcuts",
+    Editor => "editor",
+});
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuAction {
     Trigger(CaptureMode),
-    OpenSettings,
+    OpenSettings { tab: SettingsTab },
     OpenOnboarding,
     OpenRecent(ShotId),
     Exit,
@@ -179,7 +192,12 @@ pub fn menu_action(id: &MenuItemId) -> MenuAction {
         MenuItemId::CaptureWindow => MenuAction::Trigger(CaptureMode::Window),
         MenuItemId::CaptureFull => MenuAction::Trigger(CaptureMode::Full),
         MenuItemId::RecaptureLast => MenuAction::Trigger(CaptureMode::Recapture),
-        MenuItemId::WarnShortcuts | MenuItemId::Settings => MenuAction::OpenSettings,
+        MenuItemId::WarnShortcuts => MenuAction::OpenSettings {
+            tab: SettingsTab::Shortcuts,
+        },
+        MenuItemId::Settings => MenuAction::OpenSettings {
+            tab: SettingsTab::General,
+        },
         MenuItemId::WarnPermission => MenuAction::OpenOnboarding,
         MenuItemId::Recent(shot) => MenuAction::OpenRecent(*shot),
         MenuItemId::Quit => MenuAction::Exit,
@@ -581,7 +599,12 @@ mod tests {
         use MenuItemId::*;
         let table = [
             (Header, MenuAction::None),
-            (WarnShortcuts, MenuAction::OpenSettings),
+            (
+                WarnShortcuts,
+                MenuAction::OpenSettings {
+                    tab: SettingsTab::Shortcuts,
+                },
+            ),
             (WarnPermission, MenuAction::OpenOnboarding),
             (CaptureArea, MenuAction::Trigger(CaptureMode::Area)),
             (CaptureWindow, MenuAction::Trigger(CaptureMode::Window)),
@@ -591,12 +614,44 @@ mod tests {
             (RecentHeader, MenuAction::None),
             (Recent(ShotId(7)), MenuAction::OpenRecent(ShotId(7))),
             (ShowAll, MenuAction::None),
-            (Settings, MenuAction::OpenSettings),
+            (
+                Settings,
+                MenuAction::OpenSettings {
+                    tab: SettingsTab::General,
+                },
+            ),
             (Quit, MenuAction::Exit),
         ];
         for (id, action) in table {
             assert_eq!(menu_action(&id), action, "{id:?}");
         }
+    }
+
+    #[test]
+    fn a_changed_shortcut_changes_the_accelerator_of_its_row() {
+        let mut s = shortcuts();
+        s.capture_area.mac = Some("Ctrl+Alt+Up".to_owned());
+        s.capture_window.mac = None;
+        let menu = build_menu(&state(Platform::MacOs), &en(), &s, NOW);
+        let accelerator = |wanted: MenuItemId| {
+            menu.iter()
+                .find_map(|entry| match entry {
+                    MenuEntry::Item {
+                        id, accelerator, ..
+                    } if *id == wanted => Some(accelerator.clone()),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        assert_eq!(
+            accelerator(MenuItemId::CaptureArea).as_deref(),
+            Some("Ctrl+Alt+Up")
+        );
+        assert_eq!(accelerator(MenuItemId::CaptureWindow), None);
+        assert_eq!(
+            accelerator(MenuItemId::CaptureFull).as_deref(),
+            Some("Alt+Shift+3")
+        );
     }
 
     #[test]

@@ -5,6 +5,8 @@ use serde_json::{Map, Value};
 
 use super::{Platform, SETTINGS_VERSION};
 use crate::image_ops::ImageFormat;
+use crate::shortcut::ShortcutId;
+use crate::shortcut::rules::ToolKey;
 
 pub(crate) const MAX_FOLDER_CHARS: usize = 1024;
 pub(crate) const DEFAULT_COLOR: &str = "#F2B544";
@@ -78,6 +80,13 @@ impl ShortcutPair {
             Platform::Windows => self.win.as_deref(),
         }
     }
+
+    pub fn set(&mut self, platform: Platform, accelerator: Option<String>) {
+        match platform {
+            Platform::MacOs => self.mac = accelerator,
+            Platform::Windows => self.win = accelerator,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -107,6 +116,98 @@ pub struct Shortcuts {
     pub open_recent: ShortcutPair,
     pub paste_next_queued: ShortcutPair,
     pub tools: ToolKeys,
+}
+
+impl ToolKeys {
+    pub fn get(&self, tool: ToolKey) -> char {
+        match tool {
+            ToolKey::Arrow => self.arrow,
+            ToolKey::Rect => self.rect,
+            ToolKey::Ellipse => self.ellipse,
+            ToolKey::Line => self.line,
+            ToolKey::Pen => self.pen,
+            ToolKey::Text => self.text,
+            ToolKey::Mosaic => self.mosaic,
+            ToolKey::Highlight => self.highlight,
+            ToolKey::Step => self.step,
+            ToolKey::Crop => self.crop,
+            ToolKey::Select => self.select,
+            ToolKey::Image => self.image,
+        }
+    }
+
+    pub fn set(&mut self, tool: ToolKey, key: char) {
+        let field = match tool {
+            ToolKey::Arrow => &mut self.arrow,
+            ToolKey::Rect => &mut self.rect,
+            ToolKey::Ellipse => &mut self.ellipse,
+            ToolKey::Line => &mut self.line,
+            ToolKey::Pen => &mut self.pen,
+            ToolKey::Text => &mut self.text,
+            ToolKey::Mosaic => &mut self.mosaic,
+            ToolKey::Highlight => &mut self.highlight,
+            ToolKey::Step => &mut self.step,
+            ToolKey::Crop => &mut self.crop,
+            ToolKey::Select => &mut self.select,
+            ToolKey::Image => &mut self.image,
+        };
+        *field = key;
+    }
+}
+
+impl Shortcuts {
+    pub fn defaults() -> Self {
+        Self {
+            capture_area: ShortcutPair::new(Some("Cmd+Shift+D"), Some("Ctrl+Shift+D")),
+            capture_window: ShortcutPair::new(Some("Alt+Shift+2"), None),
+            capture_full: ShortcutPair::new(Some("Alt+Shift+3"), None),
+            recapture_last: ShortcutPair::new(Some("Alt+Shift+4"), None),
+            capture_text: ShortcutPair::new(Some("Alt+Shift+5"), None),
+            clipboard_history: ShortcutPair::new(Some("Cmd+Shift+V"), Some("Ctrl+Shift+V")),
+            open_recent: ShortcutPair::new(None, None),
+            paste_next_queued: ShortcutPair::new(Some("Alt+Cmd+V"), None),
+            tools: ToolKeys {
+                arrow: 'A',
+                rect: 'R',
+                ellipse: 'E',
+                line: 'L',
+                pen: 'P',
+                text: 'T',
+                mosaic: 'M',
+                highlight: 'H',
+                step: 'N',
+                crop: 'C',
+                select: 'V',
+                image: 'I',
+            },
+        }
+    }
+
+    pub fn pair(&self, id: ShortcutId) -> &ShortcutPair {
+        match id {
+            ShortcutId::CaptureArea => &self.capture_area,
+            ShortcutId::CaptureWindow => &self.capture_window,
+            ShortcutId::CaptureFull => &self.capture_full,
+            ShortcutId::RecaptureLast => &self.recapture_last,
+            ShortcutId::CaptureText => &self.capture_text,
+            ShortcutId::ClipboardHistory => &self.clipboard_history,
+            ShortcutId::OpenRecent => &self.open_recent,
+            ShortcutId::PasteNextQueued => &self.paste_next_queued,
+        }
+    }
+
+    pub fn pair_mut(&mut self, id: ShortcutId) -> &mut ShortcutPair {
+        match id {
+            ShortcutId::CaptureArea => &mut self.capture_area,
+            ShortcutId::CaptureWindow => &mut self.capture_window,
+            ShortcutId::CaptureFull => &mut self.capture_full,
+            ShortcutId::RecaptureLast => &mut self.recapture_last,
+            ShortcutId::CaptureText => &mut self.capture_text,
+            ShortcutId::ClipboardHistory => &mut self.clipboard_history,
+            ShortcutId::OpenRecent => &mut self.open_recent,
+            ShortcutId::PasteNextQueued => &mut self.paste_next_queued,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -251,30 +352,7 @@ impl Settings {
                     filename_pattern: DEFAULT_PATTERN.to_owned(),
                 },
             },
-            shortcuts: Shortcuts {
-                capture_area: ShortcutPair::new(Some("Cmd+Shift+D"), Some("Ctrl+Shift+D")),
-                capture_window: ShortcutPair::new(Some("Alt+Shift+2"), None),
-                capture_full: ShortcutPair::new(Some("Alt+Shift+3"), None),
-                recapture_last: ShortcutPair::new(Some("Alt+Shift+4"), None),
-                capture_text: ShortcutPair::new(Some("Alt+Shift+5"), None),
-                clipboard_history: ShortcutPair::new(Some("Cmd+Shift+V"), Some("Ctrl+Shift+V")),
-                open_recent: ShortcutPair::new(None, None),
-                paste_next_queued: ShortcutPair::new(Some("Alt+Cmd+V"), None),
-                tools: ToolKeys {
-                    arrow: 'A',
-                    rect: 'R',
-                    ellipse: 'E',
-                    line: 'L',
-                    pen: 'P',
-                    text: 'T',
-                    mosaic: 'M',
-                    highlight: 'H',
-                    step: 'N',
-                    crop: 'C',
-                    select: 'V',
-                    image: 'I',
-                },
-            },
+            shortcuts: Shortcuts::defaults(),
             editor: Editor {
                 default_color: HexColor::default(),
                 stroke_width: StrokeWidth::Medium,

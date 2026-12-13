@@ -1,8 +1,10 @@
 use crate::capture::controller::CaptureMode;
-use crate::settings::{Platform, ShortcutPair, Shortcuts};
+use crate::settings::{Platform, Shortcuts, named_enum};
 
 #[cfg(any(test, feature = "mock"))]
 pub mod mock;
+pub mod reserved;
+pub mod rules;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct Modifiers {
@@ -19,6 +21,22 @@ pub enum KeyCode {
     Function(u8),
     Comma,
     Space,
+    Escape,
+    Tab,
+    Enter,
+    Backspace,
+    Delete,
+    PrintScreen,
+    Arrow(ArrowDir),
+    Punct(char),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ArrowDir {
+    Up,
+    Down,
+    Left,
+    Right,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -38,6 +56,28 @@ pub enum ShortcutId {
     OpenRecent,
     PasteNextQueued,
 }
+
+named_enum!(ShortcutId {
+    CaptureArea => "captureArea",
+    CaptureWindow => "captureWindow",
+    CaptureFull => "captureFull",
+    RecaptureLast => "recaptureLast",
+    CaptureText => "captureText",
+    ClipboardHistory => "clipboardHistory",
+    OpenRecent => "openRecent",
+    PasteNextQueued => "pasteNextQueued",
+});
+
+pub const ALL_SHORTCUTS: [ShortcutId; 8] = [
+    ShortcutId::CaptureArea,
+    ShortcutId::CaptureWindow,
+    ShortcutId::CaptureFull,
+    ShortcutId::RecaptureLast,
+    ShortcutId::CaptureText,
+    ShortcutId::ClipboardHistory,
+    ShortcutId::OpenRecent,
+    ShortcutId::PasteNextQueued,
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum ShortcutError {
@@ -82,6 +122,19 @@ impl HotkeyReport {
 
 const MAX_FUNCTION_KEY: u8 = 24;
 
+const PUNCTUATION: [(char, &str); 10] = [
+    ('-', "Minus"),
+    ('=', "Equal"),
+    ('[', "BracketLeft"),
+    (']', "BracketRight"),
+    ('\\', "Backslash"),
+    (';', "Semicolon"),
+    ('\'', "Quote"),
+    ('`', "Backquote"),
+    ('.', "Period"),
+    ('/', "Slash"),
+];
+
 fn key_code(token: &str) -> Option<KeyCode> {
     let mut chars = token.chars();
     if let (Some(c), None) = (chars.next(), chars.next()) {
@@ -89,13 +142,26 @@ fn key_code(token: &str) -> Option<KeyCode> {
             'a'..='z' | 'A'..='Z' => Some(KeyCode::Letter(c.to_ascii_uppercase())),
             '0'..='9' => Some(KeyCode::Digit(c as u8 - b'0')),
             ',' => Some(KeyCode::Comma),
-            _ => None,
+            _ => PUNCTUATION
+                .iter()
+                .any(|(known, _)| *known == c)
+                .then_some(KeyCode::Punct(c)),
         };
     }
     let lower = token.to_ascii_lowercase();
     match lower.as_str() {
         "comma" => Some(KeyCode::Comma),
         "space" => Some(KeyCode::Space),
+        "esc" | "escape" => Some(KeyCode::Escape),
+        "tab" => Some(KeyCode::Tab),
+        "enter" | "return" => Some(KeyCode::Enter),
+        "backspace" => Some(KeyCode::Backspace),
+        "delete" | "del" => Some(KeyCode::Delete),
+        "printscreen" => Some(KeyCode::PrintScreen),
+        "up" | "arrowup" => Some(KeyCode::Arrow(ArrowDir::Up)),
+        "down" | "arrowdown" => Some(KeyCode::Arrow(ArrowDir::Down)),
+        "left" | "arrowleft" => Some(KeyCode::Arrow(ArrowDir::Left)),
+        "right" | "arrowright" => Some(KeyCode::Arrow(ArrowDir::Right)),
         _ => lower
             .strip_prefix('f')
             .and_then(|n| n.parse::<u8>().ok())
@@ -113,7 +179,7 @@ pub fn parse(s: &str) -> Result<Accelerator, ShortcutError> {
     let mut key = None;
     for token in s.split('+').map(str::trim) {
         match token.to_ascii_lowercase().as_str() {
-            "cmd" | "command" | "super" | "meta" | "cmdorctrl" | "commandorcontrol" => {
+            "cmd" | "command" | "super" | "meta" | "win" | "cmdorctrl" | "commandorcontrol" => {
                 modifiers.cmd = true;
             }
             "ctrl" | "control" => modifiers.ctrl = true,
@@ -139,6 +205,48 @@ fn key_text(key: KeyCode) -> String {
         KeyCode::Function(n) => format!("F{n}"),
         KeyCode::Comma => ",".to_owned(),
         KeyCode::Space => "Space".to_owned(),
+        KeyCode::Escape => "Esc".to_owned(),
+        KeyCode::Tab => "Tab".to_owned(),
+        KeyCode::Enter => "Enter".to_owned(),
+        KeyCode::Backspace => "Backspace".to_owned(),
+        KeyCode::Delete => "Delete".to_owned(),
+        KeyCode::PrintScreen => "PrintScreen".to_owned(),
+        KeyCode::Arrow(ArrowDir::Up) => "Up".to_owned(),
+        KeyCode::Arrow(ArrowDir::Down) => "Down".to_owned(),
+        KeyCode::Arrow(ArrowDir::Left) => "Left".to_owned(),
+        KeyCode::Arrow(ArrowDir::Right) => "Right".to_owned(),
+        KeyCode::Punct(c) => c.to_string(),
+    }
+}
+
+fn plugin_key(key: KeyCode) -> String {
+    match key {
+        KeyCode::Letter(c) => format!("Key{c}"),
+        KeyCode::Digit(d) => format!("Digit{d}"),
+        KeyCode::Comma => "Comma".to_owned(),
+        KeyCode::Escape => "Escape".to_owned(),
+        KeyCode::Arrow(_) => format!("Arrow{}", key_text(key)),
+        KeyCode::Punct(c) => PUNCTUATION
+            .iter()
+            .find(|(known, _)| *known == c)
+            .map_or_else(|| c.to_string(), |(_, name)| (*name).to_owned()),
+        KeyCode::Function(_)
+        | KeyCode::Space
+        | KeyCode::Tab
+        | KeyCode::Enter
+        | KeyCode::Backspace
+        | KeyCode::Delete
+        | KeyCode::PrintScreen => key_text(key),
+    }
+}
+
+fn key_label(key: KeyCode) -> String {
+    match key {
+        KeyCode::Arrow(ArrowDir::Up) => "↑".to_owned(),
+        KeyCode::Arrow(ArrowDir::Down) => "↓".to_owned(),
+        KeyCode::Arrow(ArrowDir::Left) => "←".to_owned(),
+        KeyCode::Arrow(ArrowDir::Right) => "→".to_owned(),
+        _ => key_text(key),
     }
 }
 
@@ -154,13 +262,6 @@ fn joined(parts: [(bool, &str); 4], key: String, sep: &str) -> String {
 
 pub fn plugin_string(a: &Accelerator) -> String {
     let m = a.modifiers;
-    let key = match a.key {
-        KeyCode::Letter(c) => format!("Key{c}"),
-        KeyCode::Digit(d) => format!("Digit{d}"),
-        KeyCode::Function(n) => format!("F{n}"),
-        KeyCode::Comma => "Comma".to_owned(),
-        KeyCode::Space => "Space".to_owned(),
-    };
     joined(
         [
             (m.cmd, "super"),
@@ -168,17 +269,25 @@ pub fn plugin_string(a: &Accelerator) -> String {
             (m.alt, "alt"),
             (m.shift, "shift"),
         ],
-        key,
+        plugin_key(a.key),
         "+",
     )
 }
 
 pub fn menu_accelerator(a: &Accelerator, platform: Platform) -> String {
-    let m = a.modifiers;
     let cmd = match platform {
         Platform::MacOs => "CmdOrCtrl",
         Platform::Windows => "Super",
     };
+    written_out(a, cmd)
+}
+
+pub fn storage_text(a: &Accelerator) -> String {
+    written_out(a, "Cmd")
+}
+
+fn written_out(a: &Accelerator, cmd: &str) -> String {
+    let m = a.modifiers;
     joined(
         [
             (m.cmd, cmd),
@@ -196,7 +305,7 @@ pub fn display_label(a: &Accelerator, platform: Platform) -> String {
     match platform {
         Platform::MacOs => joined(
             [(m.ctrl, "⌃"), (m.alt, "⌥"), (m.cmd, "⌘"), (m.shift, "⇧")],
-            key_text(a.key),
+            key_label(a.key),
             "",
         ),
         Platform::Windows => joined(
@@ -206,7 +315,7 @@ pub fn display_label(a: &Accelerator, platform: Platform) -> String {
                 (m.alt, "Alt"),
                 (m.shift, "Shift"),
             ],
-            key_text(a.key),
+            key_label(a.key),
             "+",
         ),
     }
@@ -214,6 +323,7 @@ pub fn display_label(a: &Accelerator, platform: Platform) -> String {
 
 pub trait ShortcutRegistrar: Send + Sync {
     fn register(&self, id: ShortcutId, accel: &Accelerator) -> Result<(), HotkeyError>;
+    fn unregister(&self, id: ShortcutId, accel: &Accelerator) -> Result<(), HotkeyError>;
     fn unregister_all(&self) -> Result<(), HotkeyError>;
 }
 
@@ -223,6 +333,10 @@ pub const CAPTURE_SHORTCUTS: [ShortcutId; 4] = [
     ShortcutId::CaptureFull,
     ShortcutId::RecaptureLast,
 ];
+
+pub fn is_registered_now(id: ShortcutId) -> bool {
+    CAPTURE_SHORTCUTS.contains(&id)
+}
 
 pub fn capture_mode(id: ShortcutId) -> Option<CaptureMode> {
     match id {
@@ -244,7 +358,7 @@ pub fn register_captures(
 ) -> HotkeyReport {
     let mut report = HotkeyReport::default();
     for id in CAPTURE_SHORTCUTS {
-        let Some(raw) = shortcut_pair(s, id).for_platform(platform) else {
+        let Some(raw) = s.pair(id).for_platform(platform) else {
             continue;
         };
         let outcome = parse(raw)
@@ -256,19 +370,6 @@ pub fn register_captures(
         }
     }
     report
-}
-
-fn shortcut_pair(s: &Shortcuts, id: ShortcutId) -> &ShortcutPair {
-    match id {
-        ShortcutId::CaptureArea => &s.capture_area,
-        ShortcutId::CaptureWindow => &s.capture_window,
-        ShortcutId::CaptureFull => &s.capture_full,
-        ShortcutId::RecaptureLast => &s.recapture_last,
-        ShortcutId::CaptureText => &s.capture_text,
-        ShortcutId::ClipboardHistory => &s.clipboard_history,
-        ShortcutId::OpenRecent => &s.open_recent,
-        ShortcutId::PasteNextQueued => &s.paste_next_queued,
-    }
 }
 
 #[cfg(test)]
@@ -361,6 +462,122 @@ mod tests {
                 "{input}"
             );
         }
+    }
+
+    #[test]
+    fn named_keys_and_punctuation_round_trip() {
+        let table = [
+            ("Esc", "Escape", "Esc", "Esc"),
+            ("Tab", "Tab", "Tab", "Tab"),
+            ("Enter", "Enter", "Enter", "Enter"),
+            ("Backspace", "Backspace", "Backspace", "Backspace"),
+            ("Delete", "Delete", "Delete", "Delete"),
+            ("PrintScreen", "PrintScreen", "PrintScreen", "PrintScreen"),
+            ("Up", "ArrowUp", "Up", "↑"),
+            ("Down", "ArrowDown", "Down", "↓"),
+            ("Left", "ArrowLeft", "Left", "←"),
+            ("Right", "ArrowRight", "Right", "→"),
+            ("-", "Minus", "-", "-"),
+            ("=", "Equal", "=", "="),
+            ("[", "BracketLeft", "[", "["),
+            ("]", "BracketRight", "]", "]"),
+            ("\\", "Backslash", "\\", "\\"),
+            (";", "Semicolon", ";", ";"),
+            ("'", "Quote", "'", "'"),
+            ("`", "Backquote", "`", "`"),
+            (".", "Period", ".", "."),
+            ("/", "Slash", "/", "/"),
+        ];
+        for (key, plugin, text, label) in table {
+            let accel = parse(&format!("Ctrl+{key}")).unwrap_or_else(|e| panic!("{key}: {e}"));
+            assert_eq!(plugin_string(&accel), format!("ctrl+{plugin}"), "{key}");
+            assert_eq!(storage_text(&accel), format!("Ctrl+{text}"), "{key}");
+            assert_eq!(
+                display_label(&accel, Platform::MacOs),
+                format!("⌃{label}"),
+                "{key}"
+            );
+            assert_eq!(
+                display_label(&accel, Platform::Windows),
+                format!("Ctrl+{label}"),
+                "{key}"
+            );
+            for platform in [Platform::MacOs, Platform::Windows] {
+                let menu = menu_accelerator(&accel, platform);
+                assert_eq!(menu, format!("Ctrl+{text}"), "{key}");
+                assert_eq!(parse(&menu), Ok(accel), "{key}");
+            }
+        }
+    }
+
+    #[test]
+    fn key_names_are_parsed_in_every_spelling() {
+        let table = [
+            ("Cmd+Escape", KeyCode::Escape),
+            ("Cmd+ESC", KeyCode::Escape),
+            ("Cmd+Return", KeyCode::Enter),
+            ("Cmd+Del", KeyCode::Delete),
+            ("Cmd+ArrowUp", KeyCode::Arrow(ArrowDir::Up)),
+            ("Cmd+arrowdown", KeyCode::Arrow(ArrowDir::Down)),
+            ("Cmd+ArrowLeft", KeyCode::Arrow(ArrowDir::Left)),
+            ("Cmd+ArrowRight", KeyCode::Arrow(ArrowDir::Right)),
+            ("Win+E", KeyCode::Letter('E')),
+        ];
+        for (input, key) in table {
+            let accel = parse(input).unwrap_or_else(|e| panic!("{input}: {e}"));
+            assert_eq!(accel.key, key, "{input}");
+            assert!(accel.modifiers.cmd, "{input}");
+        }
+    }
+
+    #[test]
+    fn storage_text_is_one_spelling_per_combination() {
+        let table = [
+            ("cmd + shift + d", "Cmd+Shift+D"),
+            ("Shift+Super+D", "Cmd+Shift+D"),
+            ("Alt+Cmd+V", "Cmd+Alt+V"),
+            ("option+control+F5", "Ctrl+Alt+F5"),
+            ("Cmd+comma", "Cmd+,"),
+        ];
+        for (input, text) in table {
+            let accel = parse(input).unwrap();
+            assert_eq!(storage_text(&accel), text, "{input}");
+            assert_eq!(parse(text), Ok(accel), "{input}");
+        }
+    }
+
+    #[test]
+    fn only_the_capture_shortcuts_are_registered_now() {
+        for id in ALL_SHORTCUTS {
+            assert_eq!(
+                is_registered_now(id),
+                CAPTURE_SHORTCUTS.contains(&id),
+                "{id:?}"
+            );
+        }
+        assert_eq!(
+            ALL_SHORTCUTS.map(ShortcutId::as_str),
+            [
+                "captureArea",
+                "captureWindow",
+                "captureFull",
+                "recaptureLast",
+                "captureText",
+                "clipboardHistory",
+                "openRecent",
+                "pasteNextQueued",
+            ]
+        );
+    }
+
+    #[test]
+    fn mock_unregister_takes_away_one_combination() {
+        let reg = MockRegistrar::new();
+        register_captures(&reg, &shortcuts(), Platform::MacOs);
+        let area = parse("Cmd+Shift+D").unwrap();
+        assert_eq!(reg.unregister(ShortcutId::CaptureArea, &area), Ok(()));
+        let ids: Vec<ShortcutId> = reg.registered().iter().map(|(id, _)| *id).collect();
+        assert_eq!(ids, CAPTURE_SHORTCUTS[1..]);
     }
 
     #[test]
