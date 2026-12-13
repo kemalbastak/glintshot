@@ -1,18 +1,15 @@
-use glintshot_core::i18n::resolve;
-use glintshot_core::settings::LanguagePref;
+use glintshot_core::i18n::Translator;
 use glintshot_core::tray_model::{MenuItemId, menu_id_string};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::{AppHandle, Runtime};
 
-use crate::i18n;
-
 pub const QUIT_ACCELERATOR: &str = "CmdOrCtrl+Q";
 const QUIT_LABEL_KEY: &str = "tray.quit";
-const QUIT_FALLBACK: &str = "Quit";
+const EDIT_TITLE_KEY: &str = "menu.edit";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AppMenuEntry {
-    Quit,
+    Quit { label: String },
     Undo,
     Redo,
     Cut,
@@ -21,20 +18,23 @@ pub enum AppMenuEntry {
     SelectAll,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AppSubmenu {
-    App,
-    Edit,
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppSubmenu {
+    pub title: String,
+    pub entries: Vec<AppMenuEntry>,
 }
 
-const EDIT_TITLE: &str = "Edit";
-
-pub fn spec() -> Vec<(AppSubmenu, Vec<AppMenuEntry>)> {
-    vec![
-        (AppSubmenu::App, vec![AppMenuEntry::Quit]),
-        (
-            AppSubmenu::Edit,
-            vec![
+pub fn spec(app_name: &str, translator: &Translator) -> [AppSubmenu; 2] {
+    [
+        AppSubmenu {
+            title: app_name.to_owned(),
+            entries: vec![AppMenuEntry::Quit {
+                label: translator.t(QUIT_LABEL_KEY),
+            }],
+        },
+        AppSubmenu {
+            title: translator.t(EDIT_TITLE_KEY),
+            entries: vec![
                 AppMenuEntry::Undo,
                 AppMenuEntry::Redo,
                 AppMenuEntry::Cut,
@@ -42,21 +42,23 @@ pub fn spec() -> Vec<(AppSubmenu, Vec<AppMenuEntry>)> {
                 AppMenuEntry::Paste,
                 AppMenuEntry::SelectAll,
             ],
-        ),
+        },
     ]
 }
 
-pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
+pub fn build<R: Runtime>(app: &AppHandle<R>, translator: &Translator) -> tauri::Result<Menu<R>> {
     let menu = Menu::new(app)?;
-    for (submenu, entries) in spec() {
-        let title = match submenu {
-            AppSubmenu::App => app.package_info().name.clone(),
-            AppSubmenu::Edit => EDIT_TITLE.to_owned(),
-        };
-        let native = Submenu::new(app, title, true)?;
-        for entry in entries {
+    for submenu in spec(&app.package_info().name, translator) {
+        let native = Submenu::new(app, submenu.title, true)?;
+        for entry in submenu.entries {
             match entry {
-                AppMenuEntry::Quit => native.append(&quit_item(app)?)?,
+                AppMenuEntry::Quit { label } => native.append(&MenuItem::with_id(
+                    app,
+                    quit_id(),
+                    label,
+                    true,
+                    Some(QUIT_ACCELERATOR),
+                )?)?,
                 AppMenuEntry::Undo => native.append(&PredefinedMenuItem::undo(app, None)?)?,
                 AppMenuEntry::Redo => native.append(&PredefinedMenuItem::redo(app, None)?)?,
                 AppMenuEntry::Cut => native.append(&PredefinedMenuItem::cut(app, None)?)?,
@@ -76,31 +78,17 @@ pub fn quit_id() -> String {
     menu_id_string(&MenuItemId::Quit)
 }
 
-pub fn quit_label(system_locale: Option<&str>) -> String {
-    match i18n::translator(resolve(&LanguagePref::System, system_locale)) {
-        Ok(translator) => translator.t(QUIT_LABEL_KEY),
-        Err(error) => {
-            tracing::warn!(code = "quit_label_failed", error = %error);
-            QUIT_FALLBACK.to_owned()
-        }
-    }
-}
-
-fn quit_item<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<MenuItem<R>> {
-    MenuItem::with_id(
-        app,
-        quit_id(),
-        quit_label(i18n::system_locale().as_deref()),
-        true,
-        Some(QUIT_ACCELERATOR),
-    )
-}
-
 #[cfg(test)]
 mod tests {
+    use glintshot_core::i18n::Locale;
     use glintshot_core::tray_model::{MenuAction, menu_action, parse_menu_id};
 
     use super::*;
+    use crate::i18n;
+
+    fn menu(locale: Locale) -> [AppSubmenu; 2] {
+        spec("Glintshot", &i18n::translator(locale).unwrap())
+    }
 
     #[test]
     fn the_quit_item_shares_the_id_of_the_tray_quit_and_is_translated() {
@@ -108,24 +96,33 @@ mod tests {
         assert_eq!(id, MenuItemId::Quit);
         assert_eq!(menu_action(&id), MenuAction::Exit);
         assert_eq!(QUIT_ACCELERATOR, "CmdOrCtrl+Q");
-        assert_eq!(quit_label(Some("en-US")), "Quit Glintshot");
-        assert_eq!(quit_label(Some("tr-TR")), "Glintshot'tan çık");
-        assert_eq!(quit_label(None), "Quit Glintshot");
+        for (locale, label) in [
+            (Locale::En, "Quit Glintshot"),
+            (Locale::Tr, "Glintshot'tan çık"),
+        ] {
+            let quit = AppMenuEntry::Quit {
+                label: label.to_owned(),
+            };
+            assert_eq!(menu(locale)[0].entries, [quit]);
+        }
+    }
+
+    #[test]
+    fn edit_menu_title_follows_language() {
+        for (locale, title) in [(Locale::En, "Edit"), (Locale::Tr, "Düzen")] {
+            assert_eq!(
+                menu(locale).map(|submenu| submenu.title),
+                ["Glintshot", title]
+            );
+        }
     }
 
     #[test]
     fn app_menu_has_edit_items_and_no_window_menu() {
-        let spec = spec();
+        let [_, edit] = menu(Locale::En);
         assert_eq!(
-            spec.iter().map(|(submenu, _)| *submenu).collect::<Vec<_>>(),
-            [AppSubmenu::App, AppSubmenu::Edit]
-        );
-        let entries: Vec<AppMenuEntry> =
-            spec.into_iter().flat_map(|(_, entries)| entries).collect();
-        assert_eq!(
-            entries,
+            edit.entries,
             [
-                AppMenuEntry::Quit,
                 AppMenuEntry::Undo,
                 AppMenuEntry::Redo,
                 AppMenuEntry::Cut,

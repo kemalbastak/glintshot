@@ -34,6 +34,12 @@ export type ErrorCode =
   | 'save-target-invalid'
   | 'limit-reached'
   | 'drag-failed'
+  | 'shortcut-needs-modifier'
+  | 'shortcut-duplicate'
+  | 'shortcut-reserved'
+  | 'shortcut-in-use'
+  | 'tool-key-invalid'
+  | 'tool-key-duplicate'
   | 'internal';
 export interface CommandErrorView {
   code: ErrorCode;
@@ -213,7 +219,31 @@ export type SettingsPatchView =
   | { op: 'setFormat'; value: SaveFormat }
   | { op: 'setFilenamePattern'; value: string }
   | { op: 'setLanguage'; value: LanguageChoice }
-  | { op: 'setLaunchAtLogin'; value: boolean };
+  | { op: 'setLaunchAtLogin'; value: boolean }
+  | {
+      op: 'setShortcut';
+      value: { id: ShortcutName; accelerator: string | null; acceptReserved: boolean };
+    }
+  | { op: 'setToolKey'; value: { tool: ToolShortcutName; key: string } }
+  | { op: 'resetShortcuts' }
+  | { op: 'restoreShortcuts'; value: SettingsJsonV1['shortcuts'] }
+  | { op: 'setDefaultColor'; value: string }
+  | { op: 'setStrokeWidth'; value: StrokeLevel }
+  | { op: 'setFontSize'; value: FontSizePt }
+  | { op: 'setArrowStyle'; value: ArrowStyle }
+  | { op: 'setMosaicMode'; value: MosaicMode }
+  | { op: 'setMosaicIntensity'; value: number }
+  | { op: 'setRememberLastTool'; value: boolean }
+  | { op: 'setCloseAfterSave'; value: boolean }
+  | { op: 'setSaveRetina2x'; value: boolean };
+export type FontSizePt = 14 | 18 | 24 | 32;
+export type SettingsTab = 'general' | 'shortcuts' | 'editor';
+export interface SettingsShowTabEvent {
+  tab: SettingsTab;
+}
+export interface ShortcutPressedEvent {
+  id: ShortcutName;
+}
 export interface AppInfoView {
   version: string;
   platform: Platform;
@@ -335,6 +365,7 @@ export interface CommandSpec {
   pin_zoom: { args: { scale: number; anchorX: number; anchorY: number }; result: PinZoomView };
   pin_menu: { args: NoArgs; result: null };
   pin_action: { args: { action: PinAction }; result: null };
+  shortcut_recording: { args: { active: boolean }; result: null };
 }
 export type CommandName = keyof CommandSpec;
 export type CommandArgs = { [K in CommandName]: CommandSpec[K]['args'] };
@@ -352,6 +383,9 @@ export interface EventSpec {
   'permission:changed': PermissionView;
   'editor:save-requested': EditorSaveRequestedEvent;
   'editor:saved': EditorSavedEvent;
+  'tools:changed': ToolDefaultsView;
+  'settings:show-tab': SettingsShowTabEvent;
+  'shortcut:pressed': ShortcutPressedEvent;
 }
 export type EventName = keyof EventSpec;
 export type EventPayload = EventSpec;

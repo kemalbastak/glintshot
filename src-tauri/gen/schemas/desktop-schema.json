@@ -375,6 +375,12 @@
           "markdownDescription": "Enables the settings_update command without any pre-configured scope."
         },
         {
+          "description": "Enables the shortcut_recording command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-shortcut-recording",
+          "markdownDescription": "Enables the shortcut_recording command without any pre-configured scope."
+        },
+        {
           "description": "Enables the toast_action command without any pre-configured scope.",
           "type": "string",
           "const": "allow-toast-action",
@@ -583,6 +589,12 @@
           "type": "string",
           "const": "deny-settings-update",
           "markdownDescription": "Denies the settings_update command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the shortcut_recording command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-shortcut-recording",
+          "markdownDescription": "Denies the shortcut_recording command without any pre-configured scope."
         },
         {
           "description": "Denies the toast_action command without any pre-configured scope.",

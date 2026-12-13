@@ -9,6 +9,7 @@
     "allow-settings-get",
     "allow-settings-update",
     "allow-pick-save-folder",
+    "allow-shortcut-recording",
     "allow-permission-status",
     "allow-open-screen-recording-settings",
     "allow-app-info",

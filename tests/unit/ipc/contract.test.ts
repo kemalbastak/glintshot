@@ -20,10 +20,13 @@ import {
   isQuickCardHideEvent,
   isQuickCardView,
   isSelectionClaimedEvent,
+  isSettingsShowTabEvent,
   isSettingsView,
+  isShortcutPressedEvent,
   isToastHideEvent,
   isToastResultView,
   isToastView,
+  isToolDefaults,
   isToolStateView,
   type Guard,
 } from '../../../src/ipc/guards';
@@ -39,15 +42,28 @@ const PATCH_OPS = [
   'setFilenamePattern',
   'setLanguage',
   'setLaunchAtLogin',
+  'setShortcut',
+  'setToolKey',
+  'resetShortcuts',
+  'restoreShortcuts',
+  'setDefaultColor',
+  'setStrokeWidth',
+  'setFontSize',
+  'setArrowStyle',
+  'setMosaicMode',
+  'setMosaicIntensity',
+  'setRememberLastTool',
+  'setCloseAfterSave',
+  'setSaveRetina2x',
 ] as const satisfies ReadonlyArray<SettingsPatchView['op']>;
 
 const isSettingsPatchView: Guard<SettingsPatchView> = (value): value is SettingsPatchView => {
   if (typeof value !== 'object' || value === null) return false;
   const record = value as Record<string, unknown>;
+  const keys = record.op === 'resetShortcuts' ? ['op'] : ['op', 'value'];
   return (
-    Object.keys(record).length === 2 &&
     (PATCH_OPS as readonly unknown[]).includes(record.op) &&
-    'value' in record
+    JSON.stringify(Object.keys(record).sort()) === JSON.stringify(keys)
   );
 };
 
@@ -70,11 +86,14 @@ const guards: Record<string, Guard<unknown>> = {
   quick_card_view: isQuickCardView,
   selection_claimed_event: isSelectionClaimedEvent,
   settings_patch_view: isSettingsPatchView,
+  settings_show_tab_event: isSettingsShowTabEvent,
   settings_view: isSettingsView,
+  shortcut_pressed_event: isShortcutPressedEvent,
   toast_hide_event: isToastHideEvent,
   toast_result_view: isToastResultView,
   toast_view: isToastView,
   tool_state_view: isToolStateView,
+  tools_changed_event: isToolDefaults,
 };
 
 function fixture(name: string): unknown[] {
@@ -98,24 +117,30 @@ describe('Rust DTO contract fixtures', () => {
     for (const sample of samples) expect(guard(sample), JSON.stringify(sample)).toBe(true);
   });
 
-  it('covers all 19 error codes in TS order', () => {
+  it('covers all 25 error codes in TS order', () => {
     const codes = fixture('command_error_view')
-      .slice(0, 19)
+      .slice(0, 25)
       .map((sample) => (sample as { code: ErrorCode }).code);
     expect(codes.every(isErrorCode)).toBe(true);
-    expect(new Set(codes).size).toBe(19);
+    expect(new Set(codes).size).toBe(25);
     expect(codes.slice(14)).toEqual([
       'image-invalid',
       'save-target-invalid',
       'limit-reached',
       'drag-failed',
+      'shortcut-needs-modifier',
+      'shortcut-duplicate',
+      'shortcut-reserved',
+      'shortcut-in-use',
+      'tool-key-invalid',
+      'tool-key-duplicate',
       'internal',
     ]);
   });
 
   it('covers every settings patch op', () => {
     const ops = fixture('settings_patch_view').map((sample) => (sample as { op: string }).op);
-    expect(ops).toEqual([...PATCH_OPS]);
+    expect([...new Set(ops)]).toEqual([...PATCH_OPS]);
   });
 
   it('rejects a fixture with an extra field', () => {

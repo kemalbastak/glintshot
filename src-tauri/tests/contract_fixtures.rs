@@ -6,8 +6,9 @@ use glintshot_app::dto::{
     EditorExportMetaView, EditorExportView, EditorSaveRequestedEvent, EditorSavedEvent, EditorView,
     FinishActionView, FinishMetaView, FinishOutcomeView, FinishSourceView, FrameMetaView,
     MonitorView, PermissionView, PinView, PinZoomView, PixelRectView, QuickCardHideEvent,
-    QuickCardView, SelectionClaimedEvent, SettingsPatchView, SettingsView, ToastHideEvent,
-    ToastResultView, ToastView, ToolDefaultsView, ToolStateView, overlay_mode_name, windows_on,
+    QuickCardView, SelectionClaimedEvent, SettingsPatchView, SettingsView, ShortcutPressedEvent,
+    ShowTabEvent, ToastHideEvent, ToastResultView, ToastView, ToolDefaultsView, ToolStateView,
+    overlay_mode_name, windows_on,
 };
 use glintshot_app::error::{CommandError, ErrorCode};
 use glintshot_core::capture::CaptureId;
@@ -21,14 +22,21 @@ use glintshot_core::capture::window_list::WindowTarget;
 use glintshot_core::editor::{EditorExportAction, EditorExportMeta, parse_editor_export};
 use glintshot_core::geometry::{MonitorId, PhysRect};
 use glintshot_core::i18n::Locale;
-use glintshot_core::settings::{Platform, Settings};
+use glintshot_core::image_ops::ImageFormat;
+use glintshot_core::settings::{
+    ArrowStyle, LanguagePref, MosaicMode, Platform, Settings, SettingsPatch, Shortcuts,
+    StrokeWidth, encode,
+};
+use glintshot_core::shortcut::rules::{ALL_TOOL_KEYS, ToolKey};
+use glintshot_core::shortcut::{ALL_SHORTCUTS, ShortcutId};
 use glintshot_core::shots::ShotId;
 use glintshot_core::system::{AutostartError, PermissionState};
+use glintshot_core::tray_model::SettingsTab;
 use glintshot_core::ui_port::{ToastAction, ToastId, ToastSpec};
 use serde::Serialize;
 use serde_json::{Value, json};
 
-const TS_ERROR_CODES: [&str; 19] = [
+const TS_ERROR_CODES: [&str; 25] = [
     "invalid-input",
     "not-found",
     "capture-inactive",
@@ -47,6 +55,12 @@ const TS_ERROR_CODES: [&str; 19] = [
     "save-target-invalid",
     "limit-reached",
     "drag-failed",
+    "shortcut-needs-modifier",
+    "shortcut-duplicate",
+    "shortcut-reserved",
+    "shortcut-in-use",
+    "tool-key-invalid",
+    "tool-key-duplicate",
     "internal",
 ];
 
@@ -353,10 +367,48 @@ fn fixtures() -> BTreeMap<&'static str, Value> {
                 {"op": "setFormat", "value": "webp"},
                 {"op": "setFilenamePattern", "value": "Shot {date} {n}"},
                 {"op": "setLanguage", "value": "tr"},
-                {"op": "setLaunchAtLogin", "value": false}
+                {"op": "setLaunchAtLogin", "value": false},
+                {"op": "setShortcut", "value": {"id": "captureArea", "accelerator": "Cmd+Shift+X", "acceptReserved": false}},
+                {"op": "setShortcut", "value": {"id": "openRecent", "accelerator": null, "acceptReserved": true}},
+                {"op": "setToolKey", "value": {"tool": "highlight", "key": "7"}},
+                {"op": "resetShortcuts"},
+                {"op": "restoreShortcuts", "value": settings_json()["shortcuts"]},
+                {"op": "setDefaultColor", "value": "#112233"},
+                {"op": "setStrokeWidth", "value": "thick"},
+                {"op": "setFontSize", "value": 32},
+                {"op": "setArrowStyle", "value": "straight"},
+                {"op": "setMosaicMode", "value": "pixelate"},
+                {"op": "setMosaicIntensity", "value": 9},
+                {"op": "setRememberLastTool", "value": false},
+                {"op": "setCloseAfterSave", "value": false},
+                {"op": "setSaveRetina2x", "value": false}
             ]),
         ),
+        (
+            "tools_changed_event",
+            samples(&[ToolDefaultsView::new(&settings, None)]),
+        ),
+        (
+            "settings_show_tab_event",
+            samples(
+                &[
+                    SettingsTab::General,
+                    SettingsTab::Shortcuts,
+                    SettingsTab::Editor,
+                ]
+                .map(|tab| ShowTabEvent { tab: tab.as_str() }),
+            ),
+        ),
+        (
+            "shortcut_pressed_event",
+            samples(&ALL_SHORTCUTS.map(|id| ShortcutPressedEvent { id: id.as_str() })),
+        ),
     ])
+}
+
+#[allow(clippy::unwrap_used)]
+fn settings_json() -> Value {
+    serde_json::from_slice(&encode(&settings()).unwrap()).unwrap()
 }
 
 #[test]
@@ -509,10 +561,88 @@ fn editor_export_meta_view_is_the_core_export_header() {
 
 #[test]
 fn settings_patch_fixture_parses_into_core_patches() {
+    use SettingsPatch::*;
+    let expected = [
+        SetCopyToClipboard(false),
+        SetShowQuickCard(true),
+        SetPlaySound(true),
+        SetFormat(ImageFormat::Webp),
+        SetFilenamePattern("Shot {date} {n}".to_owned()),
+        SetLanguage(LanguagePref::Tag("tr".to_owned())),
+        SetLaunchAtLogin(false),
+        SetShortcut {
+            id: ShortcutId::CaptureArea,
+            accelerator: Some("Cmd+Shift+X".to_owned()),
+            accept_reserved: false,
+        },
+        SetShortcut {
+            id: ShortcutId::OpenRecent,
+            accelerator: None,
+            accept_reserved: true,
+        },
+        SetToolKey {
+            tool: ToolKey::Highlight,
+            key: "7".to_owned(),
+        },
+        ResetShortcuts,
+        RestoreShortcuts(Box::new(Shortcuts::defaults())),
+        SetDefaultColor("#112233".to_owned()),
+        SetStrokeWidth(StrokeWidth::Thick),
+        SetFontSize(32),
+        SetArrowStyle(ArrowStyle::Straight),
+        SetMosaicMode(MosaicMode::Pixelate),
+        SetMosaicIntensity(9),
+        SetRememberLastTool(false),
+        SetCloseAfterSave(false),
+        SetSaveRetina2x(false),
+    ];
     let patches = fixtures().remove("settings_patch_view").unwrap();
-    for patch in patches.as_array().unwrap() {
-        let view: SettingsPatchView = serde_json::from_value(patch.clone()).unwrap();
-        view.into_patch().unwrap();
+    let parsed: Vec<SettingsPatch> = patches
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|patch| {
+            let view: SettingsPatchView = serde_json::from_value(patch.clone()).unwrap();
+            view.into_patch().unwrap()
+        })
+        .collect();
+    assert_eq!(parsed, expected);
+}
+
+#[test]
+fn restored_shortcuts_keep_their_place_and_need_every_key() {
+    let mut value = settings_json()["shortcuts"].clone();
+    let names = ALL_SHORTCUTS.map(ShortcutId::as_str);
+    for (index, name) in names.iter().enumerate() {
+        value[name] = json!({"mac": format!("Ctrl+{index}"), "win": format!("Alt+{index}")});
+    }
+    for (tool, key) in ALL_TOOL_KEYS.into_iter().zip('1'..) {
+        value["tools"][tool.as_str()] = json!(key);
+    }
+    value["later"] = json!({"mac": "Ctrl+9"});
+    value["tools"]["later"] = json!("Z");
+    let parse = |value: &Value| {
+        serde_json::from_value::<SettingsPatchView>(
+            json!({"op": "restoreShortcuts", "value": value}),
+        )
+    };
+    let SettingsPatch::RestoreShortcuts(parsed) = parse(&value).unwrap().into_patch().unwrap()
+    else {
+        panic!("not a restore");
+    };
+    for (index, id) in ALL_SHORTCUTS.into_iter().enumerate() {
+        assert_eq!(parsed.pair(id).mac, Some(format!("Ctrl+{index}")));
+        assert_eq!(parsed.pair(id).win, Some(format!("Alt+{index}")));
+    }
+    for (tool, key) in ALL_TOOL_KEYS.into_iter().zip('1'..) {
+        assert_eq!(parsed.tools.get(tool), key, "{tool:?}");
+    }
+    for path in ["/captureArea", "/openRecent/mac", "/tools", "/tools/image"] {
+        let mut broken = value.clone();
+        let (parent, key) = path.rsplit_once('/').unwrap();
+        let parent = broken.pointer_mut(parent).unwrap();
+        parent.as_object_mut().unwrap().remove(key);
+        assert!(parse(&broken).is_err(), "{path}");
     }
 }
 

@@ -23,6 +23,7 @@ pub const RUST_KEYS: &[&str] = &[
     "time.daysAgo",
     "window.settings",
     "window.onboarding",
+    "menu.edit",
     "dialog.startupFailed.title",
     "dialog.startupFailed.body",
     "dialog.unsaved.title",

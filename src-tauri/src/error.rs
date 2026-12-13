@@ -13,6 +13,8 @@ use glintshot_core::system::AutostartError;
 use glintshot_core::ui_port::UiError;
 use serde::Serialize;
 
+use crate::hotkeys::ShortcutPatchError;
+
 pub const LAUNCH_ERROR_KEY: &str = "settings.general.launchError";
 pub const FOLDER_INVALID_KEY: &str = "settings.general.folderInvalid";
 
@@ -37,11 +39,17 @@ pub enum ErrorCode {
     SaveTargetInvalid,
     LimitReached,
     DragFailed,
+    ShortcutNeedsModifier,
+    ShortcutDuplicate,
+    ShortcutReserved,
+    ShortcutInUse,
+    ToolKeyInvalid,
+    ToolKeyDuplicate,
     Internal,
 }
 
 impl ErrorCode {
-    pub const ALL: [ErrorCode; 19] = [
+    pub const ALL: [ErrorCode; 25] = [
         Self::InvalidInput,
         Self::NotFound,
         Self::CaptureInactive,
@@ -60,6 +68,12 @@ impl ErrorCode {
         Self::SaveTargetInvalid,
         Self::LimitReached,
         Self::DragFailed,
+        Self::ShortcutNeedsModifier,
+        Self::ShortcutDuplicate,
+        Self::ShortcutReserved,
+        Self::ShortcutInUse,
+        Self::ToolKeyInvalid,
+        Self::ToolKeyDuplicate,
         Self::Internal,
     ];
 
@@ -83,6 +97,12 @@ impl ErrorCode {
             Self::SaveTargetInvalid => "error.save-target-invalid",
             Self::LimitReached => "error.limit-reached",
             Self::DragFailed => "error.drag-failed",
+            Self::ShortcutNeedsModifier => "error.shortcut-needs-modifier",
+            Self::ShortcutDuplicate => "error.shortcut-duplicate",
+            Self::ShortcutReserved => "error.shortcut-reserved",
+            Self::ShortcutInUse => "error.shortcut-in-use",
+            Self::ToolKeyInvalid => "error.tool-key-invalid",
+            Self::ToolKeyDuplicate => "error.tool-key-duplicate",
             Self::Internal => "error.internal",
         }
     }
@@ -155,7 +175,37 @@ impl From<SettingsError> for CommandError {
     fn from(error: SettingsError) -> Self {
         match error {
             SettingsError::Invalid { .. } => Self::new(ErrorCode::SettingsInvalid),
+            SettingsError::ShortcutNeedsModifier => Self::with_key(
+                ErrorCode::ShortcutNeedsModifier,
+                "shortcuts.error.needsModifier",
+            ),
+            SettingsError::ShortcutDuplicate(id) => {
+                Self::with_key(ErrorCode::ShortcutDuplicate, "shortcuts.error.duplicate")
+                    .with_param("id", id.as_str())
+            }
+            SettingsError::ShortcutReserved => {
+                Self::with_key(ErrorCode::ShortcutReserved, "shortcuts.warning.reserved")
+            }
+            SettingsError::ToolKeyInvalid => {
+                Self::with_key(ErrorCode::ToolKeyInvalid, "shortcuts.error.toolKey")
+            }
+            SettingsError::ToolKeyDuplicate(tool) => {
+                Self::with_key(ErrorCode::ToolKeyDuplicate, "shortcuts.error.toolDuplicate")
+                    .with_param("tool", tool.as_str())
+            }
             other => Self::internal("settings_failed", &other),
+        }
+    }
+}
+
+impl From<ShortcutPatchError> for CommandError {
+    fn from(error: ShortcutPatchError) -> Self {
+        match error {
+            ShortcutPatchError::Settings(error) => Self::from(error),
+            ShortcutPatchError::Change(failed) => {
+                tracing::warn!(code = "shortcut_in_use", shortcut = failed.id.as_str());
+                Self::with_key(ErrorCode::ShortcutInUse, "shortcuts.error.inUse")
+            }
         }
     }
 }

@@ -29,8 +29,10 @@ import type {
   QuickCardView,
   SelectionClaimedEvent,
   SettingsJsonV1,
+  SettingsShowTabEvent,
   SettingsView,
   ShortcutPairJson,
+  ShortcutPressedEvent,
   ToastActionView,
   ToastHideEvent,
   ToastKey,
@@ -108,7 +110,7 @@ const isPositive: Guard<number> = (value): value is number =>
 const isUint = intIn(0, Number.MAX_SAFE_INTEGER);
 const isPixelCount = intIn(1, Number.MAX_SAFE_INTEGER);
 const isHexColor = matching(/^#[0-9A-Fa-f]{6}$/);
-const isToolKey = matching(/^[A-Z]$/);
+const isToolKey = matching(/^[0-9A-Z]$/);
 
 const isStringMap: Guard<Record<string, string>> = (value): value is Record<string, string> =>
   isRecord(value) && Object.values(value).every(isString);
@@ -132,6 +134,12 @@ export const isErrorCode = literal<ErrorCode>(
   'save-target-invalid',
   'limit-reached',
   'drag-failed',
+  'shortcut-needs-modifier',
+  'shortcut-duplicate',
+  'shortcut-reserved',
+  'shortcut-in-use',
+  'tool-key-invalid',
+  'tool-key-duplicate',
   'internal',
 );
 const isLastTool = literal<LastToolId>(
@@ -188,7 +196,7 @@ const isToolKeys = exact<Record<ToolId, string>>({
   image: isToolKey,
   crop: isToolKey,
 });
-const isToolDefaults = exact<ToolDefaultsView>({
+export const isToolDefaults = exact<ToolDefaultsView>({
   tool: nullable(isLastTool),
   color: isHexColor,
   stroke: isStroke,
@@ -415,6 +423,21 @@ export const isSettingsView = exact<SettingsView>({
   permission: isPermissionView,
   launchError: nullable(isCommandErrorView),
 });
+export const isSettingsShowTabEvent = exact<SettingsShowTabEvent>({
+  tab: literal('general', 'shortcuts', 'editor'),
+});
+export const isShortcutPressedEvent = exact<ShortcutPressedEvent>({
+  id: literal(
+    'captureArea',
+    'captureWindow',
+    'captureFull',
+    'recaptureLast',
+    'captureText',
+    'clipboardHistory',
+    'openRecent',
+    'pasteNextQueued',
+  ),
+});
 export const isAppInfoView = exact<AppInfoView>({
   version: isString,
   platform: isPlatform,
@@ -434,6 +457,9 @@ export const eventGuards: { [E in EventName]: Guard<EventPayload[E]> } = {
   'permission:changed': isPermissionView,
   'editor:save-requested': isEditorSaveRequestedEvent,
   'editor:saved': isEditorSavedEvent,
+  'tools:changed': isToolDefaults,
+  'settings:show-tab': isSettingsShowTabEvent,
+  'shortcut:pressed': isShortcutPressedEvent,
 };
 
 export const commandResultGuards: { [K in CommandName]: Guard<CommandResult[K]> } = {
@@ -472,4 +498,5 @@ export const commandResultGuards: { [K in CommandName]: Guard<CommandResult[K]> 
   pin_zoom: isPinZoomView,
   pin_menu: isNull,
   pin_action: isNull,
+  shortcut_recording: isNull,
 };

@@ -24,7 +24,7 @@ use crate::window_manager::{
     ONBOARDING_LABEL, QUICK_CARD_LABEL, SETTINGS_LABEL, WindowShell, overlay_label,
 };
 
-pub const COMMANDS: [&str; 35] = [
+pub const COMMANDS: [&str; 36] = [
     "overlay_ready",
     "overlay_painted",
     "overlay_cancel",
@@ -60,6 +60,7 @@ pub const COMMANDS: [&str; 35] = [
     "pin_zoom",
     "pin_menu",
     "pin_action",
+    "shortcut_recording",
 ];
 
 pub type CommandResult<T> = Result<T, CommandError>;
@@ -198,6 +199,7 @@ pub fn handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + 
         settings::settings_get,
         settings::settings_update,
         settings::pick_save_folder,
+        settings::shortcut_recording,
         permissions::permission_status,
         permissions::request_screen_recording,
         permissions::open_screen_recording_settings,

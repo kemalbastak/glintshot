@@ -1,0 +1,26 @@
+[
+  {
+    "id": "captureArea"
+  },
+  {
+    "id": "captureWindow"
+  },
+  {
+    "id": "captureFull"
+  },
+  {
+    "id": "recaptureLast"
+  },
+  {
+    "id": "captureText"
+  },
+  {
+    "id": "clipboardHistory"
+  },
+  {
+    "id": "openRecent"
+  },
+  {
+    "id": "pasteNextQueued"
+  }
+]

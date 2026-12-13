@@ -10,9 +10,20 @@ import type {
   SettingsView,
 } from '../ipc/types';
 
-type General = SettingsJsonV1['general'];
-
-const USER_OUTCOMES: ReadonlySet<ErrorCode> = new Set(['dialog-cancelled', 'settings-invalid']);
+const USER_OUTCOMES: ReadonlySet<ErrorCode> = new Set([
+  'dialog-cancelled',
+  'settings-invalid',
+  'shortcut-needs-modifier',
+  'shortcut-duplicate',
+  'shortcut-reserved',
+  'shortcut-in-use',
+  'tool-key-invalid',
+  'tool-key-duplicate',
+]);
+const EXPLAINED_IN_PLACE: ReadonlySet<SettingsPatchView['op']> = new Set([
+  'setShortcut',
+  'setToolKey',
+]);
 
 function failure(e: unknown): CommandErrorView {
   const error = toGlintError(e);
@@ -20,39 +31,62 @@ function failure(e: unknown): CommandErrorView {
   return { code: error.code, messageKey: error.messageKey, params: { ...error.params } };
 }
 
-function patchedGeneral(general: General, patch: SettingsPatchView): General {
+function patchedSettings(settings: SettingsJsonV1, patch: SettingsPatchView): SettingsJsonV1 {
+  const { general, editor } = settings;
   const { afterCapture, save } = general;
+  const withGeneral = (change: Partial<SettingsJsonV1['general']>): SettingsJsonV1 => ({
+    ...settings,
+    general: { ...general, ...change },
+  });
+  const withEditor = (change: Partial<SettingsJsonV1['editor']>): SettingsJsonV1 => ({
+    ...settings,
+    editor: { ...editor, ...change },
+  });
   switch (patch.op) {
     case 'setCopyToClipboard':
-      return { ...general, afterCapture: { ...afterCapture, copyToClipboard: patch.value } };
+      return withGeneral({ afterCapture: { ...afterCapture, copyToClipboard: patch.value } });
     case 'setShowQuickCard':
-      return { ...general, afterCapture: { ...afterCapture, showQuickCard: patch.value } };
+      return withGeneral({ afterCapture: { ...afterCapture, showQuickCard: patch.value } });
     case 'setPlaySound':
-      return { ...general, afterCapture: { ...afterCapture, playSound: patch.value } };
+      return withGeneral({ afterCapture: { ...afterCapture, playSound: patch.value } });
     case 'setFormat':
-      return { ...general, save: { ...save, format: patch.value } };
+      return withGeneral({ save: { ...save, format: patch.value } });
     case 'setLanguage':
-      return { ...general, language: patch.value };
+      return withGeneral({ language: patch.value });
     case 'setLaunchAtLogin':
-      return { ...general, launchAtLogin: patch.value };
+      return withGeneral({ launchAtLogin: patch.value });
+    case 'setDefaultColor':
+      return withEditor({ defaultColor: patch.value });
+    case 'setStrokeWidth':
+      return withEditor({ strokeWidth: patch.value });
+    case 'setFontSize':
+      return withEditor({ fontSizePt: patch.value });
+    case 'setArrowStyle':
+      return withEditor({ arrowStyle: patch.value });
+    case 'setMosaicMode':
+      return withEditor({ mosaic: { ...editor.mosaic, mode: patch.value } });
+    case 'setMosaicIntensity':
+      return withEditor({ mosaic: { ...editor.mosaic, intensity: patch.value } });
+    case 'setRememberLastTool':
+      return withEditor({ rememberLastTool: patch.value });
+    case 'setCloseAfterSave':
+      return withEditor({ closeAfterSave: patch.value });
+    case 'setSaveRetina2x':
+      return withEditor({ saveRetina2x: patch.value });
     case 'setFilenamePattern':
-      return general;
+    case 'setShortcut':
+    case 'setToolKey':
+    case 'resetShortcuts':
+    case 'restoreShortcuts':
+      return { ...settings };
   }
-}
-
-function patched(view: SettingsView, patch: SettingsPatchView): SettingsView {
-  const { settings } = view;
-  return {
-    ...view,
-    settings: { ...settings, general: patchedGeneral(settings.general, patch) },
-  };
 }
 
 export const useSettingsStore = defineStore('settings', () => {
   const view = shallowRef<SettingsView | null>(null);
   const error = shallowRef<CommandErrorView | null>(null);
   const patternError = ref(false);
-  let lastApply: Promise<void> = Promise.resolve();
+  let lastApply: Promise<CommandErrorView | null> = Promise.resolve(null);
 
   async function load(): Promise<void> {
     try {
@@ -63,15 +97,16 @@ export const useSettingsStore = defineStore('settings', () => {
     }
   }
 
-  async function persist(patch: SettingsPatchView): Promise<void> {
+  async function persist(patch: SettingsPatchView): Promise<CommandErrorView | null> {
     const previous = view.value;
-    if (!previous) return;
-    const optimistic = patched(previous, patch);
+    if (!previous) return null;
+    const optimistic = { ...previous, settings: patchedSettings(previous.settings, patch) };
     view.value = optimistic;
     try {
       view.value = await invokeCommand('settings_update', { patch });
       error.value = null;
       if (patch.op === 'setFilenamePattern') patternError.value = false;
+      return null;
     } catch (e) {
       if (view.value?.settings === optimistic.settings) {
         view.value = { ...view.value, settings: previous.settings };
@@ -79,13 +114,14 @@ export const useSettingsStore = defineStore('settings', () => {
       const cause = failure(e);
       if (cause.code === 'settings-invalid' && patch.op === 'setFilenamePattern') {
         patternError.value = true;
-      } else {
+      } else if (!EXPLAINED_IN_PLACE.has(patch.op)) {
         error.value = cause;
       }
+      return cause;
     }
   }
 
-  function apply(patch: SettingsPatchView): Promise<void> {
+  function apply(patch: SettingsPatchView): Promise<CommandErrorView | null> {
     lastApply = lastApply.then(() => persist(patch));
     return lastApply;
   }

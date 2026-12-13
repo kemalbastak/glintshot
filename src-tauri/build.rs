@@ -34,6 +34,7 @@ const COMMANDS: &[&str] = &[
     "pin_zoom",
     "pin_menu",
     "pin_action",
+    "shortcut_recording",
 ];
 
 fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {

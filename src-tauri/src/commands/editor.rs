@@ -16,7 +16,7 @@ use tauri::{AppHandle, Manager, Runtime, WebviewWindow};
 use super::overlay::{EXPORT_MS_HEADER, META_HEADER, parse_export_ms};
 use super::{Arg, CommandResult, app_state, blocking, require_editor};
 use crate::dialogs::{self, Dialogs};
-use crate::dto::{EditorExportView, EditorView, ToolDefaultsView, platform_name};
+use crate::dto::{EditorExportView, EditorView, platform_name};
 use crate::editor_windows::{self, editor_label};
 use crate::error::{CommandError, ErrorCode};
 
@@ -37,7 +37,6 @@ pub async fn editor_open<R: Runtime>(window: WebviewWindow<R>) -> CommandResult<
         .page_opened(id)
         .ok_or_else(CommandError::not_found)?;
     page.opened.store(true, std::sync::atomic::Ordering::SeqCst);
-    let last_tool = state.app_state.snapshot().last_tool;
     Ok(EditorView {
         editor_id: entry.id.0,
         shot_id: entry.shot.0,
@@ -45,7 +44,7 @@ pub async fn editor_open<R: Runtime>(window: WebviewWindow<R>) -> CommandResult<
         height: entry.size.height,
         scale: entry.scale,
         title: entry.title,
-        tools: ToolDefaultsView::new(&state.settings.get(), last_tool.as_ref()),
+        tools: state.tool_defaults(),
         platform: platform_name(current_platform()),
     })
 }

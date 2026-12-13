@@ -15,12 +15,15 @@ use glintshot_app::commands::overlay::build_finished_shot;
 use glintshot_app::dialogs::Dialogs;
 use glintshot_app::editor_windows::{self, EditorOpened, SavedEvents};
 use glintshot_app::error::ErrorCode;
+use glintshot_app::hotkeys::shortcut_pressed;
 use glintshot_app::paths::AppPaths;
 use glintshot_app::pin_windows;
 use glintshot_app::protocol::serve;
 use glintshot_app::quit::{QuitShell, may_terminate, may_terminate_with, quit_now};
 use glintshot_app::tray;
-use glintshot_app::window_manager::{RescalePin, StillWanted, WindowManager, WindowShell};
+use glintshot_app::window_manager::{
+    RescalePin, StillWanted, WindowManager, WindowShell, on_settings_window_event,
+};
 use glintshot_app::{TestDeps, build_app};
 use glintshot_core::app_state::LastArea;
 use glintshot_core::capture::CaptureId;
@@ -45,12 +48,14 @@ use glintshot_core::pin::{PinEntry, PinId, PinMenuItem};
 use glintshot_core::post_capture::mock::MockSavedSink;
 use glintshot_core::post_capture::{EditorSaved, SavedSink};
 use glintshot_core::settings::Platform;
-use glintshot_core::shortcut::mock::MockRegistrar;
+use glintshot_core::shortcut::ShortcutId;
+use glintshot_core::shortcut::mock::{MockRegistrar, RegistrarCall};
 use glintshot_core::shots::{EditorId, Shot, ShotHolder, ShotId, ShotInit, ShotSource};
 use glintshot_core::system::mock::{
     MockAppInfo, MockAutostart, MockPermissions, MockSound, MockSystemEvents,
 };
 use glintshot_core::system::{Autostart, AutostartError, PermissionState};
+use glintshot_core::tray_model::{MenuEntry, MenuItemId};
 use glintshot_core::ui_port::mock::{MockScheduler, MockUi, UiCall, UiMethod};
 use glintshot_core::ui_port::{ScheduledEvent, ToastAction, UiError, UiPort};
 use glintshot_platform::fs::StdFs;
@@ -254,6 +259,11 @@ impl WindowShell for MockShell {
         Ok(())
     }
 
+    fn rebuild_app_menu(&self) -> Result<(), UiError> {
+        self.record("rebuild_app_menu".to_owned());
+        Ok(())
+    }
+
     fn pick_folder(&self) -> Result<Option<PathBuf>, UiError> {
         self.record("pick_folder".to_owned());
         self.run_picking_event();
@@ -291,6 +301,7 @@ impl WindowShell for MockShell {
 #[derive(Default)]
 struct HookedFs {
     while_reading: Hook,
+    disk_full: AtomicBool,
 }
 
 impl HookedFs {
@@ -321,6 +332,9 @@ impl FsPort for HookedFs {
     }
 
     fn write_atomic(&self, path: &Path, bytes: &[u8]) -> Result<(), FsError> {
+        if self.disk_full.load(Ordering::SeqCst) {
+            return Err(FsError::NoSpace);
+        }
         StdFs.write_atomic(path, bytes)
     }
 
@@ -366,6 +380,7 @@ struct Harness {
     drag: Arc<MockDragSource>,
     permissions: Arc<MockPermissions>,
     autostart: Arc<MockAutostart>,
+    registrar: Arc<MockRegistrar>,
     clipboard: Arc<MockClipboard>,
     scheduler: Arc<MockScheduler>,
     dir: tempfile::TempDir,
@@ -410,6 +425,7 @@ fn harness_seeded(
     let scheduler = Arc::new(MockScheduler::new());
     let saved = Arc::new(MockSavedSink::default());
     let drag = Arc::new(MockDragSource::default());
+    let registrar = Arc::new(MockRegistrar::new());
     let state = assemble_state(StateParts {
         services: PlatformServices {
             capturer: Arc::new(MockCapturer::new(layout)),
@@ -426,7 +442,7 @@ fn harness_seeded(
         saved: saved.clone(),
         drag: drag.clone(),
         scheduler: scheduler.clone(),
-        registrar: Arc::new(MockRegistrar::new()),
+        registrar: registrar.clone(),
         autostart: autostart.clone(),
         enrich_layout: Arc::new(|_| {}),
         paths,
@@ -462,6 +478,7 @@ fn harness_seeded(
         drag,
         permissions,
         autostart,
+        registrar,
         clipboard,
         scheduler,
         dir,
@@ -774,6 +791,7 @@ fn capability_acl_scopes_commands_per_window_label() {
                 "pick_save_folder",
                 "permission_status",
                 "open_screen_recording_settings",
+                "shortcut_recording",
             ],
         ),
         (
@@ -823,7 +841,7 @@ fn capability_acl_scopes_commands_per_window_label() {
 #[test]
 fn every_design_command_is_registered() {
     let h = harness(PermissionState::Granted);
-    assert_eq!(COMMANDS.len(), 35);
+    assert_eq!(COMMANDS.len(), 36);
     for cmd in COMMANDS {
         let error = h.invoke("rogue", cmd, json!({})).unwrap_err();
         assert_eq!(error["code"], json!("invalid-input"), "{cmd}: {error}");
@@ -1169,6 +1187,103 @@ fn invalid_inputs_table_per_command() {
             "onboarding",
             "settings_update",
             json!({"patch": {"op": "setPlaySound", "value": true}}),
+            "invalid-input",
+        ),
+        (
+            "settings",
+            "settings_update",
+            json!({"patch": {"op": "setShortcut", "value": {"id": "captureMoon", "accelerator": "Cmd+Shift+X", "acceptReserved": false}}}),
+            "invalid-input",
+        ),
+        (
+            "settings",
+            "settings_update",
+            json!({"patch": {"op": "setShortcut", "value": {"id": "captureArea", "acceptReserved": false}}}),
+            "invalid-input",
+        ),
+        (
+            "settings",
+            "settings_update",
+            json!({"patch": {"op": "setShortcut", "value": {"id": "captureArea", "accelerator": null, "acceptReserved": false, "x": 1}}}),
+            "invalid-input",
+        ),
+        (
+            "settings",
+            "settings_update",
+            json!({"patch": {"op": "setShortcut", "value": {"id": "captureArea", "accelerator": "Cmd+Hyper", "acceptReserved": false}}}),
+            "settings-invalid",
+        ),
+        (
+            "settings",
+            "settings_update",
+            json!({"patch": {"op": "setToolKey", "value": {"tool": "highlighter", "key": "Q"}}}),
+            "invalid-input",
+        ),
+        (
+            "settings",
+            "settings_update",
+            json!({"patch": {"op": "restoreShortcuts", "value": {}}}),
+            "invalid-input",
+        ),
+        (
+            "settings",
+            "settings_update",
+            json!({"patch": {"op": "setDefaultColor", "value": "#12345"}}),
+            "settings-invalid",
+        ),
+        (
+            "settings",
+            "settings_update",
+            json!({"patch": {"op": "setStrokeWidth", "value": "huge"}}),
+            "invalid-input",
+        ),
+        (
+            "settings",
+            "settings_update",
+            json!({"patch": {"op": "setFontSize", "value": 15}}),
+            "settings-invalid",
+        ),
+        (
+            "settings",
+            "settings_update",
+            json!({"patch": {"op": "setFontSize", "value": 300}}),
+            "invalid-input",
+        ),
+        (
+            "settings",
+            "settings_update",
+            json!({"patch": {"op": "setArrowStyle", "value": "wavy"}}),
+            "invalid-input",
+        ),
+        (
+            "settings",
+            "settings_update",
+            json!({"patch": {"op": "setMosaicMode", "value": "smear"}}),
+            "invalid-input",
+        ),
+        (
+            "settings",
+            "settings_update",
+            json!({"patch": {"op": "setMosaicIntensity", "value": 11}}),
+            "settings-invalid",
+        ),
+        (
+            "settings",
+            "settings_update",
+            json!({"patch": {"op": "setMosaicIntensity", "value": 2.5}}),
+            "invalid-input",
+        ),
+        ("settings", "shortcut_recording", json!({}), "invalid-input"),
+        (
+            "settings",
+            "shortcut_recording",
+            json!({"active": 1}),
+            "invalid-input",
+        ),
+        (
+            "editor-1",
+            "shortcut_recording",
+            json!({"active": true}),
             "invalid-input",
         ),
         ("quick-card", "pick_save_folder", json!({}), "invalid-input"),
@@ -2395,6 +2510,350 @@ fn autostart_failure_reverts() {
     assert_eq!(h.autostart.is_enabled(), Ok(false));
 }
 
+impl Harness {
+    fn patch(&self, patch: Value) -> Result<Value, Value> {
+        self.invoke("settings", "settings_update", json!({ "patch": patch }))
+    }
+
+    fn set_shortcut(
+        &self,
+        id: &str,
+        accelerator: Option<&str>,
+        accept: bool,
+    ) -> Result<Value, Value> {
+        let value = json!({"id": id, "accelerator": accelerator, "acceptReserved": accept});
+        self.patch(json!({"op": "setShortcut", "value": value}))
+    }
+
+    fn stored_settings(&self) -> Value {
+        let text = std::fs::read_to_string(self.dir.path().join("data/settings.json")).unwrap();
+        serde_json::from_str(&text).unwrap()
+    }
+
+    fn tray_accelerator(&self, id: MenuItemId) -> Option<String> {
+        tray::menu_model(&self.state(), "0.1.0".to_owned())
+            .into_iter()
+            .find_map(|entry| match entry {
+                MenuEntry::Item {
+                    id: row,
+                    accelerator,
+                    ..
+                } if row == id => Some(accelerator),
+                _ => None,
+            })
+            .unwrap()
+    }
+}
+
+#[test]
+fn failed_persist_leaves_autostart_untouched() {
+    let h = harness(PermissionState::Granted);
+    h.autostart.set_enabled(true).unwrap();
+    let changes = h.events("settings:changed");
+    h.fs.disk_full.store(true, Ordering::SeqCst);
+    let error = h.patch(json!({"op": "setLaunchAtLogin", "value": false}));
+    assert_eq!(code(error), "internal");
+    assert_eq!(h.autostart.is_enabled(), Ok(true));
+    assert!(h.state().settings.get().general.launch_at_login);
+    assert_eq!(*h.state().flags.launch_error.lock().unwrap(), None);
+    assert!(changes.lock().unwrap().is_empty());
+}
+
+#[test]
+fn failed_autostart_restores_setting() {
+    let h = harness(PermissionState::Granted);
+    for on in [true, false] {
+        h.patch(json!({"op": "setLaunchAtLogin", "value": on}))
+            .unwrap();
+        h.autostart.set_fail(true);
+        let error = h.patch(json!({"op": "setLaunchAtLogin", "value": !on}));
+        assert_eq!(code(error), "autostart-failed");
+        assert_eq!(h.state().settings.get().general.launch_at_login, on);
+        assert_eq!(
+            h.stored_settings()["general"]["launchAtLogin"],
+            json!(on),
+            "the old value is on disk again"
+        );
+        h.autostart.set_fail(false);
+        assert_eq!(h.autostart.is_enabled(), Ok(on));
+    }
+}
+
+#[test]
+fn a_recorded_shortcut_reaches_the_system_the_file_the_tray_and_the_windows() {
+    let h = harness(PermissionState::Granted);
+    let changes = h.events("settings:changed");
+    let view = h
+        .set_shortcut("captureArea", Some("shift+cmd+x"), false)
+        .unwrap();
+    assert_eq!(
+        h.registrar.calls(),
+        [
+            RegistrarCall::Unregister(ShortcutId::CaptureArea, "super+shift+KeyD".to_owned()),
+            RegistrarCall::Register(ShortcutId::CaptureArea, "super+shift+KeyX".to_owned()),
+        ]
+    );
+    let stored = json!({"mac": "Cmd+Shift+X", "win": "Ctrl+Shift+D"});
+    assert_eq!(view["settings"]["shortcuts"]["captureArea"], stored);
+    assert_eq!(h.stored_settings()["shortcuts"]["captureArea"], stored);
+    assert_eq!(*changes.lock().unwrap(), [view]);
+    assert_eq!(h.ui.count(UiMethod::RefreshTray), 1);
+    assert_eq!(
+        h.tray_accelerator(MenuItemId::CaptureArea).as_deref(),
+        Some("CmdOrCtrl+Shift+X")
+    );
+
+    let view = h.set_shortcut("captureArea", None, false).unwrap();
+    assert_eq!(
+        view["settings"]["shortcuts"]["captureArea"]["mac"],
+        Value::Null
+    );
+    assert_eq!(
+        h.registrar.calls()[2..],
+        [RegistrarCall::Unregister(
+            ShortcutId::CaptureArea,
+            "super+shift+KeyX".to_owned()
+        )]
+    );
+    assert_eq!(h.tray_accelerator(MenuItemId::CaptureArea), None);
+    assert_eq!(h.ui.count(UiMethod::RefreshTray), 2);
+}
+
+#[test]
+fn a_refused_shortcut_or_tool_key_names_its_reason_and_keeps_the_old_one() {
+    let h = harness(PermissionState::Granted);
+    let before = h.state().settings.get();
+    let changes = h.events("settings:changed");
+    let shortcut = |accelerator| h.set_shortcut("captureArea", Some(accelerator), false);
+    let tool =
+        |key: &str| h.patch(json!({"op": "setToolKey", "value": {"tool": "rect", "key": key}}));
+    h.registrar.set_failing_combos(&["super+shift+KeyX"]);
+    let table = [
+        (
+            shortcut("Shift+D"),
+            json!({"code": "shortcut-needs-modifier", "messageKey": "shortcuts.error.needsModifier", "params": {}}),
+        ),
+        (
+            shortcut("F5"),
+            json!({"code": "shortcut-needs-modifier", "messageKey": "shortcuts.error.needsModifier", "params": {}}),
+        ),
+        (
+            shortcut("Alt+Shift+2"),
+            json!({"code": "shortcut-duplicate", "messageKey": "shortcuts.error.duplicate", "params": {"id": "captureWindow"}}),
+        ),
+        (
+            shortcut("Cmd+Shift+4"),
+            json!({"code": "shortcut-reserved", "messageKey": "shortcuts.warning.reserved", "params": {}}),
+        ),
+        (
+            shortcut("Cmd+Shift+X"),
+            json!({"code": "shortcut-in-use", "messageKey": "shortcuts.error.inUse", "params": {}}),
+        ),
+        (
+            tool("Cmd+R"),
+            json!({"code": "tool-key-invalid", "messageKey": "shortcuts.error.toolKey", "params": {}}),
+        ),
+        (
+            tool("h"),
+            json!({"code": "tool-key-duplicate", "messageKey": "shortcuts.error.toolDuplicate", "params": {"tool": "highlight"}}),
+        ),
+    ];
+    for (result, error) in table {
+        assert_eq!(result, Err(error));
+    }
+    assert_eq!(h.state().settings.get(), before);
+    assert!(changes.lock().unwrap().is_empty());
+    assert!(!h.state().flags.hotkey_failed.any());
+
+    h.set_shortcut("captureArea", Some("Cmd+Shift+4"), true)
+        .unwrap();
+    assert_eq!(
+        h.tray_accelerator(MenuItemId::CaptureArea).as_deref(),
+        Some("CmdOrCtrl+Shift+4")
+    );
+}
+
+#[test]
+fn a_shortcut_that_cannot_be_put_back_shows_the_tray_warning() {
+    let h = harness(PermissionState::Granted);
+    h.registrar
+        .set_failing_combos(&["super+shift+KeyX", "super+shift+KeyD"]);
+    let result = h.set_shortcut("captureArea", Some("Cmd+Shift+X"), false);
+    assert_eq!(code(result), "shortcut-in-use");
+    assert_eq!(h.ui.count(UiMethod::RefreshTray), 1);
+    let warned = tray::menu_model(&h.state(), "0.1.0".to_owned())
+        .iter()
+        .any(|entry| {
+            matches!(
+                entry,
+                MenuEntry::Item {
+                    id: MenuItemId::WarnShortcuts,
+                    ..
+                }
+            )
+        });
+    assert!(warned);
+}
+
+#[test]
+fn reset_and_undo_register_the_shortcuts_again() {
+    let h = harness(PermissionState::Granted);
+    h.set_shortcut("captureArea", Some("Cmd+Shift+X"), false)
+        .unwrap();
+    let changed = h
+        .patch(json!({"op": "setToolKey", "value": {"tool": "rect", "key": "q"}}))
+        .unwrap();
+    let previous = changed["settings"]["shortcuts"].clone();
+    assert_eq!(previous["tools"]["rect"], json!("Q"));
+    h.registrar.clear_calls();
+
+    let view = h.patch(json!({"op": "resetShortcuts"})).unwrap();
+    assert_eq!(
+        h.state().settings.get().shortcuts,
+        glintshot_core::settings::Shortcuts::defaults()
+    );
+    assert_eq!(view["settings"]["shortcuts"]["tools"]["rect"], json!("R"));
+    assert_eq!(h.registrar.calls().len(), 5);
+    assert_eq!(h.registrar.registered().len(), 4);
+
+    let view = h
+        .patch(json!({"op": "restoreShortcuts", "value": previous}))
+        .unwrap();
+    assert_eq!(view["settings"]["shortcuts"], previous);
+    assert_eq!(h.registrar.registered().len(), 4);
+    assert_eq!(h.ui.count(UiMethod::RefreshTray), 3);
+}
+
+#[test]
+fn settings_change_reaches_two_windows() {
+    let h = harness(PermissionState::Granted);
+    let seen = ["settings", "editor-1"].map(|label| h.window_events(label, "settings:changed"));
+    let view = h
+        .patch(json!({"op": "setCloseAfterSave", "value": false}))
+        .unwrap();
+    assert_eq!(view["settings"]["editor"]["closeAfterSave"], json!(false));
+    for events in seen {
+        assert_eq!(*events.lock().unwrap(), std::slice::from_ref(&view));
+    }
+}
+
+#[test]
+fn changed_tool_defaults_reach_every_overlay_and_editor_only() {
+    let h = harness(PermissionState::Granted);
+    let drawing = ["overlay-1", "overlay-2", "editor-1", "editor-2"];
+    let seen = drawing.map(|label| h.window_events(label, "tools:changed"));
+    let other = ["settings", "quick-card", "onboarding", "pin-1", "rogue"]
+        .map(|label| h.window_events(label, "tools:changed"));
+    h.patch(json!({"op": "setToolKey", "value": {"tool": "rect", "key": "q"}}))
+        .unwrap();
+    h.patch(json!({"op": "setFontSize", "value": 32})).unwrap();
+    h.patch(json!({"op": "setPlaySound", "value": true}))
+        .unwrap();
+    h.patch(json!({"op": "setFontSize", "value": 32})).unwrap();
+    h.patch(json!({"op": "resetShortcuts"})).unwrap();
+    for events in seen {
+        let events = events.lock().unwrap();
+        let read: Vec<(Value, Value)> = events
+            .iter()
+            .map(|event| {
+                (
+                    event["toolKeys"]["rect"].clone(),
+                    event["fontSizePt"].clone(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            read,
+            [
+                (json!("Q"), json!(18)),
+                (json!("Q"), json!(32)),
+                (json!("R"), json!(32)),
+            ]
+        );
+    }
+    for events in other {
+        assert!(events.lock().unwrap().is_empty());
+    }
+}
+
+#[test]
+fn a_shortcut_pressed_while_recording_goes_to_the_settings_page() {
+    let h = harness(PermissionState::Granted);
+    let pressed = h.window_events("settings", "shortcut:pressed");
+    let elsewhere = h.window_events("overlay-1", "shortcut:pressed");
+    let record = |active: bool| {
+        assert_eq!(
+            h.invoke("settings", "shortcut_recording", json!({"active": active})),
+            Ok(Value::Null)
+        );
+    };
+    let recording = || h.state().flags.shortcut_recording.load(Ordering::SeqCst);
+    record(true);
+    for id in [ShortcutId::CaptureArea, ShortcutId::CaptureWindow] {
+        shortcut_pressed(h.app.handle(), id);
+    }
+    assert_eq!(
+        *pressed.lock().unwrap(),
+        [json!({"id": "captureArea"}), json!({"id": "captureWindow"})]
+    );
+    assert!(elsewhere.lock().unwrap().is_empty());
+    assert_eq!(h.ui.count(UiMethod::PresentOverlays), 0);
+
+    record(false);
+    assert!(!recording());
+    record(true);
+    h.invoke("settings", "settings_get", json!({})).unwrap();
+    assert!(!recording(), "a loaded page is not recording");
+
+    shortcut_pressed(h.app.handle(), ShortcutId::CaptureArea);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while h.ui.count(UiMethod::PresentOverlays) == 0 && Instant::now() < deadline {
+        std::thread::yield_now();
+    }
+    assert_eq!(h.ui.count(UiMethod::PresentOverlays), 1);
+    assert_eq!(pressed.lock().unwrap().len(), 2);
+}
+
+#[test]
+fn the_shortcuts_work_again_once_the_settings_window_is_left() {
+    let h = harness(PermissionState::Granted);
+    let recording = &h.state().flags.shortcut_recording;
+    for (event, left) in [
+        (WindowEvent::Focused(true), false),
+        (WindowEvent::Focused(false), true),
+        (WindowEvent::Destroyed, true),
+    ] {
+        recording.store(true, Ordering::SeqCst);
+        on_settings_window_event(h.app.handle(), &event);
+        assert_eq!(recording.load(Ordering::SeqCst), !left, "{event:?}");
+    }
+}
+
+#[test]
+fn close_after_save_decides_whether_a_saved_editor_closes() {
+    let h = harness(PermissionState::Granted);
+    h.pictures();
+    let id = h.dirty_editor(5);
+    for (revision, close_after_save, then_close, close) in [
+        (1, false, false, false),
+        (2, false, true, true),
+        (3, true, false, true),
+        (4, true, true, true),
+    ] {
+        h.patch(json!({"op": "setCloseAfterSave", "value": close_after_save}))
+            .unwrap();
+        assert!(h.state().editors.set_dirty(id, revision, true));
+        let mut meta = export_meta("save", revision);
+        meta["thenClose"] = json!(then_close);
+        let saved = h.export("editor-1", Some(meta), vec![3; 8]).unwrap();
+        assert_eq!(
+            saved["close"],
+            json!(close),
+            "closeAfterSave {close_after_save}, thenClose {then_close}"
+        );
+    }
+}
+
 #[test]
 fn set_language_swaps_translator_retitles_and_rebuilds_tray() {
     let h = harness(PermissionState::Granted);
@@ -2410,7 +2869,7 @@ fn set_language_swaps_translator_retitles_and_rebuilds_tray() {
     assert_eq!(view["settings"]["general"]["language"], json!("tr"));
     assert_eq!(h.state().translator.read().unwrap().locale(), Locale::Tr);
     assert_eq!(*changes.lock().unwrap(), [view]);
-    assert_eq!(h.shell.calls(), ["retitle"]);
+    assert_eq!(h.shell.calls(), ["retitle", "rebuild_app_menu"]);
     assert_eq!(h.ui.count(UiMethod::RefreshTray), 1);
     let info = h.invoke("overlay-1", "app_info", json!({})).unwrap();
     assert_eq!(info["locale"], json!("tr"));
@@ -2423,7 +2882,7 @@ fn set_language_swaps_translator_retitles_and_rebuilds_tray() {
         json!({"patch": {"op": "setPlaySound", "value": true}}),
     )
     .unwrap();
-    assert_eq!(h.shell.calls(), ["retitle"]);
+    assert_eq!(h.shell.calls(), ["retitle", "rebuild_app_menu"]);
     assert!(h.state().settings.get().general.after_capture.play_sound);
 }
 
@@ -2489,7 +2948,7 @@ fn report_frontend_error_accepts_valid_codes() {
         Ok(Value::Null)
     );
     let flags = &h.state().flags;
-    assert!(!flags.hotkey_failed.load(Ordering::SeqCst));
+    assert!(!flags.hotkey_failed.any());
 }
 
 fn export_meta(action: &str, revision: u64) -> Value {

@@ -57,6 +57,7 @@ const EXPECTED: Record<string, string[]> = {
     'allow-settings-get',
     'allow-settings-update',
     'allow-pick-save-folder',
+    'allow-shortcut-recording',
     'allow-permission-status',
     'allow-open-screen-recording-settings',
   ],
@@ -157,7 +158,7 @@ describe('capabilities', () => {
   });
 
   it('maps every app permission to a build.rs command and every command to a window', () => {
-    expect(buildCommands).toHaveLength(35);
+    expect(buildCommands).toHaveLength(36);
     const granted = new Set(
       capabilities.flatMap((c) => c.permissions).filter((p) => p.startsWith('allow-')),
     );

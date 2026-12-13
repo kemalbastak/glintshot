@@ -27,6 +27,7 @@ pub mod window_manager;
 
 use std::time::Instant;
 
+use glintshot_core::tray_model::SettingsTab;
 use tauri::{Manager, RunEvent, Runtime};
 use tauri_plugin_autostart::MacosLauncher;
 
@@ -59,11 +60,11 @@ pub fn build_app<R: Runtime>(b: tauri::Builder<R>, test: Option<TestDeps>) -> ta
             let started = Instant::now();
             with_plugins(
                 b.plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
-                    window_manager::open_settings_from(app);
+                    window_manager::open_settings_from(app, SettingsTab::General);
                 }))
                 .plugin(tauri_plugin_global_shortcut::Builder::new().build()),
             )
-            .menu(app_menu::build)
+            .enable_macos_default_menu(false)
             .setup(move |app| {
                 if let Err(error) = setup::setup(app, started) {
                     tracing::error!(code = "setup_failed", error = %error);

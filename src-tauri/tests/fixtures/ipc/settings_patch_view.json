@@ -26,5 +26,118 @@
   {
     "op": "setLaunchAtLogin",
     "value": false
+  },
+  {
+    "op": "setShortcut",
+    "value": {
+      "accelerator": "Cmd+Shift+X",
+      "acceptReserved": false,
+      "id": "captureArea"
+    }
+  },
+  {
+    "op": "setShortcut",
+    "value": {
+      "accelerator": null,
+      "acceptReserved": true,
+      "id": "openRecent"
+    }
+  },
+  {
+    "op": "setToolKey",
+    "value": {
+      "key": "7",
+      "tool": "highlight"
+    }
+  },
+  {
+    "op": "resetShortcuts"
+  },
+  {
+    "op": "restoreShortcuts",
+    "value": {
+      "captureArea": {
+        "mac": "Cmd+Shift+D",
+        "win": "Ctrl+Shift+D"
+      },
+      "captureFull": {
+        "mac": "Alt+Shift+3",
+        "win": null
+      },
+      "captureText": {
+        "mac": "Alt+Shift+5",
+        "win": null
+      },
+      "captureWindow": {
+        "mac": "Alt+Shift+2",
+        "win": null
+      },
+      "clipboardHistory": {
+        "mac": "Cmd+Shift+V",
+        "win": "Ctrl+Shift+V"
+      },
+      "openRecent": {
+        "mac": null,
+        "win": null
+      },
+      "pasteNextQueued": {
+        "mac": "Alt+Cmd+V",
+        "win": null
+      },
+      "recaptureLast": {
+        "mac": "Alt+Shift+4",
+        "win": null
+      },
+      "tools": {
+        "arrow": "A",
+        "crop": "C",
+        "ellipse": "E",
+        "highlight": "H",
+        "image": "I",
+        "line": "L",
+        "mosaic": "M",
+        "pen": "P",
+        "rect": "R",
+        "select": "V",
+        "step": "N",
+        "text": "T"
+      }
+    }
+  },
+  {
+    "op": "setDefaultColor",
+    "value": "#112233"
+  },
+  {
+    "op": "setStrokeWidth",
+    "value": "thick"
+  },
+  {
+    "op": "setFontSize",
+    "value": 32
+  },
+  {
+    "op": "setArrowStyle",
+    "value": "straight"
+  },
+  {
+    "op": "setMosaicMode",
+    "value": "pixelate"
+  },
+  {
+    "op": "setMosaicIntensity",
+    "value": 9
+  },
+  {
+    "op": "setRememberLastTool",
+    "value": false
+  },
+  {
+    "op": "setCloseAfterSave",
+    "value": false
+  },
+  {
+    "op": "setSaveRetina2x",
+    "value": false
   }
 ]

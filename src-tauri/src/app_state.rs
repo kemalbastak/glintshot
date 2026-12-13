@@ -1,5 +1,6 @@
+use std::collections::BTreeSet;
 use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 
 use glintshot_core::app_state::AppStateStore;
 use glintshot_core::capture::controller::ControllerConfig;
@@ -16,15 +17,16 @@ use glintshot_core::pin::PinRegistry;
 use glintshot_core::post_capture::{PostCaptureDeps, PostCaptureService, SavedSink};
 use glintshot_core::recents::{RecentsError, RecentsStore};
 use glintshot_core::settings::{LoadReport, Platform, Settings, SettingsError, SettingsStore};
-use glintshot_core::shortcut::ShortcutRegistrar;
+use glintshot_core::shortcut::{ShortcutId, ShortcutRegistrar};
 use glintshot_core::shots::ShotStore;
 use glintshot_core::system::{Autostart, AutostartError};
 use glintshot_core::toasts::ToastRegistry;
 use glintshot_core::ui_port::{Scheduler, UiPort};
 use glintshot_platform::{MainThreadRunner, PlatformServices};
 
+use crate::dto::ToolDefaultsView;
 use crate::editor_windows::EditorPages;
-use crate::hotkeys::HotkeyServiceImpl;
+use crate::hotkeys::{HotkeyServiceImpl, LiveShortcuts, ShortcutLock};
 use crate::i18n;
 use crate::paths::AppPaths;
 
@@ -44,14 +46,52 @@ pub struct AppState {
     pub platform: PlatformServices,
     pub ui: Arc<dyn UiPort>,
     pub autostart: Arc<dyn Autostart>,
+    pub shortcuts: Arc<LiveShortcuts>,
     pub translator: RwLock<Translator>,
     pub flags: Arc<AppFlags>,
     pub paths: AppPaths,
 }
 
+impl AppState {
+    pub fn tool_defaults(&self) -> ToolDefaultsView {
+        let last = self.app_state.snapshot().last_tool;
+        ToolDefaultsView::new(&self.settings.get(), last.as_ref())
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct FailedShortcuts(Mutex<BTreeSet<&'static str>>);
+
+impl FailedShortcuts {
+    fn ids(&self) -> MutexGuard<'_, BTreeSet<&'static str>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn replace(&self, ids: &[ShortcutId]) {
+        *self.ids() = ids.iter().map(|id| id.as_str()).collect();
+    }
+
+    pub fn add(&self, ids: &[ShortcutId]) {
+        self.ids().extend(ids.iter().map(|id| id.as_str()));
+    }
+
+    pub fn remove(&self, id: ShortcutId) {
+        self.ids().remove(id.as_str());
+    }
+
+    pub fn contains(&self, id: ShortcutId) -> bool {
+        self.ids().contains(id.as_str())
+    }
+
+    pub fn any(&self) -> bool {
+        !self.ids().is_empty()
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct AppFlags {
-    pub hotkey_failed: AtomicBool,
+    pub hotkey_failed: FailedShortcuts,
+    pub shortcut_recording: AtomicBool,
     pub settings_reset_pending: AtomicBool,
     pub image_dialog_open: AtomicBool,
     pub launch_error: Mutex<Option<AutostartError>>,
@@ -161,11 +201,15 @@ pub fn assemble_state(parts: StateParts) -> Result<AppState, SetupError> {
     let frames = Arc::new(FrameCache::new(FrameEncoding::Rgba8));
     let shots = Arc::new(ShotStore::new());
     let toasts = Arc::new(ToastRegistry::new(Arc::clone(&shots)));
-    let hotkeys = Arc::new(HotkeyServiceImpl::new(
+    let shortcuts = Arc::new(LiveShortcuts {
         registrar,
-        Arc::clone(&settings),
+        lock: ShortcutLock::default(),
+        settings: Arc::clone(&settings),
         platform,
-        Arc::clone(&flags),
+        flags: Arc::clone(&flags),
+    });
+    let hotkeys = Arc::new(HotkeyServiceImpl::new(
+        Arc::clone(&shortcuts),
         Arc::clone(&ui),
     ));
     let layout = LayoutCell::new(layout);
@@ -241,6 +285,7 @@ pub fn assemble_state(parts: StateParts) -> Result<AppState, SetupError> {
         platform: services,
         ui,
         autostart,
+        shortcuts,
         translator: RwLock::new(translator),
         flags,
         paths,

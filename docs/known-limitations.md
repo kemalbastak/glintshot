@@ -43,13 +43,6 @@ The product plan says the app has no app menu. Glintshot installs a small hidden
 paste, cut, select all and undo work in text fields. While the Dock icon is visible, because Settings or
 the welcome window is open, the macOS menu bar shows `Glintshot` and `Edit`.
 
-### L-MENU-EDIT — The Edit menu title is not translated
-
-Target: not scheduled
-
-The menu is built before the language is known, so its title stays `Edit` in every language. The
-items inside it are provided by macOS.
-
 ## Capture
 
 ### E14.1-3 — Selection across monitors

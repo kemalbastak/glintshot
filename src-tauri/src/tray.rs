@@ -1,5 +1,3 @@
-use std::sync::atomic::Ordering;
-
 use glintshot_core::tray_model::{
     MenuAction, MenuEntry, TrayState, build_menu, menu_action, menu_id_string, parse_menu_id,
 };
@@ -21,7 +19,7 @@ pub fn menu_model(state: &AppState, version: String) -> Vec<MenuEntry> {
     let tray_state = TrayState {
         version,
         platform: current_platform(),
-        hotkey_failed: state.flags.hotkey_failed.load(Ordering::SeqCst),
+        hotkey_failed: state.flags.hotkey_failed.any(),
         screen_recording: state.platform.permissions.screen_recording(),
         recents: state.recents.list(),
     };
@@ -103,7 +101,7 @@ pub fn on_menu<R: Runtime>(app: &AppHandle<R>, id: MenuId) {
     };
     match menu_action(&item) {
         MenuAction::Trigger(mode) => hotkeys::trigger_capture(app, mode),
-        MenuAction::OpenSettings { .. } => window_manager::open_settings_from(app),
+        MenuAction::OpenSettings { tab } => window_manager::open_settings_from(app, tab),
         MenuAction::OpenOnboarding => {
             if let Some(state) = managed_state(app)
                 && let Err(error) = state.ui.open_onboarding()

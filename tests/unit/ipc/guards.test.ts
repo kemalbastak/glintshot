@@ -154,6 +154,9 @@ const validEvents: Record<EventName, unknown> = {
   'permission:changed': permission,
   'editor:save-requested': { thenClose: true },
   'editor:saved': { revision: 12, fileName: 'a.png', clean: false, close: true },
+  'tools:changed': captureBegin.tools,
+  'settings:show-tab': { tab: 'shortcuts' },
+  'shortcut:pressed': { id: 'openRecent' },
 };
 
 const editorView = {
@@ -222,6 +225,7 @@ const validResults: Record<CommandName, unknown> = {
   pin_zoom: { scale: 1.25 },
   pin_menu: null,
   pin_action: null,
+  shortcut_recording: null,
 };
 
 function without(value: Record<string, unknown>, key: string): Record<string, unknown> {
@@ -242,6 +246,29 @@ describe('event guards', () => {
       expect(guard({ ...(payload as object), extra: 1 })).toBe(false);
     },
   );
+
+  it('settings:show-tab and shortcut:pressed accept known names only', () => {
+    const showTab = eventGuards['settings:show-tab'];
+    expect(['general', 'shortcuts', 'editor', 'clipboard'].map((tab) => showTab({ tab }))).toEqual([
+      true,
+      true,
+      true,
+      false,
+    ]);
+    expect(eventGuards['shortcut:pressed']({ id: 'captureMoon' })).toBe(false);
+  });
+
+  it.each([
+    ['Q', true],
+    ['7', true],
+    ['q', false],
+    ['QQ', false],
+    ['', false],
+    ['é', false],
+  ])('tools:changed takes one upper-case letter or digit as a tool key: %j', (rect, valid) => {
+    const tools = { ...captureBegin.tools, toolKeys: { ...toolKeys, rect } };
+    expect(eventGuards['tools:changed'](tools)).toBe(valid);
+  });
 
   it('capture:begin rejects nested drift', () => {
     const guard = eventGuards['capture:begin'];

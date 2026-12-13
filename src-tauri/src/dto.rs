@@ -12,11 +12,15 @@ use glintshot_core::image_ops::ImageFormat;
 use glintshot_core::pin::PinAction;
 use glintshot_core::post_capture::{CardAction, EditorSaved};
 use glintshot_core::settings::{
-    HexColor, LanguagePref, Platform, Settings, SettingsPatch, StrokeWidth, encode,
+    ArrowStyle, HexColor, LanguagePref, MosaicMode, Platform, Settings, SettingsPatch,
+    ShortcutPair, Shortcuts, StrokeWidth, ToolKeys, encode,
 };
+use glintshot_core::shortcut::ShortcutId;
+use glintshot_core::shortcut::rules::ToolKey;
 use glintshot_core::system::{AutostartError, PermissionState};
 use glintshot_core::ui_port::{ToastAction, ToastSpec};
-use serde::{Deserialize, Serialize};
+use serde::de::Error as _;
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::error::{CommandError, ErrorCode};
 
@@ -503,6 +507,150 @@ pub enum SettingsPatchView {
     SetFilenamePattern(String),
     SetLanguage(LanguageView),
     SetLaunchAtLogin(bool),
+    SetShortcut(ShortcutPatchView),
+    SetToolKey(ToolKeyPatchView),
+    ResetShortcuts,
+    RestoreShortcuts(Box<ShortcutsView>),
+    SetDefaultColor(String),
+    SetStrokeWidth(Named<StrokeWidth>),
+    SetFontSize(u8),
+    SetArrowStyle(Named<ArrowStyle>),
+    SetMosaicMode(Named<MosaicMode>),
+    SetMosaicIntensity(u8),
+    SetRememberLastTool(bool),
+    SetCloseAfterSave(bool),
+    SetSaveRetina2x(bool),
+}
+
+pub trait FromName: Sized {
+    fn named(name: &str) -> Option<Self>;
+}
+
+macro_rules! from_name {
+    ($($ty:ty),+) => {
+        $(impl FromName for $ty {
+            fn named(name: &str) -> Option<Self> {
+                Self::from_name(name)
+            }
+        })+
+    };
+}
+
+from_name!(ShortcutId, ToolKey, StrokeWidth, ArrowStyle, MosaicMode);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Named<T>(pub T);
+
+impl<'de, T: FromName> Deserialize<'de> for Named<T> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let name = String::deserialize(deserializer)?;
+        T::named(&name)
+            .map(Self)
+            .ok_or_else(|| D::Error::custom("unknown name"))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ShortcutPatchView {
+    id: Named<ShortcutId>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    accelerator: Option<String>,
+    accept_reserved: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ToolKeyPatchView {
+    tool: Named<ToolKey>,
+    key: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ShortcutPairView {
+    #[serde(deserialize_with = "Option::deserialize")]
+    mac: Option<String>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    win: Option<String>,
+}
+
+impl From<ShortcutPairView> for ShortcutPair {
+    fn from(pair: ShortcutPairView) -> Self {
+        Self {
+            mac: pair.mac,
+            win: pair.win,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ToolKeysView {
+    arrow: char,
+    rect: char,
+    ellipse: char,
+    line: char,
+    pen: char,
+    text: char,
+    mosaic: char,
+    highlight: char,
+    step: char,
+    crop: char,
+    select: char,
+    image: char,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShortcutsView {
+    capture_area: ShortcutPairView,
+    capture_window: ShortcutPairView,
+    capture_full: ShortcutPairView,
+    recapture_last: ShortcutPairView,
+    capture_text: ShortcutPairView,
+    clipboard_history: ShortcutPairView,
+    open_recent: ShortcutPairView,
+    paste_next_queued: ShortcutPairView,
+    tools: ToolKeysView,
+}
+
+impl From<ShortcutsView> for Shortcuts {
+    fn from(view: ShortcutsView) -> Self {
+        let keys = view.tools;
+        Self {
+            capture_area: view.capture_area.into(),
+            capture_window: view.capture_window.into(),
+            capture_full: view.capture_full.into(),
+            recapture_last: view.recapture_last.into(),
+            capture_text: view.capture_text.into(),
+            clipboard_history: view.clipboard_history.into(),
+            open_recent: view.open_recent.into(),
+            paste_next_queued: view.paste_next_queued.into(),
+            tools: ToolKeys {
+                arrow: keys.arrow,
+                rect: keys.rect,
+                ellipse: keys.ellipse,
+                line: keys.line,
+                pen: keys.pen,
+                text: keys.text,
+                mosaic: keys.mosaic,
+                highlight: keys.highlight,
+                step: keys.step,
+                crop: keys.crop,
+                select: keys.select,
+                image: keys.image,
+            },
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ShortcutPressedEvent {
+    pub id: &'static str,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ShowTabEvent {
+    pub tab: &'static str,
 }
 
 impl SettingsPatchView {
@@ -528,6 +676,28 @@ impl SettingsPatchView {
                 LanguageView::Tr => LanguagePref::Tag("tr".to_owned()),
             }),
             Self::SetLaunchAtLogin(on) => SettingsPatch::SetLaunchAtLogin(on),
+            Self::SetShortcut(change) => SettingsPatch::SetShortcut {
+                id: change.id.0,
+                accelerator: change.accelerator,
+                accept_reserved: change.accept_reserved,
+            },
+            Self::SetToolKey(change) => SettingsPatch::SetToolKey {
+                tool: change.tool.0,
+                key: change.key,
+            },
+            Self::ResetShortcuts => SettingsPatch::ResetShortcuts,
+            Self::RestoreShortcuts(all) => {
+                SettingsPatch::RestoreShortcuts(Box::new(Shortcuts::from(*all)))
+            }
+            Self::SetDefaultColor(color) => SettingsPatch::SetDefaultColor(color),
+            Self::SetStrokeWidth(stroke) => SettingsPatch::SetStrokeWidth(stroke.0),
+            Self::SetFontSize(size) => SettingsPatch::SetFontSize(size),
+            Self::SetArrowStyle(style) => SettingsPatch::SetArrowStyle(style.0),
+            Self::SetMosaicMode(mode) => SettingsPatch::SetMosaicMode(mode.0),
+            Self::SetMosaicIntensity(level) => SettingsPatch::SetMosaicIntensity(level),
+            Self::SetRememberLastTool(on) => SettingsPatch::SetRememberLastTool(on),
+            Self::SetCloseAfterSave(on) => SettingsPatch::SetCloseAfterSave(on),
+            Self::SetSaveRetina2x(on) => SettingsPatch::SetSaveRetina2x(on),
         })
     }
 }

@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
 use std::sync::mpsc::channel;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -18,6 +19,7 @@ use glintshot_core::pin::{PinEntry, PinId, PinMenuItem};
 use glintshot_core::quick_card::{CARD_MARGIN, CARD_SIZE, QuickCardView};
 use glintshot_core::settings::{Platform, Settings};
 use glintshot_core::shots::{EditorId, Shot, ShotId};
+use glintshot_core::tray_model::SettingsTab;
 use glintshot_core::ui_port::{ToastId, ToastSpec, UiError, UiPort};
 use glintshot_platform::{MainThreadRunner, current_platform, on_main};
 use tauri::window::Color;
@@ -29,8 +31,8 @@ use tauri_plugin_dialog::{DialogExt, FilePath};
 use crate::card_page::{CardPage, CardPageEvent, CardPageHold, EmptyPage};
 use crate::dto::{
     CaptureBeginEvent, CaptureEndEvent, FrameMetaView, MonitorView, QuickCardHideEvent,
-    ToastHideEvent, ToastView, ToolDefaultsView, close_reason_name, overlay_mode_name,
-    platform_name, windows_on,
+    ShowTabEvent, ToastHideEvent, ToastView, ToolDefaultsView, close_reason_name,
+    overlay_mode_name, platform_name, windows_on,
 };
 use crate::editor_windows::{
     EDITOR_PREFIX, editor_label, editor_window_size, on_close_requested, on_destroyed,
@@ -43,7 +45,7 @@ use crate::pin_windows::{
     NativePins, PIN_TITLE_KEY, PinSurface, pin_id, pin_label, pin_window_config,
 };
 use crate::scheduler::run_blocking;
-use crate::{managed_state, pin_windows, platform, tray};
+use crate::{app_menu, managed_state, pin_windows, platform, tray};
 
 pub const QUICK_CARD_LABEL: &str = "quick-card";
 pub const SETTINGS_LABEL: &str = "settings";
@@ -76,6 +78,7 @@ pub trait WindowShell: Send + Sync {
     fn ensure_overlays(&self, layout: &MonitorLayout) -> Result<(), UiError>;
     fn close_onboarding(&self) -> Result<(), UiError>;
     fn retitle(&self) -> Result<(), UiError>;
+    fn rebuild_app_menu(&self) -> Result<(), UiError>;
     fn pick_folder(&self) -> Result<Option<PathBuf>, UiError>;
     fn pick_image(&self, owner: &str, wanted: StillWanted) -> Result<Option<PathBuf>, UiError>;
     fn drag_pin(&self, id: PinId) -> Result<(), UiError>;
@@ -447,10 +450,7 @@ impl<R: Runtime> WindowManager<R> {
 
     fn tool_defaults(&self) -> ToolDefaultsView {
         match managed_state(&self.app) {
-            Some(state) => {
-                let last = state.app_state.snapshot().last_tool;
-                ToolDefaultsView::new(&state.settings.get(), last.as_ref())
-            }
+            Some(state) => state.tool_defaults(),
             None => {
                 ToolDefaultsView::new(&Settings::defaults(current_platform(), Path::new("")), None)
             }
@@ -631,21 +631,18 @@ impl<R: Runtime> WindowManager<R> {
         self.quick_card().map(|_| ())
     }
 
-    fn open_dock_window(&self, spec: &DockWindow) -> Result<(), UiError> {
+    fn open_dock_window(&self, spec: &DockWindow, url: &str) -> Result<(), UiError> {
         let window = match self.window(spec.label) {
             Some(window) => window,
             None => {
                 let (size, min_size) = spec.fitted(self.primary_work_area());
-                let mut builder = WebviewWindowBuilder::new(
-                    &self.app,
-                    spec.label,
-                    WebviewUrl::App(spec.url.into()),
-                )
-                .title(self.translate(spec.title_key))
-                .inner_size(size.width, size.height)
-                .center()
-                .content_protected(true)
-                .visible(false);
+                let mut builder =
+                    WebviewWindowBuilder::new(&self.app, spec.label, WebviewUrl::App(url.into()))
+                        .title(self.translate(spec.title_key))
+                        .inner_size(size.width, size.height)
+                        .center()
+                        .content_protected(true)
+                        .visible(false);
                 if let Some(min) = min_size {
                     builder = builder.min_inner_size(min.width, min.height);
                 }
@@ -653,6 +650,9 @@ impl<R: Runtime> WindowManager<R> {
                 let app = self.app.clone();
                 let label = spec.label;
                 window.on_window_event(move |event| {
+                    if label == SETTINGS_LABEL {
+                        on_settings_window_event(&app, event);
+                    }
                     if let WindowEvent::Destroyed = event {
                         sync_dock(&app, label);
                     }
@@ -665,8 +665,19 @@ impl<R: Runtime> WindowManager<R> {
         window.set_focus().map_err(tauri_failed("focus_window"))
     }
 
-    pub fn open_settings(&self) -> Result<(), UiError> {
-        self.open_dock_window(&SETTINGS_WINDOW)
+    pub fn open_settings(&self, tab: SettingsTab) -> Result<(), UiError> {
+        if self.window(SETTINGS_LABEL).is_some() {
+            let event = ShowTabEvent { tab: tab.as_str() };
+            if let Err(error) = emit_to(
+                &self.app,
+                SETTINGS_LABEL,
+                EventName::SettingsShowTab,
+                &event,
+            ) {
+                tracing::warn!(code = "settings_show_tab_failed", error = %error);
+            }
+        }
+        self.open_dock_window(&SETTINGS_WINDOW, &settings_url(tab))
     }
 
     pub fn close_onboarding(&self) -> Result<(), UiError> {
@@ -733,10 +744,30 @@ pub(crate) fn sync_dock<R: Runtime>(app: &AppHandle<R>, closing: &str) {
     platform::set_dock_visible(app, visible);
 }
 
-pub fn open_settings_from<R: Runtime>(app: &AppHandle<R>) {
+fn settings_url(tab: SettingsTab) -> String {
+    match tab {
+        SettingsTab::General => SETTINGS_WINDOW.url.to_owned(),
+        SettingsTab::Shortcuts | SettingsTab::Editor => {
+            format!("{}#{}", SETTINGS_WINDOW.url, tab.as_str())
+        }
+    }
+}
+
+pub fn on_settings_window_event<R: Runtime>(app: &AppHandle<R>, event: &WindowEvent) {
+    if let WindowEvent::Focused(false) | WindowEvent::Destroyed = event
+        && let Some(state) = managed_state(app)
+    {
+        state
+            .flags
+            .shortcut_recording
+            .store(false, Ordering::SeqCst);
+    }
+}
+
+pub fn open_settings_from<R: Runtime>(app: &AppHandle<R>, tab: SettingsTab) {
     let opened = match app.try_state::<Arc<WindowManager<R>>>() {
-        Some(manager) => manager.open_settings(),
-        None => WindowManager::new(app.clone()).open_settings(),
+        Some(manager) => manager.open_settings(tab),
+        None => WindowManager::new(app.clone()).open_settings(tab),
     };
     if let Err(error) = opened {
         tracing::warn!(code = "open_settings_failed", error = %error);
@@ -870,7 +901,7 @@ impl<R: Runtime> UiPort for WindowManager<R> {
     }
 
     fn open_onboarding(&self) -> Result<(), UiError> {
-        self.open_dock_window(&ONBOARDING_WINDOW)
+        self.open_dock_window(&ONBOARDING_WINDOW, ONBOARDING_WINDOW.url)
     }
 
     fn show_quick_card(&self, view: &QuickCardView, monitor: &MonitorInfo) -> Result<(), UiError> {
@@ -1070,6 +1101,21 @@ impl<R: Runtime> WindowShell for WindowManager<R> {
         Ok(())
     }
 
+    fn rebuild_app_menu(&self) -> Result<(), UiError> {
+        let Some(state) = managed_state(&self.app) else {
+            return Ok(());
+        };
+        let translator = state
+            .translator
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        app_menu::build(&self.app, &translator)
+            .and_then(|menu| self.app.set_menu(menu))
+            .map(|_| ())
+            .map_err(tauri_failed("app_menu"))
+    }
+
     fn pick_folder(&self) -> Result<Option<PathBuf>, UiError> {
         let _hold = self.hold_quick_card();
         platform::activate_app(&self.app)?;
@@ -1123,13 +1169,27 @@ impl<R: Runtime> WindowShell for WindowManager<R> {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::AtomicBool;
 
     use glintshot_core::capture::mock::{layout_of, monitor};
     use glintshot_platform::QueuedRunner;
     use glintshot_platform::main_thread::MainJob;
 
     use super::*;
+
+    #[test]
+    fn a_new_settings_window_opens_on_the_wanted_tab() {
+        for (tab, url) in [
+            (SettingsTab::General, "windows/settings/index.html"),
+            (
+                SettingsTab::Shortcuts,
+                "windows/settings/index.html#shortcuts",
+            ),
+            (SettingsTab::Editor, "windows/settings/index.html#editor"),
+        ] {
+            assert_eq!(settings_url(tab), url);
+        }
+    }
 
     #[test]
     fn overlay_labels_carry_the_monitor_id() {

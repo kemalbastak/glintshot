@@ -90,6 +90,36 @@
     "params": {}
   },
   {
+    "code": "shortcut-needs-modifier",
+    "messageKey": "error.shortcut-needs-modifier",
+    "params": {}
+  },
+  {
+    "code": "shortcut-duplicate",
+    "messageKey": "error.shortcut-duplicate",
+    "params": {}
+  },
+  {
+    "code": "shortcut-reserved",
+    "messageKey": "error.shortcut-reserved",
+    "params": {}
+  },
+  {
+    "code": "shortcut-in-use",
+    "messageKey": "error.shortcut-in-use",
+    "params": {}
+  },
+  {
+    "code": "tool-key-invalid",
+    "messageKey": "error.tool-key-invalid",
+    "params": {}
+  },
+  {
+    "code": "tool-key-duplicate",
+    "messageKey": "error.tool-key-duplicate",
+    "params": {}
+  },
+  {
     "code": "internal",
     "messageKey": "error.internal",
     "params": {}

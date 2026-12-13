@@ -1,20 +1,22 @@
-use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use glintshot_core::capture::controller::{CaptureMode, ControllerEvent};
 use glintshot_core::capture::driver::{CaptureDriver, DriverError, HotkeyService};
-use glintshot_core::settings::{Platform, SettingsStore};
+use glintshot_core::settings::{Platform, Settings, SettingsError, SettingsPatch, SettingsStore};
 use glintshot_core::shortcut::{
     Accelerator, HotkeyError, HotkeyReport, ShortcutId, ShortcutRegistrar, UnavailableReason,
-    capture_mode, plugin_string, register_captures,
+    capture_mode, is_registered_now, parse, plugin_string, register_captures,
 };
 use glintshot_core::ui_port::UiPort;
-use glintshot_platform::current_platform;
 use tauri::{AppHandle, Runtime};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
 use crate::app_state::{AppFlags, AppState};
+use crate::dto::ShortcutPressedEvent;
+use crate::events::{EventName, emit_to};
 use crate::scheduler::run_blocking;
+use crate::window_manager::SETTINGS_LABEL;
 use crate::{managed_state, tray};
 
 pub struct PluginRegistrar<R: Runtime> {
@@ -69,9 +71,17 @@ impl<R: Runtime> ShortcutRegistrar for PluginRegistrar<R> {
 }
 
 pub fn shortcut_pressed<R: Runtime>(app: &AppHandle<R>, id: ShortcutId) {
-    if let Some(mode) = capture_mode(id)
-        && let Some(state) = managed_state(app)
-    {
+    let Some(state) = managed_state(app) else {
+        return;
+    };
+    if state.flags.shortcut_recording.load(Ordering::SeqCst) {
+        let event = ShortcutPressedEvent { id: id.as_str() };
+        if let Err(error) = emit_to(app, SETTINGS_LABEL, EventName::ShortcutPressed, &event) {
+            tracing::warn!(code = "shortcut_pressed_lost", error = %error);
+        }
+        return;
+    }
+    if let Some(mode) = capture_mode(id) {
         let press = state.driver.hotkey_pressed();
         start_capture(&state, move |driver| driver.dispatch_hotkey(press, mode));
     }
@@ -106,33 +116,190 @@ fn start_capture(
     });
 }
 
-pub fn register_with(
-    registrar: &dyn ShortcutRegistrar,
-    settings: &SettingsStore,
-    platform: Platform,
-    flags: &AppFlags,
-) -> HotkeyReport {
-    let report = register_captures(registrar, &settings.get().shortcuts, platform);
-    flags
-        .hotkey_failed
-        .store(report.any_failed(), Ordering::SeqCst);
-    for (id, error) in &report.failed {
-        tracing::warn!(code = "hotkey_unavailable", shortcut = ?id, error = %error);
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ShortcutChange {
+    pub id: ShortcutId,
+    pub from: Option<Accelerator>,
+    pub to: Option<Accelerator>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("shortcut {} could not be changed: {reason}", .id.as_str())]
+pub struct ChangeFailed {
+    pub id: ShortcutId,
+    pub reason: HotkeyError,
+    pub restore_failed: Vec<ShortcutId>,
+}
+
+fn failed_ids(
+    changes: &[ShortcutChange],
+    step: impl Fn(&ShortcutChange) -> Result<(), HotkeyError>,
+) -> Vec<ShortcutId> {
+    changes
+        .iter()
+        .filter_map(|change| {
+            let error = step(change).err()?;
+            tracing::error!(
+                code = "shortcut_restore_failed",
+                shortcut = change.id.as_str(),
+                error = %error
+            );
+            Some(change.id)
+        })
+        .collect()
+}
+
+fn restore(reg: &dyn ShortcutRegistrar, changes: &[ShortcutChange]) -> Vec<ShortcutId> {
+    failed_ids(changes, |change| {
+        change
+            .from
+            .map_or(Ok(()), |accel| reg.register(change.id, &accel))
+    })
+}
+
+fn withdraw(reg: &dyn ShortcutRegistrar, changes: &[ShortcutChange]) -> Vec<ShortcutId> {
+    failed_ids(changes, |change| {
+        change
+            .to
+            .map_or(Ok(()), |accel| reg.unregister(change.id, &accel))
+    })
+}
+
+pub fn apply_changes(
+    reg: &dyn ShortcutRegistrar,
+    changes: &[ShortcutChange],
+) -> Result<(), ChangeFailed> {
+    for (done, change) in changes.iter().enumerate() {
+        if let Some(from) = &change.from
+            && let Err(reason) = reg.unregister(change.id, from)
+        {
+            return Err(ChangeFailed {
+                id: change.id,
+                reason,
+                restore_failed: restore(reg, &changes[..done]),
+            });
+        }
     }
-    report
+    for (done, change) in changes.iter().enumerate() {
+        if let Some(to) = &change.to
+            && let Err(reason) = reg.register(change.id, to)
+        {
+            let mut restore_failed = withdraw(reg, &changes[..done]);
+            restore_failed.extend(restore(reg, changes));
+            return Err(ChangeFailed {
+                id: change.id,
+                reason,
+                restore_failed,
+            });
+        }
+    }
+    Ok(())
+}
+
+pub type ShortcutLock = Arc<Mutex<()>>;
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ShortcutPatchError {
+    #[error(transparent)]
+    Settings(#[from] SettingsError),
+    #[error(transparent)]
+    Change(#[from] ChangeFailed),
+}
+
+pub struct LiveShortcuts {
+    pub registrar: Arc<dyn ShortcutRegistrar>,
+    pub lock: ShortcutLock,
+    pub settings: Arc<SettingsStore>,
+    pub platform: Platform,
+    pub flags: Arc<AppFlags>,
+}
+
+impl LiveShortcuts {
+    fn locked(&self) -> MutexGuard<'_, ()> {
+        self.lock.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn register(&self) -> HotkeyReport {
+        let _guard = self.locked();
+        self.register_stored()
+    }
+
+    pub fn reregister(&self) -> HotkeyReport {
+        let _guard = self.locked();
+        self.replace_all()
+    }
+
+    pub fn patch(&self, patch: SettingsPatch) -> Result<(), ShortcutPatchError> {
+        let _guard = self.locked();
+        if let SettingsPatch::SetShortcut { id, .. } = &patch {
+            let id = *id;
+            return self.set_one(id, patch);
+        }
+        self.settings.apply(patch)?;
+        self.replace_all();
+        Ok(())
+    }
+
+    fn set_one(&self, id: ShortcutId, patch: SettingsPatch) -> Result<(), ShortcutPatchError> {
+        let next = self.settings.preview(patch.clone())?;
+        let change = ShortcutChange {
+            id,
+            from: self.accelerator(&self.settings.get(), id),
+            to: self.accelerator(&next, id),
+        };
+        let unchanged = change.from == change.to && !self.flags.hotkey_failed.contains(id);
+        let changes: &[ShortcutChange] = if is_registered_now(id) && !unchanged {
+            &[change]
+        } else {
+            &[]
+        };
+        let registrar = self.registrar.as_ref();
+        if let Err(failed) = apply_changes(registrar, changes) {
+            self.flags.hotkey_failed.add(&failed.restore_failed);
+            return Err(failed.into());
+        }
+        if let Err(error) = self.settings.apply(patch) {
+            let mut lost = withdraw(registrar, changes);
+            lost.extend(restore(registrar, changes));
+            self.flags.hotkey_failed.add(&lost);
+            return Err(error.into());
+        }
+        self.flags.hotkey_failed.remove(id);
+        Ok(())
+    }
+
+    fn accelerator(&self, settings: &Settings, id: ShortcutId) -> Option<Accelerator> {
+        settings
+            .shortcuts
+            .pair(id)
+            .for_platform(self.platform)
+            .and_then(|raw| parse(raw).ok())
+    }
+
+    fn replace_all(&self) -> HotkeyReport {
+        if let Err(error) = self.registrar.unregister_all() {
+            tracing::warn!(code = "hotkey_unregister_failed", error = %error);
+        }
+        self.register_stored()
+    }
+
+    fn register_stored(&self) -> HotkeyReport {
+        let shortcuts = self.settings.get().shortcuts;
+        let report = register_captures(self.registrar.as_ref(), &shortcuts, self.platform);
+        let failed: Vec<ShortcutId> = report.failed.iter().map(|(id, _)| *id).collect();
+        self.flags.hotkey_failed.replace(&failed);
+        for (id, error) in &report.failed {
+            tracing::warn!(code = "hotkey_unavailable", shortcut = id.as_str(), error = %error);
+        }
+        report
+    }
 }
 
 pub fn register_startup<R: Runtime>(app: &AppHandle<R>) -> HotkeyReport {
     let Some(state) = managed_state(app) else {
         return HotkeyReport::default();
     };
-    let registrar = PluginRegistrar::new(app.clone());
-    let report = register_with(
-        &registrar,
-        &state.settings,
-        current_platform(),
-        &state.flags,
-    );
+    let report = state.shortcuts.register();
     if let Err(error) = tray::rebuild(app) {
         tracing::warn!(code = "tray_rebuild_failed", error = %error);
     }
@@ -140,42 +307,19 @@ pub fn register_startup<R: Runtime>(app: &AppHandle<R>) -> HotkeyReport {
 }
 
 pub struct HotkeyServiceImpl {
-    registrar: Arc<dyn ShortcutRegistrar>,
-    settings: Arc<SettingsStore>,
-    platform: Platform,
-    flags: Arc<AppFlags>,
+    shortcuts: Arc<LiveShortcuts>,
     ui: Arc<dyn UiPort>,
 }
 
 impl HotkeyServiceImpl {
-    pub fn new(
-        registrar: Arc<dyn ShortcutRegistrar>,
-        settings: Arc<SettingsStore>,
-        platform: Platform,
-        flags: Arc<AppFlags>,
-        ui: Arc<dyn UiPort>,
-    ) -> Self {
-        Self {
-            registrar,
-            settings,
-            platform,
-            flags,
-            ui,
-        }
+    pub fn new(shortcuts: Arc<LiveShortcuts>, ui: Arc<dyn UiPort>) -> Self {
+        Self { shortcuts, ui }
     }
 }
 
 impl HotkeyService for HotkeyServiceImpl {
     fn reregister(&self) -> HotkeyReport {
-        if let Err(error) = self.registrar.unregister_all() {
-            tracing::warn!(code = "hotkey_unregister_failed", error = %error);
-        }
-        let report = register_with(
-            self.registrar.as_ref(),
-            &self.settings,
-            self.platform,
-            &self.flags,
-        );
+        let report = self.shortcuts.reregister();
         if let Err(error) = self.ui.refresh_tray() {
             tracing::warn!(code = "tray_refresh_failed", error = %error);
         }
@@ -186,113 +330,582 @@ impl HotkeyService for HotkeyServiceImpl {
 #[cfg(test)]
 mod tests {
     use std::path::Path;
+    use std::sync::mpsc::{Receiver, channel};
+    use std::time::Duration;
 
     use glintshot_core::clock::{LocalDateTime, MockClock};
-    use glintshot_core::fs_port::mock::MockFs;
+    use glintshot_core::fs_port::FsError;
+    use glintshot_core::fs_port::mock::{FsOp, MockFs};
+    use glintshot_core::settings::Shortcuts;
     use glintshot_core::shortcut::CAPTURE_SHORTCUTS;
-    use glintshot_core::shortcut::mock::MockRegistrar;
+    use glintshot_core::shortcut::mock::{MockRegistrar, RegistrarCall};
     use glintshot_core::ui_port::mock::{MockUi, UiMethod};
 
     use super::*;
 
-    fn registered_ids(registrar: &MockRegistrar) -> Vec<ShortcutId> {
-        registrar
-            .registered()
-            .into_iter()
-            .map(|(id, _)| id)
-            .collect()
+    const SETTINGS_PATH: &str = "/data/settings.json";
+    const ENOUGH: Duration = Duration::from_secs(10);
+
+    type Hook = Mutex<Option<Box<dyn FnOnce() + Send>>>;
+
+    #[derive(Default)]
+    struct Probe {
+        inner: MockRegistrar,
+        lock: ShortcutLock,
+        held: Mutex<Vec<bool>>,
+        on_call: Hook,
     }
 
-    fn settings() -> Arc<SettingsStore> {
-        let clock = MockClock::new(
-            0,
-            0,
-            LocalDateTime {
-                year: 2026,
-                month: 1,
-                day: 1,
-                hour: 0,
-                minute: 0,
-                second: 0,
-            },
-        );
-        let (store, _) = SettingsStore::load(
-            Path::new("/data/settings.json").to_path_buf(),
-            Arc::new(MockFs::new()),
-            Arc::new(clock),
-            Platform::MacOs,
+    impl Probe {
+        fn called(&self) {
+            self.held
+                .lock()
+                .unwrap()
+                .push(self.lock.try_lock().is_err());
+            let hook = self.on_call.lock().unwrap().take();
+            if let Some(hook) = hook {
+                hook();
+            }
+        }
+
+        fn on_call(&self, hook: impl FnOnce() + Send + 'static) {
+            *self.on_call.lock().unwrap() = Some(Box::new(hook));
+        }
+
+        fn always_locked(&self) -> bool {
+            let held = self.held.lock().unwrap();
+            !held.is_empty() && held.iter().all(|held| *held)
+        }
+    }
+
+    impl ShortcutRegistrar for Probe {
+        fn register(&self, id: ShortcutId, accel: &Accelerator) -> Result<(), HotkeyError> {
+            self.called();
+            self.inner.register(id, accel)
+        }
+
+        fn unregister(&self, id: ShortcutId, accel: &Accelerator) -> Result<(), HotkeyError> {
+            self.called();
+            self.inner.unregister(id, accel)
+        }
+
+        fn unregister_all(&self) -> Result<(), HotkeyError> {
+            self.called();
+            self.inner.unregister_all()
+        }
+    }
+
+    struct Live {
+        shortcuts: Arc<LiveShortcuts>,
+        probe: Arc<Probe>,
+        fs: Arc<MockFs>,
+        ui: Arc<MockUi>,
+    }
+
+    fn live(platform: Platform) -> Live {
+        let local = LocalDateTime {
+            year: 2026,
+            month: 1,
+            day: 1,
+            hour: 0,
+            minute: 0,
+            second: 0,
+        };
+        let fs = Arc::new(MockFs::new());
+        let (settings, _) = SettingsStore::load(
+            Path::new(SETTINGS_PATH).to_path_buf(),
+            fs.clone(),
+            Arc::new(MockClock::new(0, 0, local)),
+            platform,
             Path::new("/p"),
         )
         .unwrap();
-        Arc::new(store)
+        let probe = Arc::new(Probe::default());
+        let shortcuts = Arc::new(LiveShortcuts {
+            registrar: probe.clone(),
+            lock: Arc::clone(&probe.lock),
+            settings: Arc::new(settings),
+            platform,
+            flags: Arc::new(AppFlags::default()),
+        });
+        Live {
+            shortcuts,
+            probe,
+            fs,
+            ui: Arc::new(MockUi::new()),
+        }
+    }
+
+    impl Live {
+        fn registered() -> Self {
+            let live = live(Platform::MacOs);
+            assert!(!live.shortcuts.register().any_failed());
+            live.probe.inner.clear_calls();
+            live.probe.held.lock().unwrap().clear();
+            live
+        }
+
+        fn service(&self) -> HotkeyServiceImpl {
+            HotkeyServiceImpl::new(Arc::clone(&self.shortcuts), self.ui.clone())
+        }
+
+        fn stored(&self, id: ShortcutId) -> Option<String> {
+            let shortcuts = self.shortcuts.settings.get().shortcuts;
+            shortcuts
+                .pair(id)
+                .for_platform(self.shortcuts.platform)
+                .map(str::to_owned)
+        }
+
+        fn active(&self) -> Vec<(ShortcutId, String)> {
+            self.probe
+                .inner
+                .registered()
+                .iter()
+                .map(|(id, accel)| (*id, plugin_string(accel)))
+                .collect()
+        }
+
+        fn warns(&self) -> bool {
+            self.shortcuts.flags.hotkey_failed.any()
+        }
+
+        fn fail_writes(&self) {
+            self.fs.fail(
+                FsOp::WriteAtomic,
+                Path::new(SETTINGS_PATH),
+                FsError::NoSpace,
+            );
+        }
+    }
+
+    fn set(id: ShortcutId, accelerator: Option<&str>) -> SettingsPatch {
+        SettingsPatch::SetShortcut {
+            id,
+            accelerator: accelerator.map(str::to_owned),
+            accept_reserved: false,
+        }
+    }
+
+    fn change(id: ShortcutId, from: Option<&str>, to: Option<&str>) -> ShortcutChange {
+        ShortcutChange {
+            id,
+            from: from.map(|raw| parse(raw).unwrap()),
+            to: to.map(|raw| parse(raw).unwrap()),
+        }
+    }
+
+    fn register(id: ShortcutId, combo: &str) -> RegistrarCall {
+        RegistrarCall::Register(id, combo.to_owned())
+    }
+
+    fn unregister(id: ShortcutId, combo: &str) -> RegistrarCall {
+        RegistrarCall::Unregister(id, combo.to_owned())
+    }
+
+    fn in_thread<T: Send + 'static>(job: impl FnOnce() -> T + Send + 'static) -> Receiver<T> {
+        let (done, result) = channel();
+        std::thread::spawn(move || done.send(job()));
+        result
+    }
+
+    use ShortcutId::{CaptureArea, CaptureFull, CaptureText, CaptureWindow};
+
+    const AREA: &str = "super+shift+KeyD";
+    const AREA_X: &str = "super+shift+KeyX";
+
+    #[test]
+    fn a_change_takes_the_old_combination_away_before_it_registers_the_new_one() {
+        let old = Some("Cmd+Shift+D");
+        let new = Some("Cmd+Shift+X");
+        let table = [
+            (
+                change(CaptureArea, old, new),
+                vec![unregister(CaptureArea, AREA), register(CaptureArea, AREA_X)],
+            ),
+            (
+                change(CaptureArea, old, None),
+                vec![unregister(CaptureArea, AREA)],
+            ),
+            (
+                change(CaptureArea, None, new),
+                vec![register(CaptureArea, AREA_X)],
+            ),
+            (change(CaptureArea, None, None), Vec::new()),
+        ];
+        for (change, calls) in table {
+            let reg = MockRegistrar::new();
+            assert_eq!(apply_changes(&reg, &[change]), Ok(()));
+            assert_eq!(reg.calls(), calls);
+        }
+    }
+
+    #[test]
+    fn a_failed_registration_brings_the_old_combination_back() {
+        let reg = MockRegistrar::new();
+        reg.set_failing_combos(&[AREA_X]);
+        let change = change(CaptureArea, Some("Cmd+Shift+D"), Some("Cmd+Shift+X"));
+        let failed = apply_changes(&reg, &[change]).unwrap_err();
+        assert_eq!(failed.id, CaptureArea);
+        assert!(matches!(failed.reason, HotkeyError::Unavailable { .. }));
+        assert!(failed.restore_failed.is_empty());
+        assert_eq!(
+            reg.calls(),
+            [
+                unregister(CaptureArea, AREA),
+                register(CaptureArea, AREA_X),
+                register(CaptureArea, AREA),
+            ]
+        );
+        assert_eq!(reg.registered(), [(CaptureArea, change.from.unwrap())]);
+    }
+
+    #[test]
+    fn a_failed_restore_is_reported_with_its_id() {
+        let reg = MockRegistrar::new();
+        reg.set_failing_combos(&[AREA, AREA_X]);
+        let change = change(CaptureArea, Some("Cmd+Shift+D"), Some("Cmd+Shift+X"));
+        let failed = apply_changes(&reg, &[change]).unwrap_err();
+        assert_eq!(failed.restore_failed, [CaptureArea]);
+        assert!(reg.registered().is_empty());
+    }
+
+    #[test]
+    fn a_combination_that_cannot_be_taken_away_is_kept() {
+        let reg = MockRegistrar::new();
+        reg.set_failing_unregister(true);
+        let change = change(CaptureArea, Some("Cmd+Shift+D"), Some("Cmd+Shift+X"));
+        let failed = apply_changes(&reg, &[change]).unwrap_err();
+        assert_eq!((failed.id, failed.restore_failed), (CaptureArea, vec![]));
+        assert_eq!(reg.calls(), [unregister(CaptureArea, AREA)]);
+    }
+
+    #[test]
+    fn several_changes_are_undone_together() {
+        let reg = MockRegistrar::new();
+        reg.set_failing_combos(&["ctrl+KeyF"]);
+        let changes = [
+            change(CaptureArea, Some("Ctrl+1"), Some("Ctrl+2")),
+            change(CaptureWindow, Some("Ctrl+2"), Some("Ctrl+1")),
+            change(CaptureFull, Some("Ctrl+3"), Some("Ctrl+F")),
+        ];
+        let failed = apply_changes(&reg, &changes).unwrap_err();
+        assert_eq!((failed.id, failed.restore_failed), (CaptureFull, vec![]));
+        assert_eq!(
+            reg.calls(),
+            [
+                unregister(CaptureArea, "ctrl+Digit1"),
+                unregister(CaptureWindow, "ctrl+Digit2"),
+                unregister(CaptureFull, "ctrl+Digit3"),
+                register(CaptureArea, "ctrl+Digit2"),
+                register(CaptureWindow, "ctrl+Digit1"),
+                register(CaptureFull, "ctrl+KeyF"),
+                unregister(CaptureArea, "ctrl+Digit2"),
+                unregister(CaptureWindow, "ctrl+Digit1"),
+                register(CaptureArea, "ctrl+Digit1"),
+                register(CaptureWindow, "ctrl+Digit2"),
+                register(CaptureFull, "ctrl+Digit3"),
+            ]
+        );
     }
 
     #[test]
     fn startup_registers_the_four_capture_shortcuts() {
-        let registrar = MockRegistrar::new();
-        let flags = AppFlags::default();
-        flags.hotkey_failed.store(true, Ordering::SeqCst);
-        let report = register_with(&registrar, &settings(), Platform::MacOs, &flags);
-        assert_eq!(report.registered, CAPTURE_SHORTCUTS);
-        assert_eq!(registered_ids(&registrar), CAPTURE_SHORTCUTS);
-        assert!(!flags.hotkey_failed.load(Ordering::SeqCst));
+        let live = live(Platform::MacOs);
+        live.shortcuts.flags.hotkey_failed.add(&[CaptureArea]);
+        assert_eq!(live.shortcuts.register().registered, CAPTURE_SHORTCUTS);
+        let ids: Vec<ShortcutId> = live.active().into_iter().map(|(id, _)| id).collect();
+        assert_eq!(ids, CAPTURE_SHORTCUTS);
+        assert!(!live.warns());
+        assert!(live.probe.always_locked());
     }
 
     #[test]
-    fn one_failing_capture_shortcut_sets_hotkey_failed() {
-        let registrar = MockRegistrar::failing_only(&[ShortcutId::CaptureFull]);
-        let flags = AppFlags::default();
-        let report = register_with(&registrar, &settings(), Platform::MacOs, &flags);
+    fn failing_captures_are_named_and_warned_about() {
+        let live = live(Platform::MacOs);
+        live.probe.inner.set_failing_combos(&["alt+shift+Digit3"]);
+        let report = live.shortcuts.register();
         assert_eq!(report.failed.len(), 1);
-        assert_eq!(registered_ids(&registrar).len(), 3);
-        assert!(flags.hotkey_failed.load(Ordering::SeqCst));
-    }
-
-    #[test]
-    fn failing_registrar_sets_hotkey_failed_with_typed_error() {
-        let registrar = MockRegistrar::failing(UnavailableReason::RegistrationFailed);
-        let flags = AppFlags::default();
-        let report = register_with(&registrar, &settings(), Platform::MacOs, &flags);
-        assert!(flags.hotkey_failed.load(Ordering::SeqCst));
         assert!(matches!(
-            report.failed.as_slice(),
-            [
-                (
-                    ShortcutId::CaptureArea,
-                    HotkeyError::Unavailable {
-                        reason: UnavailableReason::RegistrationFailed,
-                        ..
-                    }
-                ),
-                _,
-                _,
-                _
-            ]
+            report.failed[0],
+            (
+                CaptureFull,
+                HotkeyError::Unavailable {
+                    reason: UnavailableReason::RegistrationFailed,
+                    ..
+                }
+            )
         ));
+        assert_eq!(live.active().len(), 3);
+        assert!(live.shortcuts.flags.hotkey_failed.contains(CaptureFull));
+        assert!(!live.shortcuts.flags.hotkey_failed.contains(CaptureArea));
     }
 
     #[test]
     fn reregister_unregisters_registers_and_refreshes_tray() {
-        let registrar = Arc::new(MockRegistrar::new());
-        let ui = Arc::new(MockUi::new());
-        let flags = Arc::new(AppFlags::default());
-        let service = HotkeyServiceImpl::new(
-            Arc::clone(&registrar) as Arc<dyn ShortcutRegistrar>,
-            settings(),
-            Platform::MacOs,
-            Arc::clone(&flags),
-            Arc::clone(&ui) as Arc<dyn UiPort>,
-        );
+        let live = live(Platform::MacOs);
+        let service = live.service();
+        let registrar = &live.probe.inner;
         registrar.set_fail(Some(UnavailableReason::RegistrationFailed));
         assert!(service.reregister().any_failed());
-        assert!(flags.hotkey_failed.load(Ordering::SeqCst));
+        assert!(live.warns());
         registrar.set_fail(None);
         for _ in 0..2 {
             assert_eq!(service.reregister().registered, CAPTURE_SHORTCUTS);
-            assert_eq!(registered_ids(&registrar), CAPTURE_SHORTCUTS);
+            assert_eq!(live.active().len(), 4);
         }
-        assert!(!flags.hotkey_failed.load(Ordering::SeqCst));
+        assert!(!live.warns());
         assert_eq!(registrar.unregister_calls(), 3);
-        assert_eq!(ui.methods(), [UiMethod::RefreshTray; 3]);
+        assert_eq!(live.ui.methods(), [UiMethod::RefreshTray; 3]);
+        assert!(live.probe.always_locked());
+    }
+
+    #[test]
+    fn a_recorded_shortcut_is_registered_then_stored() {
+        let live = Live::registered();
+        assert_eq!(
+            live.shortcuts.patch(set(CaptureArea, Some("Cmd+Shift+X"))),
+            Ok(())
+        );
+        assert_eq!(
+            live.probe.inner.calls(),
+            [unregister(CaptureArea, AREA), register(CaptureArea, AREA_X)]
+        );
+        assert_eq!(live.stored(CaptureArea).as_deref(), Some("Cmd+Shift+X"));
+        assert!(live.probe.always_locked());
+        assert_eq!(live.shortcuts.patch(set(CaptureArea, None)), Ok(()));
+        assert_eq!(live.stored(CaptureArea), None);
+        assert!(!live.active().iter().any(|(id, _)| *id == CaptureArea));
+    }
+
+    #[test]
+    fn a_combination_in_use_elsewhere_leaves_everything_as_it_was() {
+        let live = Live::registered();
+        let before = live.active();
+        live.probe.inner.set_failing_combos(&[AREA_X]);
+        let result = live.shortcuts.patch(set(CaptureArea, Some("Cmd+Shift+X")));
+        assert!(matches!(
+            result,
+            Err(ShortcutPatchError::Change(ChangeFailed {
+                id: CaptureArea,
+                ..
+            }))
+        ));
+        assert_eq!(live.stored(CaptureArea).as_deref(), Some("Cmd+Shift+D"));
+        let mut after = live.active();
+        after.rotate_right(1);
+        assert_eq!(after, before);
+        assert!(!live.warns());
+
+        live.probe.inner.set_failing_combos(&[AREA, AREA_X]);
+        assert!(
+            live.shortcuts
+                .patch(set(CaptureArea, Some("Cmd+Shift+X")))
+                .is_err()
+        );
+        assert!(live.shortcuts.flags.hotkey_failed.contains(CaptureArea));
+        assert_eq!(live.stored(CaptureArea).as_deref(), Some("Cmd+Shift+D"));
+    }
+
+    #[test]
+    fn a_failed_write_puts_the_old_shortcut_back() {
+        let live = Live::registered();
+        live.fail_writes();
+        assert_eq!(
+            live.shortcuts.patch(set(CaptureArea, Some("Cmd+Shift+X"))),
+            Err(SettingsError::Io(FsError::NoSpace).into())
+        );
+        assert_eq!(
+            live.probe.inner.calls(),
+            [
+                unregister(CaptureArea, AREA),
+                register(CaptureArea, AREA_X),
+                unregister(CaptureArea, AREA_X),
+                register(CaptureArea, AREA),
+            ]
+        );
+        assert_eq!(live.stored(CaptureArea).as_deref(), Some("Cmd+Shift+D"));
+        assert!(!live.warns());
+    }
+
+    #[test]
+    fn a_failed_write_with_a_failed_restore_is_warned_about() {
+        let live = Live::registered();
+        live.fail_writes();
+        live.probe.inner.set_failing_combos(&[AREA]);
+        assert!(
+            live.shortcuts
+                .patch(set(CaptureArea, Some("Cmd+Shift+X")))
+                .is_err()
+        );
+        assert!(live.shortcuts.flags.hotkey_failed.contains(CaptureArea));
+        assert!(!live.active().iter().any(|(_, combo)| combo == AREA_X));
+    }
+
+    #[test]
+    fn a_refused_combination_never_reaches_the_registrar() {
+        let live = Live::registered();
+        for (patch, error) in [
+            (
+                set(CaptureArea, Some("Shift+D")),
+                SettingsError::ShortcutNeedsModifier,
+            ),
+            (
+                set(CaptureArea, Some("Alt+Shift+2")),
+                SettingsError::ShortcutDuplicate(CaptureWindow),
+            ),
+            (
+                set(CaptureArea, Some("Cmd+Shift+4")),
+                SettingsError::ShortcutReserved,
+            ),
+        ] {
+            assert_eq!(live.shortcuts.patch(patch), Err(error.into()));
+        }
+        assert!(live.probe.inner.calls().is_empty());
+        assert_eq!(live.stored(CaptureArea).as_deref(), Some("Cmd+Shift+D"));
+    }
+
+    #[test]
+    fn a_shortcut_without_a_feature_yet_is_only_stored() {
+        let live = Live::registered();
+        live.shortcuts
+            .patch(set(CaptureText, Some("Cmd+Shift+X")))
+            .unwrap();
+        assert_eq!(live.stored(CaptureText).as_deref(), Some("Cmd+Shift+X"));
+        assert!(live.probe.inner.calls().is_empty());
+    }
+
+    #[test]
+    fn the_same_combination_is_tried_again_only_after_it_failed() {
+        let live = Live::registered();
+        let same = || set(CaptureArea, Some("Cmd+Shift+D"));
+        live.shortcuts.patch(same()).unwrap();
+        assert!(live.probe.inner.calls().is_empty());
+
+        live.probe.inner.set_failing_combos(&[AREA]);
+        assert!(live.shortcuts.reregister().any_failed());
+        live.probe.inner.set_failing_combos(&[]);
+        live.shortcuts.patch(same()).unwrap();
+        assert!(live.active().contains(&(CaptureArea, AREA.to_owned())));
+        assert!(!live.warns());
+    }
+
+    #[test]
+    fn a_new_combination_clears_only_its_own_warning() {
+        let live = live(Platform::MacOs);
+        live.probe
+            .inner
+            .set_failing_combos(&[AREA, "alt+shift+Digit2"]);
+        live.shortcuts.register();
+        live.shortcuts
+            .patch(set(CaptureArea, Some("Cmd+Shift+X")))
+            .unwrap();
+        assert!(live.warns());
+        live.shortcuts.patch(set(CaptureWindow, None)).unwrap();
+        assert!(!live.warns());
+    }
+
+    #[test]
+    fn reset_registers_four_shortcuts_on_macos_and_one_on_windows() {
+        for (platform, count) in [(Platform::MacOs, 4), (Platform::Windows, 1)] {
+            let live = live(platform);
+            live.shortcuts
+                .patch(set(CaptureArea, Some("Ctrl+Alt+X")))
+                .unwrap();
+            live.probe.inner.clear_calls();
+            live.shortcuts.patch(SettingsPatch::ResetShortcuts).unwrap();
+            let calls = live.probe.inner.calls();
+            assert_eq!(calls[0], RegistrarCall::UnregisterAll);
+            assert_eq!(calls.len(), 1 + count, "{calls:?}");
+            assert_eq!(live.active().len(), count);
+            assert_eq!(
+                live.shortcuts.settings.get().shortcuts,
+                Shortcuts::defaults()
+            );
+            assert!(live.probe.always_locked());
+        }
+    }
+
+    #[test]
+    fn restore_registers_the_previous_set_again() {
+        let live = Live::registered();
+        live.shortcuts
+            .patch(set(CaptureArea, Some("Cmd+Shift+X")))
+            .unwrap();
+        let previous = live.shortcuts.settings.get().shortcuts;
+        live.shortcuts.patch(SettingsPatch::ResetShortcuts).unwrap();
+        assert!(live.active().contains(&(CaptureArea, AREA.to_owned())));
+        live.shortcuts
+            .patch(SettingsPatch::RestoreShortcuts(Box::new(previous.clone())))
+            .unwrap();
+        assert!(live.active().contains(&(CaptureArea, AREA_X.to_owned())));
+        assert_eq!(live.active().len(), 4);
+        assert_eq!(live.shortcuts.settings.get().shortcuts, previous);
+    }
+
+    #[test]
+    fn a_reset_is_kept_when_a_shortcut_cannot_be_registered() {
+        let live = Live::registered();
+        live.shortcuts
+            .patch(set(CaptureArea, Some("Cmd+Shift+X")))
+            .unwrap();
+        live.probe.inner.set_failing_combos(&[AREA]);
+        live.shortcuts.patch(SettingsPatch::ResetShortcuts).unwrap();
+        assert!(live.shortcuts.flags.hotkey_failed.contains(CaptureArea));
+        assert_eq!(live.stored(CaptureArea).as_deref(), Some("Cmd+Shift+D"));
+    }
+
+    #[test]
+    fn a_reset_that_cannot_be_written_touches_no_registration() {
+        let live = Live::registered();
+        live.fail_writes();
+        assert_eq!(
+            live.shortcuts.patch(SettingsPatch::ResetShortcuts),
+            Err(SettingsError::Io(FsError::NoSpace).into())
+        );
+        assert!(live.probe.inner.calls().is_empty());
+        assert_eq!(live.active().len(), 4);
+    }
+
+    #[test]
+    fn wake_during_shortcut_change_keeps_the_new_shortcut() {
+        let live = Live::registered();
+        let service = live.service();
+        let (woken, wake) = channel();
+        live.probe.on_call(move || {
+            let (started, running) = channel();
+            let result = in_thread(move || {
+                started.send(()).unwrap();
+                service.reregister()
+            });
+            running.recv_timeout(ENOUGH).unwrap();
+            woken.send(result).unwrap();
+        });
+        let shortcuts = Arc::clone(&live.shortcuts);
+        let changed = in_thread(move || shortcuts.patch(set(CaptureArea, Some("Cmd+Shift+X"))));
+        assert_eq!(changed.recv_timeout(ENOUGH).unwrap(), Ok(()));
+        let report = wake
+            .recv_timeout(ENOUGH)
+            .unwrap()
+            .recv_timeout(ENOUGH)
+            .unwrap();
+        assert_eq!(report.registered, CAPTURE_SHORTCUTS);
+        assert_eq!(live.stored(CaptureArea).as_deref(), Some("Cmd+Shift+X"));
+        assert!(live.active().contains(&(CaptureArea, AREA_X.to_owned())));
+        assert_eq!(live.active().len(), 4);
+        assert!(live.probe.always_locked());
+    }
+
+    #[test]
+    fn a_wake_reads_the_settings_once_it_has_the_lock() {
+        let live = Live::registered();
+        let settings = Arc::clone(&live.shortcuts.settings);
+        live.probe.on_call(move || {
+            settings
+                .apply(set(CaptureArea, Some("Cmd+Shift+X")))
+                .unwrap();
+        });
+        live.service().reregister();
+        assert!(live.active().contains(&(CaptureArea, AREA_X.to_owned())));
     }
 }

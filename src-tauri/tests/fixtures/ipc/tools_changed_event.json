@@ -1,0 +1,25 @@
+[
+  {
+    "color": "#F2B544",
+    "fontSizePt": 18,
+    "mosaicIntensity": 6,
+    "rememberLastTool": true,
+    "saveRetina2x": true,
+    "stroke": "medium",
+    "tool": null,
+    "toolKeys": {
+      "arrow": "A",
+      "crop": "C",
+      "ellipse": "E",
+      "highlighter": "H",
+      "image": "I",
+      "line": "L",
+      "mosaic": "M",
+      "pen": "P",
+      "rect": "R",
+      "select": "V",
+      "step": "N",
+      "text": "T"
+    }
+  }
+]

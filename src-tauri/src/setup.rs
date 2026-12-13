@@ -68,6 +68,9 @@ pub fn setup<R: Runtime>(app: &mut App<R>, started: Instant) -> anyhow::Result<(
     })
     .context("app state")?;
     app.manage(state);
+    if let Err(error) = windows.rebuild_app_menu() {
+        tracing::warn!(code = "app_menu_failed", error = %error);
+    }
     app.manage(Arc::new(NativeDialogs::new(handle.clone())) as Arc<dyn Dialogs>);
     if let Err(error) = platform::install_should_terminate(&handle) {
         tracing::warn!(code = "should_terminate_unavailable", error = %error);

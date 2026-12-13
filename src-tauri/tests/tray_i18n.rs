@@ -7,7 +7,7 @@ use glintshot_core::system::PermissionState;
 use glintshot_core::tray_model::{MenuEntry, MenuItemId, TrayState, build_menu};
 
 const NOW: u64 = 1_800_000_000_000;
-const RUST_PREFIXES: [&str; 5] = ["tray.", "time.", "window.", "dialog.", "pin."];
+const RUST_PREFIXES: [&str; 6] = ["tray.", "time.", "window.", "dialog.", "pin.", "menu."];
 
 fn full_state() -> TrayState {
     let recent = |id: u64, age_ms: u64| RecentEntry {
