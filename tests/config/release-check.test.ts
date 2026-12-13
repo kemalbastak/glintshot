@@ -1,8 +1,8 @@
 // @vitest-environment node
 import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ScriptTree } from '../setup/script-tree';
 
@@ -71,26 +71,25 @@ describe('release-check', () => {
     expect(code).toBe(0);
   });
 
-  it('hides every secret name from the tools it starts', () => {
-    plant(...copied);
-    const dump = join(bin, 'env.txt');
-    const brew = join(bin, 'brew');
-    mkdirSync(dirname(brew), { recursive: true });
-    tree.put('brew.sh', `#!/bin/sh\nenv > '${dump}'\n`);
-    execFileSync('cp', [tree.path('brew.sh'), brew]);
-    chmodSync(brew, 0o755);
-    const secrets = Object.fromEntries(names.map((name) => [name, 'value-of-the-test']));
-    const { code, output } = tree.run(script, ['--only', 'brew-style'], {
-      ...secrets,
-      PATH: `${bin}:/usr/bin:/bin`,
-    });
-    expect(output).toContain('ok brew-style');
-    expect(code).toBe(0);
-    expect(existsSync(dump)).toBe(true);
-    const seen = readFileSync(dump, 'utf8').split('\n');
-    expect(seen.filter((line) => names.some((name) => line.startsWith(`${name}=`)))).toEqual([]);
-    expect(seen).toContain('HOMEBREW_NO_AUTO_UPDATE=1');
-  });
+  it.skipIf(process.platform === 'win32')(
+    'hides every secret name from the tools it starts',
+    () => {
+      plant(...copied);
+      const dump = join(bin, 'env.txt');
+      writeFileSync(join(bin, 'brew'), `#!/bin/sh\nenv > '${dump}'\n`, { mode: 0o755 });
+      const secrets = Object.fromEntries(names.map((name) => [name, 'value-of-the-test']));
+      const { code, output } = tree.run(script, ['--only', 'brew-style'], {
+        ...secrets,
+        PATH: `${bin}:/usr/bin:/bin`,
+      });
+      expect(output).toContain('ok brew-style');
+      expect(code).toBe(0);
+      expect(existsSync(dump)).toBe(true);
+      const seen = readFileSync(dump, 'utf8').split('\n');
+      expect(seen.filter((line) => names.some((name) => line.startsWith(`${name}=`)))).toEqual([]);
+      expect(seen).toContain('HOMEBREW_NO_AUTO_UPDATE=1');
+    },
+  );
 
   it('has no network tool, no push, no notarization and no identity but "-"', () => {
     for (const banned of [/\bcurl\b/, /\bgh\b/, /git push/, /notarytool/, /stapler/]) {

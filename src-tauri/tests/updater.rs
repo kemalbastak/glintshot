@@ -12,6 +12,7 @@ use std::fs;
 use std::net::TcpListener;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::Path;
+use std::process::Command;
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
@@ -316,6 +317,49 @@ fn a_version_that_is_not_newer_or_not_for_this_system_is_no_update() {
     let entry = json!({"url": url, "signature": signature});
     site.announce_for("plan9-mips", "9.9.9", entry);
     assert_eq!(check(&transport), Ok(None));
+}
+
+#[test]
+fn the_file_of_the_release_script_leads_to_an_installable_archive() {
+    let site = Site::new();
+    let folder = tempfile::tempdir().unwrap();
+    let path = |name: &str| folder.path().join(name);
+    let signature = site.keys.sign_version(ARCHIVE, "9.9.9");
+    for name in ["Glintshot.app.tar.gz", "Glintshot_9.9.9_x64-setup.exe"] {
+        let artifact = path("artifacts").join(name);
+        fs::create_dir_all(artifact.parent().unwrap()).unwrap();
+        fs::write(&artifact, ARCHIVE).unwrap();
+        fs::write(artifact.with_added_extension("sig"), &signature).unwrap();
+    }
+    fs::write(path("notes.md"), "Faster captures\n").unwrap();
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/make-latest-json.mjs");
+    let output = Command::new("node")
+        .arg(script)
+        .arg("--artifacts")
+        .arg(path("artifacts"))
+        .arg("--notes")
+        .arg(path("notes.md"))
+        .arg("--out")
+        .arg(path("latest.json"))
+        .args(["--version", "9.9.9", "--pub-date", "2026-12-14T10:00:00Z"])
+        .args([
+            "--base-url",
+            "https://github.com/owner/repo/releases/download/v9.9.9",
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let latest = fs::read_to_string(path("latest.json"))
+        .unwrap()
+        .replace("https://github.com/", &site.server.url("/"));
+    site.server.answer(ENDPOINT, Reply::ok(latest));
+    site.server
+        .answer(&archive_path("9.9.9"), Reply::ok(ARCHIVE));
+    let rig = Rig::new(Some(site.config()));
+    let transport = rig.transport(TransferLimits::default());
+    let notes = check(&transport).unwrap().unwrap().notes;
+    assert_eq!(notes.as_deref(), Some("Faster captures"));
+    assert_eq!(fetch(&transport, "9.9.9"), DownloadResult::Stored);
 }
 
 #[test]

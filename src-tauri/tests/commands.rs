@@ -16,6 +16,7 @@ use glintshot_app::dialogs::{Dialogs, StartupFailed};
 use glintshot_app::editor_windows::{self, EditorOpened, SavedEvents};
 use glintshot_app::error::{CommandError, ErrorCode};
 use glintshot_app::hotkeys::shortcut_pressed;
+use glintshot_app::links::{LinkId, REPOSITORY, link_url};
 use glintshot_app::paths::AppPaths;
 use glintshot_app::pin_windows;
 use glintshot_app::protocol::serve;
@@ -1032,12 +1033,6 @@ fn invalid_inputs_table_per_command() {
             "open_link",
             json!({"id": "source"}),
             "invalid-input",
-        ),
-        (
-            "settings",
-            "open_link",
-            json!({"id": "source"}),
-            "not-found",
         ),
         (
             "settings",
@@ -3275,8 +3270,25 @@ fn the_app_info_names_the_version_of_the_manifests_and_nothing_that_is_undecided
     );
     let info = h.invoke("settings", "app_info", json!({})).unwrap();
     assert_eq!(info["version"], env!("CARGO_PKG_VERSION"));
-    assert_eq!(info["links"], false);
-    assert_eq!(info["license"], Value::Null);
+    assert_eq!(info["links"], REPOSITORY.is_some());
+    let license = option_env!("CARGO_PKG_LICENSE").filter(|id| !id.is_empty());
+    assert_eq!(info["license"], json!(license));
+}
+
+#[test]
+fn a_link_opens_its_page_if_the_app_has_a_repository() {
+    let h = harness(PermissionState::Granted);
+    let answer = h.invoke("settings", "open_link", json!({"id": "issues"}));
+    match link_url(REPOSITORY, LinkId::Issues) {
+        Some(page) => {
+            assert_eq!(answer, Ok(Value::Null));
+            assert_eq!(h.opener.opened(), [page]);
+        }
+        None => {
+            assert_eq!(answer.unwrap_err()["code"], "not-found");
+            assert_eq!(h.opener.opened(), [""; 0]);
+        }
+    }
 }
 
 #[test]

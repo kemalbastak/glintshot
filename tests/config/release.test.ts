@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -33,6 +34,21 @@ function keyNames(value: Json): string[] {
 const plistKeys = (text: string): string[] =>
   [...text.matchAll(/<key>([^<]*)<\/key>/g)].map((match) => match[1] as string);
 const ALLOWED_ENTITLEMENTS: string[] = [];
+const FORBIDDEN_ENTITLEMENTS = [
+  'com.apple.security.get-task-allow',
+  'com.apple.security.cs.disable-library-validation',
+  'com.apple.security.network.server',
+  'com.apple.security.device.camera',
+  'com.apple.security.device.audio-input',
+  'com.apple.security.device.microphone',
+];
+
+const isPublicKey = (text: string): boolean =>
+  /^untrusted comment: (?:minisign|rsign) public key/.test(
+    Buffer.from(text, 'base64').toString('latin1'),
+  );
+const isUpdateAddress = (text: string): boolean =>
+  /^https:\/\/github\.com\/[\w-]+\/[\w.-]+\/releases\/latest\/download\/latest\.json$/.test(text);
 
 function sentences(text: string): string[] {
   return text
@@ -43,8 +59,8 @@ function sentences(text: string): string[] {
 }
 
 describe('the release overlay', () => {
-  it('turns on the updater, the installers and the hardened runtime, with the key and the address empty', () => {
-    expect(overlay.bundle).toMatchObject({
+  it('turns on the updater files, the installers and the hardened runtime and nothing else', () => {
+    expect(overlay.bundle).toEqual({
       targets: ['app', 'dmg', 'nsis'],
       createUpdaterArtifacts: true,
       publisher: 'Glintshot',
@@ -59,23 +75,48 @@ describe('the release overlay', () => {
         nsis: { installMode: 'currentUser' },
       },
     });
-    expect(overlay.plugins?.updater).toEqual({
-      pubkey: '',
-      endpoints: [],
-      requireSignedVersion: true,
-      windows: { installMode: 'passive' },
-    });
   });
 
-  it.each(['signCommand', 'template', 'installerHooks', 'beforeBundleCommand'])(
-    'has no %s, here or in the committed configuration',
-    (key) => {
-      expect(keyNames(overlay as unknown as Json)).not.toContain(key);
-      expect(keyNames(committed as unknown as Json)).not.toContain(key);
-    },
-  );
+  it('asks for a signed version and has no key and no address, or those of the owner', () => {
+    const { pubkey, endpoints, ...fixed } = overlay.plugins?.updater ?? {};
+    expect(fixed).toEqual({ requireSignedVersion: true, windows: { installMode: 'passive' } });
+    expect(pubkey === '' || isPublicKey(String(pubkey))).toBe(true);
+    const addresses = endpoints as string[];
+    expect(addresses.length).toBeLessThanOrEqual(1);
+    expect(addresses.filter((address) => !isUpdateAddress(address))).toEqual([]);
+  });
 
-  it('is the only file with a release key and keeps the committed ad-hoc signing', () => {
+  it('would refuse a secret key and an address that is not the one of a GitHub release', () => {
+    const encoded = (kind: string): string =>
+      Buffer.from(`untrusted comment: minisign ${kind} key: A\nR`).toString('base64');
+    expect([encoded('public'), encoded('secret'), 'abc'].map(isPublicKey)).toEqual([
+      true,
+      false,
+      false,
+    ]);
+    const path = 'owner/repo/releases/latest/download/latest.json';
+    expect(
+      [
+        `https://github.com/${path}`,
+        `http://github.com/${path}`,
+        `https://github.com.evil.test/${path}`,
+        `https://github.com/${path}?v={{current_version}}`,
+      ].map(isUpdateAddress),
+    ).toEqual([true, false, false, false]);
+  });
+
+  it.each([
+    'signCommand',
+    'certificateThumbprint',
+    'template',
+    'installerHooks',
+    'beforeBundleCommand',
+  ])('has no %s, here or in the committed configuration', (key) => {
+    expect(keyNames(overlay as unknown as Json)).not.toContain(key);
+    expect(keyNames(committed as unknown as Json)).not.toContain(key);
+  });
+
+  it('leaves the ad-hoc signing and the local targets of the committed configuration alone', () => {
     expect(committed.bundle.macOS?.signingIdentity).toBe('-');
     expect(committed.bundle.macOS).not.toHaveProperty('entitlements');
     expect(committed.bundle.targets).not.toContain('nsis');
@@ -91,12 +132,10 @@ describe('entitlements.plist', () => {
     expect(plistKeys(plist)).toEqual(ALLOWED_ENTITLEMENTS);
   });
 
-  it('would see a planted entitlement', () => {
-    const planted = plist.replace(
-      /<dict\s*\/>/,
-      '<dict><key>com.apple.security.get-task-allow</key><true/></dict>',
-    );
-    expect(plistKeys(planted)).toEqual(['com.apple.security.get-task-allow']);
+  it.each(FORBIDDEN_ENTITLEMENTS)('may never allow %s, and a planted one is seen', (key) => {
+    expect(ALLOWED_ENTITLEMENTS).not.toContain(key);
+    const planted = plist.replace(/<dict\s*\/>/, `<dict><key>${key}</key><true/></dict>`);
+    expect(plistKeys(planted)).toEqual([key]);
   });
 });
 
@@ -196,6 +235,45 @@ describe('the packaging templates', () => {
     ]) {
       expect(cask).toContain(line);
     }
+  });
+
+  it('give winget files that a YAML parser reads, with the installer at its whole address', () => {
+    const files = render();
+    const parsed = (name: string): Json => {
+      const program = 'puts JSON.generate(YAML.safe_load(STDIN.read))';
+      const result = spawnSync('ruby', ['-ryaml', '-rjson', '-e', program], {
+        encoding: 'utf8',
+        input: files[name],
+      });
+      expect(result.status, result.stderr).toBe(0);
+      return JSON.parse(result.stdout) as Json;
+    };
+    expect(parsed('Glintshot.Glintshot.installer.yaml')).toEqual({
+      PackageIdentifier: 'Glintshot.Glintshot',
+      PackageVersion: '0.3.0',
+      MinimumOSVersion: '10.0.19044.0',
+      InstallerType: 'nullsoft',
+      Scope: 'user',
+      Installers: [
+        {
+          Architecture: 'x64',
+          InstallerUrl:
+            'https://github.com/owner/glintshot/releases/download/v0.3.0/Glintshot_0.3.0_x64-setup.exe',
+          InstallerSha256: createHash('sha256').update('exe bytes').digest('hex'),
+        },
+      ],
+      ManifestType: 'installer',
+      ManifestVersion: '1.12.0',
+    });
+    expect(parsed('Glintshot.Glintshot.locale.en-US.yaml')).toMatchObject({
+      PackageLocale: 'en-US',
+      License: 'MIT',
+      ManifestType: 'defaultLocale',
+    });
+    expect(parsed('Glintshot.Glintshot.yaml')).toMatchObject({
+      DefaultLocale: 'en-US',
+      ManifestType: 'version',
+    });
   });
 
   it('give a cask that Ruby accepts', () => {
@@ -307,6 +385,8 @@ describe('RELEASE-NOTES-0.3.0.md', () => {
     );
     expect(claims).toEqual([]);
     expect(text.match(marker)).toHaveLength(1);
-    expect(text.replace(marker, '')).not.toMatch(/<!--|@[A-Z0-9_]+@|\bTODO\b|\bTBD\b/);
+    expect(text.replace(marker, '')).not.toMatch(
+      /<!--|@[A-Z0-9_]+@|<(?!data>)[a-z][\w-]*>|\bTODO\b|\bTBD\b/,
+    );
   });
 });

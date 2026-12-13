@@ -1083,6 +1083,13 @@ Apple Silicon file is a lower bound.
 
 The app bundle itself is 21.66 MiB in 0.2.0 (19.84 MiB in 0.1.0).
 
+The updater adds 2.79 MB to the arm64 program (23.33 MB before commit `bfc261b`, 26.12 MB with it), and
+0.90 MB after `gzip -9`. Measured on 2026-12-14 with
+`cargo build --release --locked -p glintshot-app --features tauri/custom-protocol` and the same `dist/`. All of
+it is what an update needs (NFR-M3-8): the plugin brings an HTTP client (`reqwest`, `hyper`, `tower`), TLS
+through the system (`native-tls`, `security-framework`), the signature check (`minisign-verify`) and the
+unpacking of the archive (`tar`). No second TLS library is linked.
+
 ## Benchmarks
 
 `cargo bench -p glintshot-core --locked` on the dev Mac (Apple Silicon), 2026-12-12. Mean time with the

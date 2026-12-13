@@ -10,8 +10,9 @@ Secrets are stored in the GitHub environment `release` (OS-3), never in a file o
 
 ## OS-1 Licence
 
-What: decide the licence (MIT, GPL-3.0 or Apache-2.0). Add the `LICENSE` file and set `license` in
-`Cargo.toml` (`[workspace.package]`) and in `package.json` to the same SPDX identifier.
+What: decide the licence (MIT, GPL-3.0 or Apache-2.0). Add the `LICENSE` file, set `license` in
+`Cargo.toml` (`[workspace.package]`) and in `package.json` to the same SPDX identifier, and add
+`license.workspace = true` to `src-tauri/Cargo.toml` so that About shows it.
 
 Why now: without it `node scripts/render-packaging.mjs` refuses to render the winget files ("licence not
 decided"), SignPath Foundation does not accept the project, and the release workflow stops in its preflight.
@@ -29,13 +30,17 @@ Send back: the identifier, or "keep".
 
 ## OS-3 GitHub repository
 
-What: create the repository (owner and name), add the remote, and set the repository address constants of
-the app. Put the endpoint
+The repository exists: `https://github.com/kemalbastak/glintshot`, with the remote `origin`. Still open: the
+address in the app, the endpoint and the environment.
+
+What: set `REPOSITORY` in `src-tauri/src/links.rs` to `Some("https://github.com/kemalbastak/glintshot")`; the
+links in About appear with it. Put the endpoint
 `https://github.com/kemalbastak/glintshot/releases/latest/download/latest.json` into `plugins.updater.endpoints`
 of `src-tauri/tauri.release.conf.json` (it is empty on purpose: empty means the updater is off). Create the
 GitHub environment `release` with a required reviewer. Enable Actions and Dependabot.
 
-Expected: the environment `release` exists and asks for approval. Send back: owner and repository name.
+Expected: About shows the three project links, and the environment `release` asks for approval. Send back:
+"environment ready".
 
 ## OS-4 Updater key pair
 
