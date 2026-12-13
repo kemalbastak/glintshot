@@ -244,10 +244,12 @@ impl LiveShortcuts {
         let next = self.settings.preview(patch.clone())?;
         let change = ShortcutChange {
             id,
-            from: self.accelerator(&self.settings.get(), id),
+            from: self
+                .accelerator(&self.settings.get(), id)
+                .filter(|_| !self.flags.hotkey_failed.contains(id)),
             to: self.accelerator(&next, id),
         };
-        let unchanged = change.from == change.to && !self.flags.hotkey_failed.contains(id);
+        let unchanged = change.from == change.to;
         let changes: &[ShortcutChange] = if is_registered_now(id) && !unchanged {
             &[change]
         } else {
@@ -259,9 +261,12 @@ impl LiveShortcuts {
             return Err(failed.into());
         }
         if let Err(error) = self.settings.apply(patch) {
-            let mut lost = withdraw(registrar, changes);
-            lost.extend(restore(registrar, changes));
-            self.flags.hotkey_failed.add(&lost);
+            if withdraw(registrar, changes).is_empty() {
+                let lost = restore(registrar, changes);
+                self.flags.hotkey_failed.add(&lost);
+            } else {
+                self.replace_all();
+            }
             return Err(error.into());
         }
         self.flags.hotkey_failed.remove(id);
@@ -340,6 +345,7 @@ mod tests {
     use glintshot_core::shortcut::CAPTURE_SHORTCUTS;
     use glintshot_core::shortcut::mock::{MockRegistrar, RegistrarCall};
     use glintshot_core::ui_port::mock::{MockUi, UiMethod};
+    use serde_json::{Value, json};
 
     use super::*;
 
@@ -403,6 +409,17 @@ mod tests {
     }
 
     fn live(platform: Platform) -> Live {
+        live_on(platform, MockFs::new())
+    }
+
+    fn live_with(shortcuts: &Value) -> Live {
+        let fs = MockFs::new();
+        let file = json!({"version": 1, "shortcuts": shortcuts}).to_string();
+        fs.add_file(Path::new(SETTINGS_PATH), file.as_bytes());
+        live_on(Platform::MacOs, fs)
+    }
+
+    fn live_on(platform: Platform, fs: MockFs) -> Live {
         let local = LocalDateTime {
             year: 2026,
             month: 1,
@@ -411,7 +428,7 @@ mod tests {
             minute: 0,
             second: 0,
         };
-        let fs = Arc::new(MockFs::new());
+        let fs = Arc::new(fs);
         let (settings, _) = SettingsStore::load(
             Path::new(SETTINGS_PATH).to_path_buf(),
             fs.clone(),
@@ -470,6 +487,25 @@ mod tests {
             self.shortcuts.flags.hotkey_failed.any()
         }
 
+        fn assert_consistent(&self, after: &str) {
+            let failed = &self.shortcuts.flags.hotkey_failed;
+            let settings = self.shortcuts.settings.get();
+            let working: Vec<(ShortcutId, Accelerator)> = CAPTURE_SHORTCUTS
+                .into_iter()
+                .filter(|id| !failed.contains(*id))
+                .filter_map(|id| Some((id, self.shortcuts.accelerator(&settings, id)?)))
+                .collect();
+            let registered = self.probe.inner.registered();
+            assert_eq!(registered.len(), working.len(), "{after}: {registered:?}");
+            for entry in working {
+                assert!(registered.contains(&entry), "{after}: {entry:?}");
+            }
+            for id in CAPTURE_SHORTCUTS {
+                let warned_for_nothing = failed.contains(id) && self.stored(id).is_none();
+                assert!(!warned_for_nothing, "{after}: {id:?}");
+            }
+        }
+
         fn fail_writes(&self) {
             self.fs.fail(
                 FsOp::WriteAtomic,
@@ -493,6 +529,13 @@ mod tests {
             from: from.map(|raw| parse(raw).unwrap()),
             to: to.map(|raw| parse(raw).unwrap()),
         }
+    }
+
+    fn holding(changes: &[ShortcutChange]) -> MockRegistrar {
+        let reg = MockRegistrar::new();
+        assert!(restore(&reg, changes).is_empty());
+        reg.clear_calls();
+        reg
     }
 
     fn register(id: ShortcutId, combo: &str) -> RegistrarCall {
@@ -534,7 +577,7 @@ mod tests {
             (change(CaptureArea, None, None), Vec::new()),
         ];
         for (change, calls) in table {
-            let reg = MockRegistrar::new();
+            let reg = holding(&[change]);
             assert_eq!(apply_changes(&reg, &[change]), Ok(()));
             assert_eq!(reg.calls(), calls);
         }
@@ -542,9 +585,9 @@ mod tests {
 
     #[test]
     fn a_failed_registration_brings_the_old_combination_back() {
-        let reg = MockRegistrar::new();
-        reg.set_failing_combos(&[AREA_X]);
         let change = change(CaptureArea, Some("Cmd+Shift+D"), Some("Cmd+Shift+X"));
+        let reg = holding(&[change]);
+        reg.set_failing_combos(&[AREA_X]);
         let failed = apply_changes(&reg, &[change]).unwrap_err();
         assert_eq!(failed.id, CaptureArea);
         assert!(matches!(failed.reason, HotkeyError::Unavailable { .. }));
@@ -562,9 +605,9 @@ mod tests {
 
     #[test]
     fn a_failed_restore_is_reported_with_its_id() {
-        let reg = MockRegistrar::new();
-        reg.set_failing_combos(&[AREA, AREA_X]);
         let change = change(CaptureArea, Some("Cmd+Shift+D"), Some("Cmd+Shift+X"));
+        let reg = holding(&[change]);
+        reg.set_failing_combos(&[AREA, AREA_X]);
         let failed = apply_changes(&reg, &[change]).unwrap_err();
         assert_eq!(failed.restore_failed, [CaptureArea]);
         assert!(reg.registered().is_empty());
@@ -572,23 +615,24 @@ mod tests {
 
     #[test]
     fn a_combination_that_cannot_be_taken_away_is_kept() {
-        let reg = MockRegistrar::new();
-        reg.set_failing_unregister(true);
         let change = change(CaptureArea, Some("Cmd+Shift+D"), Some("Cmd+Shift+X"));
+        let reg = holding(&[change]);
+        reg.set_failing_unregister(true);
         let failed = apply_changes(&reg, &[change]).unwrap_err();
         assert_eq!((failed.id, failed.restore_failed), (CaptureArea, vec![]));
         assert_eq!(reg.calls(), [unregister(CaptureArea, AREA)]);
+        assert_eq!(reg.registered(), [(CaptureArea, change.from.unwrap())]);
     }
 
     #[test]
     fn several_changes_are_undone_together() {
-        let reg = MockRegistrar::new();
-        reg.set_failing_combos(&["ctrl+KeyF"]);
         let changes = [
             change(CaptureArea, Some("Ctrl+1"), Some("Ctrl+2")),
             change(CaptureWindow, Some("Ctrl+2"), Some("Ctrl+1")),
             change(CaptureFull, Some("Ctrl+3"), Some("Ctrl+F")),
         ];
+        let reg = holding(&changes);
+        reg.set_failing_combos(&["ctrl+KeyF"]);
         let failed = apply_changes(&reg, &changes).unwrap_err();
         assert_eq!((failed.id, failed.restore_failed), (CaptureFull, vec![]));
         assert_eq!(
@@ -806,9 +850,117 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_shortcut_can_be_changed_and_cleared() {
+        for (to, active) in [
+            (Some("Cmd+Shift+X"), Some((CaptureArea, AREA_X.to_owned()))),
+            (None, None),
+        ] {
+            let live = live(Platform::MacOs);
+            live.probe.inner.set_failing_combos(&[AREA]);
+            live.shortcuts.register();
+            live.probe.inner.clear_calls();
+            assert_eq!(live.shortcuts.patch(set(CaptureArea, to)), Ok(()));
+            assert_eq!(live.stored(CaptureArea).as_deref(), to);
+            let area = live.active().into_iter().find(|(id, _)| *id == CaptureArea);
+            assert_eq!(area, active);
+            assert!(!live.warns());
+            live.assert_consistent("change of a failed shortcut");
+        }
+    }
+
+    #[test]
+    fn changing_a_duplicate_keeps_the_other_row_registered() {
+        let same = json!({"mac": "Cmd+Shift+D", "win": null});
+        for to in [Some("Cmd+Shift+X"), None] {
+            let live = live_with(&json!({"captureArea": same, "captureWindow": same}));
+            live.shortcuts.register();
+            assert!(live.shortcuts.flags.hotkey_failed.contains(CaptureWindow));
+            assert_eq!(live.shortcuts.patch(set(CaptureWindow, to)), Ok(()));
+            assert!(live.active().contains(&(CaptureArea, AREA.to_owned())));
+            assert!(!live.warns());
+            live.assert_consistent("change of a duplicate");
+        }
+    }
+
+    #[test]
+    fn a_refused_change_of_a_failed_shortcut_keeps_its_warning() {
+        let live = live(Platform::MacOs);
+        live.probe.inner.set_failing_combos(&[AREA]);
+        live.shortcuts.register();
+        live.probe.inner.set_failing_combos(&[AREA_X]);
+        let refused = live.shortcuts.patch(set(CaptureArea, Some("Cmd+Shift+X")));
+        assert!(matches!(refused, Err(ShortcutPatchError::Change(_))));
+        assert!(live.shortcuts.flags.hotkey_failed.contains(CaptureArea));
+        assert!(!live.active().iter().any(|(id, _)| *id == CaptureArea));
+        assert_eq!(live.stored(CaptureArea).as_deref(), Some("Cmd+Shift+D"));
+        live.assert_consistent("refused change");
+
+        live.shortcuts
+            .patch(set(CaptureArea, Some("Cmd+Shift+D")))
+            .unwrap();
+        assert!(!live.warns());
+        live.assert_consistent("second try");
+    }
+
+    #[test]
+    fn a_new_combination_that_cannot_be_withdrawn_after_a_failed_write_is_cleaned_up() {
+        let live = Live::registered();
+        live.shortcuts.patch(set(CaptureArea, None)).unwrap();
+        live.fail_writes();
+        live.probe.inner.set_failing_unregister(true);
+        let result = live.shortcuts.patch(set(CaptureArea, Some("Cmd+Shift+X")));
+        assert_eq!(result, Err(SettingsError::Io(FsError::NoSpace).into()));
+        live.assert_consistent("failed write");
+    }
+
+    #[test]
+    fn registered_stored_and_warned_about_agree_after_every_sequence() {
+        const COMBOS: [&str; 4] = ["Cmd+Shift+D", "Cmd+Shift+X", "Alt+Shift+2", "Ctrl+F13"];
+        let mut seed = 0x9E37_79B9_7F4A_7C15_u64;
+        let mut pick = |below: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            usize::try_from(seed >> 33).unwrap() % below
+        };
+        let same = json!({"mac": "Cmd+Shift+D", "win": null});
+        for round in 0..200 {
+            let live = live_with(&json!({"captureWindow": same, "captureFull": same}));
+            live.shortcuts.register();
+            for step in 0..12 {
+                let refused: Vec<String> = COMBOS
+                    .into_iter()
+                    .filter(|_| pick(4) == 0)
+                    .map(|raw| plugin_string(&parse(raw).unwrap()))
+                    .collect();
+                let refused: Vec<&str> = refused.iter().map(String::as_str).collect();
+                live.probe.inner.set_failing_combos(&refused);
+                live.fs.clear_faults();
+                if pick(4) == 0 {
+                    live.fail_writes();
+                }
+                let id = CAPTURE_SHORTCUTS[pick(CAPTURE_SHORTCUTS.len())];
+                let result = match pick(10) {
+                    0 => live.shortcuts.patch(SettingsPatch::ResetShortcuts),
+                    1 => {
+                        live.shortcuts.reregister();
+                        Ok(())
+                    }
+                    2 | 3 => live.shortcuts.patch(set(id, None)),
+                    _ => live
+                        .shortcuts
+                        .patch(set(id, Some(COMBOS[pick(COMBOS.len())]))),
+                };
+                live.assert_consistent(&format!("round {round} step {step} {id:?} {result:?}"));
+            }
+        }
+    }
+
+    #[test]
     fn reset_registers_four_shortcuts_on_macos_and_one_on_windows() {
         for (platform, count) in [(Platform::MacOs, 4), (Platform::Windows, 1)] {
             let live = live(platform);
+            live.shortcuts.register();
             live.shortcuts
                 .patch(set(CaptureArea, Some("Ctrl+Alt+X")))
                 .unwrap();

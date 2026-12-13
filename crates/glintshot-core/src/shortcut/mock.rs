@@ -21,6 +21,12 @@ struct RegistrarState {
     failing_unregister: bool,
 }
 
+impl RegistrarState {
+    fn holds(&self, accel: &Accelerator) -> bool {
+        self.registered.iter().any(|(_, held)| held == accel)
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct MockRegistrar {
     state: Mutex<RegistrarState>,
@@ -97,6 +103,9 @@ impl ShortcutRegistrar for MockRegistrar {
         if let Some(reason) = state.fail.or(scripted) {
             return Err(unavailable(accel, reason));
         }
+        if state.holds(accel) {
+            return Err(unavailable(accel, UnavailableReason::RegistrationFailed));
+        }
         state.registered.push((id, *accel));
         Ok(())
     }
@@ -106,10 +115,10 @@ impl ShortcutRegistrar for MockRegistrar {
         state
             .calls
             .push(RegistrarCall::Unregister(id, plugin_string(accel)));
-        if state.failing_unregister {
+        if state.failing_unregister || !state.holds(accel) {
             return Err(unavailable(accel, UnavailableReason::RegistrationFailed));
         }
-        state.registered.retain(|entry| *entry != (id, *accel));
+        state.registered.retain(|(_, held)| held != accel);
         Ok(())
     }
 

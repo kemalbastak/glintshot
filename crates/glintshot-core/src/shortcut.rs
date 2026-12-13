@@ -581,6 +581,21 @@ mod tests {
     }
 
     #[test]
+    fn mock_holds_a_combination_once_whatever_its_id() {
+        use ShortcutId::{CaptureArea, CaptureWindow};
+        let reg = MockRegistrar::new();
+        let accel = parse("Cmd+Shift+D").unwrap();
+        assert!(reg.unregister(CaptureArea, &accel).is_err());
+        assert_eq!(reg.register(CaptureArea, &accel), Ok(()));
+        for id in [CaptureArea, CaptureWindow] {
+            assert!(reg.register(id, &accel).is_err(), "{id:?}");
+        }
+        assert_eq!(reg.registered(), [(CaptureArea, accel)]);
+        assert_eq!(reg.unregister(CaptureWindow, &accel), Ok(()));
+        assert!(reg.registered().is_empty());
+    }
+
+    #[test]
     fn capture_mode_per_shortcut() {
         use ShortcutId::*;
         let table = [

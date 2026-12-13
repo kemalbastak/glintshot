@@ -450,6 +450,8 @@ fn harness_seeded(
         system_locale: Some("en-US".to_owned()),
     })
     .unwrap();
+    state.shortcuts.register();
+    registrar.clear_calls();
     let shell = Arc::new(MockShell::default());
     let dialogs = Arc::new(MockDialogs::default());
     let app = build_app(mock_builder(), Some(TestDeps { state }))
