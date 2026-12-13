@@ -145,6 +145,27 @@ impl Drop for CardPageHold {
     }
 }
 
+pub struct CardPageLease {
+    hold: Option<CardPageHold>,
+    ask_renewal: Box<dyn Fn() + Send>,
+}
+
+impl CardPageLease {
+    pub fn new(hold: CardPageHold, ask_renewal: impl Fn() + Send + 'static) -> Self {
+        Self {
+            hold: Some(hold),
+            ask_renewal: Box::new(ask_renewal),
+        }
+    }
+}
+
+impl Drop for CardPageLease {
+    fn drop(&mut self) {
+        drop(self.hold.take());
+        (self.ask_renewal)();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
@@ -283,6 +304,25 @@ mod tests {
         assert!(!page.lock().unwrap().begin_renewal(before));
         let after = page.lock().unwrap().emptied().unwrap();
         assert!(page.lock().unwrap().begin_renewal(after));
+    }
+
+    #[test]
+    fn only_the_last_lease_gets_the_page_renewed() {
+        let page = Arc::new(Mutex::new(emptied_page().0));
+        let (asks, asked) = std::sync::mpsc::channel();
+        let lease = || {
+            let (held, asks) = (Arc::clone(&page), asks.clone());
+            CardPageLease::new(CardPageHold::new(&page), move || {
+                let emptied = held.try_lock().map(|mut page| page.emptied());
+                asks.send(emptied.unwrap()).unwrap();
+            })
+        };
+        let (lost, next) = (lease(), lease());
+        drop(lost);
+        assert_eq!(asked.try_iter().collect::<Vec<_>>(), [None]);
+        drop(next);
+        let [empty] = asked.try_iter().collect::<Vec<_>>().try_into().unwrap();
+        assert!(page.lock().unwrap().begin_renewal(empty.unwrap()));
     }
 
     #[test]

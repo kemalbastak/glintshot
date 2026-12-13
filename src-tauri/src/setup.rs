@@ -17,6 +17,7 @@ use tracing_appender::non_blocking::WorkerGuard;
 
 use crate::app_state::{AppFlags, AppState, StateParts, assemble_state};
 use crate::autostart::PluginAutostart;
+use crate::card_page::CardPageLease;
 use crate::dialogs::{Dialogs, NativeDialogs};
 use crate::drag_source::CardDragSource;
 use crate::editor_windows::SavedEvents;
@@ -105,7 +106,12 @@ fn card_drag_source<R: Runtime>(
     windows: &Arc<WindowManager<R>>,
 ) -> Arc<dyn DragSource> {
     let windows = Arc::clone(windows);
-    let hold_page = Box::new(move || windows.hold_quick_card());
+    let hold_page = Box::new(move || {
+        let shell = Arc::clone(&windows);
+        CardPageLease::new(windows.hold_quick_card(), move || {
+            shell.quick_card_emptied()
+        })
+    });
     Arc::new(CardDragSource::new(platform::drag_source(app), hold_page))
 }
 
