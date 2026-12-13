@@ -264,6 +264,44 @@ fn traversal_variants_404_zero_fs_calls() {
 }
 
 #[test]
+fn every_route_answers_the_page_origin_of_windows() {
+    let f = fixture(FrameEncoding::Rgba8);
+    let page = "http://tauri.localhost";
+    for (path, content_type) in [
+        ("/frame/4/1", "application/octet-stream"),
+        ("/shot/7", "image/png"),
+        ("/shot/7/thumb", "image/png"),
+        ("/shot/7/pixels", "application/octet-stream"),
+    ] {
+        let response = get(&f.ctx, path, Some(page));
+        assert_eq!(response.status(), StatusCode::OK, "{path}");
+        assert_eq!(header(&response, "content-type"), Some(content_type));
+        assert_eq!(
+            header(&response, "access-control-allow-origin"),
+            Some(page),
+            "{path}"
+        );
+        assert_eq!(header(&response, "vary"), Some("Origin"), "{path}");
+        assert_common_headers(&response);
+    }
+    for path in [
+        "/shot/../pixels",
+        "/shot/%2e%2e/pixels",
+        "/shot/7/../7/pixels",
+        "/shot/7/%2e%2e/pixels",
+        "/shot/7/pixels/..",
+        "/shot/7/pixels/%2E%2E",
+        "/frame/4/%2e%2e",
+        "/shot\\7",
+        "/shot/7%5cpixels",
+    ] {
+        let response = get(&f.ctx, path, Some(page));
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
+        assert!(response.body().is_empty(), "{path}");
+    }
+}
+
+#[test]
 fn cors_echo_allowed_only() {
     let f = fixture(FrameEncoding::Rgba8);
     for origin in allowed_origins() {
