@@ -51,6 +51,15 @@ describe('the updater configuration', () => {
   });
 });
 
+describe('the start of the updater', () => {
+  it('comes after the tray is ready', () => {
+    const setup = read('src-tauri/src/setup.rs');
+    const ready = setup.indexOf('tracing::info!("tray_ready")');
+    expect(ready).toBeGreaterThan(0);
+    expect(setup.indexOf('start_updater(&handle, &state, scheduler);')).toBeGreaterThan(ready);
+  });
+});
+
 describe('the updater dependency', () => {
   it('is declared by the app crate only and by no page package', () => {
     expect(read('src-tauri/Cargo.toml')).toMatch(/^tauri-plugin-updater\s*=/m);

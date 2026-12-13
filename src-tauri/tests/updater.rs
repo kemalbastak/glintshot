@@ -824,6 +824,32 @@ fn a_running_download_shows_nothing_during_a_capture() {
 }
 
 #[test]
+fn a_check_that_ends_during_a_capture_is_shown_after_it() {
+    let site = Site::new();
+    let drip = Reply::dripping("{oops", Duration::from_millis(60));
+    site.server.answer(ENDPOINT, drip);
+    let rig = Rig::new(Some(site.config()));
+    rig.start_writable();
+    rig.pass(MINUTE);
+    let is_last = |state: &str| {
+        rig.shown()
+            .last()
+            .is_some_and(|view| view["state"] == state)
+    };
+    until("the check is shown", || is_last("checking"));
+    rig.start_capture();
+    let shown = rig.shown().len();
+    until("the check has ended", || {
+        let state = rig.state().app_state.snapshot();
+        state.last_update_check.is_some()
+    });
+    std::thread::sleep(Duration::from_millis(50));
+    assert_eq!(rig.shown().len(), shown);
+    rig.cancel_capture();
+    until("the failure is shown", || is_last("check-failed"));
+}
+
+#[test]
 fn waking_up_makes_up_for_a_missed_check() {
     let site = Site::new();
     let rig = Rig::new(Some(site.config()));
@@ -951,6 +977,8 @@ fn neither_our_log_nor_our_errors_name_an_address_a_path_or_the_notes() {
     log::set_logger(&CollectingLogger).unwrap();
     log::set_max_level(log::LevelFilter::Trace);
     log::warn!("planted http://planted.example/secret");
+    tracing::error!(target: "reqwest::connect", "planted http://planted.example/secret");
+    Rig::new(None).start();
     let site = Site::new();
     let rig = Rig::new(Some(site.config()));
     rig.start_writable();
@@ -982,7 +1010,12 @@ fn neither_our_log_nor_our_errors_name_an_address_a_path_or_the_notes() {
         .unwrap()
         .map(|entry| fs::read_to_string(entry.unwrap().path()).unwrap())
         .collect();
-    for expected in ["updater_check_failed", "updater_signature_invalid", "9.9.9"] {
+    for expected in [
+        "updater_unconfigured",
+        "updater_check_failed",
+        "updater_signature_invalid",
+        "9.9.9",
+    ] {
         assert!(ours.contains(expected), "{expected} missing in {ours}");
     }
     let data = rig.dir.path().to_string_lossy().into_owned();
