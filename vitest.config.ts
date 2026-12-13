@@ -2,6 +2,7 @@ import { fileURLToPath } from 'node:url';
 import { configDefaults, defineConfig } from 'vitest/config';
 import vue from '@vitejs/plugin-vue';
 import { playwright } from '@vitest/browser-playwright';
+import { perfMode } from './tests/setup/perf';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
 const realLayoutUnitTest = 'tests/unit/i18n/pseudo-locale.test.ts';
@@ -37,6 +38,7 @@ export default defineConfig({
           setupFiles: ['tests/setup/canvas.ts'],
           passWithNoTests: true,
           testTimeout: 60_000,
+          env: { GLINTSHOT_PERF: perfMode(process.env) },
           browser: {
             enabled: true,
             headless: true,
