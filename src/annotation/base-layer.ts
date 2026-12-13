@@ -1,21 +1,13 @@
 import Konva from 'konva';
 import type { AssetStore } from './assets';
 import type { AnnotationDoc } from './document';
-import { intersect, roundBox } from './geometry';
-import {
-  assertFrame,
-  cellsExtent,
-  cellsSource,
-  copyRows,
-  fillCells,
-  mosaicCells,
-  type MosaicCells,
-} from './mosaic';
-import type { Box, FramePixels, Pt } from './types';
+import { intersect, roundBox, sameBox } from './geometry';
+import { assertFrame, copyRows } from './mosaic';
+import { mosaicSource, paintMosaic } from './mosaic-blur';
+import type { Box, FramePixels, MosaicLayer, Pt } from './types';
 
-type BaseLayer =
-  | { kind: 'image'; box: Box; source: CanvasImageSource }
-  | { kind: 'mosaic'; box: Box; block: number };
+type MosaicPart = { kind: 'mosaic' } & MosaicLayer;
+type BaseLayer = { kind: 'image'; box: Box; source: CanvasImageSource } | MosaicPart;
 
 const frameOrigin: Pt = { x: 0, y: 0 };
 
@@ -30,6 +22,10 @@ export function documentArea(frame: FramePixels, doc: Cropped): Box | null {
   return doc.region ? intersect(roundBox(doc.region), whole) : whole;
 }
 
+function isMosaic(layer: BaseLayer): layer is MosaicPart {
+  return layer.kind === 'mosaic';
+}
+
 function inFrame(box: Box, at: Pt): Box {
   return { ...box, x: box.x + at.x, y: box.y + at.y };
 }
@@ -39,7 +35,8 @@ function baseLayers(doc: AnnotationDoc, assets: AssetStore | undefined): BaseLay
   const layers: BaseLayer[] = [];
   for (const shape of doc.shapes) {
     if (shape.kind === 'mosaic') {
-      layers.push({ kind: 'mosaic', box: inFrame(roundBox(shape.box), at), block: shape.block });
+      const { block, mode = 'pixelate', color = null } = shape;
+      layers.push({ kind: 'mosaic', box: inFrame(roundBox(shape.box), at), block, mode, color });
     }
     if (shape.kind === 'image') {
       const asset = assets?.get(shape.asset);
@@ -71,38 +68,47 @@ function union(a: Box, b: Box): Box {
   return { x, y, width: right - x, height: bottom - y };
 }
 
-function fromFrame(
-  frame: FramePixels,
-  layers: readonly BaseLayer[],
-  area: Box,
-): Uint8ClampedArray<ArrayBuffer> {
-  const out = { data: copyRows(frame, area), width: area.width, height: area.height };
-  for (const layer of layers) {
-    if (layer.kind !== 'mosaic') continue;
-    const visible = intersect(layer.box, area);
-    const cells = visible && mosaicCells(frame, layer.box, layer.block, visible);
-    if (cells) fillCells(frame, frameOrigin, out, area, cells, visible);
-  }
-  return out.data;
+interface Step {
+  painted: Box;
+  read: Box;
 }
 
 interface Plan {
   canvas: Box;
-  cells: readonly (MosaicCells | null)[];
+  steps: readonly (Step | null)[];
 }
 
 function planCanvas(frame: FramePixels, layers: readonly BaseLayer[], area: Box): Plan {
-  const cells = new Array<MosaicCells | null>(layers.length).fill(null);
+  const steps = new Array<Step | null>(layers.length).fill(null);
   let canvas = area;
   for (let i = layers.length - 1; i >= 0; i -= 1) {
     const layer = layers[i] as BaseLayer;
-    if (layer.kind !== 'mosaic') continue;
-    const needed = mosaicCells(frame, layer.box, layer.block, canvas);
-    if (!needed) continue;
-    cells[i] = needed;
-    canvas = union(canvas, cellsSource(needed));
+    const painted = layer.kind === 'mosaic' ? intersect(layer.box, canvas) : null;
+    if (layer.kind !== 'mosaic' || !painted) continue;
+    const read = mosaicSource(layer, painted, frame);
+    steps[i] = { painted, read };
+    canvas = union(canvas, read);
   }
-  return { canvas, cells };
+  return { canvas, steps };
+}
+
+function withoutImages(
+  frame: FramePixels,
+  layers: readonly MosaicPart[],
+  area: Box,
+): Uint8ClampedArray<ArrayBuffer> {
+  const firstOther = layers.findIndex((layer) => layer.mode !== 'pixelate');
+  const fromFrame = firstOther < 0 ? layers : layers.slice(0, firstOther);
+  const fromComposed = layers.slice(fromFrame.length);
+  const { canvas, steps } = planCanvas(frame, fromComposed, area);
+  const composed = { data: copyRows(frame, canvas), width: canvas.width, height: canvas.height };
+  for (const layer of fromFrame) paintMosaic(layer, frame, frameOrigin, composed, canvas, canvas);
+  for (const [i, layer] of fromComposed.entries()) {
+    const step = steps[i];
+    if (step) paintMosaic(layer, composed, canvas, composed, canvas, step.painted, frame);
+  }
+  if (sameBox(canvas, area)) return composed.data;
+  return copyRows(composed, { ...area, x: area.x - canvas.x, y: area.y - canvas.y });
 }
 
 function context2d(canvas: HTMLCanvasElement): CanvasRenderingContext2D {
@@ -117,7 +123,7 @@ function onCanvas(
   area: Box,
 ): Uint8ClampedArray<ArrayBuffer> {
   const firstImage = layers.findIndex((layer) => layer.kind === 'image');
-  const belowImages = layers.slice(0, firstImage);
+  const belowImages = layers.slice(0, firstImage).filter(isMosaic);
   const fromImages = layers.slice(firstImage);
   const plan = planCanvas(frame, fromImages, area);
   const { x, y, width, height } = plan.canvas;
@@ -125,7 +131,7 @@ function onCanvas(
   canvas.width = width;
   canvas.height = height;
   const ctx = context2d(canvas);
-  const background = fromFrame(frame, belowImages, plan.canvas);
+  const background = withoutImages(frame, belowImages, plan.canvas);
   ctx.putImageData(new ImageData(background, width, height), 0, 0);
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
@@ -135,20 +141,19 @@ function onCanvas(
       ctx.drawImage(layer.source, box.x - x, box.y - y, box.width, box.height);
       continue;
     }
-    const cells = plan.cells[i];
-    if (!cells) continue;
-    const source = cellsSource(cells);
-    const extent = cellsExtent(cells);
-    const pixels = ctx.getImageData(source.x - x, source.y - y, source.width, source.height);
-    fillCells(pixels, source, pixels, source, cells, extent);
+    const step = plan.steps[i];
+    if (!step) continue;
+    const { painted, read } = step;
+    const pixels = ctx.getImageData(read.x - x, read.y - y, read.width, read.height);
+    paintMosaic(layer, pixels, read, pixels, read, painted, frame);
     ctx.putImageData(
       pixels,
-      source.x - x,
-      source.y - y,
-      extent.x - source.x,
-      extent.y - source.y,
-      extent.width,
-      extent.height,
+      read.x - x,
+      read.y - y,
+      painted.x - read.x,
+      painted.y - read.y,
+      painted.width,
+      painted.height,
     );
   }
   const composed = ctx.getImageData(area.x - x, area.y - y, area.width, area.height).data;
@@ -168,5 +173,5 @@ export function composeBase(
   const layers = baseLayers(doc, assets);
   return layers.some((layer) => layer.kind === 'image')
     ? onCanvas(frame, layers, area)
-    : fromFrame(frame, layers, area);
+    : withoutImages(frame, layers.filter(isMosaic), area);
 }

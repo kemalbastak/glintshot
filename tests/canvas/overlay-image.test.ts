@@ -2,7 +2,7 @@ import { clearMocks, mockConvertFileSrc } from '@tauri-apps/api/mocks';
 import Konva from 'konva';
 import { nextTick } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Box, FramePixels } from '../../src/annotation';
+import type { Box, FramePixels, MosaicMode } from '../../src/annotation';
 import { copyRows } from '../../src/annotation/mosaic';
 import { createAppI18n } from '../../src/i18n';
 import type { FinishAction } from '../../src/ipc/types';
@@ -10,7 +10,9 @@ import OverlayApp from '../../src/windows/overlay/OverlayApp.vue';
 import type { OverlaySession } from '../../src/windows/overlay/session';
 import { mountInBrowser } from '../setup/browser-mount';
 import { frameCanvas, noiseFrame, pixel, samePixels } from '../setup/canvas';
+import { takeMosaicTool } from '../setup/engine';
 import { beginEvent, makeSession } from '../setup/overlay';
+import { MODES } from '../setup/redaction';
 
 const frame = noiseFrame(160, 120, 5);
 const picture = noiseFrame(40, 30, 9);
@@ -101,19 +103,25 @@ describe('an image in the overlay', () => {
     expect(contentOnScreen().data).toEqual(new Uint8Array(pictureOnFrame().data));
   });
 
-  const exports: FinishAction[] = ['copy', 'pin'];
-  it.each(exports)('keeps no pixel under a mosaic, on screen and in a %s', async (action) => {
-    session.toggleTool('mosaic');
-    drag(mosaicBox);
-    expect(session.view.snapshot.shapeCount).toBe(2);
-    const screen = contentOnScreen();
-    const image = await exported(action);
-    for (const hidden of [pictureOnFrame(), frame]) {
-      expect(samePixels(screen, hidden, mosaicBox)).toEqual([]);
-      const cut = { data: copyRows(hidden, selection), width: selection.width };
-      expect(samePixels(image, cut, mosaicBox, selection)).toEqual([]);
-    }
-  });
+  const exports: [MosaicMode, FinishAction][] = MODES.flatMap((mode) => [
+    [mode, 'copy'],
+    [mode, 'pin'],
+  ]);
+  it.each(exports)(
+    'keeps no pixel under a %s mosaic, on screen and in a %s',
+    async (mode, action) => {
+      takeMosaicTool(mode, () => session.toggleTool('mosaic'));
+      drag(mosaicBox);
+      expect(session.view.snapshot.shapeCount).toBe(2);
+      const screen = contentOnScreen();
+      const image = await exported(action);
+      for (const hidden of [pictureOnFrame(), frame]) {
+        expect(samePixels(screen, hidden, mosaicBox)).toEqual([]);
+        const cut = { data: copyRows(hidden, selection), width: selection.width };
+        expect(samePixels(image, cut, mosaicBox, selection)).toEqual([]);
+      }
+    },
+  );
 
   describe('in the loupe', () => {
     const corner = { x: selection.x + selection.width, y: selection.y + selection.height };
@@ -144,9 +152,12 @@ describe('an image in the overlay', () => {
         },
       ],
     ];
-    it.each(gestures)('keeps no pixel under a mosaic while %s', async (_name, start) => {
+    const cases = MODES.flatMap((mode) =>
+      gestures.map(([name, start]): [MosaicMode, string, () => void] => [mode, name, start]),
+    );
+    it.each(cases)('keeps no pixel under a %s mosaic while %s', async (mode, _name, start) => {
       const host = mountInBrowser(OverlayApp, { session }, [createAppI18n('en')]);
-      session.toggleTool('mosaic');
+      takeMosaicTool(mode, () => session.toggleTool('mosaic'));
       drag(mosaicBox);
       start();
       session.pointerMove(at(inMosaic.x, inMosaic.y));

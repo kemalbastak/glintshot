@@ -1,4 +1,5 @@
 import { intersect, roundBox } from './geometry';
+import { isHexColor } from './style';
 import type { Box, FramePixels, Pt } from './types';
 
 export interface Span {
@@ -13,7 +14,7 @@ export interface MosaicCells {
   rows: readonly Span[];
 }
 
-interface Size {
+export interface Size {
   width: number;
   height: number;
 }
@@ -60,46 +61,48 @@ export function mosaicSpans(start: number, length: number, block: number, limit:
   return spans;
 }
 
-function touching(spans: readonly Span[], from: number, to: number): Span[] {
-  return spans.filter((s) => s.to > from && s.from < to);
+function touching(spans: readonly Span[], from: number, to: number, reach: number): Span[] {
+  const seen = spans.filter((s) => s.to > from && s.from < to);
+  const first = seen[0] ? spans.indexOf(seen[0]) : 0;
+  return seen.length > 0
+    ? spans.slice(Math.max(0, first - reach), first + seen.length + reach)
+    : seen;
 }
 
-export function mosaicCells(frame: Size, box: Box, block: number, within: Box): MosaicCells | null {
+export function mosaicCells(
+  frame: Size,
+  box: Box,
+  block: number,
+  within: Box,
+  reach: 0 | 1 = 0,
+): MosaicCells | null {
   if (!Number.isInteger(block) || block < 1) throw new RangeError(`mosaic block ${block}`);
   if (!isIntegerBox(box)) throw new RangeError('mosaic region must be integer px');
   const columns = touching(
     mosaicSpans(box.x, box.width, block, frame.width),
     within.x,
     within.x + within.width,
+    reach,
   );
   const rows = touching(
     mosaicSpans(box.y, box.height, block, frame.height),
     within.y,
     within.y + within.height,
+    reach,
   );
   return columns.length > 0 && rows.length > 0 ? { columns, rows } : null;
 }
 
-function reach(spans: readonly Span[], source: boolean): { from: number; to: number } {
+function sourceOf(spans: readonly Span[]): { from: number; to: number } {
   const first = spans[0] as Span;
   const last = spans.at(-1) as Span;
-  return source
-    ? { from: Math.min(first.srcFrom, last.srcFrom), to: Math.max(first.srcTo, last.srcTo) }
-    : { from: first.from, to: last.to };
-}
-
-function cellsBox(cells: MosaicCells, source: boolean): Box {
-  const x = reach(cells.columns, source);
-  const y = reach(cells.rows, source);
-  return { x: x.from, y: y.from, width: x.to - x.from, height: y.to - y.from };
+  return { from: Math.min(first.srcFrom, last.srcFrom), to: Math.max(first.srcTo, last.srcTo) };
 }
 
 export function cellsSource(cells: MosaicCells): Box {
-  return cellsBox(cells, true);
-}
-
-export function cellsExtent(cells: MosaicCells): Box {
-  return cellsBox(cells, false);
+  const x = sourceOf(cells.columns);
+  const y = sourceOf(cells.rows);
+  return { x: x.from, y: y.from, width: x.to - x.from, height: y.to - y.from };
 }
 
 function meanOf(source: FramePixels, x0: number, y0: number, x1: number, y1: number): number[] {
@@ -154,6 +157,17 @@ export function fillCells(
         }
       }
     }
+  }
+}
+
+export function fillColor(target: FramePixels, targetAt: Pt, box: Box, color: string | null): void {
+  if (color === null || !isHexColor(color)) throw new RangeError(`solid mosaic colour ${color}`);
+  const rgb = Number.parseInt(color.slice(1), 16);
+  const line = new Uint8ClampedArray(box.width * 4);
+  for (let i = 0; i < line.length; i += 4)
+    line.set([rgb >> 16, (rgb >> 8) & 255, rgb & 255, 255], i);
+  for (let y = box.y; y < box.y + box.height; y += 1) {
+    target.data.set(line, ((y - targetAt.y) * target.width + box.x - targetAt.x) * 4);
   }
 }
 

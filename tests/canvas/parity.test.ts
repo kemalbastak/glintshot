@@ -1,10 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { addShape, applyCrop, AssetStore, emptyDoc, exportSelection } from '../../src/annotation';
-import type { AnnotationDoc, ExportedBitmap, FramePixels, ShapeDraft } from '../../src/annotation';
+import type {
+  AnnotationDoc,
+  ExportedBitmap,
+  FramePixels,
+  MosaicMode,
+  ShapeDraft,
+} from '../../src/annotation';
 import { measureText } from '../../src/annotation/renderer/nodes';
 import { frameBitmap, noiseFrame, pixel, solidFrame, stageFactory } from '../setup/canvas';
 import { editorExport } from '../setup/export';
-import { boxOf } from '../setup/shapes';
+import { MODES } from '../setup/redaction';
+import { boxOf, draft } from '../setup/shapes';
 
 const selection = boxOf(60, 40, 150, 100);
 const coral = '#FF5A5F';
@@ -22,13 +29,13 @@ afterEach(() => {
 
 const docOf = (...drafts: ShapeDraft[]): AnnotationDoc => drafts.reduce(addShape, emptyDoc);
 
-async function everyKind(): Promise<AnnotationDoc> {
+async function everyKind(mode?: MosaicMode): Promise<AnnotationDoc> {
   const asset = store.add(await frameBitmap(noiseFrame(60, 40, 12)));
   return docOf(
     { kind: 'rect', box: boxOf(80, 50, 70, 40), color: coral, strokeWidth: 4 },
     { kind: 'image', box: boxOf(170, 30, 60, 40), asset: asset.id },
     { kind: 'ellipse', box: boxOf(40, 20, 90, 60), color: '#3DD68C', strokeWidth: 7 },
-    { kind: 'mosaic', box: boxOf(150, 60, 85, 49), block: 12 },
+    draft.mosaic(boxOf(150, 60, 85, 49), mode),
     { kind: 'line', a: { x: 70, y: 130 }, b: { x: 200, y: 45 }, color: coral, strokeWidth: 2 },
     {
       kind: 'arrow',
@@ -43,7 +50,7 @@ async function everyKind(): Promise<AnnotationDoc> {
     { kind: 'step', center: { x: 75, y: 125 }, color: '#4C9AFF', radius: 12 },
     { kind: 'step', center: { x: 100, y: 100 }, color: '#4C9AFF', radius: 14 },
     { kind: 'text', at: { x: 110, y: 60 }, text: 'Glint\nshot', color: coral, fontPx: 20 },
-    { kind: 'mosaic', box: boxOf(195, 95, 60, 70), block: 8 },
+    { ...draft.mosaic(boxOf(195, 95, 60, 70), mode), block: 8 },
   );
 }
 
@@ -58,9 +65,9 @@ function overlayExport(
 const cropped = (doc: AnnotationDoc): AnnotationDoc => applyCrop(doc, selection, measureText);
 
 describe('export parity', () => {
-  it('gives the editor path the bytes of the overlay path for the same document', async () => {
+  it.each(MODES)('gives both paths the same bytes for a document with %s', async (mode) => {
     const frame = noiseFrame(300, 200, 3);
-    const doc = await everyKind();
+    const doc = await everyKind(mode);
     const overlay = await overlayExport(frame, doc);
     const editor = await editorExport(frame, cropped(doc), store);
     expect([editor.width, editor.height]).toEqual([150, 100]);

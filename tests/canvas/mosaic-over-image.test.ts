@@ -5,7 +5,8 @@ import { composeBase } from '../../src/annotation/base-layer';
 import { copyRows } from '../../src/annotation/mosaic';
 import { frameBitmap, noiseFrame, pixel, samePixels } from '../setup/canvas';
 import { editing, editorExport, part, place, wholeOf } from '../setup/export';
-import { boxOf, measure, noMods } from '../setup/shapes';
+import { MODES } from '../setup/redaction';
+import { boxOf, draft, measure, noMods } from '../setup/shapes';
 
 const frame = noiseFrame(200, 150, 21);
 const whole = boxOf(0, 0, 200, 150);
@@ -24,7 +25,6 @@ afterEach(() => {
   store.dispose();
 });
 
-const mosaic = (box: Box, block = 12): ShapeDraft => ({ kind: 'mosaic', box, block });
 const docOf = (...drafts: ShapeDraft[]): AnnotationDoc => drafts.reduce(addShape, emptyDoc);
 const withoutMosaics = (doc: AnnotationDoc): AnnotationDoc => ({
   ...doc,
@@ -62,7 +62,9 @@ function randomAreas(count: number, seed: number): Box[] {
   });
 }
 
-describe('base layer with an image', () => {
+describe.each(MODES)('base layer with an image under %s', (mode) => {
+  const mosaic = (box: Box, block = 12): ShapeDraft => ({ ...draft.mosaic(box, mode), block });
+
   it('draws the image with its own pixels over the frame', () => {
     const out = composed(docOf(image));
     for (const [x, y] of [
@@ -142,7 +144,7 @@ describe('base layer with an image', () => {
   });
 });
 
-describe('export of an image under a mosaic', () => {
+describe.each(MODES)('export of an image under a %s mosaic', (mode) => {
   async function leaks(doc: AnnotationDoc): Promise<string[]> {
     const area = doc.region ?? whole;
     const masked = await editorExport(frame, doc, store);
@@ -159,7 +161,7 @@ describe('export of an image under a mosaic', () => {
   }
 
   async function redacting() {
-    const engine = editing(frame, store);
+    const engine = editing(frame, store, mode);
     engine.insertImage(store.add(await frameBitmap(picture)), whole);
     expect(engine.doc.shapes[0]).toMatchObject({ kind: 'image', box: boxOf(60, 35, 80, 80) });
     place(engine, 'mosaic', { x: 100, y: 60 }, { x: 161, y: 109 });
@@ -202,7 +204,7 @@ describe('export of an image under a mosaic', () => {
     expect((await editorExport(frame, engine.doc, store)).data).toEqual(uncropped.data);
   });
 
-  it('pixelates the image under a mosaic and shows an image that was inserted later', async () => {
+  it('hides the image under a mosaic and shows an image that was inserted later', async () => {
     const engine = await redacting();
     const asset = store.add(await frameBitmap(noiseFrame(30, 30, 4)));
     engine.insertImage(asset, boxOf(100, 60, 40, 40));

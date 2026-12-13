@@ -1,7 +1,9 @@
+import { vi } from 'vitest';
 import { AnnotationEngine } from '../../src/annotation';
 import type {
   AssetStore,
   Modifiers,
+  MosaicMode,
   Pt,
   Shape,
   ShapeId,
@@ -56,4 +58,13 @@ export function written(engine: AnnotationEngine, at: Pt, text: string): ShapeId
 
 export function shapeById(engine: AnnotationEngine, id: ShapeId): Shape | undefined {
   return engine.doc.shapes.find((s) => s.id === id);
+}
+
+export function takeMosaicTool(mode: MosaicMode, take: () => void): void {
+  const setTool = vi.spyOn(AnnotationEngine.prototype, 'setTool');
+  take();
+  const engine = setTool.mock.contexts[0] as AnnotationEngine | undefined;
+  setTool.mockRestore();
+  if (!engine) throw new Error('no tool was taken');
+  engine.setDefaults({ ...engine.snapshot.style, mosaicMode: mode });
 }

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { addShape, emptyDoc, exportSelection } from '../../src/annotation';
 import { pixel, solidFrame, stageFactory } from '../setup/canvas';
+import { boxOf, docOf, draft } from '../setup/shapes';
 
 const gray = [200, 200, 200, 255];
 const red = [255, 90, 95, 255];
@@ -43,6 +44,28 @@ describe('export golden', () => {
       }
     }
     expect(mismatches.slice(0, 5)).toEqual([]);
+  });
+
+  it.each([
+    ['pixelate', undefined, [0, 0, 0, 0, 255, 255, 255, 255]],
+    ['blur', undefined, [0, 0, 32, 96, 159, 223, 255, 255]],
+    ['solid', '#4C4C4C', [76, 76, 76, 76, 76, 76, 76, 76]],
+  ] as const)('a %s mosaic over an edge exports the expected grays', async (mode, color, grays) => {
+    const frame = solidFrame(12, 8, [0, 0, 0]);
+    for (let i = 0; i < frame.data.length; i += 4) {
+      if ((i / 4) % 12 >= 6) frame.data.set([255, 255, 255], i);
+    }
+    const shape = { ...draft.mosaic(boxOf(2, 2, 8, 4), mode, color), block: 4 };
+    const selection = boxOf(0, 0, 12, 8);
+    const input = { frame, selection, doc: docOf(shape), scale: 1, retina2x: true };
+    const out = await exportSelection(input, stageFactory);
+    const plain = [0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 255, 255];
+    const covered = [0, 0, ...grays, 255, 255];
+    for (let y = 0; y < 8; y += 1) {
+      const row = y >= 2 && y < 6 ? covered : plain;
+      const got = row.map((_, x) => pixel(out, x, y));
+      expect(got, `row ${y}`).toEqual(row.map((gray) => [gray, gray, gray, 255]));
+    }
   });
 
   it('a 560x340-logical selection at 2x exports 1120x680, or 560x340 without retina', async () => {

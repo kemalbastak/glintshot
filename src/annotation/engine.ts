@@ -6,7 +6,14 @@ import { intersect, isFiniteBox, sameBox } from './geometry';
 import { History } from './history';
 import type { MeasureText } from './hit-test';
 import { measureText } from './renderer/nodes';
-import { HIT_TOLERANCE_CSS_PX, MAX_TEXT_LENGTH, STROKE_PX, isHexColor, textFontPx } from './style';
+import {
+  HIT_TOLERANCE_CSS_PX,
+  MAX_TEXT_LENGTH,
+  STROKE_PX,
+  isHexColor,
+  isMosaicMode,
+  textFontPx,
+} from './style';
 import { createTool, type ToolContext, type ToolController, type ToolOutcome } from './tools/tool';
 import type {
   AssetId,
@@ -40,7 +47,7 @@ export type EngineListener = (
   preview: ShapePreview | null,
 ) => void;
 
-export type ToolDefaults = Pick<ToolStyle, 'fontSizePt' | 'mosaicIntensity'>;
+export type ToolDefaults = Pick<ToolStyle, 'fontSizePt' | 'mosaicIntensity' | 'mosaicMode'>;
 
 export interface EngineOptions {
   scale: number;
@@ -83,12 +90,15 @@ function assertStroke(s: StrokeLevel): void {
   if (!Object.hasOwn(STROKE_PX, s)) throw new RangeError(`stroke ${s}`);
 }
 
-function assertDefaults({ fontSizePt, mosaicIntensity }: ToolDefaults): void {
+function assertDefaults({ fontSizePt, mosaicIntensity, mosaicMode }: ToolDefaults): void {
   if (!(Number.isFinite(fontSizePt) && fontSizePt > 0)) {
     throw new RangeError(`font size ${fontSizePt}`);
   }
   if (!Number.isFinite(mosaicIntensity)) {
     throw new RangeError(`mosaic intensity ${mosaicIntensity}`);
+  }
+  if (mosaicMode !== undefined && !isMosaicMode(mosaicMode)) {
+    throw new RangeError(`mosaic mode ${String(mosaicMode)}`);
   }
 }
 
@@ -195,10 +205,16 @@ export class AnnotationEngine {
     this.emit();
   }
 
-  setDefaults({ fontSizePt, mosaicIntensity }: ToolDefaults): void {
-    assertDefaults({ fontSizePt, mosaicIntensity });
+  setDefaults(next: ToolDefaults): void {
+    assertDefaults(next);
     if (this.disposed) return;
-    this.style = { ...this.style, fontSizePt, mosaicIntensity };
+    const { fontSizePt, mosaicIntensity, mosaicMode = this.style.mosaicMode } = next;
+    this.style = {
+      ...this.style,
+      fontSizePt,
+      mosaicIntensity,
+      ...(mosaicMode && { mosaicMode }),
+    };
     this.emit();
   }
 

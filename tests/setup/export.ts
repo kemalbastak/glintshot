@@ -5,6 +5,7 @@ import type {
   Box,
   ExportedBitmap,
   FramePixels,
+  MosaicMode,
   Pt,
   ToolId,
 } from '../../src/annotation';
@@ -29,11 +30,21 @@ export function editorExport(
   );
 }
 
-export function editing(frame: FramePixels, assets?: AssetStore): AnnotationEngine {
+export function editing(
+  frame: FramePixels,
+  assets?: AssetStore,
+  mosaicMode?: MosaicMode,
+): AnnotationEngine {
   return new AnnotationEngine({
     scale: EXPORT_SCALE,
     bounds: wholeOf(frame),
-    style: { color: '#FF5A5F', stroke: 'medium', fontSizePt: 18, mosaicIntensity: 2 },
+    style: {
+      color: '#FF5A5F',
+      stroke: 'medium',
+      fontSizePt: 18,
+      mosaicIntensity: 2,
+      ...(mosaicMode && { mosaicMode }),
+    },
     tool: 'select',
     ...(assets && { assets }),
   });

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { TextEditorOverlay } from '../../../src/annotation/text-editor';
-import { click, engineWith } from '../../setup/engine';
+import type { MosaicMode } from '../../../src/annotation/types';
+import { click, drag, engineWith } from '../../setup/engine';
 
 const at = { x: 40, y: 30 };
 
@@ -91,8 +92,28 @@ describe('setDefaults', () => {
     engine.setTool('mosaic');
     engine.pointerDown({ x: 10, y: 10 }, { shift: false, alt: false, meta: false, ctrl: false });
     engine.pointerUp({ x: 60, y: 60 }, { shift: false, alt: false, meta: false, ctrl: false });
-    expect(engine.doc.shapes).toMatchObject([{ fontPx: 20 }, { fontPx: 64 }, { block: 30 }]);
+    expect(engine.doc.shapes).toMatchObject([{ fontPx: 20 }, { fontPx: 64 }, { block: 32 }]);
     expect(engine.snapshot.style).toMatchObject({ fontSizePt: 32, mosaicIntensity: 5 });
+  });
+
+  it('sets the mode of new mosaics and leaves it alone when none is given', () => {
+    const engine = engineWith('mosaic');
+    const draw = () => drag(engine, { x: 10, y: 10 }, { x: 60, y: 60 });
+    engine.setDefaults({ fontSizePt: 18, mosaicIntensity: 6, mosaicMode: 'blur' });
+    draw();
+    const blurred = engine.doc;
+    engine.setDefaults({ fontSizePt: 18, mosaicIntensity: 2 });
+    draw();
+    engine.setDefaults({ fontSizePt: 18, mosaicIntensity: 2, mosaicMode: 'solid' });
+    draw();
+    expect(engine.doc.shapes).toMatchObject([
+      { mode: 'blur', block: 36 },
+      { mode: 'blur', block: 24 },
+      { mode: 'solid', color: '#FF5A5F' },
+    ]);
+    engine.undo();
+    engine.undo();
+    expect(engine.doc).toEqual(blurred);
   });
 
   it('keeps the font size an open text edit started with', () => {
@@ -108,6 +129,10 @@ describe('setDefaults', () => {
       expect(() => engine.setDefaults({ fontSizePt: bad, mosaicIntensity: 5 })).toThrow(RangeError);
     }
     expect(() => engine.setDefaults({ fontSizePt: 18, mosaicIntensity: Number.NaN })).toThrow(
+      RangeError,
+    );
+    const mosaicMode = 'frosted' as string as MosaicMode;
+    expect(() => engine.setDefaults({ fontSizePt: 18, mosaicIntensity: 5, mosaicMode })).toThrow(
       RangeError,
     );
     expect(engine.snapshot.style).toMatchObject({ fontSizePt: 10, mosaicIntensity: 2 });

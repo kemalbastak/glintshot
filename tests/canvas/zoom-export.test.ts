@@ -6,6 +6,7 @@ import type {
   AnnotationEngine,
   Box,
   FramePixels,
+  MosaicMode,
   Viewport,
 } from '../../src/annotation';
 import { composeBase } from '../../src/annotation/base-layer';
@@ -27,6 +28,7 @@ import {
   sourceDifference,
   type Comparison,
 } from '../setup/screen';
+import { MODES } from '../setup/redaction';
 import { boxOf, noMods } from '../setup/shapes';
 
 const frame = noiseFrame(300, 200, 29);
@@ -42,8 +44,8 @@ afterEach(() => {
   store.dispose();
 });
 
-async function redacted(): Promise<AnnotationEngine> {
-  const engine = editing(frame, store);
+async function redacted(mode: MosaicMode): Promise<AnnotationEngine> {
+  const engine = editing(frame, store, mode);
   engine.insertImage(store.add(await frameBitmap(picture)), wholeOf(frame));
   expect(engine.doc.shapes[0]).toMatchObject({ box: boxOf(90, 55, 120, 90) });
   place(engine, 'mosaic', { x: 131, y: 77 }, { x: 204, y: 138 });
@@ -120,9 +122,9 @@ const views: Viewport[] = [
   { zoom: 8, x: -1100, y: -700 },
 ];
 
-describe('zoom', () => {
+describe.each(MODES)('zoom with a %s mosaic', (mode) => {
   it('exports the same pixels at every zoom as at 100 %', async () => {
-    const engine = await redacted();
+    const engine = await redacted(mode);
     const { renderer, shown } = screenOf(frame);
     engine.subscribe((_snapshot, doc, preview) => renderer.render(doc, preview));
     renderer.render(engine.doc, null);
@@ -141,7 +143,7 @@ describe('zoom', () => {
 
   it('shows at 100 % what the export holds', async () => {
     drawInSoftware();
-    const engine = await redacted();
+    const engine = await redacted(mode);
     const { renderer, shown } = screenOf(frame);
     renderer.render(engine.doc, null);
     const out = await editorExport(frame, engine.doc, store);
@@ -172,7 +174,7 @@ describe('zoom', () => {
   });
 
   it('shows the whole frame again after a crop is undone', async () => {
-    const engine = await redacted();
+    const engine = await redacted(mode);
     const { renderer, shown } = screenOf(frame);
     renderer.render(engine.doc, null);
     const before = shown();
@@ -187,7 +189,7 @@ describe('zoom', () => {
 
   describe('two frames that differ only under a mosaic at the frame edge and at the crop edge', () => {
     const hidden = boxOf(0, 0, 48, 48);
-    const others = [frame, reversedCells(frame, hidden, 12), frame];
+    const others = [frame, reversedCells(frame, hidden, 24), frame];
     const between: Viewport[] = [
       { zoom: 1, x: 0.5, y: 0.5 },
       { zoom: 1, x: 10.3, y: 20.7 },
@@ -197,9 +199,9 @@ describe('zoom', () => {
     ];
 
     function covering(): AnnotationEngine {
-      const engine = editing(frame);
+      const engine = editing(frame, undefined, mode);
       place(engine, 'mosaic', { x: 0, y: 0 }, { x: 48, y: 48 });
-      expect(engine.doc.shapes[0]).toMatchObject({ box: hidden, block: 12 });
+      expect(engine.doc.shapes[0]).toMatchObject({ box: hidden, block: 24 });
       return engine;
     }
 
@@ -249,7 +251,7 @@ describe('zoom', () => {
 
     it.each([1, 2])('show it on the canvas of the browser too, at pixel ratio %i', (ratio) => {
       const seen = compareCrops(ratio);
-      expect(reportScreens(`covered frame at ratio ${ratio}`, seen)).toEqual([]);
+      expect(reportScreens(`covered ${mode} frame at ratio ${ratio}`, seen)).toEqual([]);
     });
 
     it.each([1, 2])('are told apart from an unstable canvas at pixel ratio %i', (ratio) => {
@@ -263,13 +265,13 @@ describe('zoom', () => {
         return screen;
       });
       const seen = compare(screens, wholeOf(frame), 'whole');
-      reportScreens(`patch over an uncovered frame at ratio ${ratio}`, seen);
+      reportScreens(`${mode} patch over an uncovered frame at ratio ${ratio}`, seen);
       expect(seen).toHaveLength(between.length);
     });
   });
 
   it('draws only pixels that the mosaics have already covered, after every change', async () => {
-    const engine = await redacted();
+    const engine = await redacted(mode);
     place(engine, 'mosaic', { x: 210, y: 90 }, { x: 260, y: 150 });
     const { layer, renderer } = screenOf(frame);
     const steps: [string, () => unknown][] = [
@@ -298,6 +300,35 @@ describe('zoom', () => {
     }
   });
 
+  it('lets no pixel under a mosaic through at its edges at any zoom', async () => {
+    drawInSoftware();
+    const engine = await redacted(mode);
+    const base = (doc: AnnotationDoc): FramePixels => ({
+      ...wholeOf(frame),
+      data: composeBase(frame, doc, store, wholeOf(frame)),
+    });
+    const onlyBase = { ...engine.doc, shapes: engine.doc.shapes.slice(0, 2) };
+    const live = screenOf(frame);
+    live.renderer.render(onlyBase, null);
+    const flat = screenOf(base(onlyBase));
+    flat.renderer.render({ ...onlyBase, shapes: [] }, null);
+    const around = boxOf(131 - 24, 77 - 24, 73 + 48, 61 + 48);
+    for (const view of views) {
+      live.renderer.setViewport(view);
+      flat.renderer.setViewport(view);
+      const seen = onScreen(view, around);
+      expect(seen.width * seen.height, `zoom ${view.zoom}`).toBeGreaterThan(0);
+      const delta = worstDelta(live.shown(), flat.shown(), seen);
+      expect(delta, `zoom ${view.zoom}`).toBe(0);
+    }
+    const bare = screenOf(base({ ...onlyBase, shapes: onlyBase.shapes.slice(0, 1) }));
+    bare.renderer.render({ ...onlyBase, shapes: [] }, null);
+    live.renderer.setViewport(null);
+    expect(samePixels(live.shown(), bare.shown(), boxOf(131, 77, 73, 61))).toEqual([]);
+  });
+});
+
+describe('zoom', () => {
   it('keeps every whole screen pixel of the frame and draws nothing on a cut one', () => {
     const { renderer, shown } = screenOf(frame);
     const engine = editing(frame);
@@ -323,32 +354,5 @@ describe('zoom', () => {
     expect(drawn()).toBe(true);
     renderer.setViewport({ zoom: 0.001, x: 5.5, y: 5.5 });
     expect(drawn()).toBe(false);
-  });
-
-  it('lets no pixel under a mosaic through at its edges at any zoom', async () => {
-    drawInSoftware();
-    const engine = await redacted();
-    const base = (doc: AnnotationDoc): FramePixels => ({
-      ...wholeOf(frame),
-      data: composeBase(frame, doc, store, wholeOf(frame)),
-    });
-    const onlyBase = { ...engine.doc, shapes: engine.doc.shapes.slice(0, 2) };
-    const live = screenOf(frame);
-    live.renderer.render(onlyBase, null);
-    const flat = screenOf(base(onlyBase));
-    flat.renderer.render({ ...onlyBase, shapes: [] }, null);
-    const around = boxOf(131 - 24, 77 - 24, 73 + 48, 61 + 48);
-    for (const view of views) {
-      live.renderer.setViewport(view);
-      flat.renderer.setViewport(view);
-      const seen = onScreen(view, around);
-      expect(seen.width * seen.height, `zoom ${view.zoom}`).toBeGreaterThan(0);
-      const delta = worstDelta(live.shown(), flat.shown(), seen);
-      expect(delta, `zoom ${view.zoom}`).toBe(0);
-    }
-    const bare = screenOf(base({ ...onlyBase, shapes: onlyBase.shapes.slice(0, 1) }));
-    bare.renderer.render({ ...onlyBase, shapes: [] }, null);
-    live.renderer.setViewport(null);
-    expect(samePixels(live.shown(), bare.shown(), boxOf(131, 77, 73, 61))).toEqual([]);
   });
 });

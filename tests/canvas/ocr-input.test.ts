@@ -5,6 +5,7 @@ import { copyRows } from '../../src/annotation/mosaic';
 import type { FinishAction } from '../../src/ipc/types';
 import type { OverlaySession } from '../../src/windows/overlay/session';
 import { frameCanvas, noiseFrame } from '../setup/canvas';
+import { takeMosaicTool } from '../setup/engine';
 import { beginEvent, makeSession } from '../setup/overlay';
 
 const frame = noiseFrame(160, 120, 5);
@@ -37,6 +38,13 @@ const documents: [string, Edit][] = [
   ['no shapes', () => undefined],
   ['a rectangle', (session) => draw(session, 'rect')],
   ['a pixelate mosaic', (session) => draw(session, 'mosaic')],
+  ...(['blur', 'solid'] as const).map((mode): [string, Edit] => [
+    `a ${mode} mosaic`,
+    (session) => {
+      takeMosaicTool(mode, () => session.toggleTool('mosaic'));
+      drag(session, { x: 70, y: 50 }, { x: 98, y: 58 });
+    },
+  ]),
   [
     'a mosaic over an image',
     async (session) => {

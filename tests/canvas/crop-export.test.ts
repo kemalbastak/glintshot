@@ -4,6 +4,7 @@ import type { Box, ExportedBitmap, FramePixels } from '../../src/annotation';
 import { copyRows } from '../../src/annotation/mosaic';
 import { noiseFrame, pixel, samePixels, stageFactory } from '../setup/canvas';
 import { editing, editorExport, part, place, wholeOf } from '../setup/export';
+import { MODES } from '../setup/redaction';
 import { boxOf } from '../setup/shapes';
 
 const frame = noiseFrame(300, 200, 17);
@@ -30,8 +31,8 @@ describe('crop export', () => {
     expect(again.data).toEqual(frameBytes(frame, boxOf(70, 60, 8, 8)));
   });
 
-  it('keeps the destroyed pixels and the blocks of a mosaic that the crop cuts', async () => {
-    const engine = editing(frame);
+  it.each(MODES)('keeps the pixels of a %s mosaic that the crop cuts', async (mode) => {
+    const engine = editing(frame, undefined, mode);
     place(engine, 'mosaic', { x: 20, y: 10 }, { x: 117, y: 91 });
     place(engine, 'mosaic', { x: 190, y: 120 }, { x: 250, y: 180 });
     const before = await editorExport(frame, engine.doc);
@@ -62,8 +63,8 @@ describe('crop export', () => {
     expect(empty.data).toEqual(frameBytes(frame, boxOf(60, 40, 30, 30)));
   });
 
-  it('draws every kind of annotation at its place in the cropped image', async () => {
-    const engine = editing(frame);
+  it.each(MODES)('draws every annotation and a %s mosaic at its place', async (mode) => {
+    const engine = editing(frame, undefined, mode);
     place(engine, 'ellipse', { x: 70, y: 50 }, { x: 140, y: 100 });
     place(engine, 'arrow', { x: 40, y: 30 }, { x: 180, y: 120 });
     place(engine, 'pen', { x: 90, y: 130 }, { x: 200, y: 60 });
@@ -85,8 +86,8 @@ describe('crop export', () => {
     expect(pixel(out, 50, 70)).toEqual([255, 90, 95, 255]);
   });
 
-  it('exports the whole image again after the crop is undone', async () => {
-    const engine = editing(frame);
+  it.each(MODES)('exports the whole image with a %s mosaic after an undo', async (mode) => {
+    const engine = editing(frame, undefined, mode);
     place(engine, 'mosaic', { x: 20, y: 10 }, { x: 117, y: 91 });
     const before = await editorExport(frame, engine.doc);
     engine.crop(crop);

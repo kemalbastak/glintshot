@@ -1,4 +1,4 @@
-import type { StrokeLevel } from './types';
+import type { MosaicMode, StrokeLevel } from './types';
 
 export const PALETTE: Readonly<{
   gold: '#F2B544';
@@ -35,6 +35,10 @@ export const MOSAIC_INTENSITY_RANGE: Readonly<{ min: number; max: number }> = Ob
   max: 10,
 });
 
+const MOSAIC_CELLS = [10, 12, 13, 15, 16, 18, 21, 24, 27, 30] as const;
+
+const mosaicModes: Readonly<Record<MosaicMode, true>> = { pixelate: true, blur: true, solid: true };
+
 export const HIT_TOLERANCE_CSS_PX = 4;
 export const SELECTION_CHROME = Object.freeze({
   stroke: PALETTE.gold,
@@ -64,9 +68,13 @@ export function mosaicBlock(intensity: number, scale: number): number {
     MOSAIC_INTENSITY_RANGE.max,
     Math.max(MOSAIC_INTENSITY_RANGE.min, Math.round(intensity)),
   );
-  return Math.round(Math.max(4, level * 3) * scale);
+  return Math.round((MOSAIC_CELLS[level - 1] as number) * scale);
 }
 
 export function isHexColor(v: string): boolean {
   return hexColor.test(v);
+}
+
+export function isMosaicMode(v: string): boolean {
+  return Object.hasOwn(mosaicModes, v);
 }

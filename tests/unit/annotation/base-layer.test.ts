@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { applyCrop } from '../../../src/annotation';
-import type { Box, FramePixels } from '../../../src/annotation';
+import type { Box, FramePixels, MosaicMode, ShapeDraft } from '../../../src/annotation';
 import { composeBase } from '../../../src/annotation/base-layer';
 import { copyRows } from '../../../src/annotation/mosaic';
+import { paintMosaic } from '../../../src/annotation/mosaic-blur';
+import { pixel, randomIn } from '../../setup/pixels';
+import { MODES } from '../../setup/redaction';
 import { boxOf, docOf, draft, measure } from '../../setup/shapes';
 
 function noiseFrame(width: number, height: number, seed = 9): FramePixels {
@@ -28,6 +31,20 @@ function same(a: Uint8ClampedArray, b: Uint8ClampedArray, width: number, box: Bo
 
 const frame = noiseFrame(120, 90);
 const whole = boxOf(0, 0, 120, 90);
+const palette = ['#FF5A5F', '#4C9AFF', '#111214'];
+
+function randomMosaic(random: (limit: number) => number): ShapeDraft {
+  const box = boxOf(random(140) - 20, random(110) - 20, 1 + random(80), 1 + random(60));
+  const mode = MODES[random(3)] as MosaicMode;
+  return { ...draft.mosaic(box, mode, palette[random(3)]), block: 2 + random(20) };
+}
+
+function randomStacks(count: number, seed: number): ShapeDraft[][] {
+  const random = randomIn(seed);
+  return Array.from({ length: count }, () =>
+    Array.from({ length: 1 + random(5) }, () => randomMosaic(random)),
+  );
+}
 
 describe('composeBase without images', () => {
   it('returns the frame pixels of the area', () => {
@@ -43,10 +60,10 @@ describe('composeBase without images', () => {
     expect(same(out, frame.data, 120, whole)).toBe(120 * 90 - 30 * 26);
   });
 
-  it('keeps the blocks of a mosaic that a crop cuts, also one that starts before the region', () => {
+  it.each(MODES)('keeps the pixels of a %s mosaic that a crop cuts', (mode) => {
     const uncropped = docOf(
-      draft.mosaic(boxOf(20, 10, 50, 50)),
-      draft.mosaic(boxOf(60, 40, 37, 31)),
+      draft.mosaic(boxOf(20, 10, 50, 50), mode),
+      draft.mosaic(boxOf(60, 40, 37, 31), mode),
     );
     const full = composeBase(frame, uncropped, undefined, whole);
     expect(same(full, frame.data, 120, boxOf(20, 10, 50, 50))).toBe(0);
@@ -87,5 +104,80 @@ describe('composeBase without images', () => {
   it('refuses an image without its asset instead of leaving it out', () => {
     const doc = docOf(draft.image(boxOf(0, 0, 10, 10)));
     expect(() => composeBase(frame, doc, undefined, whole)).toThrow(RangeError);
+  });
+});
+
+describe('a stack of mosaics', () => {
+  const composed = (stack: readonly ShapeDraft[], source = frame): Uint8ClampedArray =>
+    composeBase(source, docOf(...stack), undefined, whole);
+
+  it('paints a shape without a mode as Pixelate', () => {
+    const box = boxOf(20, 10, 50, 50);
+    const old = composed([draft.mosaic(box)]);
+    expect(old).toEqual(composed([draft.mosaic(box, 'pixelate')]));
+    expect(old).not.toEqual(composed([draft.mosaic(box, 'blur')]));
+  });
+
+  it('reads the frame while every earlier layer is Pixelate and the composed picture after that', () => {
+    const origin = { x: 0, y: 0 };
+    for (const stack of randomStacks(60, 3)) {
+      const expected = { ...frame, data: frame.data.slice() };
+      let isPlain = true;
+      for (const shape of stack) {
+        if (shape.kind !== 'mosaic') continue;
+        const { box, block, mode = 'pixelate', color = null } = shape;
+        isPlain &&= mode === 'pixelate';
+        const source = isPlain ? frame : { ...expected, data: expected.data.slice() };
+        paintMosaic({ box, block, mode, color }, source, origin, expected, origin, whole);
+      }
+      expect(composed(stack), JSON.stringify(stack)).toEqual(expected.data);
+    }
+  });
+
+  it('keeps what a layer painted, whatever layers follow it elsewhere', () => {
+    for (const stack of randomStacks(60, 4)) {
+      const full = { ...whole, data: composed(stack) };
+      for (let k = 1; k < stack.length; k += 1) {
+        const early = { ...whole, data: composed(stack.slice(0, k)) };
+        const later = stack.slice(k).flatMap((s) => (s.kind === 'mosaic' ? [s.box] : []));
+        const changed: string[] = [];
+        for (let y = 0; y < 90; y += 1) {
+          for (let x = 0; x < 120; x += 1) {
+            const isCovered = later.some(
+              (b) => x >= b.x && x < b.x + b.width && y >= b.y && y < b.y + b.height,
+            );
+            if (!isCovered && pixel(full, x, y).join() !== pixel(early, x, y).join()) {
+              changed.push(`${x},${y}`);
+            }
+          }
+        }
+        expect(changed, `${k} of ${JSON.stringify(stack)}`).toEqual([]);
+      }
+    }
+  });
+
+  it('gives any part of the picture the pixels of the whole one', () => {
+    const random = randomIn(12);
+    for (const stack of randomStacks(60, 5)) {
+      const full = { ...whole, data: composed(stack) };
+      for (let cut = 0; cut < 5; cut += 1) {
+        const [x, y] = [random(120), random(90)];
+        const area = boxOf(x, y, 1 + random(120 - x), 1 + random(90 - y));
+        const part = composeBase(frame, docOf(...stack), undefined, area);
+        expect(part, JSON.stringify({ area, stack })).toEqual(copyRows(full, area));
+      }
+    }
+  });
+
+  it('never brings back what a Solid below it hides', () => {
+    const hidden = boxOf(25, 20, 60, 45);
+    const other = { ...frame, data: frame.data.slice() };
+    for (let y = hidden.y; y < hidden.y + hidden.height; y += 1) {
+      other.data.fill(0, (y * 120 + hidden.x) * 4, (y * 120 + hidden.x + hidden.width) * 4);
+    }
+    for (const stack of randomStacks(40, 6)) {
+      const covered = [draft.mosaic(hidden, 'solid'), ...stack];
+      expect(composed(covered, other), JSON.stringify(stack)).toEqual(composed(covered));
+    }
   });
 });

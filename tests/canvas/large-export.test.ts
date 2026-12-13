@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { addShape, emptyDoc, exportSelection } from '../../src/annotation';
-import type { AnnotationDoc } from '../../src/annotation';
-import { noiseFrame, pixel, stageFactory } from '../setup/canvas';
+import type { AnnotationDoc, MosaicMode } from '../../src/annotation';
+import { noiseFrame, pixel, samePixels, stageFactory } from '../setup/canvas';
+import { wholeOf } from '../setup/export';
+import { MODES } from '../setup/redaction';
+import { boxOf, docOf, draft } from '../setup/shapes';
 
 const width = 5120;
 const height = 2880;
@@ -75,5 +78,32 @@ describe('large export (spike S6)', () => {
     expect(pixel(full, 4000, 1500)).toEqual(pixel(frame, 4000, 1500));
     expect(pixel(full, 1000, 800)).toEqual(pixel(full, 1035, 835));
     expect(pixel(full, 201, 700)).toEqual([255, 90, 95, 255]);
+  });
+
+  it('hides a 5K frame under one mosaic of each mode, Blur within 1.2 times the Pixelate time', async () => {
+    const frame = noiseFrame(width, height, 9);
+    const selection = wholeOf(frame);
+    const times = new Map<MosaicMode, number>();
+    for (const mode of MODES) {
+      const doc = docOf({ ...draft.mosaic(selection, mode), block: 36 });
+      const input = { frame, selection, doc, scale: 2, retina2x: true };
+      const runs: number[] = [];
+      for (let run = 0; run < 5; run += 1) {
+        const startedAt = performance.now();
+        const out = await exportSelection(input, stageFactory);
+        runs.push(performance.now() - startedAt);
+        expect([out.width, out.height]).toEqual([width, height]);
+        const sample = boxOf(2500, 1400, 100, 100);
+        expect(samePixels(out, frame, sample)).toEqual([]);
+      }
+      times.set(mode, runs.sort((a, b) => a - b)[2] as number);
+    }
+    const shown = [...times].map(([mode, ms]) => `${mode} ${ms.toFixed(0)} ms`).join(', ');
+    console.info(`export of ${width}x${height} under one mosaic, median of 5: ${shown}`);
+    const [pixelate, blur] = [times.get('pixelate') ?? 0, times.get('blur') ?? Infinity];
+    const message = `Blur takes ${(blur / pixelate).toFixed(2)} of Pixelate`;
+    if (import.meta.env.GLINTSHOT_PERF === 'enforce') {
+      expect(blur, message).toBeLessThanOrEqual(1.2 * pixelate);
+    } else if (blur > 1.2 * pixelate) console.warn(`limit not enforced here: ${message}`);
   });
 });

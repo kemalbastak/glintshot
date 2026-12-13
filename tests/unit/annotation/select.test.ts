@@ -140,7 +140,7 @@ describe('moving', () => {
     );
     engine.pointerUp({ x: 130, y: 90 }, noMods);
     expect(listener).toHaveBeenLastCalledWith(expect.anything(), engine.doc, null);
-    expect(shapeById(engine, id)).toMatchObject({ box: boxOf(80, 40, 100, 100), block: 12 });
+    expect(shapeById(engine, id)).toMatchObject({ box: boxOf(80, 40, 100, 100), block: 24 });
   });
 
   it('a click that shakes and a drag back to its start leave no undo step', () => {

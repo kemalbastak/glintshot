@@ -1,5 +1,5 @@
 import { addShape, emptyDoc, type AnnotationDoc, type MeasureText } from '../../src/annotation';
-import type { Box, Modifiers, Pt, Shape, ShapeDraft } from '../../src/annotation';
+import type { Box, Modifiers, MosaicMode, Pt, Shape, ShapeDraft } from '../../src/annotation';
 
 const color = '#FF5A5F';
 
@@ -21,6 +21,8 @@ export const boxOf = (x: number, y: number, width: number, height: number): Box 
   height,
 });
 
+type MosaicDraft = Extract<ShapeDraft, { kind: 'mosaic' }>;
+
 export const draft = {
   rect: (box: Box): ShapeDraft => ({ kind: 'rect', box, color, strokeWidth: 4 }),
   ellipse: (box: Box): ShapeDraft => ({ kind: 'ellipse', box, color, strokeWidth: 4 }),
@@ -40,7 +42,13 @@ export const draft = {
     color,
     strokeWidth: 16,
   }),
-  mosaic: (box: Box): ShapeDraft => ({ kind: 'mosaic', box, block: 12 }),
+  mosaic: (box: Box, mode?: MosaicMode, fill = color): MosaicDraft => ({
+    kind: 'mosaic',
+    box,
+    block: 12,
+    ...(mode && { mode }),
+    ...(mode === 'solid' && { color: fill }),
+  }),
   image: (box: Box): ShapeDraft => ({ kind: 'image', box, asset: 1 }),
   text: (at: Pt, text: string, fontPx = 20): ShapeDraft => ({
     kind: 'text',

@@ -10,6 +10,7 @@ const everyDraft: ShapeDraft[] = [
   draft.rect(box),
   draft.ellipse(box),
   draft.mosaic(box),
+  draft.mosaic(box, 'solid'),
   draft.image(box),
   draft.line({ x: 1, y: 2 }, { x: 3, y: 4 }),
   draft.arrow({ x: 1, y: 2 }, { x: 3, y: 4 }),

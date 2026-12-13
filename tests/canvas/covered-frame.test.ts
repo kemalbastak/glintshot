@@ -1,11 +1,12 @@
 import Konva from 'konva';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { AssetStore, KonvaRenderer, applyCrop, emptyDoc } from '../../src/annotation';
-import type { AnnotationDoc, Box, Shape, ShapeDraft } from '../../src/annotation';
+import type { AnnotationDoc, Box, MosaicMode, Shape, ShapeDraft } from '../../src/annotation';
 import { composeBase } from '../../src/annotation/base-layer';
 import { copyRows } from '../../src/annotation/mosaic';
-import { frameBitmap, frameCanvas, noiseFrame, stageFactory } from '../setup/canvas';
+import { frameBitmap, frameCanvas, noiseFrame, samePixels, stageFactory } from '../setup/canvas';
 import { editorExport, wholeOf } from '../setup/export';
+import { MODES } from '../setup/redaction';
 import { drawInSoftware, drawnSources, sourceDifference } from '../setup/screen';
 import { boxOf, docOf, draft, measure } from '../setup/shapes';
 
@@ -24,7 +25,10 @@ afterEach(() => {
   store.dispose();
 });
 
-const mosaicOf = (box: Box, block: number): ShapeDraft => ({ kind: 'mosaic', box, block });
+const mosaicOf = (box: Box, block: number, mode?: MosaicMode): ShapeDraft => ({
+  ...draft.mosaic(box, mode),
+  block,
+});
 
 function screen() {
   const layer = new Konva.Layer({ listening: false });
@@ -67,7 +71,9 @@ function randomEdits(seed: number): () => AnnotationDoc {
   const boxFor = (kind: ShapeDraft['kind']): Box =>
     kind === 'image' ? { ...box(), ...picture } : box();
   const shape = (): ShapeDraft =>
-    random(10) < 6 ? mosaicOf(box(), 2 + random(14)) : draft.image(boxFor('image'));
+    random(10) < 6
+      ? mosaicOf(box(), 2 + random(14), MODES[random(3)])
+      : draft.image(boxFor('image'));
   const past: AnnotationDoc[] = [emptyDoc];
   return () => {
     const doc = past.at(-1) ?? emptyDoc;
@@ -142,6 +148,36 @@ describe('the covered frame', () => {
       );
       const out = await editorExport(frame, doc, store);
       expect(differences(screenPixels, out.data)).toBe(0);
+    }
+    close();
+  });
+
+  const [left, right] = [boxOf(10, 10, 60, 50), boxOf(37, 31, 60, 50)];
+  const elsewhere = boxOf(110, 90, 30, 25);
+  const image = draft.image({ x: 60, y: 50, ...picture });
+  const pixelated = [mosaicOf(left, 16), mosaicOf(elsewhere, 12, 'blur'), mosaicOf(right, 12)];
+  it.each<[string, ShapeDraft[]]>([
+    ['Blur over Solid', [mosaicOf(left, 16, 'solid'), mosaicOf(right, 12, 'blur')]],
+    ['Solid over Blur', [mosaicOf(left, 16, 'blur'), mosaicOf(right, 12, 'solid')]],
+    ['Pixelate over Pixelate with a Blur elsewhere', pixelated],
+    ['the same with an image on top', [...pixelated, image]],
+    ['Pixelate after an image', [image, mosaicOf(right, 12)]],
+    ['Blur after an image', [image, mosaicOf(right, 12, 'blur')]],
+  ])('shows %s as the export holds it, layer by layer', async (_name, stack) => {
+    drawInSoftware();
+    const { renderer, shown, close } = screen();
+    let below = await editorExport(frame, emptyDoc, store);
+    for (const [index, added] of stack.entries()) {
+      if (added.kind !== 'mosaic' && added.kind !== 'image') throw new Error(added.kind);
+      const doc = docOf(...stack.slice(0, index + 1));
+      renderer.render(doc, null);
+      const out = await editorExport(frame, doc, store);
+      expect(differences(shown(wholeOf(frame)), out.data), `layer ${index}`).toBe(0);
+      const { width, height } = added.box;
+      const kept = samePixels(out, below, wholeOf(frame)).length;
+      const keptInside = samePixels(out, below, added.box).length;
+      expect(kept - keptInside, `beside layer ${index}`).toBe(160 * 120 - width * height);
+      below = out;
     }
     close();
   });

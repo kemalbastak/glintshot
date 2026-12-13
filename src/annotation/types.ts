@@ -28,6 +28,13 @@ export interface Modifiers {
   meta: boolean;
   ctrl: boolean;
 }
+export type MosaicMode = 'pixelate' | 'blur' | 'solid';
+export interface MosaicLayer {
+  readonly box: Box;
+  readonly block: number;
+  readonly mode: MosaicMode;
+  readonly color: string | null;
+}
 export type ShapeId = number;
 export type AssetId = number;
 export type Shape =
@@ -51,7 +58,7 @@ export type Shape =
       color: string;
       strokeWidth: number;
     }
-  | { id: ShapeId; kind: 'mosaic'; box: Box; block: number }
+  | { id: ShapeId; kind: 'mosaic'; box: Box; block: number; mode?: MosaicMode; color?: string }
   | { id: ShapeId; kind: 'text'; at: Pt; text: string; color: string; fontPx: number }
   | { id: ShapeId; kind: 'step'; center: Pt; color: string; radius: number }
   | { id: ShapeId; kind: 'image'; box: Box; asset: AssetId };
@@ -63,6 +70,7 @@ export interface ToolStyle {
   stroke: StrokeLevel;
   fontSizePt: number;
   mosaicIntensity: number;
+  mosaicMode?: MosaicMode;
 }
 export interface FramePixels {
   data: Uint8ClampedArray;

@@ -1,6 +1,9 @@
 import Konva from 'konva';
 import { afterEach } from 'vitest';
 import type { Box, FramePixels } from '../../src/annotation';
+import { pixel } from './pixels';
+
+export { pixel } from './pixels';
 
 afterEach(() => {
   for (const stage of [...Konva.stages]) stage.destroy();
@@ -31,15 +34,6 @@ export function noiseFrame(width: number, height: number, seed = 1): FramePixels
     data[i + 3] = 255;
   }
   return { data, width, height };
-}
-
-export function pixel(
-  image: { data: ArrayLike<number>; width: number },
-  x: number,
-  y: number,
-): number[] {
-  const i = (y * image.width + x) * 4;
-  return [image.data[i], image.data[i + 1], image.data[i + 2], image.data[i + 3]] as number[];
 }
 
 export function samePixels(

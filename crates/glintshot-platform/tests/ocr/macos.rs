@@ -147,6 +147,10 @@ fn fixture(name: &str) -> Picture {
         .join("tests/fixtures/ocr")
         .join(name)
         .with_extension("png");
+    picture_at(&file)
+}
+
+fn picture_at(file: &Path) -> Picture {
     let (pixels, width, height) = decode_png(&std::fs::read(file).unwrap()).unwrap();
     Picture {
         pixels: Arc::new(pixels),
@@ -456,6 +460,109 @@ fn s23_turkish_page_keeps_every_line() {
     let line_count = expected.len();
     eprintln!("S23 Turkish lines={line_count} misread={}", misread.len());
     assert_readable(&misread);
+}
+
+const SECRET: &str = "GLINTSECRET";
+const MOSAIC_MODES: [&str; 3] = ["pixelate", "blur", "solid"];
+const WORD_SIZES: [u32; 2] = [16, 24];
+const SHEET_COLUMNS: u32 = 3;
+const INTENSITIES: u32 = 10;
+const S17_POSITIONS: u32 = 25;
+
+fn correct_characters(found: &[String]) -> usize {
+    let secret: Vec<char> = SECRET.chars().collect();
+    let mut longest = 0;
+    for line in found {
+        let line: Vec<char> = line.chars().flat_map(char::to_uppercase).collect();
+        for length in 1..=secret.len() {
+            let is_read = secret
+                .windows(length)
+                .any(|part| line.windows(length).any(|read| read == part));
+            if is_read {
+                longest = longest.max(length);
+            }
+        }
+    }
+    longest
+}
+
+fn read_field(sheet: &Picture, column: u32, row: u32) -> Vec<String> {
+    let (width, height) = (sheet.width / SHEET_COLUMNS, sheet.height / INTENSITIES);
+    let rect = PhysRect {
+        x: (column * width) as i32,
+        y: (row * height) as i32,
+        width,
+        height,
+    };
+    read_tiles(sheet, &[Tile { rect, owned: rect }], &[])
+}
+
+#[test]
+fn correct_characters_are_the_longest_common_part_in_any_case() {
+    let cases: [(&[&str], usize); 5] = [
+        (&[], 0),
+        (&["", "0 - 8"], 0),
+        (&["xxe"], 1),
+        (&["GLxxSECRxx", "lint"], 4),
+        (&["a glintsecret b"], 11),
+    ];
+    for (found, expected) in cases {
+        let found: Vec<String> = found.iter().map(|&line| line.to_owned()).collect();
+        assert_eq!(correct_characters(&found), expected, "{found:?}");
+    }
+}
+
+#[test]
+fn vision_reads_no_character_of_a_word_under_a_mosaic() {
+    let mut read_fields = Vec::new();
+    for size in WORD_SIZES {
+        for mode in MOSAIC_MODES {
+            let name = format!("mosaic-{mode}-{size}");
+            let sheet = fixture(&name);
+            for row in 0..INTENSITIES {
+                for column in 0..SHEET_COLUMNS {
+                    let found = read_field(&sheet, column, row);
+                    if correct_characters(&found) > 0 {
+                        let intensity = row + 1;
+                        read_fields.push(format!("{name} {intensity} at {column}: {found:?}"));
+                    }
+                }
+            }
+        }
+    }
+    assert!(read_fields.is_empty(), "{}", read_fields.join("\n"));
+}
+
+#[test]
+fn s17_no_picture_of_the_full_set_gives_a_character() {
+    let Some(folder) = std::env::var_os("GLINTSHOT_S17_DIR") else {
+        return;
+    };
+    let mut reads = 0;
+    let mut failed = Vec::new();
+    for size in WORD_SIZES {
+        for mode in MOSAIC_MODES {
+            for intensity in 1..=INTENSITIES {
+                let (mut worst, mut texts) = (0, 0);
+                for position in 0..S17_POSITIONS {
+                    let name = format!("s17-{mode}-{size}-{intensity}-{position}.png");
+                    let found = read(&picture_at(&Path::new(&folder).join(&name)), &[]);
+                    let correct = correct_characters(&found);
+                    if correct > 0 {
+                        failed.push(format!("{name}: {correct} of {found:?}"));
+                    }
+                    worst = worst.max(correct);
+                    texts += usize::from(!found.is_empty());
+                    reads += 1;
+                }
+                eprintln!(
+                    "S17 {mode} {size} px intensity {intensity}: worst {worst}, text in {texts}"
+                );
+            }
+        }
+    }
+    eprintln!("S17 reads={reads} failed={}", failed.len());
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
 }
 
 struct TextCaptures {

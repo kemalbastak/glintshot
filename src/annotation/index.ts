@@ -4,6 +4,8 @@ export type {
   DistributiveOmit,
   FramePixels,
   Modifiers,
+  MosaicLayer,
+  MosaicMode,
   Pt,
   Shape,
   ShapeDraft,

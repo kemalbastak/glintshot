@@ -707,6 +707,64 @@ Turkish is confirmed on macOS 26 only. The Turkish line of the fixture (`İstanb
 and `isparta`. The fixture is one of the good renderings. The order of the languages, language correction and
 automatic detection make no difference: each of 8 combinations read the same 22 of 48 pages.
 
+## Spike S17: text under a mosaic with the real engine
+
+Status: **pass: Vision read no character in any of the 1 500 pictures, so the cell sizes stay as decided.**
+Machine: Apple M5 Pro, macOS 26.7.3, 2026-12-13.
+
+The pictures are `word-16` and `word-24` (the word `GLINTSECRET` at 16 px and 24 px, which Vision reads
+without a mosaic) with a mosaic over the word, drawn by `composeBase`: 10 intensities, 3 modes and 25 grid
+positions, each a fifth of a cell apart. The mosaic reaches one cell past the word, so that cells of the
+normal size lie on it. The result is the longest part of the word in the recognized text, in any case.
+
+| Intensity              | 1   | 2   | 3   | 4   | 5   | 6   | 7   | 8   | 9   | 10  |
+| ---------------------- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Cell at scale 1, px    | 10  | 12  | 13  | 15  | 16  | 18  | 21  | 24  | 27  | 30  |
+| Pixelate, 16 and 24 px | 0   | 0   | 0   | 0   | 0   | 0   | 0   | 0   | 0   | 0   |
+| Blur, 16 and 24 px     | 0   | 0   | 0   | 0   | 0   | 0   | 0   | 0   | 0   | 0   |
+| Solid, 16 and 24 px    | 0   | 0   | 0   | 0   | 0   | 0   | 0   | 0   | 0   | 0   |
+
+The lowest intensity that passes is 1 in every mode. As a control, the same 25 positions were read with
+smaller cells. The longest part read was:
+
+| Cell, px        | 4   | 6   | 8   | 9   |
+| --------------- | --- | --- | --- | --- |
+| Pixelate, 16 px | 0   | 0   | 0   | 0   |
+| Blur, 16 px     | 5   | 0   | 0   | 0   |
+| Pixelate, 24 px | 10  | 2   | 1   | 0   |
+| Blur, 24 px     | 11  | 3   | 0   | 0   |
+
+Larger text stays readable under small cells. The design review measured other fonts and sizes: at intensity 1
+a word is read from 40 px text on, at the default 6 from 80 px on. Short texts such as numbers can also be
+found by trying every possible content.
+
+What the modes keep of the hidden pixels:
+
+- **Pixelate** keeps the mean of each cell.
+- **Blur** is computed from the same means and nothing else. Each pixel mixes at most four of them, so Blur
+  reveals nothing that Pixelate with the same intensity does not reveal. The tests compare pictures that
+  differ only inside the cells, with tolerance 0.
+- **Solid** keeps nothing. It is the mode for secrets.
+
+Six sheets with three positions each are committed as
+`crates/glintshot-platform/tests/fixtures/ocr/mosaic-{pixelate,blur,solid}-{16,24}.png`. A unit test compares
+them with what the engine draws, and a macOS test reads their 180 fields. `Windows.Media.Ocr` has not read
+them: **UNVERIFIED**.
+
+To repeat the full run and to write the sheets again, choose an empty folder:
+
+```sh
+export GLINTSHOT_S17_DIR=/path/to/folder
+pnpm exec vitest run --project unit tests/unit/annotation/mosaic-sheets.test.ts
+cargo test -p glintshot-platform --test ocr_macos --locked s17 -- --nocapture
+```
+
+### Export time of the modes (NFR-M3-4)
+
+`tests/canvas/large-export.test.ts`, WebKit, one mosaic over a whole frame of 5120 × 2880 (14.7 MP), cells of
+36 px, median of 5 exports: Pixelate 453 ms, Blur 120 ms, Solid 45 ms. The limit for Blur is 1.2 times the time
+of Pixelate.
+
 ## Spike S23: merged lines with the real engine
 
 Status: **the merge passes: no line was lost, cut or doubled. The pass rule taken literally fails in 1 of

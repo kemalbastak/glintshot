@@ -79,9 +79,18 @@ describe('style', () => {
     expect(textFontPx(18, 2)).toBe(36);
     expect(textFontPx(18, 1.5)).toBe(27);
     expect(mosaicBlock(6, 2)).toBe(36);
-    expect(mosaicBlock(1, 1)).toBe(4);
+    expect(mosaicBlock(1, 1)).toBe(10);
     expect(mosaicBlock(99, 1)).toBe(30);
-    expect(mosaicBlock(-3, 1)).toBe(4);
+    expect(mosaicBlock(-3, 1)).toBe(10);
+  });
+
+  it.each([
+    [1, [10, 12, 13, 15, 16, 18, 21, 24, 27, 30]],
+    [1.25, [13, 15, 16, 19, 20, 23, 26, 30, 34, 38]],
+    [1.5, [15, 18, 20, 23, 24, 27, 32, 36, 41, 45]],
+    [2, [20, 24, 26, 30, 32, 36, 42, 48, 54, 60]],
+  ])('has the decided mosaic cells at scale %f', (scale, cells) => {
+    expect(cells.map((_, i) => mosaicBlock(i + 1, scale))).toEqual(cells);
   });
 
   it('accepts only #RRGGBB colours', () => {
@@ -333,6 +342,26 @@ describe('tools', () => {
       block: mosaicBlock(6, 2),
     });
   });
+
+  it.each([
+    ['pixelate', {}],
+    ['blur', {}],
+    ['solid', { color: '#4C9AFF' }],
+  ] as const)(
+    'a %s mosaic carries its mode, and the drawing colour only if it shows',
+    (mode, ink) => {
+      const tool = createTool('mosaic');
+      const context = { ...ctx, style: { ...ctx.style, mosaicMode: mode } };
+      tool.down({ x: 10, y: 20 }, noMods, context);
+      expect(committed(tool.up({ x: 51, y: 60 }, noMods, context))).toEqual({
+        kind: 'mosaic',
+        box: { x: 10, y: 20, width: 41, height: 40 },
+        block: 36,
+        mode,
+        ...ink,
+      });
+    },
+  );
 
   it('text asks for an editor at the click point', () => {
     const tool = createTool('text');
