@@ -663,6 +663,46 @@ Windows without the Windows SDK.
 
 The app check writes `src-tauri/gen/schemas/windows-schema.json`; it is not part of the repository.
 
+The first four commands were run again with the Windows capturer (FR-M2-30, FR-M2-31) in place, with the
+same exit codes.
+
+## NFR-M2-2: Windows capture and window list
+
+Status: **UNVERIFIED**. The code is written and type-checked (Spike S15) and was never run. Target: one
+monitor at 5K in at most 80 ms.
+
+Choice: Windows.Graphics.Capture (WGC) through `xcap` first. When it fails or panics, the app logs
+`wgc_failed` once and uses its own GDI copy until it is restarted. `xcap` holds one lock for a whole WGC
+capture, so several monitors are captured one after the other with WGC and at the same time with GDI.
+
+Proven by tests on macOS (`crates/glintshot-platform/src/capture/win_layout.rs`): layouts at 100 to 300 %,
+mixed scales, a monitor at a negative origin, the taskbar at the bottom, at the left and hidden, frame size
+= `round(logical × scale)`, BGRA to RGBA, the size and row order of the GDI copy, the choice between WGC and
+GDI, and which windows count (cloaked, minimized, tool window without a title, own process, desktop).
+
+UNVERIFIED, for a person with a Windows 10 21H2 or Windows 11 PC. Build the app there and start it from
+PowerShell with `$env:RUST_LOG="debug"`. The log then has one `capture_monitor` line per monitor with
+`backend`, `width`, `height` and `capture_ms`. Until the Windows window and clipboard code exists, read the
+results from the log.
+
+| Check              | Steps                                                                                                                                        | Expected                                                                                            |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| Size per scale     | Settings › Display: set 100, 125, 150, 175 and 200 % in turn, restart the app, capture the full screen.                                      | `width` and `height` are the resolution in Settings; no size error in the log                       |
+| Mixed scales       | Two monitors at 100 and 150 %, then exchange the scales. Capture with the pointer on each.                                                   | Each frame shows its own monitor in its own resolution                                              |
+| Monitor left/above | Place the second monitor to the left of and then above the main one. Capture each.                                                           | The right monitor, not shifted                                                                      |
+| WGC                | Capture on a normal PC.                                                                                                                      | `backend="wgc"`, no yellow border or pointer in the image, no `wgc_failed`                          |
+| GDI                | Capture in a virtual machine or a Remote Desktop session without a hardware Direct3D 11 device.                                              | One `wgc_failed` line, then `backend="gdi"`; the image is upright, opaque and has the right colours |
+| HDR                | Turn HDR on for one monitor and capture it with a photo on screen.                                                                           | Write down whether the colours are washed out or too bright                                         |
+| Protected content  | Play a protected video in Edge and capture.                                                                                                  | The video is black, the rest is correct                                                             |
+| Speed              | 20 captures of a 5K monitor (or the largest there is), with WGC and with GDI.                                                                | p95 of `capture_ms` at most 80                                                                      |
+| Unplugging         | Unplug a monitor during a capture, plug it in again, capture.                                                                                | One failed capture at most; the next one works and is still `backend="wgc"`                         |
+| Window bounds      | Window mode: a maximized, a snapped and a normal window at 100 and 150 %.                                                                    | The highlight ends at the visible edge, without the invisible border of about 7 px                  |
+| Window order       | Let two windows overlap, point at the shared area, bring the other one to the front and repeat.                                              | The front window is chosen                                                                          |
+| Hidden windows     | Open Settings and Calculator, close them, minimize Notepad, use a second virtual desktop. Point at their old places and at the bare desktop. | None of them is offered, nor the desktop, the taskbar or a Glintshot window                         |
+| Elevated window    | Start Task Manager as administrator and point at it.                                                                                         | It is offered with the right bounds                                                                 |
+| Window list speed  | With 30 windows open read the time of the `window_list` span.                                                                                | At most 20 ms                                                                                       |
+| Handles            | Task Manager › Details, column GDI objects, before and after 50 GDI captures.                                                                | The number does not grow; no `gdi_release_failed`                                                   |
+
 ## NFR-M1-1: hotkey to painted overlay
 
 Status: **pending (manual)**. The target is p95 ≤ 150 ms over 100 runs. The instrumentation exists: the
