@@ -87,7 +87,8 @@ describe('pseudo-locale-40pct-no-clip', () => {
     content.style.width = `${SETTINGS_WINDOW.width - SETTINGS_NAV_WIDTH}px`;
     content.style.padding = CONTENT_PADDING;
     document.body.append(content);
-    mountInBrowser(GeneralTab, { view }, [createPinia(), pseudoI18n()], content);
+    const plugins = [createPinia(), pseudoI18n(), providePlatform('windows')];
+    mountInBrowser(GeneralTab, { view }, plugins, content);
     expect(content.textContent).toContain('Launchéé');
     expect(content.querySelectorAll('[data-test="row"]')).toHaveLength(9);
     expect(clipped(content)).toEqual([]);

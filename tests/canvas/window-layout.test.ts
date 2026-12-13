@@ -114,7 +114,8 @@ describe('settings layout', () => {
     const content = document.createElement('div');
     content.style.width = '456px';
     document.body.append(content);
-    mountInBrowser(GeneralTab, { view }, [createPinia(), createAppI18n('en')], content);
+    const plugins = [createPinia(), createAppI18n('en'), providePlatform('macos')];
+    mountInBrowser(GeneralTab, { view }, plugins, content);
     const folder = content.querySelector<HTMLElement>('[data-test="folder"]');
     const parent = folder?.firstElementChild as HTMLElement;
     const name = folder?.lastElementChild as HTMLElement;
