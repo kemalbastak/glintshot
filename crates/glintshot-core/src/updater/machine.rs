@@ -1449,6 +1449,16 @@ mod tests {
         installs.extend(no_install().into_iter().take(2));
         let mut cancelled = no_install();
         cancelled.extend([checking.clone(), automatic.clone()]);
+        let while_busy = vec![
+            (vec![CheckingButton], "abort > Checking Button"),
+            (
+                vec![DownloadingButton],
+                "abort > Downloading 1.1.0 Button None",
+            ),
+            (vec![ReadyChecking, ReadyDownloading], "abort > Ready 1.1.0"),
+            checking.clone(),
+            automatic.clone(),
+        ];
         let mut only_check = no_install();
         only_check.push(checking);
         let mut only_download = no_install();
@@ -1463,6 +1473,7 @@ mod tests {
                 },
                 cancelled,
             ),
+            busy(row("QuitConfirmed, busy", BOTH_ON, |_| QUIT, while_busy)),
             row(
                 "QuitConfirmed, autoDownload off",
                 ONLY_CHECK,
