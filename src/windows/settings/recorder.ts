@@ -1,5 +1,5 @@
 import type { KeyLike, Modifiers } from '../../annotation';
-import { isBare, modifiers } from '../../annotation-ui/keys';
+import { isBare, modifiers, printableAscii } from '../../annotation-ui/keys';
 import type { CommandErrorView, ShortcutName } from '../../ipc/types';
 
 export type RecorderState =
@@ -24,7 +24,7 @@ export interface RecorderStep {
 }
 
 const NOT_HELD: Modifiers = { shift: false, alt: false, meta: false, ctrl: false };
-const toolKey = /^[0-9A-Za-z]$/;
+const digit = /^[0-9]$/;
 const functionKey = /^F([1-9]|1[0-9]|2[0-4])$/;
 const letterOrDigit = /^(?:Key(?=[A-Z]$)|Digit(?=[0-9]$))/;
 const otherKeys: Readonly<Record<string, string>> = {
@@ -58,8 +58,10 @@ function physicalKey(code: string): string | null {
   return (Object.hasOwn(otherKeys, code) && otherKeys[code]) || null;
 }
 
-function typedKey(event: KeyLike): string | null {
-  return toolKey.test(event.key) ? event.key.toLocaleUpperCase('en') : physicalKey(event.code);
+function typedKey({ key, code }: KeyLike): string | null {
+  if (printableAscii.test(key)) return key.toLocaleUpperCase('en');
+  const physical = physicalKey(code);
+  return physical !== null && digit.test(physical) ? key : physical;
 }
 
 function withModifiers({ meta, ctrl, alt, shift }: Modifiers, key: string): string {

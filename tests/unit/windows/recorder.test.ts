@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { KeyLike } from '../../../src/annotation';
+import { toolForKey, type KeyLike } from '../../../src/annotation';
 import type { CommandErrorView } from '../../../src/ipc/types';
 import {
   recorderStep,
@@ -191,6 +191,38 @@ describe('recording a tool key', () => {
     ['Backspace', press('Backspace', {}, 'Backspace'), 'Backspace'],
   ])('hands %s over for checking', (_name, event, text) => {
     expect(recorderStep(recording, down(event), 'tool')).toEqual(committed(text));
+  });
+
+  it.each<[string, KeyLike, string]>([
+    ['& on AZERTY', press('Digit1', {}, '&'), '&'],
+    ['é on AZERTY', press('Digit2', {}, 'é'), 'é'],
+    [', on AZERTY', press('KeyM', {}, ','), ','],
+    ['; on Dvorak', press('KeyZ', {}, ';'), ';'],
+    ['٣ on an Arabic layout', press('Digit3', {}, '٣'), '٣'],
+    ['a dead key on a digit', press('Digit6', {}, 'Dead'), 'Dead'],
+  ])('hands %s over as typed, so that it is refused', (_name, event, text) => {
+    expect(recorderStep(recording, down(event), 'tool')).toEqual(committed(text));
+  });
+
+  it('every key that can be stored selects the tool when it is pressed again', () => {
+    const letters = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].map((letter) => `Key${letter}`);
+    const digits = [...'0123456789'].flatMap((digit) => [`Digit${digit}`, `Numpad${digit}`]);
+    const codes = [...letters, ...digits, 'Comma', 'Semicolon', 'Quote', 'Minus', 'IntlBackslash'];
+    const ascii = Array.from({ length: 94 }, (_, i) => String.fromCharCode(0x21 + i));
+    const typed = [...ascii, ...'éèçàùßñıİşğйфשض٣१', 'Dead', 'Unidentified', 'Process'];
+    const storable = new Set<string>();
+    for (const code of codes) {
+      for (const name of typed) {
+        const event = press(code, {}, name);
+        const { effect } = recorderStep(recording, down(event), 'tool');
+        const key = effect.kind === 'commit' ? effect.accelerator : null;
+        if (key === null || !/^[0-9A-Za-z]$/.test(key)) continue;
+        storable.add(key);
+        const pressed = toolForKey(event, { rect: key }, false);
+        expect(pressed, `${name} on ${code} stores ${key}`).toBe('rect');
+      }
+    }
+    expect(storable.size).toBe(36);
   });
 
   it('Esc cancels', () => {

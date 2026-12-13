@@ -3,7 +3,7 @@ import type { KeyLike, Modifiers, Platform } from '../annotation';
 export const UNDO_LETTER = 'Z';
 export const COPY_LETTER = 'C';
 
-const printableAscii = /^[\x21-\x7e]$/;
+export const printableAscii = /^[\x21-\x7e]$/;
 
 export function hasPrimaryModifier(e: KeyLike, platform: Platform): boolean {
   return platform === 'macos' ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
