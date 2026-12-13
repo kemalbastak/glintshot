@@ -36,7 +36,8 @@ function pixelBox({ x, y, width, height }: Box): Box {
 function changedBoxes(before: readonly Shape[], after: readonly Shape[]): Box[] {
   let same = 0;
   while (same < after.length && after[same] === before[same]) same += 1;
-  return [...before.slice(same), ...after.slice(same)].flatMap((shape) =>
+  const changed = new Set([...before.slice(same), ...after.slice(same)]);
+  return [...changed].flatMap((shape) =>
     shape.kind === 'mosaic' || shape.kind === 'image' ? [pixelBox(shape.box)] : [],
   );
 }
@@ -59,6 +60,7 @@ export class CoveredFrame {
       this.painted = { ...made, frame, area, doc };
       return made.canvas;
     }
+    this.painted = null;
     const at = regionOrigin(doc);
     for (const changed of changedBoxes(last.doc.shapes, doc.shapes)) {
       const box = intersect({ ...changed, x: changed.x + at.x, y: changed.y + at.y }, area);
@@ -66,7 +68,7 @@ export class CoveredFrame {
       const pixels = new ImageData(composeBase(frame, doc, assets, box), box.width, box.height);
       last.context.putImageData(pixels, box.x - area.x, box.y - area.y);
     }
-    last.doc = doc;
+    this.painted = { ...last, doc };
     return last.canvas;
   }
 

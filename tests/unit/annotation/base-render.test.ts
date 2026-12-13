@@ -95,7 +95,7 @@ describe('images on screen', () => {
     expect(layer.getChildren()[1]?.position()).toEqual({ x: 80, y: 60 });
     const moved = { ...doc, shapes: [moveShape(nth(doc, 0), 30, 0), nth(doc, 1)] };
     const afterwards = paintedBoxes(() => renderer.render(moved, null));
-    expect(afterwards).toEqual([imageBox, mosaicBox, boxOf(80, 60, 80, 60), mosaicBox]);
+    expect(afterwards).toEqual([imageBox, mosaicBox, boxOf(80, 60, 80, 60)]);
     expect(classes()).toEqual(['Image']);
   });
 
@@ -134,7 +134,7 @@ describe('the covered frame', () => {
     const changed = paintedBoxes(() =>
       renderer.render(swap(0, moveShape(nth(doc, 0), 9, 9)), null),
     );
-    expect(changed).toHaveLength(4);
+    expect(changed).toEqual([imageBox, mosaicBox, boxOf(59, 69, 80, 60)]);
     expect(classes()).toEqual(['Image', 'Image', 'Rect']);
     expect(frameNode().image()).toBe(covered);
   });
@@ -150,6 +150,18 @@ describe('the covered frame', () => {
     ]);
     const alone = { ...doc, shapes: [nth(doc, 0)] };
     expect(paintedBoxes(() => renderer.render(alone, null))).toEqual([boxOf(132, 100, 60, 48)]);
+  });
+
+  it('is painted as a whole after a repaint that failed halfway', () => {
+    const doc = docOf(image, mosaic, draft.mosaic(boxOf(200, 90, 60, 48)));
+    renderer.render(doc, null);
+    const half = frameNode().image();
+    const asset = store.get(1);
+    vi.spyOn(store, 'get').mockReturnValueOnce(asset).mockReturnValueOnce(undefined);
+    const uncovered = { ...doc, shapes: [nth(doc, 0), moveShape(nth(doc, 2), 9, 0)] };
+    expect(() => renderer.render(uncovered, null)).toThrow(RangeError);
+    renderer.render(doc, null);
+    expect(frameNode().image()).not.toBe(half);
   });
 
   it('takes the place of the frame and gives it back with the last mosaic', () => {
@@ -213,7 +225,6 @@ describe('a cropped document on screen', () => {
     const without = { ...cropped, shapes: [nth(cropped, 1)] };
     expect(paintedBoxes(() => renderer.render(without, null))).toEqual([
       boxOf(10, 20, 60, 48),
-      boxOf(0, 0, 30, 30),
       boxOf(0, 0, 30, 30),
     ]);
   });
