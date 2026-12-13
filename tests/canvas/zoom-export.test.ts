@@ -140,11 +140,12 @@ describe('zoom', () => {
   });
 
   it('shows at 100 % what the export holds', async () => {
+    drawInSoftware();
     const engine = await redacted();
     const { renderer, shown } = screenOf(frame);
     renderer.render(engine.doc, null);
     const out = await editorExport(frame, engine.doc, store);
-    expect(maxDelta(shown().data, out.data)).toBeLessThanOrEqual(2);
+    expect(maxDelta(shown().data, out.data)).toBe(0);
     place(engine, 'rect', { x: 200, y: 100 }, { x: 290, y: 190 });
     engine.crop(boxOf(100, 60, 150, 100));
     expect(engine.doc.shapes).toHaveLength(3);
@@ -155,7 +156,7 @@ describe('zoom', () => {
     for (let y = 0; y < 100; y += 1) {
       visible.set(screen.data.subarray(y * 300 * 4, (y * 300 + 150) * 4), y * 150 * 4);
     }
-    expect(maxDelta(visible, cropped.data)).toBeLessThanOrEqual(2);
+    expect(maxDelta(visible, cropped.data)).toBe(0);
     expect(pixel(screen, 120, 40)).toEqual([255, 90, 95, 255]);
     expect([pixel(screen, 190, 80), pixel(screen, 120, 130)]).toEqual([
       [0, 0, 0, 0],
@@ -325,6 +326,7 @@ describe('zoom', () => {
   });
 
   it('lets no pixel under a mosaic through at its edges at any zoom', async () => {
+    drawInSoftware();
     const engine = await redacted();
     const base = (doc: AnnotationDoc): FramePixels => ({
       ...wholeOf(frame),
@@ -342,7 +344,7 @@ describe('zoom', () => {
       const seen = onScreen(view, around);
       expect(seen.width * seen.height, `zoom ${view.zoom}`).toBeGreaterThan(0);
       const delta = worstDelta(live.shown(), flat.shown(), seen);
-      expect(delta, `zoom ${view.zoom}`).toBeLessThanOrEqual(2);
+      expect(delta, `zoom ${view.zoom}`).toBe(0);
     }
     const bare = screenOf(base({ ...onlyBase, shapes: onlyBase.shapes.slice(0, 1) }));
     bare.renderer.render({ ...onlyBase, shapes: [] }, null);
