@@ -3,16 +3,20 @@ import { createPinia } from 'pinia';
 import { page, userEvent } from 'vitest/browser';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import '../../src/styles/base.css';
-import { createAppI18n } from '../../src/i18n';
+import { createAppI18n, type AppLocale } from '../../src/i18n';
 import type { PermissionView, ToastView } from '../../src/ipc/types';
 import OnboardingApp from '../../src/windows/onboarding/OnboardingApp.vue';
+import { providePlatform } from '../../src/windows/platform';
+import EditorTab from '../../src/windows/settings/components/EditorTab.vue';
 import GeneralTab from '../../src/windows/settings/components/GeneralTab.vue';
 import SettingsNav from '../../src/windows/settings/components/SettingsNav.vue';
+import ShortcutsTab from '../../src/windows/settings/components/ShortcutsTab.vue';
 import QuickCard from '../../src/windows/quick-card/components/QuickCard.vue';
 import ToastStack from '../../src/windows/quick-card/components/ToastStack.vue';
 import { accessibleName } from '../setup/a11y';
 import { mountInBrowser } from '../setup/browser-mount';
 import { settingsView } from '../setup/settings';
+import { routeTauriEvents } from '../setup/tauri-events';
 
 const MIN_TARGET = 36;
 const saveFailed: ToastView = {
@@ -38,11 +42,47 @@ function smallTargets(root: Element): string[] {
     .map(({ name, box }) => `${name} ${box.width}x${box.height}`);
 }
 
+const plugins = (locale: AppLocale = 'en') => [
+  createPinia(),
+  createAppI18n(locale),
+  providePlatform('macos'),
+];
+
 function settings(screenRecording: PermissionView['screenRecording'] = 'notGranted'): void {
   const permission = { screenRecording, requestedThisSession: false };
-  const plugins = [createPinia(), createAppI18n('en')];
-  mountInBrowser(SettingsNav, {}, plugins);
-  mountInBrowser(GeneralTab, { view: settingsView({ permission }) }, plugins);
+  mountInBrowser(SettingsNav, { tab: 'general' }, plugins());
+  mountInBrowser(GeneralTab, { view: settingsView({ permission }) }, plugins());
+}
+
+function settingsTab(
+  tab: typeof ShortcutsTab | typeof EditorTab,
+  locale: AppLocale = 'en',
+): HTMLElement {
+  const content = document.createElement('div');
+  content.style.width = '456px';
+  document.body.append(content);
+  routeTauriEvents('settings');
+  mountInBrowser(tab, { view: settingsView() }, plugins(locale), content);
+  return content;
+}
+
+const tabs = [
+  ['shortcuts', ShortcutsTab, 20],
+  ['editor', EditorTab, 9],
+] as const;
+
+async function tabThrough(count: number): Promise<{ reached: string[]; withoutRing: string[] }> {
+  const reached: string[] = [];
+  const withoutRing: string[] = [];
+  for (let step = 0; step < count; step += 1) {
+    await userEvent.tab();
+    const focused = document.activeElement ?? document.body;
+    const name = accessibleName(focused);
+    reached.push(name);
+    const { outlineStyle, outlineWidth } = getComputedStyle(focused);
+    if (outlineStyle !== 'solid' || outlineWidth !== '2px') withoutRing.push(name);
+  }
+  return { reached, withoutRing };
 }
 
 beforeAll(async () => {
@@ -90,18 +130,11 @@ describe('settings layout', () => {
 
   it('tab-order-focus-visible', async () => {
     settings();
-    const reached: string[] = [];
-    const withoutRing: string[] = [];
-    for (let step = 0; step < 10; step += 1) {
-      await userEvent.tab();
-      const focused = document.activeElement ?? document.body;
-      const name = accessibleName(focused);
-      reached.push(name);
-      const { outlineStyle, outlineWidth } = getComputedStyle(focused);
-      if (outlineStyle !== 'solid' || outlineWidth !== '2px') withoutRing.push(name);
-    }
+    const { reached, withoutRing } = await tabThrough(12);
     expect(reached).toEqual([
       'General',
+      'Shortcuts',
+      'Editor',
       'Copy to clipboard automatically',
       'Show preview card',
       'Play shutter sound',
@@ -111,6 +144,81 @@ describe('settings layout', () => {
       'App language',
       'Launch at login',
       'Open System Settings',
+    ]);
+    expect(withoutRing).toEqual([]);
+  });
+});
+
+describe('shortcuts and editor tab layout', () => {
+  afterEach(clearMocks);
+
+  it.each(tabs.flatMap((tab) => [[...tab, 'en'] as const, [...tab, 'tr'] as const]))(
+    '%s tab: rows of 44 px, targets of 36 px and no overflow',
+    (_name, component, rowCount, locale) => {
+      const content = settingsTab(component, locale);
+      const rows = [...content.querySelectorAll('[data-test="row"]')];
+      const heights = rows.map((row) => row.getBoundingClientRect().height);
+      expect(heights).toHaveLength(rowCount);
+      expect(heights.filter((height) => height < 44)).toEqual([]);
+      expect(smallTargets(content)).toEqual([]);
+      expect(content.scrollWidth).toBeLessThanOrEqual(content.clientWidth);
+      for (const label of content.querySelectorAll('.row__label')) {
+        expect(label.getBoundingClientRect().width).toBeGreaterThan(50);
+      }
+    },
+  );
+
+  it('a shortcut is recorded with the keyboard alone and keeps its row height', async () => {
+    const content = settingsTab(ShortcutsTab);
+    await userEvent.tab();
+    const cap = document.activeElement as HTMLElement;
+    const rowHeight = () => cap.closest('.row')?.getBoundingClientRect().height;
+    const resting = rowHeight();
+    expect(cap.textContent).toContain('⌘⇧D');
+    await userEvent.keyboard('{Enter}');
+    await expect.poll(() => cap.textContent).toContain('Press the keys…');
+    expect(document.activeElement).toBe(cap);
+    expect(smallTargets(content)).toEqual([]);
+    expect(rowHeight()).toBe(resting);
+    await userEvent.tab();
+    expect(document.activeElement).toBe(cap);
+  });
+
+  it('a click starts recording and a click on cancel ends it', async () => {
+    const content = settingsTab(ShortcutsTab);
+    const cap = content.querySelector('.cap') as HTMLElement;
+    await userEvent.click(cap);
+    await expect.poll(() => cap.textContent).toContain('Press the keys…');
+    expect(document.activeElement).toBe(cap);
+    await userEvent.click(content.querySelector('[aria-label="Cancel recording"]') as Element);
+    await expect.poll(() => cap.textContent).toContain('⌘⇧D');
+    expect(document.activeElement).toBe(cap);
+  });
+
+  it('every editor setting is reached in order with a visible focus', async () => {
+    settingsTab(EditorTab);
+    const { reached, withoutRing } = await tabThrough(20);
+    expect(reached).toEqual([
+      'Gold',
+      'Red',
+      'Blue',
+      'Green',
+      'Black',
+      'Custom color',
+      'Thin',
+      'Medium',
+      'Thick',
+      'Font size',
+      'Straight',
+      'Curved',
+      'Double-headed',
+      'Pixelate',
+      'Blur',
+      'Solid',
+      'Intensity',
+      'Remember last tool and color',
+      'Close editor after saving',
+      'Save at 2× on Retina displays',
     ]);
     expect(withoutRing).toEqual([]);
   });

@@ -1,5 +1,41 @@
 import { describe, expect, it } from 'vitest';
-import { formatShortcut } from '../../../src/i18n/shortcuts';
+import { acceleratorLabel, formatShortcut, heldLabel } from '../../../src/i18n/shortcuts';
+
+describe('acceleratorLabel', () => {
+  it.each([
+    ['Cmd+Shift+D', '⌘⇧D', 'Win+Shift+D'],
+    ['Ctrl+Shift+D', '⌃⇧D', 'Ctrl+Shift+D'],
+    ['Alt+Shift+2', '⌥⇧2', 'Alt+Shift+2'],
+    ['Alt+Cmd+V', '⌥⌘V', 'Win+Alt+V'],
+    ['Cmd+Ctrl+Alt+Shift+A', '⌃⌥⌘⇧A', 'Ctrl+Win+Alt+Shift+A'],
+    ['Cmd+,', '⌘,', 'Win+,'],
+    ['Ctrl+F12', '⌃F12', 'Ctrl+F12'],
+    ['Ctrl+Space', '⌃Space', 'Ctrl+Space'],
+    ['cmd + shift + d', '⌘⇧D', 'Win+Shift+D'],
+    ['command+option+escape', '⌥⌘Esc', 'Win+Alt+Esc'],
+    ['CmdOrCtrl+Return', '⌘Enter', 'Win+Enter'],
+    ['control+Del', '⌃Delete', 'Ctrl+Delete'],
+    ['super+opt+printscreen', '⌥⌘PrintScreen', 'Win+Alt+PrintScreen'],
+    ['meta+backspace', '⌘Backspace', 'Win+Backspace'],
+    ['win+comma', '⌘,', 'Win+,'],
+    ['Alt+Up', '⌥↑', 'Alt+↑'],
+    ['Alt+arrowdown', '⌥↓', 'Alt+↓'],
+    ['Alt+Left', '⌥←', 'Alt+←'],
+    ['Alt+Right', '⌥→', 'Alt+→'],
+    ['Ctrl+f5', '⌃F5', 'Ctrl+F5'],
+    ['PrintScreen', 'PrintScreen', 'PrintScreen'],
+  ])('shows %s as the tray does', (stored, mac, windows) => {
+    expect(acceleratorLabel(stored, 'macos')).toBe(mac);
+    expect(acceleratorLabel(stored, 'windows')).toBe(windows);
+  });
+
+  it('names the held modifiers alone', () => {
+    const held = { shift: true, alt: false, meta: true, ctrl: false };
+    expect(heldLabel(held, 'macos')).toBe('⌘⇧');
+    expect(heldLabel(held, 'windows')).toBe('Win+Shift');
+    expect(heldLabel({ ...held, shift: false, meta: false }, 'macos')).toBe('');
+  });
+});
 
 describe('formatShortcut', () => {
   it('joins macOS symbols without separators in the given order', () => {

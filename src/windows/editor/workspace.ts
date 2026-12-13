@@ -78,6 +78,7 @@ function addLayer(stage: Konva.Stage, pixelRatio: number): Konva.Layer {
 export class EditorWorkspace {
   readonly assets = new AssetStore();
   readonly engine: AnnotationEngine;
+  retina2x: boolean;
   private readonly root: HTMLElement;
   private readonly view: EditorView;
   private readonly frame: LoadedFrame;
@@ -108,6 +109,7 @@ export class EditorWorkspace {
     this.onChange = onChange;
     const { scale } = view;
     const { tool, color, stroke, fontSizePt, mosaicIntensity } = view.tools;
+    this.retina2x = view.tools.saveRetina2x;
     this.toolBeforeCrop = tool ?? 'select';
     this.engine = new AnnotationEngine({
       scale,
@@ -191,14 +193,14 @@ export class EditorWorkspace {
   }
 
   exportImage(doc: AnnotationDoc): Promise<ExportedBitmap> {
-    const { width, height, scale, tools } = this.view;
+    const { width, height, scale } = this.view;
     return exportSelection(
       {
         frame: this.frame.pixels,
         selection: doc.region ?? { x: 0, y: 0, width, height },
         doc,
         scale,
-        retina2x: tools.saveRetina2x,
+        retina2x: this.retina2x,
         assets: this.assets,
       },
       offscreenStage,

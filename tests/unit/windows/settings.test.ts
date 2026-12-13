@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createAppI18n } from '../../../src/i18n';
 import type { CommandErrorView, SettingsPatchView, SettingsView } from '../../../src/ipc/types';
 import { useSettingsStore } from '../../../src/stores/settings';
+import { providePlatform } from '../../../src/windows/platform';
 import SettingsApp from '../../../src/windows/settings/SettingsApp.vue';
 import { missingAccessibleNames } from '../../setup/a11y';
 import { settingsView } from '../../setup/settings';
@@ -51,7 +52,7 @@ afterEach(() => {
 async function open(view: SettingsView = settingsView()): Promise<void> {
   responses.settings_get = () => view;
   wrapper = mount(SettingsApp, {
-    global: { plugins: [createPinia(), createAppI18n('en')] },
+    global: { plugins: [createPinia(), createAppI18n('en'), providePlatform('macos')] },
     attachTo: document.body,
   });
   await flushPromises();
@@ -358,11 +359,75 @@ describe('settings window', () => {
     expect(callsTo('report_frontend_error')).toEqual([{ code: 'internal', where: 'settings' }]);
   });
 
-  it('lists General as the only and current section', async () => {
+  const sections = () =>
+    wrapper
+      .findAll('nav button')
+      .map((item) => [item.text(), item.attributes('aria-current') ?? null]);
+
+  it('has three sections and marks the one that is shown', async () => {
     await open();
-    const items = wrapper.findAll('nav a');
-    expect(items.map((item) => [item.text(), item.attributes('aria-current')])).toEqual([
+    expect(sections()).toEqual([
       ['General', 'page'],
+      ['Shortcuts', null],
+      ['Editor', null],
     ]);
+    expect(wrapper.findAll('nav a')).toHaveLength(0);
+    await button('Editor').trigger('click');
+    expect(sections()).toEqual([
+      ['General', null],
+      ['Shortcuts', null],
+      ['Editor', 'page'],
+    ]);
+    expect(wrapper.findAll('h2').map((heading) => heading.text())).toEqual([
+      'Default drawing style',
+      'Redaction',
+      'Behavior',
+    ]);
+    await button('General').trigger('click');
+    expect(wrapper.findAll('h2')[0]?.text()).toBe('After capture');
+  });
+
+  it.each([
+    ['#shortcuts', 'Shortcuts'],
+    ['#editor', 'Editor'],
+    ['', 'General'],
+    ['#clipboard', 'General'],
+  ])('opens on the section of its address: "%s"', async (hash, name) => {
+    window.location.hash = hash;
+    await open();
+    window.location.hash = '';
+    expect(sections().find(([, current]) => current === 'page')?.[0]).toBe(name);
+  });
+
+  it('shows the section the tray asks for', async () => {
+    await open();
+    events.emitTo('settings', 'settings:show-tab', { tab: 'shortcuts' });
+    await flushPromises();
+    expect(sections()[1]).toEqual(['Shortcuts', 'page']);
+    expect(wrapper.findAll('h2')[0]?.text()).toBe('Global shortcuts');
+  });
+
+  it('leaves the error of one section behind', async () => {
+    await open();
+    responses.settings_update = reject({
+      code: 'internal',
+      messageKey: 'error.internal',
+      params: {},
+    });
+    await pattern().setValue('');
+    await select('File format').setValue('jpg');
+    await flushPromises();
+    responses.settings_update = reject({
+      code: 'settings-invalid',
+      messageKey: 'error.settings-invalid',
+      params: {},
+    });
+    await pattern().setValue('/');
+    await flushPromises();
+    expect(alerts()).toHaveLength(2);
+    await button('Editor').trigger('click');
+    expect(alerts()).toEqual([]);
+    await button('General').trigger('click');
+    expect(alerts()).toEqual([]);
   });
 });

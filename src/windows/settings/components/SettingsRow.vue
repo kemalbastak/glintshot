@@ -17,6 +17,7 @@ withDefaults(
       <span v-if="label" class="row__label">{{ label }}</span>
       <slot />
     </div>
+    <div v-if="$slots.warning" class="row__warning" role="status"><slot name="warning" /></div>
     <p v-if="help" :id="helpId" class="row__help">{{ help }}</p>
     <p v-if="error" :id="errorId" class="row__error" role="alert">{{ error }}</p>
   </div>
@@ -51,6 +52,15 @@ withDefaults(
 
 .row__help {
   color: var(--text-muted);
+}
+
+.row__warning {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-block-end: 10px;
+  color: var(--warning-text);
+  font-size: 12px;
 }
 
 .row__error {

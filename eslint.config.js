@@ -56,7 +56,7 @@ export default tseslint.config(
     rules: {
       'vue/multi-word-component-names': [
         'error',
-        { ignores: ['Button', 'Icon', 'Select', 'Toast', 'Toggle'] },
+        { ignores: ['Button', 'Icon', 'Segmented', 'Select', 'Toast', 'Toggle'] },
       ],
     },
   },

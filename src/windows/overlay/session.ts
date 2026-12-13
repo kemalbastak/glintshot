@@ -23,6 +23,7 @@ import type {
 } from '../../annotation';
 import { loadFrame, type LoadedFrame } from '../../annotation-ui/frame-loader';
 import {
+  applyToolDefaults,
   fillLayer,
   offscreenStage,
   rememberable,
@@ -62,6 +63,7 @@ import type {
   FinishOutcomeView,
   OverlayMode,
   SelectionClaimedEvent,
+  ToolDefaultsView,
   ToolStateView,
   WindowRectView,
 } from '../../ipc/types';
@@ -134,6 +136,7 @@ interface Run {
   readonly renderer: KonvaRenderer;
   readonly text: TextEditorOverlay;
   readonly layers: readonly HTMLElement[];
+  tools: ToolDefaultsView;
   chrome: ChromeRenderer | null;
   textArea: HTMLTextAreaElement | null;
   frame: LoadedFrame | null;
@@ -246,6 +249,14 @@ export class OverlaySession {
     this.setSelection(clearSel());
   }
 
+  toolsChanged(tools: ToolDefaultsView): void {
+    const run = this.run;
+    if (!run) return;
+    const before = run.tools;
+    run.tools = tools;
+    applyToolDefaults(run.engine, before, tools);
+  }
+
   end(): void {
     const run = this.run;
     if (!run) return;
@@ -295,7 +306,7 @@ export class OverlaySession {
           selection: rect,
           doc: run.engine.doc,
           scale: run.event.monitor.scale,
-          retina2x: run.event.tools.saveRetina2x,
+          retina2x: run.tools.saveRetina2x,
           assets: run.assets,
         },
         offscreenStage,
@@ -431,7 +442,7 @@ export class OverlaySession {
   keyDown(event: KeyboardEvent): void {
     const run = this.run;
     if (!run || run.finish === 'exporting' || event.isComposing) return;
-    const { platform, tools, monitor } = run.event;
+    const { platform, monitor } = run.event;
     const textFocused = isTextField(event.target);
     if (!textFocused && hasPrimaryModifier(event, platform) && pressesLetter(event, 'A')) {
       event.preventDefault();
@@ -443,7 +454,7 @@ export class OverlaySession {
       bounds: run.bounds,
       tool: this.activeTool(),
       textFocused,
-      toolKeys: tools.toolKeys,
+      toolKeys: run.tools.toolKeys,
       platform,
       scale: monitor.scale,
       mode: this.current.mode,
@@ -513,6 +524,7 @@ export class OverlaySession {
       renderer: new KonvaRenderer(layer, { scale: monitor.scale, assets }),
       text,
       layers: [container, textHost],
+      tools,
       chrome: null,
       textArea: null,
       frame: null,
@@ -585,7 +597,7 @@ export class OverlaySession {
   }
 
   private rememberTool(run: Run, snapshot: EngineSnapshot): void {
-    if (!run.event.tools.rememberLastTool) return;
+    if (!run.tools.rememberLastTool) return;
     const state: ToolStateView = {
       tool: rememberable(snapshot.tool) ?? run.remembered.tool,
       color: snapshot.style.color,
@@ -738,6 +750,7 @@ export async function connectOverlayEvents(
     }),
     onEvent('capture:end', (event) => session.captureEnded(event)),
     onEvent('overlay:selection-claimed', (event) => session.selectionClaimed(event)),
+    onEvent('tools:changed', (tools) => session.toolsChanged(tools)),
   ]);
   return () => {
     for (const stop of stops) stop();

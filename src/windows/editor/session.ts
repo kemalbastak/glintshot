@@ -10,6 +10,7 @@ import type {
 } from '../../annotation';
 import { loadFrame } from '../../annotation-ui/frame-loader';
 import {
+  applyToolDefaults,
   rememberable,
   sameSnapshot,
   sameToolState,
@@ -29,6 +30,7 @@ import type {
   EditorSavedEvent,
   EditorView,
   LastToolId,
+  ToolDefaultsView,
   ToolStateView,
 } from '../../ipc/types';
 import { DirtyReporter } from './dirty-reporter';
@@ -140,6 +142,7 @@ export class EditorSession {
   private failedInserts = 0;
   private chosenTool: LastToolId | null = null;
   private remembered: ToolStateView | null = null;
+  private newerTools: ToolDefaultsView | null = null;
 
   constructor(root: HTMLElement, bridge: EditorBridge, textLabel: () => string) {
     this.root = root;
@@ -273,6 +276,15 @@ export class EditorSession {
     if (this.current.notice) this.update({ notice: null });
   }
 
+  toolsChanged(tools: ToolDefaultsView): void {
+    this.newerTools = tools;
+    if (!this.open) return;
+    const { view, workspace } = this.open;
+    this.open = { workspace, view: { ...view, tools } };
+    workspace.retina2x = tools.saveRetina2x;
+    applyToolDefaults(workspace.engine, view.tools, tools);
+  }
+
   selectTool(tool: ToolId): void {
     if (!this.open) return;
     if (tool === 'image') {
@@ -384,13 +396,15 @@ export class EditorSession {
   }
 
   private async load(): Promise<void> {
-    const view = await this.bridge.open();
-    const { width, height, tools } = view;
-    const frame = await loadFrame(shotPixelsUrl(view.shotId), { width, height, encoding: 'rgba8' });
+    const opened = await this.bridge.open();
+    const { shotId, width, height } = opened;
+    const frame = await loadFrame(shotPixelsUrl(shotId), { width, height, encoding: 'rgba8' });
     if (this.disposed) {
       frame.release();
       return;
     }
+    const tools = this.newerTools ?? opened.tools;
+    const view = { ...opened, tools };
     const workspace = new EditorWorkspace({
       root: this.root,
       view,
@@ -617,6 +631,7 @@ export async function connectEditorEvents(session: EditorSession): Promise<() =>
   const stops = await Promise.all([
     onEvent('editor:save-requested', (event) => void session.saveRequested(event)),
     onEvent('editor:saved', (event) => void session.savedLater(event)),
+    onEvent('tools:changed', (tools) => session.toolsChanged(tools)),
   ]);
   return () => {
     for (const stop of stops) stop();

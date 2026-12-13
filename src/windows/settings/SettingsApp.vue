@@ -1,13 +1,29 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted } from 'vue';
+import { onBeforeUnmount, onMounted, shallowRef } from 'vue';
 import { useI18n } from 'vue-i18n';
+import type { SettingsTab } from '../../ipc/types';
 import { useEvent } from '../../ipc/use-event';
 import { useSettingsStore } from '../../stores/settings';
+import EditorTab from './components/EditorTab.vue';
 import GeneralTab from './components/GeneralTab.vue';
-import SettingsNav from './components/SettingsNav.vue';
+import SettingsNav, { SETTINGS_TABS } from './components/SettingsNav.vue';
+import ShortcutsTab from './components/ShortcutsTab.vue';
+
+const views = { general: GeneralTab, shortcuts: ShortcutsTab, editor: EditorTab };
 
 const { t } = useI18n();
 const store = useSettingsStore();
+
+const tab = shallowRef<SettingsTab>(
+  SETTINGS_TABS.find((name) => window.location.hash === `#${name}`) ?? 'general',
+);
+
+function show(next: SettingsTab): void {
+  if (next === tab.value) return;
+  store.error = null;
+  store.patternError = false;
+  tab.value = next;
+}
 
 const refreshPermission = (): void => void store.refreshPermission();
 
@@ -17,6 +33,7 @@ useEvent('settings', 'settings:changed', (view) => {
 useEvent('settings', 'permission:changed', (permission) => {
   if (store.view) store.view = { ...store.view, permission };
 });
+useEvent('settings', 'settings:show-tab', (event) => show(event.tab));
 
 onMounted(() => {
   void store.load();
@@ -27,13 +44,17 @@ onBeforeUnmount(() => window.removeEventListener('focus', refreshPermission));
 
 <template>
   <div class="settings">
-    <SettingsNav />
-    <main class="settings__content">
+    <SettingsNav :tab="tab" @select="show" />
+    <main :key="tab" class="settings__content">
       <h1 class="settings__title">{{ t('settings.title') }}</h1>
-      <GeneralTab v-if="store.view" :view="store.view" />
-      <p v-else-if="store.error" class="settings__error" role="alert">
+      <p
+        v-if="store.error && (tab !== 'general' || !store.view)"
+        class="settings__error"
+        role="alert"
+      >
         {{ t(store.error.messageKey, store.error.params) }}
       </p>
+      <component :is="views[tab]" v-if="store.view" :view="store.view" />
     </main>
   </div>
 </template>
@@ -65,7 +86,9 @@ onBeforeUnmount(() => window.removeEventListener('focus', refreshPermission));
 }
 
 .settings__error {
-  margin: 0;
+  margin-block: 0 12px;
+  margin-inline: 0;
   color: var(--danger-text);
+  font-size: 13px;
 }
 </style>

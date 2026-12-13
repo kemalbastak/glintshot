@@ -1,10 +1,17 @@
 import type { SettingsJsonV1, SettingsView } from '../../src/ipc/types';
 
 type General = SettingsJsonV1['general'];
+type Shortcuts = SettingsJsonV1['shortcuts'];
+type Editor = SettingsJsonV1['editor'];
+interface Changes {
+  general?: Partial<General>;
+  shortcuts?: Partial<Shortcuts>;
+  editor?: Partial<Editor>;
+}
 
 const unbound = { mac: null, win: null };
 
-function settingsJson(general: Partial<General>): SettingsJsonV1 {
+function settingsJson({ general, shortcuts, editor }: Changes): SettingsJsonV1 {
   return {
     version: 1,
     general: {
@@ -41,6 +48,7 @@ function settingsJson(general: Partial<General>): SettingsJsonV1 {
         select: 'V',
         image: 'I',
       },
+      ...shortcuts,
     },
     editor: {
       defaultColor: '#F2B544',
@@ -51,6 +59,7 @@ function settingsJson(general: Partial<General>): SettingsJsonV1 {
       rememberLastTool: true,
       closeAfterSave: true,
       saveRetina2x: true,
+      ...editor,
     },
     clipboard: {
       enabled: true,
@@ -67,11 +76,11 @@ function settingsJson(general: Partial<General>): SettingsJsonV1 {
 }
 
 export function settingsView(
-  over: Partial<Omit<SettingsView, 'settings'>> & { general?: Partial<General> } = {},
+  over: Partial<Omit<SettingsView, 'settings'>> & Changes = {},
 ): SettingsView {
-  const { general = {}, ...view } = over;
+  const { general, shortcuts, editor, ...view } = over;
   return {
-    settings: settingsJson(general),
+    settings: settingsJson({ general, shortcuts, editor }),
     resolvedLocale: 'en',
     systemLanguageName: 'English',
     saveFolderParent: '~/Pictures/',

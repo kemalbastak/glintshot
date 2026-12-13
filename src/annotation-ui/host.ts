@@ -1,6 +1,6 @@
 import Konva from 'konva';
-import type { EngineSnapshot, ToolId } from '../annotation';
-import type { LastToolId, ToolStateView } from '../ipc/types';
+import type { AnnotationEngine, EngineSnapshot, ToolId } from '../annotation';
+import type { LastToolId, ToolDefaultsView, ToolStateView } from '../ipc/types';
 
 export function sameSnapshot(a: EngineSnapshot, b: EngineSnapshot): boolean {
   return (
@@ -24,6 +24,19 @@ export function rememberable(tool: ToolId | null): LastToolId | null {
 
 export function sameToolState(a: ToolStateView, b: ToolStateView): boolean {
   return a.tool === b.tool && a.color === b.color && a.stroke === b.stroke;
+}
+
+export function applyToolDefaults(
+  engine: AnnotationEngine,
+  before: ToolDefaultsView,
+  next: ToolDefaultsView,
+): void {
+  const { fontSizePt, mosaicIntensity, color, stroke } = next;
+  engine.setDefaults({ fontSizePt, mosaicIntensity });
+  const { style, editingText } = engine.snapshot;
+  if (next.rememberLastTool || editingText) return;
+  if (color !== before.color && style.color === before.color) engine.setColor(color);
+  if (stroke !== before.stroke && style.stroke === before.stroke) engine.setStroke(stroke);
 }
 
 export function twoAnimationFrames(): Promise<void> {

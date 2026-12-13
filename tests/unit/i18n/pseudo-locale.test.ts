@@ -5,16 +5,23 @@ import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { nextTick } from 'vue';
 import '../../../src/styles/base.css';
 import { createAppI18n, type AppI18n, type MessageSchema } from '../../../src/i18n';
+import type { SettingsPatchView } from '../../../src/ipc/types';
 import en from '../../../src/locales/en.json';
+import { useSettingsStore } from '../../../src/stores/settings';
 import EditorApp from '../../../src/windows/editor/EditorApp.vue';
 import HintPill from '../../../src/windows/overlay/components/HintPill.vue';
 import InlineToolbar from '../../../src/windows/overlay/components/InlineToolbar.vue';
 import { idleView } from '../../../src/windows/overlay/session';
 import PinApp from '../../../src/windows/pin/PinApp.vue';
+import { providePlatform } from '../../../src/windows/platform';
+import EditorTab from '../../../src/windows/settings/components/EditorTab.vue';
 import GeneralTab from '../../../src/windows/settings/components/GeneralTab.vue';
+import SettingsNav from '../../../src/windows/settings/components/SettingsNav.vue';
+import ShortcutsTab from '../../../src/windows/settings/components/ShortcutsTab.vue';
 import { mountInBrowser } from '../../setup/browser-mount';
 import { editorView, makeEditor, onImage, serveShot } from '../../setup/editor';
 import { settingsView } from '../../setup/settings';
+import { routeTauriEvents } from '../../setup/tauri-events';
 
 const SETTINGS_WINDOW = { width: 720, height: 560 };
 const EDITOR_WINDOW = { width: 760, height: 480 };
@@ -84,6 +91,69 @@ describe('pseudo-locale-40pct-no-clip', () => {
     expect(content.textContent).toContain('Launchéé');
     expect(content.querySelectorAll('[data-test="row"]')).toHaveLength(9);
     expect(clipped(content)).toEqual([]);
+  });
+
+  function settingsContent(): HTMLElement {
+    const content = document.createElement('div');
+    content.style.width = `${SETTINGS_WINDOW.width - SETTINGS_NAV_WIDTH}px`;
+    content.style.padding = CONTENT_PADDING;
+    document.body.append(content);
+    return content;
+  }
+
+  it('settings navigation', () => {
+    const host = mountInBrowser(SettingsNav, { tab: 'shortcuts' }, [pseudoI18n()]);
+    expect(host.textContent).toContain('Shortcutséé');
+    expect(clipped(host)).toEqual([]);
+  });
+
+  it('settings shortcuts tab with a system shortcut and an offer to undo', async () => {
+    const content = settingsContent();
+    routeTauriEvents('settings', (name, args) => {
+      if (name !== 'settings_update') return null;
+      const { patch } = args as { patch: SettingsPatchView };
+      if (patch.op === 'resetShortcuts') return settingsView();
+      throw {
+        code: 'shortcut-reserved',
+        messageKey: 'shortcuts.warning.reserved',
+        params: {},
+      };
+    });
+    const pinia = createPinia();
+    const view = settingsView();
+    const plugins = [pinia, pseudoI18n(), providePlatform('windows')];
+    mountInBrowser(ShortcutsTab, { view }, plugins, content);
+    useSettingsStore(pinia).view = view;
+    expect(content.textContent).toContain('Assignéé');
+    expect(content.querySelectorAll('[data-test="row"]')).toHaveLength(20);
+    expect(clipped(content)).toEqual([]);
+
+    const cap = content.querySelector('.cap') as HTMLElement;
+    cap.click();
+    await expect.poll(() => cap.textContent).toContain('Pressé');
+    expect(clipped(content)).toEqual([]);
+    const init = { key: '4', code: 'Digit4', metaKey: true, ctrlKey: true, shiftKey: true };
+    window.dispatchEvent(new KeyboardEvent('keydown', { ...init, altKey: true }));
+    await expect.poll(() => content.textContent).toContain('Conflictséé');
+    expect(clipped(content)).toEqual([]);
+
+    const reset = [...content.querySelectorAll('button')].at(-1);
+    reset?.click();
+    await expect.poll(() => content.textContent).toContain('Undoé');
+    expect(clipped(content)).toEqual([]);
+    clearMocks();
+  });
+
+  it('settings editor tab', () => {
+    const content = settingsContent();
+    const plugins = [createPinia(), pseudoI18n()];
+    mountInBrowser(EditorTab, { view: settingsView() }, plugins, content);
+    expect(content.textContent).toContain('Double-headedéé');
+    expect(content.querySelectorAll('[data-test="row"]')).toHaveLength(9);
+    expect(clipped(content)).toEqual([]);
+    for (const label of content.querySelectorAll('.row__label')) {
+      expect(label.getBoundingClientRect().width).toBeGreaterThan(50);
+    }
   });
 
   it.each(['area', 'window'])('overlay hint pill in %s mode', (mode) => {

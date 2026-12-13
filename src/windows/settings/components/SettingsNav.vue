@@ -1,14 +1,32 @@
+<script lang="ts">
+import type { SettingsTab } from '../../../ipc/types';
+
+export const SETTINGS_TABS: readonly SettingsTab[] = ['general', 'shortcuts', 'editor'];
+</script>
+
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n';
+
+defineProps<{ tab: SettingsTab }>();
+
+defineEmits<{ select: [tab: SettingsTab] }>();
 
 const { t } = useI18n();
 </script>
 
 <template>
   <nav class="nav" :aria-label="t('settings.nav')">
-    <a class="nav__item" href="#general" aria-current="page" tabindex="0">
-      {{ t('settings.general') }}
-    </a>
+    <button
+      v-for="name in SETTINGS_TABS"
+      :key="name"
+      type="button"
+      tabindex="0"
+      class="nav__item"
+      :aria-current="name === tab ? 'page' : undefined"
+      @click="$emit('select', name)"
+    >
+      {{ t(`settings.${name}`) }}
+    </button>
   </nav>
 </template>
 
@@ -28,11 +46,16 @@ const { t } = useI18n();
   display: flex;
   align-items: center;
   min-block-size: var(--hit-40);
+  padding-block: 0;
   padding-inline: 12px;
+  border: 0;
   border-radius: var(--r-8);
+  background: transparent;
   color: var(--text-secondary);
   font-size: 14px;
-  text-decoration: none;
+  text-align: start;
+  overflow-wrap: anywhere;
+  cursor: pointer;
 }
 
 .nav__item[aria-current='page'] {
