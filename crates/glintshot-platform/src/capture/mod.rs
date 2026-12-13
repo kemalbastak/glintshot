@@ -5,13 +5,13 @@ use glintshot_core::capture::ColorProfile;
 #[cfg(target_os = "macos")]
 mod macos;
 pub mod win_layout;
-#[cfg(any(target_os = "windows", test))]
+#[cfg(target_os = "windows")]
 mod windows;
 
 #[cfg(target_os = "macos")]
 pub use macos::{MonitorCaptureStats, XcapCapturer, convert_display_pixels, display_color_space};
-#[cfg(any(target_os = "windows", test))]
-pub use windows::UnsupportedCapturer;
+#[cfg(target_os = "windows")]
+pub use windows::WindowsCapturer;
 
 pub const CG_NAME_SRGB: &str = "kCGColorSpaceSRGB";
 pub const CG_NAME_DISPLAY_P3: &str = "kCGColorSpaceDisplayP3";

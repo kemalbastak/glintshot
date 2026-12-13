@@ -39,13 +39,15 @@ pub fn services(runner: Arc<dyn MainThreadRunner>) -> Result<PlatformServices, P
 
 #[cfg(target_os = "windows")]
 pub fn services(_runner: Arc<dyn MainThreadRunner>) -> Result<PlatformServices, PlatformError> {
-    Ok(windows_stub_services())
+    Ok(windows_stub_services(Arc::new(
+        crate::capture::WindowsCapturer::new(),
+    )))
 }
 
 #[cfg(any(target_os = "windows", test))]
-pub fn windows_stub_services() -> PlatformServices {
+pub fn windows_stub_services(capturer: Arc<dyn Capturer>) -> PlatformServices {
     PlatformServices {
-        capturer: Arc::new(crate::capture::UnsupportedCapturer),
+        capturer,
         clipboard: Arc::new(crate::clipboard::UnsupportedClipboard),
         permissions: Arc::new(crate::permissions::UnsupportedPermissions),
         app_info: Arc::new(crate::app_info::UnsupportedAppInfo),
@@ -70,6 +72,7 @@ pub fn current_platform() -> Platform {
 
 #[cfg(test)]
 mod tests {
+    use glintshot_core::capture::mock::{MockCapturer, layout_of, monitor};
     use glintshot_core::system::{PermissionState, SessionState};
 
     use super::*;
@@ -86,8 +89,8 @@ mod tests {
 
     #[test]
     fn windows_stub_services_report_unsupported() {
-        let services = windows_stub_services();
-        assert!(services.capturer.monitors().is_err());
+        let layout = layout_of(vec![monitor(1, 0.0, 4.0, 3.0, 1.0)]);
+        let services = windows_stub_services(Arc::new(MockCapturer::new(layout)));
         assert!(services.clipboard.change_token().is_err());
         assert_eq!(
             services.permissions.screen_recording(),
