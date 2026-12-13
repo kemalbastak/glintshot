@@ -9,8 +9,9 @@ again, the drawing tools, saving, the quick card (with Edit, Pin and drag out), 
 captures, Settings (General, Shortcuts and Editor tabs) and the welcome window. The clipboard history and
 text capture come in later versions. See `docs/known-limitations.md` for what is missing.
 
-The default shortcut for Capture area is Command-Shift-D on macOS. The planned default on Windows is
-Ctrl-Shift-D, unverified.
+The default capture shortcuts on macOS are Command-Shift-D for an area, Option-Shift-2 for a window,
+Option-Shift-3 for the full screen and Option-Shift-4 for the last area again. On Windows only Capture
+area has a default, Ctrl-Shift-D, unverified. You can change them in the Shortcuts tab of Settings.
 
 ## What is verified
 
@@ -102,8 +103,9 @@ folder.
 
 The product plan calls for no Dock icon and no app menu. Glintshot installs a small hidden app menu so
 that copy, paste, cut, select all and undo work in text fields. While the Dock icon is visible, because
-Settings or the welcome window is open, the macOS menu bar shows `Glintshot` and `Edit`. Command-W does
-not close those two windows; use the close button in the title bar.
+an editor, Settings or the welcome window is open, the macOS menu bar shows `Glintshot` and `Edit`. Pins
+alone show no Dock icon. Command-W closes an editor, after asking when it has unsaved changes, and a pin.
+It does not close Settings or the welcome window; use the close button in the title bar.
 
 ## Bundle identifier
 
