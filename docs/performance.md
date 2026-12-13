@@ -663,8 +663,8 @@ Windows without the Windows SDK.
 
 The app check writes `src-tauri/gen/schemas/windows-schema.json`; it is not part of the repository.
 
-The first four commands were run again with the Windows capturer (FR-M2-30, FR-M2-31) in place, with the
-same exit codes.
+The first four commands were run again with the Windows capturer (FR-M2-30, FR-M2-31) in place, and once
+more with the Windows clipboard and drag source (FR-M2-22, FR-M2-35), with the same exit codes.
 
 ## NFR-M2-2: Windows capture and window list
 
@@ -682,8 +682,7 @@ GDI, and which windows count (cloaked, minimized, tool window without a title, o
 
 UNVERIFIED, for a person with a Windows 10 21H2 or Windows 11 PC. Build the app there and start it from
 PowerShell with `$env:RUST_LOG="debug"`. The log then has one `capture_monitor` line per monitor with
-`backend`, `width`, `height` and `capture_ms`. Until the Windows window and clipboard code exists, read the
-results from the log.
+`backend`, `width`, `height` and `capture_ms`.
 
 | Check              | Steps                                                                                                                                        | Expected                                                                                            |
 | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
@@ -725,7 +724,9 @@ For a person with a Windows 10 21H2 or Windows 11 PC. Start the app from PowerSh
 | Own windows        | Open a card, a pin, an editor and Settings. Capture the full screen, also a second time after hiding and showing. | None of them is in the image, with WGC and with GDI; no `exclude_from_capture` in the log                                  |
 | Full screen app    | Capture over a full screen video, a borderless game and a full screen slide show.                                 | The overlay covers the app and the taskbar                                                                                 |
 | Transparency       | Look at the corners of the card and of a pin with a transparent PNG.                                              | The desktop is visible, no black or white box                                                                              |
-| Menu bar           | Look at the top of the overlay, card, pin, editor and Settings.                                                   | Write down whether a `Glintshot`/`Edit` menu bar is there: tauri gives the app menu to every window on Windows             |
+| Menu bar           | Look at the top of the overlay, card, pin, editor and Settings. Change the language and look again.               | No window has a `Glintshot`/`Edit` menu bar                                                                                |
+| Edit shortcuts     | In the file name pattern in Settings and in a text of the editor press Ctrl+A, C, X, V and Z.                     | Each one works, although there is no Edit menu                                                                             |
+| No maximizing      | Click a pin, then press Win+Up, double-click it and drag it to the top edge. Press Win+Up on the overlay.         | Neither of them is maximized or snapped                                                                                    |
 | Mixed scales       | Monitors at 100 and 150 %, also with the second one at the left. Capture, pin and show the card on each.          | Overlay, pin and card have the right place and size; the pin covers its capture exactly                                    |
 | Taskbar            | Taskbar at the bottom, at the left (Windows 10) and hidden. Show the card, then move the taskbar and show it.     | The card keeps its margin to the taskbar                                                                                   |
 | Scale change       | Change the scale of a monitor while a card, a pin and an editor are open. Capture.                                | Pin and editor stay usable; overlay and the next card fit                                                                  |
@@ -745,6 +746,53 @@ For a person with a Windows 10 21H2 or Windows 11 PC. Start the app from PowerSh
 | Clock              | Pattern `{date} {time}`, then change the time zone and capture.                                                   | The local time of the taskbar                                                                                              |
 | Permission row     | Open Settings › General in both languages.                                                                        | "Not required" / "Gerekmiyor" without a button; the first-run permission window never opens                                |
 | Shortcuts          | Let another app hold `Ctrl+Shift+D` at the start, then record, change and clear a shortcut in Settings.           | The warning is shown; the new shortcut works at once; the recorder does not lose its focus; note the plugin's error text   |
+
+## FR-M2-22, 35, 36: Windows clipboard, folders, drag and page addresses
+
+Status: **UNVERIFIED**. The code is written and type-checked for `x86_64-pc-windows-msvc` with the commands
+of Spike S15. It was never run.
+
+Proven by tests on macOS: the header and the rows of the `CF_DIBV5` image
+(`crates/glintshot-platform/src/clipboard/dib.rs`); the order of the clipboard calls, the retries after 10,
+20, 40 and 80 ms, the closed clipboard and the freed memory on every path
+(`crates/glintshot-platform/src/clipboard/win_write.rs`); that a drag returns before its modal loop runs and
+ends exactly once (`crates/glintshot-platform/src/drag/modal.rs`); how a Windows folder is shown
+(`src-tauri/src/windows_folder.rs`); the addresses of frames and shots (`tests/unit/ipc/frame-url.test.ts`)
+and the answers to the page origin of Windows (`src-tauri/tests/protocol.rs`).
+
+For a person with a Windows 10 21H2 or Windows 11 PC. Start the app from PowerShell with
+`$env:RUST_LOG="debug"` and keep the log open. The drag folder is
+`$drag = "$env:APPDATA\app.glintshot.Glintshot\drag"`. These two lines hold the clipboard open for 10 s:
+
+```powershell
+Add-Type 'using System; using System.Runtime.InteropServices; public class Held { [DllImport("user32.dll")] public static extern bool OpenClipboard(IntPtr h); [DllImport("user32.dll")] public static extern bool CloseClipboard(); }'
+[Held]::OpenClipboard([IntPtr]::Zero); Start-Sleep 10; [Held]::CloseClipboard()
+```
+
+| Check                 | Steps                                                                                                                                                     | Expected                                                                                                                               |
+| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| Paste                 | Copy a capture and paste it into Paint, Word, Outlook, Slack, Edge and Chrome.                                                                            | The image is upright, complete, sharp and has the right colours                                                                        |
+| Transparency          | Copy a transparent PNG from the editor and paste it into Paint, Word, PowerPoint and Slack.                                                               | Write down for each app whether the corners are transparent, white or black                                                            |
+| Clipboard history     | Copy twice, press Win+V.                                                                                                                                  | Both images are offered and can be pasted                                                                                              |
+| Data outlives the app | Copy, quit Glintshot, paste.                                                                                                                              | The image is pasted                                                                                                                    |
+| Busy clipboard        | Run the two lines above in a second PowerShell and copy from the card, an editor and a pin within the 10 s.                                               | Each copy fails after about 150 ms with the clipboard message and five `clipboard_open_refused` lines; it works after the 10 s         |
+| Clipboard memory      | Copy a 5K capture 50 times. Watch memory and handles of the app in Task Manager.                                                                          | Neither grows; no `clipboard_memory_left`, `clipboard_left_open` or `clipboard_owner_left`                                             |
+| Save folder           | Settings › General: choose a folder in the profile, on another drive, on a network share and one with a path of more than 260 characters. Save each time. | `~\…\` only inside the profile, never `\\?\`; every file is saved                                                                      |
+| Default folder        | Start with a new profile, also with Pictures moved to OneDrive.                                                                                           | The folder is `Glintshot` in the Pictures folder that Explorer shows                                                                   |
+| File access           | `icacls "$env:APPDATA\app.glintshot.Glintshot"` and `icacls $drag`.                                                                                       | Only the user, SYSTEM and Administrators: Windows has no 0700 and 0600 modes, the app relies on the rights of the profile              |
+| Drag                  | Drag the card image to the desktop, an Explorer folder, Slack, Word and a web page that takes uploads.                                                    | The PNG arrives complete; the original is still in `$drag` and is gone after 30 s                                                      |
+| Drag with a click     | Press the button on the card, move and release very fast, 20 times.                                                                                       | No file sticks to the pointer; each drag ends, `dir $drag` is empty after a cancelled one                                              |
+| Cancelled drag        | Press Esc during a drag; release over the taskbar.                                                                                                        | No file arrives, the card is usable and closes after its time                                                                          |
+| Page after a drag     | After a drop and after Esc move over the card, click its buttons and start the next drag.                                                                 | The buttons react to the first click; the page does not think the button is still pressed                                              |
+| Drag and focus        | Type in Notepad, drag a card into Explorer.                                                                                                               | The card does not take the keyboard focus                                                                                              |
+| Drag image            | Look at the pointer during a drag.                                                                                                                        | Write down what is shown: Windows chooses the image itself, not the thumbnail of the card                                              |
+| Own windows           | Drop the card image on a Glintshot editor, a pin and the card.                                                                                            | Write down what happens; macOS refuses a drop on its own windows                                                                       |
+| Capture while held    | Hold a drag for 10 s, press the capture shortcut, then release the button.                                                                                | The app does not hang; the drag ends once                                                                                              |
+| Slow target           | Drop on an app that is stopped in a debugger or does not answer.                                                                                          | Write down how long the card and the tray stay blocked                                                                                 |
+| Mouse buttons         | Swap the buttons in Settings › Mouse and drag with the new primary button. Repeat with a touch screen and a pen.                                          | The mouse works; write down touch and pen, OLE does not promise them                                                                   |
+| Elevated app in front | Start Task Manager as administrator, bring it to the front and drag the card.                                                                             | Write down whether the drag starts: Windows may hide the state of the mouse button there                                               |
+| Linked drag folder    | Quit, delete `$drag`, run `cmd /c mklink /J "$drag" C:\Temp\other`, start the app and drag. Repeat with `mklink /D`.                                      | The drag is refused with a message, no file in `C:\Temp\other` is written or removed, the log has `drag_sweep_failed`                  |
+| Page addresses        | Run a debug build, open the developer tools of overlay, card, editor and pin, and use each once.                                                          | Images come from `http://glintshot.localhost`; no CSP, CORS or tainted canvas error in the console; Copy and Save from the editor work |
 
 ## NFR-M1-1: hotkey to painted overlay
 
