@@ -41,7 +41,7 @@ pub fn services(runner: Arc<dyn MainThreadRunner>) -> Result<PlatformServices, P
 pub fn services(_runner: Arc<dyn MainThreadRunner>) -> Result<PlatformServices, PlatformError> {
     Ok(PlatformServices {
         capturer: Arc::new(crate::capture::WindowsCapturer::new()),
-        clipboard: Arc::new(crate::clipboard::UnsupportedClipboard),
+        clipboard: Arc::new(crate::clipboard::WindowsClipboard),
         permissions: Arc::new(crate::permissions::WindowsPermissions),
         app_info: Arc::new(crate::app_info::ForegroundAppInfo),
         system_events: Arc::new(crate::system_events::WindowsSystemEvents::new()),
@@ -67,7 +67,6 @@ mod tests {
     use glintshot_core::ocr::OcrEngine;
 
     use super::*;
-    use crate::clipboard::UnsupportedClipboard;
     use crate::ocr::UnsupportedOcr;
     use crate::paste::UnsupportedPaste;
 
@@ -82,8 +81,7 @@ mod tests {
     }
 
     #[test]
-    fn windows_stub_services_report_unsupported() {
-        assert!(UnsupportedClipboard.change_token().is_err());
+    fn text_recognition_and_paste_report_unsupported() {
         assert!(UnsupportedOcr.supported_languages().is_err());
         assert!(UnsupportedPaste.is_available().is_err());
     }

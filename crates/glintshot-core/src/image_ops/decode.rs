@@ -21,7 +21,7 @@ pub(crate) fn png_size(png: &[u8]) -> Result<(u32, u32), ImageOpsError> {
     open_png(png).map(|decoder| decoder.dimensions())
 }
 
-pub(crate) fn decode_png(png: &[u8]) -> Result<(Vec<u8>, u32, u32), ImageOpsError> {
+pub fn decode_png(png: &[u8]) -> Result<(Vec<u8>, u32, u32), ImageOpsError> {
     let decoder = open_png(png)?;
     let (width, height) = decoder.dimensions();
     let rgba = DynamicImage::from_decoder(decoder)

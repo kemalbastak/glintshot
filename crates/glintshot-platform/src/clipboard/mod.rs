@@ -1,14 +1,18 @@
 use glintshot_core::clipboard::{ClipboardError, ClipboardFormat, ClipboardWrite, PrivacyMarkers};
 
+#[cfg(any(target_os = "windows", test))]
+mod dib;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(any(target_os = "windows", test))]
+mod win_write;
+#[cfg(target_os = "windows")]
 mod windows;
 
 #[cfg(target_os = "macos")]
 pub use macos::PasteboardBackend;
-#[cfg(any(target_os = "windows", test))]
-pub use windows::UnsupportedClipboard;
+#[cfg(target_os = "windows")]
+pub use windows::WindowsClipboard;
 
 pub const MAX_CLIPBOARD_ENTRY_BYTES: usize = 1 << 30;
 
@@ -18,7 +22,6 @@ pub enum ImageType {
     Tiff,
 }
 
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) fn image_entries<'a>(
     data: &ClipboardWrite<'a>,
 ) -> Result<Vec<(ImageType, &'a [u8])>, ClipboardError> {
