@@ -23,6 +23,7 @@ use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::error::{CommandError, ErrorCode};
+use crate::windows_folder;
 
 pub use glintshot_core::quick_card::{CardStatus, QuickCardView};
 
@@ -454,17 +455,26 @@ impl SettingsView {
     pub fn new(
         settings: &Settings,
         home: Option<&Path>,
+        platform: Platform,
         locale: Locale,
         system_locale: Option<&str>,
         permission: PermissionView,
         launch_error: Option<AutostartError>,
     ) -> Result<Self, CommandError> {
         let encoded = encode(settings)?;
-        let json = serde_json::from_slice(&encoded)
+        let mut json: serde_json::Value = serde_json::from_slice(&encoded)
             .map_err(|error| CommandError::internal("settings_view_failed", &error))?;
         let system = resolve(&LanguagePref::System, system_locale);
-        let (save_folder_parent, save_folder_name) =
-            abbreviated_folder(&settings.general.save.folder, home);
+        let folder = &settings.general.save.folder;
+        let (save_folder_parent, save_folder_name) = match platform {
+            Platform::MacOs => abbreviated_folder(folder, home),
+            Platform::Windows => {
+                if let Some(full) = json.pointer_mut("/general/save/folder") {
+                    *full = windows_folder::shown(folder).into();
+                }
+                windows_folder::abbreviated(folder, home)
+            }
+        };
         Ok(Self {
             settings: json,
             resolved_locale: locale.tag(),

@@ -24,6 +24,7 @@ pub mod scheduler;
 pub mod setup;
 pub mod tray;
 pub mod window_manager;
+pub mod windows_folder;
 
 use std::time::Instant;
 

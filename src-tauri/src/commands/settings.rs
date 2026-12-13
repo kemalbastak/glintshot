@@ -51,6 +51,7 @@ pub fn settings_view<R: Runtime>(
     SettingsView::new(
         &state.settings.get(),
         home.as_deref().ok(),
+        current_platform(),
         locale,
         i18n::system_locale().as_deref(),
         permission,

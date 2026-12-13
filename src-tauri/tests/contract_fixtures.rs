@@ -210,6 +210,7 @@ fn fixtures() -> BTreeMap<&'static str, Value> {
                 SettingsView::new(
                     &settings,
                     Some(Path::new("/Users/me")),
+                    Platform::MacOs,
                     Locale::En,
                     Some("en-US"),
                     granted,
@@ -219,6 +220,7 @@ fn fixtures() -> BTreeMap<&'static str, Value> {
                 SettingsView::new(
                     &settings,
                     None,
+                    Platform::MacOs,
                     Locale::Tr,
                     Some("tr-TR"),
                     not_granted,
@@ -649,10 +651,52 @@ fn restored_shortcuts_keep_their_place_and_need_every_key() {
 }
 
 #[test]
+fn settings_view_shows_the_save_folder_as_its_system_writes_it() {
+    let shown = |platform, folder: &str, home: &str| {
+        let mut settings = settings();
+        settings.general.save.folder = folder.into();
+        let view = SettingsView::new(
+            &settings,
+            Some(Path::new(home)),
+            platform,
+            Locale::En,
+            None,
+            PermissionView::new(PermissionState::Granted, false, platform),
+            None,
+        )
+        .unwrap();
+        let full = view.settings["general"]["save"]["folder"].clone();
+        (full, view.save_folder_parent, view.save_folder_name)
+    };
+    assert_eq!(
+        shown(
+            Platform::Windows,
+            r"\\?\C:\Users\me\Work\Shots",
+            r"C:\Users\me"
+        ),
+        (
+            json!(r"C:\Users\me\Work\Shots"),
+            r"~\Work\".to_owned(),
+            "Shots".to_owned()
+        )
+    );
+    #[cfg(unix)]
+    assert_eq!(
+        shown(Platform::MacOs, "/Users/me/Work/Shots", "/Users/me"),
+        (
+            json!("/Users/me/Work/Shots"),
+            "~/Work/".to_owned(),
+            "Shots".to_owned()
+        )
+    );
+}
+
+#[test]
 fn settings_view_reports_launch_error_as_autostart_failed() {
     let view = SettingsView::new(
         &settings(),
         None,
+        Platform::MacOs,
         Locale::En,
         Some("tr-TR"),
         PermissionView::new(PermissionState::Granted, false, Platform::MacOs),
