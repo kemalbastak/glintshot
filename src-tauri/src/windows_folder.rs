@@ -162,8 +162,8 @@ mod tests {
             ),
             (r"\\?\D:\Shots", Some(HOME), r"D:\", "Shots"),
             (
-                r"C:\Users\İREM\Shots",
-                Some(r"C:\Users\İrem"),
+                r"C:\Users\ŞÜKRÜ\Shots",
+                Some(r"C:\Users\Şükrü"),
                 r"~\",
                 "Shots",
             ),
