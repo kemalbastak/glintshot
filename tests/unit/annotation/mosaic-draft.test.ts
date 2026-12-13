@@ -3,7 +3,7 @@ import { MosaicDraft, draftCover } from '../../../src/annotation/renderer/mosaic
 import type { Box } from '../../../src/annotation';
 import { boxOf } from '../../setup/shapes';
 
-function drafting({ budgetMs = 8, bandMs = 0 } = {}) {
+function drafting({ budgetMs = 8, bandMs = 0, rowMs = 0 } = {}) {
   const bands: Box[] = [];
   const boxes: Box[] = [];
   let clock = 0;
@@ -11,7 +11,7 @@ function drafting({ budgetMs = 8, bandMs = 0 } = {}) {
     (band, box) => {
       bands.push(band);
       boxes.push(box);
-      clock += bandMs;
+      clock += bandMs + rowMs * band.height;
       return new Uint8ClampedArray(band.width * band.height * 4).fill(bands.length);
     },
     budgetMs,
@@ -57,6 +57,19 @@ describe('MosaicDraft', () => {
     draft.want(boxOf(0, 0, 10, 1024), 32);
     draft.step();
     expect(bands).toHaveLength(1);
+  });
+
+  it('cuts the next box into bands that fit in 8 ms when the bands of this one took longer', () => {
+    const { draft, bands } = drafting({ rowMs: 0.125 });
+    draft.want(boxOf(0, 0, 10, 500), 20);
+    while (!draft.step().done);
+    expect(heights(bands.splice(0))).toEqual([240, 240, 20]);
+    draft.want(boxOf(0, 0, 10, 180), 20);
+    while (!draft.step().done);
+    expect(heights(bands.splice(0))).toEqual([60, 60, 60]);
+    draft.want(boxOf(0, 0, 10, 250), 100);
+    while (!draft.step().done);
+    expect(heights(bands)).toEqual([100, 150]);
   });
 
   it('puts every band in its place of the patch', () => {

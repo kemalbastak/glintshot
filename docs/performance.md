@@ -789,8 +789,11 @@ when the pointer rests is left for the newest box; without this rule the slowest
 two runs.
 
 The other modes have no limit of their own. In two runs of 5 s with the same box, Solid was drawn at 60 fps.
-Pixelate was drawn at 40 fps and was complete after 503 ms at most, because filling its cells takes about 26 ms
-for 1 MP.
+Filling the cells of Pixelate takes about 26 ms for 1 MP, so one band of 180 rows held a frame for longer than the
+budget and Pixelate was drawn at 40 fps. A box is therefore cut into bands that fit in the budget at the speed
+measured for the box before it. In two runs of 10 s Pixelate is now drawn at 57.6 and 58.7 fps. The price is the
+time to complete a whole 14.7 MP image after the pointer stops: 1020 ms at most, before 503 ms. With the same rule
+Blur was drawn at 59.4 and 57.6 fps and was complete after 218 ms at most.
 
 ## Spike S23: merged lines with the real engine
 

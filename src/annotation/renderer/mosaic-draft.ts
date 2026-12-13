@@ -28,6 +28,7 @@ interface Work extends Wanted {
   bands: readonly Box[];
   ready: number;
   pixels: ImageData;
+  bandPixels: number;
 }
 
 const nothing: Box = Object.freeze({ x: 0, y: 0, width: 0, height: 0 });
@@ -36,9 +37,9 @@ function sameWanted(a: Wanted | null, b: Wanted | null): boolean {
   return a !== null && b !== null && a.block === b.block && sameBox(a.box, b.box);
 }
 
-function bandsOf({ box, block }: Wanted): Box[] {
+function bandsOf({ box, block }: Wanted, bandPixels: number): Box[] {
   const { x, y, width, height } = box;
-  const limit = Math.min(BAND_ROWS, Math.floor(BAND_PIXELS / width));
+  const limit = Math.min(BAND_ROWS, Math.floor(bandPixels / width));
   const bands: Box[] = [];
   for (const { from, to } of mosaicSpans(y, height, block, y + height)) {
     const band = bands.at(-1);
@@ -48,9 +49,15 @@ function bandsOf({ box, block }: Wanted): Box[] {
   return bands;
 }
 
-function begin(wanted: Wanted): Work {
+function begin(wanted: Wanted, bandPixels: number): Work {
   const { width, height } = wanted.box;
-  return { ...wanted, bands: bandsOf(wanted), ready: 0, pixels: new ImageData(width, height) };
+  return {
+    ...wanted,
+    bands: bandsOf(wanted, bandPixels),
+    ready: 0,
+    pixels: new ImageData(width, height),
+    bandPixels: 0,
+  };
 }
 
 export class MosaicDraft {
@@ -62,6 +69,7 @@ export class MosaicDraft {
   private finished: (Wanted & { patch: DraftPatch }) | null = null;
   private moving = false;
   private restarted = false;
+  private bandPixels = BAND_PIXELS;
 
   constructor(
     compose: ComposeBand,
@@ -117,16 +125,24 @@ export class MosaicDraft {
   private advance(): void {
     const { wanted } = this;
     if (!wanted) return;
-    this.work ??= begin(wanted);
+    this.work ??= begin(wanted, this.bandPixels);
     const { work } = this;
     const { bands, block, box, pixels } = work;
     const band = bands[work.ready] as Box;
+    const startedAt = this.now();
     pixels.data.set(this.compose(band, box), (band.y - box.y) * box.width * 4);
+    work.bandPixels = Math.max(work.bandPixels, this.affordable(band, this.now() - startedAt));
     work.ready += 1;
     if (work.ready < bands.length) return;
     this.finished = { box, block, patch: { box, pixels } };
     this.work = null;
     this.restarted = false;
+    this.bandPixels = work.bandPixels;
+  }
+
+  private affordable({ width, height }: Box, tookMs: number): number {
+    if (tookMs <= 0) return BAND_PIXELS;
+    return Math.min(BAND_PIXELS, (width * height * this.budgetMs) / tookMs);
   }
 }
 

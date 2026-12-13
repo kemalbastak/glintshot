@@ -8,7 +8,7 @@ import type { ToolId } from '../../src/ipc/types';
 import EditorApp from '../../src/windows/editor/EditorApp.vue';
 import { mountInBrowser } from '../setup/browser-mount';
 import { KonvaRenderer, fitViewport } from '../../src/annotation';
-import type { Box, FramePixels } from '../../src/annotation';
+import type { Box, FramePixels, MosaicMode } from '../../src/annotation';
 import { sameBox } from '../../src/annotation/geometry';
 import {
   MosaicDraft,
@@ -45,7 +45,7 @@ class WatchedDraft extends MosaicDraft {
   }
 }
 
-function drawingBlur(frame: FramePixels, source: ImageBitmap) {
+function drawing(mode: MosaicMode, frame: FramePixels, source: ImageBitmap) {
   const layer = new Konva.Layer({ listening: false });
   layer.getCanvas().setPixelRatio(2);
   stageFactory(WINDOW.width, WINDOW.height).add(layer);
@@ -58,7 +58,7 @@ function drawingBlur(frame: FramePixels, source: ImageBitmap) {
   const renderer = new KonvaRenderer(layer, { scale: 2, draft });
   renderer.setFrame(source, frame);
   renderer.setViewport(fitViewport(frame, WINDOW));
-  const engine = editing(frame, undefined, 'blur');
+  const engine = editing(frame, undefined, mode);
   engine.setDefaults({ fontSizePt: 18, mosaicIntensity: 6 });
   engine.subscribe((_snapshot, doc, preview) => renderer.render(doc, preview));
   engine.setTool('mosaic');
@@ -66,6 +66,20 @@ function drawingBlur(frame: FramePixels, source: ImageBitmap) {
   const shows = (box: Box): boolean =>
     drafts.some(({ shownBox }) => shownBox !== null && sameBox(shownBox, box));
   return { moveTo: (x: number, y: number) => engine.pointerMove({ x, y }, noMods), shows };
+}
+
+async function dragCorner(moveTo: (x: number, y: number) => void, duration: number) {
+  const gaps: number[] = [];
+  const startedAt = await nextFrame();
+  let last = startedAt;
+  while (last - startedAt < duration) {
+    const turn = Math.cos((last - startedAt) / 200);
+    moveTo(LARGE.width - 60 + 60 * turn, LARGE.height - 40 + 40 * turn);
+    const now = await nextFrame();
+    gaps.push(now - last);
+    last = now;
+  }
+  return { fps: (gaps.length * 1000) / (last - startedAt), gaps };
 }
 
 function mounted(size: { width: number; height: number }) {
@@ -140,18 +154,8 @@ describe('editor performance', () => {
 
   it('draws a new Blur over a whole 14.7 MP image at 50 fps or more and completes it within 250 ms', async () => {
     const frame = noiseFrame(LARGE.width, LARGE.height);
-    const { moveTo, shows } = drawingBlur(frame, await frameBitmap(frame));
-    const gaps: number[] = [];
-    const startedAt = await nextFrame();
-    let last = startedAt;
-    while (last - startedAt < GESTURE_MS) {
-      const turn = Math.cos((last - startedAt) / 200);
-      moveTo(LARGE.width - 60 + 60 * turn, LARGE.height - 40 + 40 * turn);
-      const now = await nextFrame();
-      gaps.push(now - last);
-      last = now;
-    }
-    const fps = (gaps.length * 1000) / (last - startedAt);
+    const { moveTo, shows } = drawing('blur', frame, await frameBitmap(frame));
+    const { fps, gaps } = await dragCorner(moveTo, GESTURE_MS);
     const completions: number[] = [];
     for (let stop = 1; stop <= STOPS; stop += 1) {
       for (let move = 0; move < 10 + stop; move += 1) {
@@ -171,5 +175,15 @@ describe('editor performance', () => {
     );
     withinLimit(fps >= 50, `a new Blur at ${fps.toFixed(1)} fps is under 50 fps`);
     withinLimit(slowest <= 250, `a new Blur is complete after ${slowest.toFixed(0)} ms`);
+  });
+
+  it('draws a new Pixelate over a whole 14.7 MP image at 50 fps or more', async () => {
+    const frame = noiseFrame(LARGE.width, LARGE.height);
+    const { moveTo } = drawing('pixelate', frame, await frameBitmap(frame));
+    const { fps, gaps } = await dragCorner(moveTo, GESTURE_MS / 2);
+    console.info(
+      `new Pixelate ${fps.toFixed(1)} fps, p95 gap ${percentile(gaps, 0.95).toFixed(1)} ms, max ${Math.max(...gaps).toFixed(1)} ms`,
+    );
+    withinLimit(fps >= 50, `a new Pixelate at ${fps.toFixed(1)} fps is under 50 fps`);
   });
 });
