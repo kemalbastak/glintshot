@@ -604,6 +604,42 @@ If the session does not start (the card shows "Couldn't start the drag."), or if
 write down the target and the log lines. The next step is then a native view over the image that starts the
 drag from its own `mouseDragged:`.
 
+## Spike S14: system shortcuts in the shortcut recorder
+
+Status: **PENDING (manual)**. Question: does macOS hand ⌘⇧4 and ⌘Space to the settings window while a
+shortcut is being recorded? Pass rule: the key press reaches the page and the row shows "Conflicts with a
+system shortcut" with "Use anyway".
+
+The recorder and the warning are built, so the result depends only on macOS delivering the key. The tests
+show the way from a key press in the page to the warning and to "Use anyway"
+(`tests/unit/windows/recorder.test.ts`, `tests/unit/windows/settings-shortcuts.test.ts`) with made-up
+events.
+
+| Combination | System shortcut | Warning shown | What macOS did |
+| ----------- | --------------- | ------------- | -------------- |
+| ⌘⇧4         | on              | pending       | pending        |
+| ⌘⇧4         | off             | pending       | pending        |
+| ⌘Space      | on              | pending       | pending        |
+| ⌘Space      | off             | pending       | pending        |
+| ⌘Q          | not applicable  | pending       | pending        |
+
+How to finish S14. Start the app as described under "All manual checks that are still open" and open
+Settings › Shortcuts.
+
+1. Click the shortcut of `Capture window` and press ⌘⇧4. Write down whether the warning appears or macOS
+   starts its own screenshot. Press Esc in both cases: the old shortcut is still there.
+2. Do the same with ⌘Space.
+3. Switch both off in System Settings › Keyboard › Keyboard Shortcuts (`Screenshots` and `Spotlight`) and
+   repeat steps 1 and 2. For ⌘⇧4 press `Use anyway`: the row shows ⌘⇧4 and the shortcut starts a window
+   capture, or the row says "Already in use by another app". Switch both on again afterwards.
+4. Click a shortcut and press ⌘Q. Write down whether Glintshot records it or quits.
+5. Click `Capture area`, press ⌘⌥9 and keep the keys down for two seconds: no capture starts. Let go and
+   press ⌘⌥9 again: the capture starts.
+6. Press `Reset to defaults`.
+
+If the warning appears only while the system shortcut is off, this is the known limitation
+`L-RESERVED-KEYS`.
+
 ## NFR-M1-1: hotkey to painted overlay
 
 Status: **pending (manual)**. The target is p95 ≤ 150 ms over 100 runs. The instrumentation exists: the
@@ -709,6 +745,7 @@ have or a person to judge the result.
 | S8 editor open, pan and zoom              | user  | Follow "How to finish S8" and fill the table.                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | S11 paste into the editor                 | user  | Follow "How to finish S11" and fill the table.                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | S9 drag out of the quick card             | user  | Follow "How to finish S9" and fill the table.                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| S14 system shortcuts in the recorder      | user  | Follow "How to finish S14" and fill the table.                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | S13 memory of editors and pins            | user  | Follow "How to finish S13" and fill the table.                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | Pin over other apps                       | user  | With TextEdit in front, pin a selection from the overlay and one from the card: each pin lies over the place it was captured from, and typing goes on in TextEdit. Bring Safari to native fullscreen and change the Space: the pins stay visible. With pins only, there is no Dock icon.                                                                                                                                                                                                                              |
 | Pin with the mouse                        | user  | Drag a pin. Scroll and pinch over it: it grows and shrinks around the pointer, between 10 % and 800 %. Hold ⌥ and scroll: it fades between 10 % and 100 %. Double-click it: an editor opens and the pin stays. Do each also while another app is active, and write down whether the first click only activates the pin.                                                                                                                                                                                               |

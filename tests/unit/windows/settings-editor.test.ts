@@ -197,6 +197,17 @@ describe('editor tab', () => {
     expect(page.alerts()).toEqual(['Something went wrong.']);
   });
 
+  it('follows settings changed elsewhere', async () => {
+    await open();
+    const view = settingsView({ editor: { defaultColor: '#12AB9F', strokeWidth: 'thin' } });
+    page.events.broadcast('settings:changed', view);
+    await flushPromises();
+    expect(swatches()).toEqual([]);
+    expect(hex().element.value).toBe('#12AB9F');
+    expect(option('Stroke width', 'Thin').attributes('aria-pressed')).toBe('true');
+    expect(page.patches()).toEqual([]);
+  });
+
   it('pixelate can be chosen again', async () => {
     await open(settingsView({ editor: { mosaic: { mode: 'blur', intensity: 4 } } }));
     await option('Mosaic type', 'Pixelate').trigger('click');
