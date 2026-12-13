@@ -59,8 +59,18 @@ impl State {
         );
     }
 
+    fn mount_root_of(&mut self, path: &Path) {
+        if let Some(root) = path.ancestors().last().filter(|root| root.has_root()) {
+            self.nodes.entry(root.to_path_buf()).or_insert(Node::Dir {
+                private: false,
+                writable: true,
+            });
+        }
+    }
+
     fn enter(&mut self, op: FsOp, path: &Path) -> Result<PathBuf, FsError> {
         let path = normalize(path);
+        self.mount_root_of(&path);
         self.calls.push((op, path.clone()));
         match self.faults.get(&(op, path.clone())) {
             Some(error) => Err(*error),

@@ -60,8 +60,21 @@ pub trait FsPort: Send + Sync {
 
 #[cfg(test)]
 mod tests {
+    use super::mock::MockFs;
     use super::*;
     use std::io::{Error, ErrorKind};
+
+    #[test]
+    fn the_mock_creates_folders_under_the_temporary_folder_of_this_system() {
+        let folder = std::env::temp_dir().join("glintshot/data");
+        let fs = MockFs::new();
+        assert_eq!(fs.ensure_dir(&folder, true), Ok(()));
+        assert_eq!(
+            fs.write_atomic(&folder.join("settings.json"), b"{}"),
+            Ok(())
+        );
+        assert!(fs.is_dir(&folder));
+    }
 
     #[test]
     fn io_error_kinds_map_to_typed_errors() {

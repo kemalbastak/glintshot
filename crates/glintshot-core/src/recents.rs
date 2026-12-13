@@ -343,8 +343,9 @@ mod tests {
     }
 
     fn saved(path: &str) -> SavedFile {
+        let root = if cfg!(windows) { "C:" } else { "" };
         SavedFile {
-            path: PathBuf::from(path),
+            path: PathBuf::from(format!("{root}{path}")),
             stamp: FileStamp {
                 len: 5,
                 modified_unix_ms: 77,

@@ -409,10 +409,14 @@ mod tests {
     const NOW_MS: u64 = 1_800_000_000_000;
     const V1: &str = include_str!("../tests/fixtures/state/v1.json");
     const V1_UNKNOWN_KEYS: &str = include_str!("../tests/fixtures/state/v1_unknown_keys.json");
-    const V2: &str = include_str!("../tests/fixtures/state/v2.json");
+    const USERS: &str = if cfg!(windows) { "C:/Users" } else { "/Users" };
     const V2_WITHOUT_NEW_KEYS: &str =
         include_str!("../tests/fixtures/state/v2_without_new_keys.json");
     const LAST_AREA_INVALID: &str = include_str!("../tests/fixtures/state/last_area_invalid.json");
+
+    fn v2() -> String {
+        include_str!("../tests/fixtures/state/v2.json").replace("/Users", USERS)
+    }
 
     fn path() -> PathBuf {
         PathBuf::from("/data/state.json")
@@ -448,7 +452,7 @@ mod tests {
             width: 640,
             height: 480,
             scale: 2.0,
-            saved: Some(saved(&format!("/Users/test/{id}.png"))),
+            saved: Some(saved(&format!("{USERS}/test/{id}.png"))),
         }
     }
 
@@ -550,19 +554,21 @@ mod tests {
 
     #[test]
     fn version_2_file_round_trips_the_last_area_and_saved_files() {
-        let fs = with_file(V2);
+        let fs = with_file(&v2());
         let (store, report) = open(&fs);
         assert_eq!(report, LoadReport::default());
         let mut expected = fixture_state();
         expected.last_area = Some(built_in_area());
         expected.recents[0].scale = 2.0;
-        expected.recents[0].saved = Some(saved("/Users/test/Pictures/Glintshot/Glintshot 14.png"));
+        expected.recents[0].saved = Some(saved(&format!(
+            "{USERS}/test/Pictures/Glintshot/Glintshot 14.png"
+        )));
         assert_eq!(store.snapshot(), expected);
 
         store.update(|_| ()).unwrap();
         assert_eq!(
             json_on_disk(&fs),
-            serde_json::from_str::<Value>(V2).unwrap()
+            serde_json::from_str::<Value>(&v2()).unwrap()
         );
     }
 
@@ -589,7 +595,7 @@ mod tests {
     #[test]
     fn last_area_validation_table() {
         let edited = |pointer: &str, value: Value| {
-            let mut file: Value = serde_json::from_str(V2).unwrap();
+            let mut file: Value = serde_json::from_str(&v2()).unwrap();
             *file.pointer_mut(pointer).unwrap() = value;
             let (store, report) = open(&with_file(&file.to_string()));
             assert_eq!(store.snapshot().recents.len(), 2, "{pointer}");
@@ -629,7 +635,7 @@ mod tests {
     #[test]
     fn an_invalid_scale_or_saved_file_keeps_the_recent_capture() {
         use WarningReason::{OutOfRange, WrongType};
-        let intact = open(&with_file(V2)).0.snapshot().recents[0].clone();
+        let intact = open(&with_file(&v2())).0.snapshot().recents[0].clone();
         let unscaled = RecentEntry {
             scale: UNSCALED,
             ..intact.clone()
@@ -663,7 +669,7 @@ mod tests {
             ),
             ("/recents/0/saved", json!(7), "saved", WrongType, &unsaved),
         ] {
-            let mut file: Value = serde_json::from_str(V2).unwrap();
+            let mut file: Value = serde_json::from_str(&v2()).unwrap();
             *file.pointer_mut(pointer).unwrap() = value;
             let (store, report) = open(&with_file(&file.to_string()));
             assert_eq!(&store.snapshot().recents[0], expected, "{pointer}");

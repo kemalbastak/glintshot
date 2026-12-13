@@ -51,7 +51,7 @@ fn defaults_equal_prd_9_2_fixture() {
     let (settings, report) = load(DEFAULTS);
     assert_eq!(settings, defaults());
     assert_eq!(report, LoadReport::default());
-    assert_eq!(encoded(&defaults()), value(DEFAULTS));
+    assert_eq!(encoded(&settings), value(DEFAULTS));
 }
 
 #[test]
