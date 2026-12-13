@@ -703,6 +703,49 @@ results from the log.
 | Window list speed  | With 30 windows open read the time of the `window_list` span.                                                                                | At most 20 ms                                                                                       |
 | Handles            | Task Manager › Details, column GDI objects, before and after 50 GDI captures.                                                                | The number does not grow; no `gdi_release_failed`                                                   |
 
+## FR-M2-32, 33, 34: Windows system events, windows, app info and sound
+
+Status: **UNVERIFIED**. The code is written and type-checked for `x86_64-pc-windows-msvc` with the commands
+of Spike S15 (clippy with tests for the platform crate, check for the app). It was never run.
+
+Proven by tests on macOS: which Windows message means which event, the retry delays, and what the capture
+controller does on lock, resume and a display change (`system_events/win_messages.rs`); extended styles,
+cloak and transition decisions, and the pixels of overlay, card and pin with the taskbar at the left, at the
+bottom and hidden (`window_native/win_policy.rs`); the app name from a program path
+(`app_info/win_process.rs`); the sound request (`sound/win_alias.rs`); the tray labels and shortcuts of
+Windows (`src-tauri/tests/tray_i18n.rs`).
+
+For a person with a Windows 10 21H2 or Windows 11 PC. Start the app from PowerShell with
+`$env:RUST_LOG="debug"` and keep the log open. "Capture" means `Ctrl+Shift+D` unless the row says otherwise.
+
+| Check              | Steps                                                                                                             | Expected                                                                                                                   |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| Overlay appears    | Capture ten times, the first time right after the start.                                                          | The overlay appears without a white or black flash and the log has `overlay_painted`; a cloaked WebView2 may never paint   |
+| Overlay focus      | Type in Notepad, capture, press Esc. Repeat with the tray menu instead of the shortcut.                           | Esc closes the overlay without a click; no `foreground_refused`; the cursor is in Notepad again                            |
+| Own windows        | Open a card, a pin, an editor and Settings. Capture the full screen, also a second time after hiding and showing. | None of them is in the image, with WGC and with GDI; no `exclude_from_capture` in the log                                  |
+| Full screen app    | Capture over a full screen video, a borderless game and a full screen slide show.                                 | The overlay covers the app and the taskbar                                                                                 |
+| Transparency       | Look at the corners of the card and of a pin with a transparent PNG.                                              | The desktop is visible, no black or white box                                                                              |
+| Menu bar           | Look at the top of the overlay, card, pin, editor and Settings.                                                   | Write down whether a `Glintshot`/`Edit` menu bar is there: tauri gives the app menu to every window on Windows             |
+| Mixed scales       | Monitors at 100 and 150 %, also with the second one at the left. Capture, pin and show the card on each.          | Overlay, pin and card have the right place and size; the pin covers its capture exactly                                    |
+| Taskbar            | Taskbar at the bottom, at the left (Windows 10) and hidden. Show the card, then move the taskbar and show it.     | The card keeps its margin to the taskbar                                                                                   |
+| Scale change       | Change the scale of a monitor while a card, a pin and an editor are open. Capture.                                | Pin and editor stay usable; overlay and the next card fit                                                                  |
+| Moving a pin       | Drag a pin to a monitor with another scale, then zoom it. Zoom a pin to more than the whole desktop.              | The zoom starts at the place of the pin; write down whether Windows limits its size (`window_frame_differs`)               |
+| Pin without focus  | Type in Notepad, click, drag and zoom a pin, open its menu and close it with Esc.                                 | Notepad keeps the focus or gets it back after the menu                                                                     |
+| Pin menu           | Open the menu of a pin, leave it open for 10 s and capture meanwhile. Open it ten times.                          | The capture is not delayed until the menu closes; every choice works once                                                  |
+| Alt+Tab            | Press Alt+Tab with an overlay, a card and a pin open.                                                             | Only the editor and Settings are offered                                                                                   |
+| Lock               | Press Win+L, press the shortcut, unlock, capture. Repeat with a fast user switch.                                 | Nothing is captured while locked; capturing works again after it; no `session_events_unavailable`                          |
+| Sleep              | Sleep and wake the PC, also one with Modern Standby. Capture.                                                     | The shortcut works; monitors are read once per wake                                                                        |
+| Displays           | Unplug a monitor, plug it in, change its resolution, close the laptop lid.                                        | One rebuild per change; the overlay covers each monitor                                                                    |
+| Start with Windows | Turn on "Launch at login", sign out and in.                                                                       | The app starts once; the entry is in `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`; no `session_events_unavailable` |
+| Second start       | Start the app again while it runs.                                                                                | One tray icon, no second process                                                                                           |
+| Tray               | Open the tray menu at 100 and 150 %, in both languages.                                                           | Sharp icon, the shortcuts are right, no ⌘                                                                                  |
+| App name           | Pattern `{app} {n}`: capture over Notepad, an elevated app and a Store app.                                       | `Notepad 1`; a Store app gives `ApplicationFrameHost`; an unknown one gives no name and `app_name_unavailable`             |
+| Back to the app    | Copy from the card while another app was captured.                                                                | The captured app is in front again; no `reactivate_failed`                                                                 |
+| Sound              | Turn the sound on and capture; repeat with the sound scheme "No Sounds".                                          | The "Asterisk" sound without a delay; with "No Sounds" it is silent                                                        |
+| Clock              | Pattern `{date} {time}`, then change the time zone and capture.                                                   | The local time of the taskbar                                                                                              |
+| Permission row     | Open Settings › General in both languages.                                                                        | "Not required" / "Gerekmiyor" without a button; the first-run permission window never opens                                |
+| Shortcuts          | Let another app hold `Ctrl+Shift+D` at the start, then record, change and clear a shortcut in Settings.           | The warning is shown; the new shortcut works at once; the recorder does not lose its focus; note the plugin's error text   |
+
 ## NFR-M1-1: hotkey to painted overlay
 
 Status: **pending (manual)**. The target is p95 ≤ 150 ms over 100 runs. The instrumentation exists: the
