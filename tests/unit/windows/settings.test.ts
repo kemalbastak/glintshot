@@ -316,6 +316,13 @@ describe('settings screen recording', () => {
     expect(wrapper.get('[data-test="permission"]').text()).toBe('Granted');
   });
 
+  it('says that no permission is required where the system has none', async () => {
+    const permission = { screenRecording: 'notRequired', requestedThisSession: false } as const;
+    await open(settingsView({ permission }));
+    expect(wrapper.get('[data-test="permission"]').text()).toBe('Not required');
+    expect(wrapper.find('[data-test="permission"] button').exists()).toBe(false);
+  });
+
   it('shows why System Settings did not open', async () => {
     await open(settingsView({ permission: denied }));
     responses.open_screen_recording_settings = reject({

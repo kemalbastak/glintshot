@@ -177,8 +177,9 @@ fn fixtures() -> BTreeMap<&'static str, Value> {
             action,
         })
     };
-    let granted = PermissionView::new(PermissionState::Granted, false);
-    let not_granted = PermissionView::new(PermissionState::NotGranted, true);
+    let granted = PermissionView::new(PermissionState::Granted, false, Platform::MacOs);
+    let not_granted = PermissionView::new(PermissionState::NotGranted, true, Platform::MacOs);
+    let not_required = PermissionView::new(PermissionState::Granted, false, Platform::Windows);
     BTreeMap::from([
         ("command_error_view", samples(&errors)),
         ("quick_card_view", samples(&quick_cards())),
@@ -200,7 +201,7 @@ fn fixtures() -> BTreeMap<&'static str, Value> {
         ),
         (
             "permission_view",
-            samples(&[granted.clone(), not_granted.clone()]),
+            samples(&[granted.clone(), not_granted.clone(), not_required]),
         ),
         (
             "settings_view",
@@ -653,7 +654,7 @@ fn settings_view_reports_launch_error_as_autostart_failed() {
         None,
         Locale::En,
         Some("tr-TR"),
-        PermissionView::new(PermissionState::Granted, false),
+        PermissionView::new(PermissionState::Granted, false, Platform::MacOs),
         Some(AutostartError::Unsupported),
     )
     .unwrap();

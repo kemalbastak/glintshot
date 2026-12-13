@@ -198,7 +198,7 @@ export interface ToastView {
 }
 export type ToastResultView = { kind: 'saved'; fileName: string } | { kind: 'cancelled' };
 export interface PermissionView {
-  screenRecording: 'granted' | 'notGranted';
+  screenRecording: 'granted' | 'notGranted' | 'notRequired';
   requestedThisSession: boolean;
 }
 export interface SettingsView {

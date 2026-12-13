@@ -150,6 +150,7 @@
   "settings.general.screenRecording": "Screen recording permission",
   "settings.general.granted": "Granted",
   "settings.general.notGranted": "Not granted",
+  "settings.general.notRequired": "Not required",
   "settings.general.openSystemSettings": "Open System Settings",
   "settings.general.folderInvalid": "This folder can't be written to. Choose another one.",
   "settings.shortcuts": "Shortcuts",

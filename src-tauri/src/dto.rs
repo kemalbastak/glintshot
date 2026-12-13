@@ -411,11 +411,12 @@ pub struct PermissionView {
 }
 
 impl PermissionView {
-    pub fn new(state: PermissionState, requested_this_session: bool) -> Self {
+    pub fn new(state: PermissionState, requested_this_session: bool, platform: Platform) -> Self {
         Self {
-            screen_recording: match state {
-                PermissionState::Granted => "granted",
-                PermissionState::NotGranted => "notGranted",
+            screen_recording: match (state, platform) {
+                (PermissionState::Granted, Platform::MacOs) => "granted",
+                (PermissionState::Granted, Platform::Windows) => "notRequired",
+                (PermissionState::NotGranted, _) => "notGranted",
             },
             requested_this_session,
         }

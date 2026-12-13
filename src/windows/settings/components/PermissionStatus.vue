@@ -17,6 +17,9 @@ const { t } = useI18n();
       <Icon name="check" :size="14" />
       {{ t('settings.general.granted') }}
     </span>
+    <span v-else-if="permission.screenRecording === 'notRequired'">
+      {{ t('settings.general.notRequired') }}
+    </span>
     <template v-else>
       <span class="permission__missing">{{ t('settings.general.notGranted') }}</span>
       <Button @click="$emit('openSettings')">{{ t('settings.general.openSystemSettings') }}</Button>

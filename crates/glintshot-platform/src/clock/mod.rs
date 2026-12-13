@@ -5,8 +5,8 @@ use glintshot_core::errors::PlatformError;
 
 #[cfg(target_os = "macos")]
 mod macos;
-#[cfg(any(target_os = "windows", test))]
-pub(crate) mod windows;
+#[cfg(target_os = "windows")]
+mod windows;
 
 #[cfg(target_os = "macos")]
 use macos as os;
@@ -57,7 +57,6 @@ impl Clock for SystemClock {
     }
 }
 
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) fn local_from_parts(parts: [isize; 6]) -> Result<LocalDateTime, PlatformError> {
     let [year, month, day, hour, minute, second] = parts;
     let field = |value: isize, max: u8, min: u8| {

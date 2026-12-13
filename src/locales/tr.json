@@ -150,6 +150,7 @@
   "settings.general.screenRecording": "Ekran kaydı izni",
   "settings.general.granted": "Verildi",
   "settings.general.notGranted": "Verilmedi",
+  "settings.general.notRequired": "Gerekmiyor",
   "settings.general.openSystemSettings": "Sistem Ayarları'nı aç",
   "settings.general.folderInvalid": "Bu klasöre yazılamıyor. Başka bir klasör seçin.",
   "settings.shortcuts": "Kısayollar",

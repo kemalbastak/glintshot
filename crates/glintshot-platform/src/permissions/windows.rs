@@ -2,17 +2,15 @@ use glintshot_core::errors::PlatformError;
 use glintshot_core::system::{PermissionProbe, PermissionState};
 
 #[derive(Debug, Default, Clone, Copy)]
-pub struct UnsupportedPermissions;
+pub struct WindowsPermissions;
 
-impl PermissionProbe for UnsupportedPermissions {
+impl PermissionProbe for WindowsPermissions {
     fn screen_recording(&self) -> PermissionState {
-        PermissionState::NotGranted
+        PermissionState::Granted
     }
 
     fn request_screen_recording(&self) -> Result<PermissionState, PlatformError> {
-        Err(PlatformError::Unsupported {
-            operation: "request_screen_recording",
-        })
+        Ok(PermissionState::Granted)
     }
 
     fn open_screen_recording_settings(&self) -> Result<(), PlatformError> {
@@ -22,9 +20,7 @@ impl PermissionProbe for UnsupportedPermissions {
     }
 
     fn accessibility(&self, _prompt: bool) -> Result<PermissionState, PlatformError> {
-        Err(PlatformError::Unsupported {
-            operation: "accessibility",
-        })
+        Ok(PermissionState::Granted)
     }
 }
 
@@ -32,29 +28,19 @@ impl PermissionProbe for UnsupportedPermissions {
 mod tests {
     use super::*;
 
-    fn unsupported(operation: &'static str) -> PlatformError {
-        PlatformError::Unsupported { operation }
-    }
-
     #[test]
-    fn every_fallible_permission_method_is_unsupported() {
-        let probe = UnsupportedPermissions;
+    fn windows_asks_for_no_permission() {
+        let granted = PermissionState::Granted;
+        assert_eq!(WindowsPermissions.screen_recording(), granted);
+        assert_eq!(WindowsPermissions.request_screen_recording(), Ok(granted));
+        for prompt in [true, false] {
+            assert_eq!(WindowsPermissions.accessibility(prompt), Ok(granted));
+        }
         assert_eq!(
-            probe.request_screen_recording(),
-            Err(unsupported("request_screen_recording"))
-        );
-        assert_eq!(
-            probe.open_screen_recording_settings(),
-            Err(unsupported("open_screen_recording_settings"))
-        );
-        assert_eq!(probe.accessibility(true), Err(unsupported("accessibility")));
-    }
-
-    #[test]
-    fn screen_recording_is_reported_as_not_granted() {
-        assert_eq!(
-            UnsupportedPermissions.screen_recording(),
-            PermissionState::NotGranted
+            WindowsPermissions.open_screen_recording_settings(),
+            Err(PlatformError::Unsupported {
+                operation: "open_screen_recording_settings"
+            })
         );
     }
 }

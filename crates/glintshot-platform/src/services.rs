@@ -42,10 +42,10 @@ pub fn services(_runner: Arc<dyn MainThreadRunner>) -> Result<PlatformServices, 
     Ok(PlatformServices {
         capturer: Arc::new(crate::capture::WindowsCapturer::new()),
         clipboard: Arc::new(crate::clipboard::UnsupportedClipboard),
-        permissions: Arc::new(crate::permissions::UnsupportedPermissions),
-        app_info: Arc::new(crate::app_info::UnsupportedAppInfo),
+        permissions: Arc::new(crate::permissions::WindowsPermissions),
+        app_info: Arc::new(crate::app_info::ForegroundAppInfo),
         system_events: Arc::new(crate::system_events::WindowsSystemEvents::new()),
-        sound: Arc::new(crate::sound::UnsupportedSound),
+        sound: Arc::new(crate::sound::AliasSoundPlayer),
         clock: Arc::new(crate::clock::SystemClock::new()),
         fs: Arc::new(crate::fs::StdFs),
     })

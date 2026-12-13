@@ -6,5 +6,9 @@
   {
     "requestedThisSession": true,
     "screenRecording": "notGranted"
+  },
+  {
+    "requestedThisSession": false,
+    "screenRecording": "notRequired"
   }
 ]

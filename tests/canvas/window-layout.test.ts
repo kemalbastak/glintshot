@@ -91,7 +91,8 @@ beforeAll(async () => {
 });
 
 describe('settings layout', () => {
-  it.each(['granted', 'notGranted'] as const)('row-min-height-44: permission %s', (status) => {
+  const statuses = ['granted', 'notGranted', 'notRequired'] as const;
+  it.each(statuses)('row-min-height-44: permission %s', (status) => {
     settings(status);
     const heights = [...document.querySelectorAll('[data-test="row"]')].map(
       (row) => row.getBoundingClientRect().height,

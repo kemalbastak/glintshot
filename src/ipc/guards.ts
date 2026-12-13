@@ -327,7 +327,7 @@ export const isToastResultView = oneOf<ToastResultView>(
   exact<{ kind: 'cancelled' }>({ kind: literal('cancelled') }),
 );
 export const isPermissionView = exact<PermissionView>({
-  screenRecording: literal('granted', 'notGranted'),
+  screenRecording: literal('granted', 'notGranted', 'notRequired'),
   requestedThisSession: isBool,
 });
 

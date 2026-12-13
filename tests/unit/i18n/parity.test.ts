@@ -80,6 +80,7 @@ const settingsGeneral = [
   'screenRecording',
   'granted',
   'notGranted',
+  'notRequired',
   'openSystemSettings',
   'folderInvalid',
 ].map((k) => `settings.general.${k}`);

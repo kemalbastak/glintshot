@@ -2,6 +2,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 use glintshot_core::system::PermissionState;
+use glintshot_platform::current_platform;
 use tauri::{AppHandle, Manager, Runtime, State, WebviewWindow};
 
 use super::{CommandResult, WindowKind, app_state, blocking, require, shell};
@@ -52,7 +53,7 @@ fn on_granted<R: Runtime>(app: &AppHandle<R>) -> CommandResult<()> {
 fn settle<R: Runtime>(app: &AppHandle<R>, now: PermissionState) -> CommandResult<PermissionView> {
     let tracker = tracker(app)?;
     let previous = tracker.observe(now);
-    let view = PermissionView::new(now, tracker.requested());
+    let view = PermissionView::new(now, tracker.requested(), current_platform());
     if previous != Some(now) {
         if now == PermissionState::Granted {
             on_granted(app)?;

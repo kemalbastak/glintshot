@@ -4,6 +4,7 @@ use std::sync::PoisonError;
 use glintshot_core::fs_port::{FsError, FsPort};
 use glintshot_core::i18n::resolve;
 use glintshot_core::settings::SettingsPatch;
+use glintshot_platform::current_platform;
 use tauri::{AppHandle, Manager, Runtime, WebviewWindow};
 
 use super::permissions::tracker;
@@ -41,6 +42,7 @@ pub fn settings_view<R: Runtime>(
     let permission = PermissionView::new(
         state.platform.permissions.screen_recording(),
         tracker(app)?.requested(),
+        current_platform(),
     );
     let home = app.path().home_dir();
     if let Err(error) = &home {

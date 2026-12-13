@@ -45,6 +45,58 @@ fn labels(locale: Locale) -> Vec<(MenuItemId, String)> {
 }
 
 #[test]
+fn the_windows_tray_has_windows_shortcuts_and_no_mac_glyphs() {
+    let state = TrayState {
+        platform: Platform::Windows,
+        hotkey_failed: false,
+        screen_recording: PermissionState::Granted,
+        recents: Vec::new(),
+        ..full_state()
+    };
+    let shortcuts = Settings::defaults(Platform::Windows, std::path::Path::new("C:\\p")).shortcuts;
+    for (locale, expected) in [
+        (
+            Locale::En,
+            [
+                "Glintshot 0.1.0 -",
+                "Capture area Ctrl+Shift+D",
+                "Capture window -",
+                "Capture full screen -",
+                "Recapture last area -",
+                "Clipboard history Ctrl+Shift+V",
+            ],
+        ),
+        (
+            Locale::Tr,
+            [
+                "Glintshot 0.1.0 -",
+                "Alan yakala Ctrl+Shift+D",
+                "Pencere yakala -",
+                "Tam ekran yakala -",
+                "Son alanı tekrar yakala -",
+                "Pano geçmişi Ctrl+Shift+V",
+            ],
+        ),
+    ] {
+        let menu = build_menu(&state, &translator(locale).unwrap(), &shortcuts, NOW);
+        let rows: Vec<String> = menu
+            .iter()
+            .filter_map(|entry| match entry {
+                MenuEntry::Item {
+                    label, accelerator, ..
+                } => Some(format!("{label} {}", accelerator.as_deref().unwrap_or("-"))),
+                MenuEntry::Separator => None,
+            })
+            .collect();
+        assert_eq!(rows[..expected.len()], expected, "{locale:?}");
+        for row in &rows {
+            assert!(!row.contains(['⌘', '⌥', '⇧', '⌃']), "{row}");
+            assert!(!row.contains("Alt+"), "{row}");
+        }
+    }
+}
+
+#[test]
 fn every_rust_key_exists_in_both_catalogs() {
     for locale in [Locale::En, Locale::Tr] {
         let catalog = catalog(locale).unwrap();

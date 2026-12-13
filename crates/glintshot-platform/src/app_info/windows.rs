@@ -1,57 +1,155 @@
+use std::mem::size_of;
+
 use glintshot_core::errors::PlatformError;
 use glintshot_core::system::{AppIdentity, AppInfoProvider};
+use windows::Win32::Foundation::{CloseHandle, FALSE, HANDLE, HWND, LPARAM, TRUE};
+use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
+use windows::Win32::System::Threading::{
+    OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    EnumWindows, GW_OWNER, GWL_EXSTYLE, GetForegroundWindow, GetWindow, GetWindowLongW,
+    GetWindowThreadProcessId, IsWindowVisible, SetForegroundWindow,
+};
+use windows::core::{BOOL, PWSTR};
+
+use super::own_pid;
+use super::win_process::{WindowFacts, app_name_from_path, is_main_window};
+use crate::win_error::os_error;
+
+const MAX_PATH_UNITS: usize = 32_768;
 
 #[derive(Debug, Default, Clone, Copy)]
-pub struct UnsupportedAppInfo;
+pub struct ForegroundAppInfo;
 
-impl AppInfoProvider for UnsupportedAppInfo {
-    fn frontmost_app(&self) -> Result<Option<AppIdentity>, PlatformError> {
-        Err(PlatformError::Unsupported {
-            operation: "frontmost_app",
-        })
+struct Process(HANDLE);
+
+impl Process {
+    fn open(pid: u32) -> Result<Self, PlatformError> {
+        unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }
+            .map(Self)
+            .map_err(os_error("open_process"))
     }
 
-    fn reactivate(&self, _app: &AppIdentity) -> Result<(), PlatformError> {
-        Err(PlatformError::Unsupported {
-            operation: "reactivate",
-        })
-    }
-
-    fn own_pid(&self) -> i32 {
-        super::own_pid()
+    fn path(&self) -> Result<String, PlatformError> {
+        let mut path = vec![0_u16; MAX_PATH_UNITS];
+        let mut length = MAX_PATH_UNITS as u32;
+        unsafe {
+            QueryFullProcessImageNameW(
+                self.0,
+                PROCESS_NAME_WIN32,
+                PWSTR(path.as_mut_ptr()),
+                &mut length,
+            )
+        }
+        .map_err(os_error("process_path"))?;
+        path.truncate(length as usize);
+        Ok(String::from_utf16_lossy(&path))
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+impl Drop for Process {
+    fn drop(&mut self) {
+        if let Err(error) = unsafe { CloseHandle(self.0) } {
+            tracing::warn!(code = "process_handle_left", os_code = error.code().0);
+        }
+    }
+}
 
-    #[test]
-    fn every_fallible_app_info_method_is_unsupported() {
-        let app = AppIdentity {
-            pid: 42,
-            name: "Preview".to_owned(),
-            bundle_id: None,
-        };
-        assert_eq!(
-            UnsupportedAppInfo.frontmost_app(),
-            Err(PlatformError::Unsupported {
-                operation: "frontmost_app"
+fn pid_of(window: HWND) -> Option<u32> {
+    let mut pid = 0;
+    let thread = unsafe { GetWindowThreadProcessId(window, Some(&mut pid)) };
+    (thread != 0 && pid != 0).then_some(pid)
+}
+
+fn app_name(pid: u32) -> String {
+    let path = Process::open(pid).and_then(|process| process.path());
+    match path {
+        Ok(path) => app_name_from_path(&path).unwrap_or_default(),
+        Err(error) => {
+            tracing::warn!(code = "app_name_unavailable", error = %error);
+            String::new()
+        }
+    }
+}
+
+fn is_cloaked(window: HWND) -> bool {
+    let mut reason = 0_u32;
+    let read = unsafe {
+        DwmGetWindowAttribute(
+            window,
+            DWMWA_CLOAKED,
+            (&raw mut reason).cast(),
+            size_of::<u32>() as u32,
+        )
+    };
+    read.is_ok() && reason != 0
+}
+
+fn facts(window: HWND) -> WindowFacts {
+    WindowFacts {
+        visible: unsafe { IsWindowVisible(window) }.as_bool(),
+        owned: unsafe { GetWindow(window, GW_OWNER) }.is_ok(),
+        ex_style: unsafe { GetWindowLongW(window, GWL_EXSTYLE) }.cast_unsigned(),
+        cloaked: is_cloaked(window),
+    }
+}
+
+struct Search {
+    pid: u32,
+    found: Option<HWND>,
+}
+
+unsafe extern "system" fn look_for_main_window(window: HWND, state: LPARAM) -> BOOL {
+    let search = unsafe { &mut *(state.0 as *mut Search) };
+    if pid_of(window) != Some(search.pid) || !is_main_window(facts(window)) {
+        return TRUE;
+    }
+    search.found = Some(window);
+    FALSE
+}
+
+fn main_window(pid: u32) -> Option<HWND> {
+    let mut search = Search { pid, found: None };
+    let state = LPARAM(&raw mut search as isize);
+    let listed = unsafe { EnumWindows(Some(look_for_main_window), state) };
+    if let Err(error) = listed
+        && search.found.is_none()
+    {
+        tracing::warn!(code = "window_search_failed", os_code = error.code().0);
+    }
+    search.found
+}
+
+impl AppInfoProvider for ForegroundAppInfo {
+    fn frontmost_app(&self) -> Result<Option<AppIdentity>, PlatformError> {
+        let window = unsafe { GetForegroundWindow() };
+        Ok(pid_of(window).and_then(|pid| {
+            Some(AppIdentity {
+                pid: i32::try_from(pid).ok()?,
+                name: app_name(pid),
+                bundle_id: None,
             })
-        );
-        assert_eq!(
-            UnsupportedAppInfo.reactivate(&app),
-            Err(PlatformError::Unsupported {
-                operation: "reactivate"
-            })
-        );
+        }))
     }
 
-    #[test]
-    fn own_pid_is_the_process_id() {
-        assert_eq!(
-            UnsupportedAppInfo.own_pid(),
-            i32::try_from(std::process::id()).unwrap()
-        );
+    fn reactivate(&self, app: &AppIdentity) -> Result<(), PlatformError> {
+        let gone = PlatformError::Unavailable {
+            operation: "reactivate",
+        };
+        let pid = u32::try_from(app.pid).map_err(|_| gone)?;
+        if pid_of(unsafe { GetForegroundWindow() }) == Some(pid) {
+            return Ok(());
+        }
+        let window = main_window(pid).ok_or(gone)?;
+        if unsafe { SetForegroundWindow(window) }.as_bool() {
+            Ok(())
+        } else {
+            Err(gone)
+        }
+    }
+
+    fn own_pid(&self) -> i32 {
+        own_pid()
     }
 }
