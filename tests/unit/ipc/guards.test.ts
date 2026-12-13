@@ -247,6 +247,7 @@ const validResults: Record<CommandName, unknown> = {
   updater_state: updaterView,
   updater_check: updaterView,
   updater_download: updaterView,
+  updater_install: null,
 };
 
 function without(value: Record<string, unknown>, key: string): Record<string, unknown> {

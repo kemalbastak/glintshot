@@ -60,6 +60,19 @@ describe('the start of the updater', () => {
   });
 });
 
+describe('a panic during an install', () => {
+  it('unwinds in every profile, so that the app stays usable', () => {
+    for (const path of [
+      'Cargo.toml',
+      'src-tauri/Cargo.toml',
+      'crates/glintshot-core/Cargo.toml',
+      'crates/glintshot-platform/Cargo.toml',
+    ]) {
+      expect(read(path), path).not.toMatch(/panic\s*=\s*["']abort/);
+    }
+  });
+});
+
 describe('the updater dependency', () => {
   it('is declared by the app crate only and by no page package', () => {
     expect(read('src-tauri/Cargo.toml')).toMatch(/^tauri-plugin-updater\s*=/m);

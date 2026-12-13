@@ -1,18 +1,21 @@
 use std::collections::VecDeque;
 use std::future::Future;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use glintshot_core::app_state::AppStateStore;
-use glintshot_core::capture::driver::CaptureDriver;
+use glintshot_core::capture::driver::{CaptureDriver, InstallGuard};
 use glintshot_core::clock::Clock;
+use glintshot_core::editor::EditorRegistry;
 use glintshot_core::settings::{SettingsStore, Updates};
 use glintshot_core::ui_port::{ScheduledEvent, Scheduler};
 use glintshot_core::updater::{
-    CheckFailure, CheckResult, DownloadResult, InstallEnd, ManualReason, Now, Placement,
-    RequestRefused, UpdaterEffect, UpdaterEvent, UpdaterMachine, UpdaterState, placement,
+    AfterInstall, CheckFailure, CheckResult, DownloadResult, InstallEnd, ManualReason, Now,
+    Placement, RequestRefused, UpdaterEffect, UpdaterEvent, UpdaterMachine, UpdaterState,
+    placement,
 };
 use glintshot_platform::app_placement::placement_facts;
 use glintshot_platform::current_platform;
@@ -26,12 +29,14 @@ use crate::app_state::AppState;
 use crate::dto::UpdaterView;
 use crate::events::{EventName, emit_to};
 use crate::scheduler::run_blocking;
+use crate::setup::save_before_installer;
 use crate::updater_cache::UpdateCache;
-use crate::updater_transport::{PluginTransport, TransferLimits, UpdateTransport};
+use crate::updater_transport::{ExitWork, PluginTransport, TransferLimits, UpdateTransport};
 use crate::window_manager::SETTINGS_LABEL;
 
 const CONFIG_KEY: &str = "updater";
 const HTTPS: &str = "https";
+pub const INSTALL_ON_QUIT_VERIFIED: bool = false;
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 pub type PlacementProbe = Arc<dyn Fn() -> Placement + Send + Sync>;
@@ -95,6 +100,9 @@ pub struct UpdaterDeps {
     pub transport: Option<Arc<dyn UpdateTransport>>,
     pub placement: PlacementProbe,
     pub driver: Arc<CaptureDriver>,
+    pub editors: Arc<EditorRegistry>,
+    pub exit_work: Arc<ExitWork>,
+    pub may_install_on_quit: bool,
     pub scheduler: Arc<dyn Scheduler>,
     pub clock: Arc<dyn Clock>,
     pub state: Arc<AppStateStore>,
@@ -113,13 +121,18 @@ struct Core {
     switches: Updates,
     last_check: Option<u64>,
     last_shown: UpdaterView,
+    may_install_on_quit: bool,
+    is_installing: bool,
+    to_install: Option<AfterInstall>,
     steps: VecDeque<Step>,
     is_draining: bool,
 }
 
 impl Core {
     fn view(&self) -> UpdaterView {
-        UpdaterView::new(&self.state, self.switches, self.last_check)
+        let mut view = UpdaterView::new(&self.state, self.switches, self.last_check);
+        view.installs_on_quit &= self.may_install_on_quit;
+        view
     }
 
     fn show_if_changed(&mut self) {
@@ -136,6 +149,10 @@ impl Core {
                 UpdaterEffect::Publish(state) => {
                     self.state = state;
                     self.show_if_changed();
+                }
+                UpdaterEffect::Install { then } => {
+                    self.is_installing = true;
+                    self.to_install = Some(then);
                 }
                 effect => {
                     if let UpdaterEffect::StoreLastCheck { unix_ms } = effect {
@@ -174,6 +191,7 @@ pub struct UpdaterService {
     deps: UpdaterDeps,
     core: Mutex<Core>,
     transfer: Mutex<Option<(u64, JoinHandle<()>)>>,
+    closed_until_exit: Mutex<Option<InstallGuard>>,
     me: Weak<Self>,
 }
 
@@ -193,6 +211,9 @@ impl UpdaterService {
             state,
             switches,
             last_check,
+            may_install_on_quit: deps.may_install_on_quit,
+            is_installing: false,
+            to_install: None,
             steps: VecDeque::new(),
             is_draining: false,
         };
@@ -200,6 +221,7 @@ impl UpdaterService {
             deps,
             core: Mutex::new(core),
             transfer: Mutex::new(None),
+            closed_until_exit: Mutex::new(None),
             me: Weak::clone(me),
         })
     }
@@ -216,10 +238,49 @@ impl UpdaterService {
         self.lock().view()
     }
 
+    pub fn is_installing(&self) -> bool {
+        self.lock().is_installing
+    }
+
     pub fn request(&self, ev: UpdaterEvent) -> Result<(), RequestRefused> {
-        self.handle(&mut self.lock(), ev)?;
+        self.enter(self.lock(), ev).map(drop)
+    }
+
+    pub fn begin_restart(&self) -> Result<InstallRun, RequestRefused> {
+        self.enter(self.lock(), UpdaterEvent::InstallRequested)?
+            .ok_or(RequestRefused::NotNow)
+    }
+
+    pub fn install_on_quit(&self, capture_cancelled: bool) -> QuitStep {
+        let core = self.lock();
+        if core.is_installing {
+            return QuitStep::AlreadyInstalling;
+        }
+        if !core.may_install_on_quit {
+            return QuitStep::Exit;
+        }
+        let confirmed = UpdaterEvent::QuitConfirmed { capture_cancelled };
+        let run = self.enter(core, confirmed).unwrap_or_else(|refused| {
+            tracing::debug!(code = "updater_event_refused", reason = %refused);
+            None
+        });
+        match run.map(InstallRun::install) {
+            Some(InstallOutcome::UnsavedChanges) => QuitStep::AskAgain,
+            Some(InstallOutcome::Installed | InstallOutcome::Ended(_)) | None => QuitStep::Exit,
+        }
+    }
+
+    fn enter(
+        &self,
+        mut core: MutexGuard<'_, Core>,
+        ev: UpdaterEvent,
+    ) -> Result<Option<InstallRun>, RequestRefused> {
+        self.handle(&mut core, ev)?;
+        let then = core.to_install.take();
+        drop(core);
+        let run = then.and_then(|then| Some(InstallRun::new(self.me.upgrade()?, then)));
         self.drain();
-        Ok(())
+        Ok(run)
     }
 
     pub fn tell(&self, ev: UpdaterEvent) {
@@ -256,7 +317,12 @@ impl UpdaterService {
             monotonic_ms: self.deps.clock.monotonic_ms(),
             unix_ms: self.deps.clock.unix_ms(),
         };
+        let goes_on = matches!(
+            ev,
+            UpdaterEvent::InstallEnded(end) if end != InstallEnd::FailedAfterExitWork
+        );
         let effects = core.machine.handle(now, busy, ev)?;
+        core.is_installing &= !goes_on;
         core.queue(effects, busy);
         Ok(())
     }
@@ -295,15 +361,12 @@ impl UpdaterService {
             UpdaterEffect::Check { transfer } => self.check(transfer),
             UpdaterEffect::Download { transfer, version } => self.download(transfer, version),
             UpdaterEffect::AbortTransfer { transfer } => self.abort(transfer),
-            UpdaterEffect::Install { .. } => {
-                self.tell(UpdaterEvent::InstallEnded(InstallEnd::Cancelled));
-            }
             UpdaterEffect::DeleteArchive => {
                 if let Some(transport) = &self.deps.transport {
                     transport.discard();
                 }
             }
-            UpdaterEffect::Publish(_) => {}
+            UpdaterEffect::Install { .. } | UpdaterEffect::Publish(_) => {}
         }
     }
 
@@ -377,6 +440,12 @@ impl UpdaterService {
         self.transfer.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    fn closed_until_exit(&self) -> MutexGuard<'_, Option<InstallGuard>> {
+        self.closed_until_exit
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
     fn abort(&self, transfer: u64) {
         let running = self
             .transfer_slot()
@@ -387,14 +456,120 @@ impl UpdaterService {
     }
 }
 
-async fn judged(placement: PlacementProbe) -> Placement {
-    let judged = spawn_blocking(move || placement())
-        .await
-        .unwrap_or(Placement::ManualOnly(ManualReason::Unknown));
-    if let Placement::ManualOnly(reason) = judged {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InstallOutcome {
+    Installed,
+    UnsavedChanges,
+    Ended(InstallEnd),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QuitStep {
+    Exit,
+    AskAgain,
+    AlreadyInstalling,
+}
+
+pub struct InstallRun {
+    service: Arc<UpdaterService>,
+    then: AfterInstall,
+    captures: Option<InstallGuard>,
+    has_ended: bool,
+}
+
+impl InstallRun {
+    fn new(service: Arc<UpdaterService>, then: AfterInstall) -> Self {
+        Self {
+            service,
+            then,
+            captures: None,
+            has_ended: false,
+        }
+    }
+
+    pub fn give_up(mut self, end: InstallEnd) {
+        self.end(end);
+    }
+
+    pub fn install(mut self) -> InstallOutcome {
+        catch_unwind(AssertUnwindSafe(|| self.follow_steps())).unwrap_or_else(|_| {
+            tracing::error!(code = "updater_install_panicked");
+            let end = self.failure();
+            if !self.has_ended {
+                self.end(end);
+            }
+            InstallOutcome::Ended(end)
+        })
+    }
+
+    fn follow_steps(&mut self) -> InstallOutcome {
+        let service = Arc::clone(&self.service);
+        let deps = &service.deps;
+        self.captures = deps.driver.close_for_install();
+        if self.captures.is_none() {
+            tracing::info!(code = "updater_install_busy");
+            return self.end(InstallEnd::Busy);
+        }
+        if reported((deps.placement)()) != Placement::Writable {
+            return self.end(InstallEnd::NotWritable);
+        }
+        if deps.editors.has_unconfirmed_changes() {
+            tracing::info!(code = "updater_install_busy");
+            self.end(InstallEnd::Busy);
+            return InstallOutcome::UnsavedChanges;
+        }
+        let Some(transport) = &deps.transport else {
+            return self.end(InstallEnd::Failed);
+        };
+        tracing::info!(code = "updater_install_started");
+        if let Err(failure) = transport.install(self.then) {
+            tracing::warn!(code = "updater_install_failed", kind = ?failure);
+            return self.end(self.failure());
+        }
+        self.has_ended = true;
+        *service.closed_until_exit() = self.captures.take();
+        tracing::info!(code = "updater_installed");
+        InstallOutcome::Installed
+    }
+
+    fn failure(&self) -> InstallEnd {
+        if self.service.deps.exit_work.has_run() {
+            InstallEnd::FailedAfterExitWork
+        } else {
+            InstallEnd::Failed
+        }
+    }
+
+    fn end(&mut self, end: InstallEnd) -> InstallOutcome {
+        self.has_ended = true;
+        self.captures = None;
+        self.service.tell(UpdaterEvent::InstallEnded(end));
+        InstallOutcome::Ended(end)
+    }
+}
+
+impl Drop for InstallRun {
+    fn drop(&mut self) {
+        if !self.has_ended {
+            tracing::error!(code = "updater_install_panicked");
+            self.end(self.failure());
+        }
+    }
+}
+
+fn reported(placement: Placement) -> Placement {
+    if let Placement::ManualOnly(reason) = placement {
         tracing::info!(code = "updater_manual_only", reason = ?reason);
     }
-    judged
+    placement
+}
+
+async fn judged(placement: PlacementProbe) -> Placement {
+    reported(
+        spawn_blocking(move || placement())
+            .await
+            .unwrap_or(Placement::ManualOnly(ManualReason::Unknown)),
+    )
 }
 
 #[derive(Default)]
@@ -412,6 +587,23 @@ impl UpdaterSlot {
             .get()
             .ok_or(RequestRefused::Unconfigured)?
             .request(ev)
+    }
+
+    pub fn begin_restart(&self) -> Result<InstallRun, RequestRefused> {
+        self.0
+            .get()
+            .ok_or(RequestRefused::Unconfigured)?
+            .begin_restart()
+    }
+
+    pub fn is_installing(&self) -> bool {
+        self.0.get().is_some_and(|service| service.is_installing())
+    }
+
+    pub fn install_on_quit(&self, capture_cancelled: bool) -> QuitStep {
+        self.0.get().map_or(QuitStep::Exit, |service| {
+            service.install_on_quit(capture_cancelled)
+        })
     }
 
     pub fn tell(&self, ev: UpdaterEvent) {
@@ -458,10 +650,19 @@ pub fn start_updater<R: Runtime>(
 ) {
     let cache = UpdateCache::new(Arc::clone(&state.platform.fs), state.paths.updates.clone());
     cache.sweep();
+    let exit_work = ExitWork::new({
+        let app = app.clone();
+        move || save_before_installer(&app)
+    });
     let transport = registered(app).map(|config| {
         let limits = TransferLimits::default();
-        Arc::new(PluginTransport::new(app.clone(), config, cache, limits))
-            as Arc<dyn UpdateTransport>
+        Arc::new(PluginTransport::new(
+            app.clone(),
+            config,
+            cache,
+            limits,
+            Arc::clone(&exit_work),
+        )) as Arc<dyn UpdateTransport>
     });
     if transport.is_none() {
         tracing::info!(code = "updater_unconfigured");
@@ -471,6 +672,9 @@ pub fn start_updater<R: Runtime>(
         transport,
         placement: Arc::new(|| placement(&placement_facts(), current_platform())),
         driver: Arc::clone(&state.driver),
+        editors: Arc::clone(&state.editors),
+        exit_work,
+        may_install_on_quit: INSTALL_ON_QUIT_VERIFIED,
         scheduler,
         clock: Arc::clone(&state.platform.clock),
         state: Arc::clone(&state.app_state),

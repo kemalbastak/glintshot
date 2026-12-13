@@ -826,6 +826,46 @@ itself, over 50 starts each in a debug build on the same machine:
 | without a usable key | 0.014 ms | 0.285 ms |
 | with the updater     | 0.064 ms | 0.840 ms |
 
+## Spike S20: exchange and restart of an ad-hoc signed app
+
+Status: **PENDING (manual)**. Until it has passed, `INSTALL_ON_QUIT_VERIFIED` in `src-tauri/src/updater.rs`
+stays `false`, and a bundle whose signature names no team is `ManualOnly`
+(`crates/glintshot-platform/src/app_placement/macos.rs`).
+
+Question: can a copy of the ad-hoc signed app be exchanged and restarted, and does an operation that macOS
+refuses lead to the administrator prompt? Pass rule: the copy is replaced, the new version runs, exactly one
+instance; in the refused case our check stops before the install.
+
+A first run was stopped. It used a debug build with its own identifier and data folder, a throw-away key and a
+server on `127.0.0.1`, and it was started from a shell. The restart goes through `/usr/bin/open`, so the new
+process no longer has the rights of the shell. Its data folder lay below `~/Desktop`, and the process stood
+still in its first `chmod` there. That is how macOS holds a program while it asks for access to the Desktop
+folder; the question itself was not seen. The run was ended, so nothing shows yet that the new version
+works after a restart.
+
+| Case (2026-12-14, macOS 26, arm64)              | Result                                                                                |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------- |
+| Signature without a team                        | `ManualOnly`, 1 request for `latest.json`, 0 for the archive, the app unchanged       |
+| Folder of the app not writable                  | the same                                                                              |
+| "Restart to update", team check bypassed        | app exchanged in 1.1 s, one process at any time; the new version stood still as above |
+| Quit, team check and constant bypassed          | app exchanged, the old process ended with code 0, no new process                      |
+| An exchange that macOS refuses (App Management) | pending                                                                               |
+
+Steps for a person. Work on a copy, never on the installed app:
+
+1. Make a folder outside Desktop, Documents and Downloads, for example `~/glintshot-s20`. Put a key pair
+   made with `pnpm exec tauri signer generate` there.
+2. Copy the sources there. Give the copy its own `identifier`, a `plugins.updater` section with the public
+   key, `requireSignedVersion` and a `127.0.0.1` address, set `INSTALL_ON_QUIT_VERIFIED` to `true` and let
+   `facts_of` skip `names_a_team`. Build version 0.2.0 and version 9.9.9 with the feature `test-harness`.
+3. Pack 9.9.9 as `.app.tar.gz`, sign it with `pnpm exec tauri signer sign --app-version 9.9.9` and serve it
+   with a `latest.json` below `/owner/repo/releases/`.
+4. Open 0.2.0 from Finder, wait for the download and choose "Restart to update". Version 9.9.9 must run,
+   and Activity Monitor must show one instance. Repeat with ⌘Q from the open Settings window: 9.9.9 must be
+   on the disk and nothing may start.
+5. Write down every question of macOS. A question for an administrator password fails the spike.
+6. Delete the folder with the key pair.
+
 ## Spike S23: merged lines with the real engine
 
 Status: **the merge passes: no line was lost, cut or doubled. The pass rule taken literally fails in 1 of

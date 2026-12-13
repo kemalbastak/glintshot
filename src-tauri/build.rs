@@ -40,6 +40,7 @@ const COMMANDS: &[&str] = &[
     "updater_state",
     "updater_check",
     "updater_download",
+    "updater_install",
 ];
 
 fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {

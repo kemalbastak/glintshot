@@ -11,7 +11,9 @@ use glintshot_app::updater::{
     UpdaterConfig, UpdaterDeps, UpdaterService, start_updater, updater_config,
 };
 use glintshot_app::updater_cache::UpdateCache;
-use glintshot_app::updater_transport::{PluginTransport, TransferLimits, UpdateTransport};
+use glintshot_app::updater_transport::{
+    ExitWork, PluginTransport, TransferLimits, UpdateTransport,
+};
 use glintshot_app::{TestDeps, build_app};
 use glintshot_core::capture::controller::{CaptureMode, ControllerEvent};
 use glintshot_core::capture::mock::{MockCapturer, layout_of, monitor};
@@ -333,7 +335,8 @@ impl Rig {
         let plugin = tauri_plugin_updater::Builder::new().build();
         self.app.handle().plugin(plugin).unwrap();
         let cache = UpdateCache::new(self.fs.clone(), self.updates());
-        PluginTransport::new(self.app.handle().clone(), config, cache, limits)
+        let exit_work = ExitWork::new(|| {});
+        PluginTransport::new(self.app.handle().clone(), config, cache, limits, exit_work)
     }
 
     pub fn deps(&self, transport: Arc<dyn UpdateTransport>) -> UpdaterDeps {
@@ -343,6 +346,9 @@ impl Rig {
             transport: Some(transport),
             placement: Arc::new(|| Placement::Writable),
             driver: Arc::clone(&state.driver),
+            editors: Arc::clone(&state.editors),
+            exit_work: ExitWork::new(|| {}),
+            may_install_on_quit: true,
             scheduler: self.scheduler.clone(),
             clock: self.clock.clone(),
             state: Arc::clone(&state.app_state),

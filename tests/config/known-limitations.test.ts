@@ -145,3 +145,30 @@ describe('check-known-limitations', () => {
     expect(result.status).toBe(0);
   });
 });
+
+describe('the restart rule for updates', () => {
+  const text = readFileSync(join(repoRoot, 'docs', 'known-limitations.md'), 'utf8');
+  const start = text.indexOf('### E14.4-3 ');
+  const rule = text.slice(start, text.indexOf('\n### ', start + 1)).replace(/\s+/g, ' ');
+
+  it.each([
+    'after "Restart to update"',
+    'while both update switches are on',
+    'a quit that cancels a capture installs nothing',
+    'Quit from the Dock and a log-out end Glintshot without installing',
+    'The next start deletes the downloaded update',
+    'Glintshot ends without a message',
+    'PENDING (Windows)',
+    '`tauri_current_app*`',
+    '`tauri_updated_app*`',
+    '`%TEMP%`',
+  ])('says: %s', (statement) => {
+    expect(rule).toContain(statement);
+  });
+
+  it('says that the install at a quit is off as long as it is', () => {
+    const updater = readFileSync(join(repoRoot, 'src-tauri', 'src', 'updater.rs'), 'utf8');
+    const isOff = updater.includes('INSTALL_ON_QUIT_VERIFIED: bool = false;');
+    expect(rule.includes('is still turned off')).toBe(isOff);
+  });
+});

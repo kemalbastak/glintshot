@@ -13,6 +13,7 @@
     "allow-updater-state",
     "allow-updater-check",
     "allow-updater-download",
+    "allow-updater-install",
     "allow-permission-status",
     "allow-open-screen-recording-settings",
     "allow-app-info",

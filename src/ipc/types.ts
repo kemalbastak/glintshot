@@ -421,6 +421,7 @@ export interface CommandSpec {
   updater_state: { args: NoArgs; result: UpdaterView };
   updater_check: { args: NoArgs; result: UpdaterView };
   updater_download: { args: NoArgs; result: UpdaterView };
+  updater_install: { args: NoArgs; result: null };
 }
 export type CommandName = keyof CommandSpec;
 export type CommandArgs = { [K in CommandName]: CommandSpec[K]['args'] };

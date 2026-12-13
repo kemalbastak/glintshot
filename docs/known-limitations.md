@@ -236,7 +236,21 @@ not passed on, because the app has no command line interface yet.
 
 Target: v0.3
 
-0.1 has no updater, so there is no restart rule yet.
+Glintshot never installs an update or restarts unasked. A downloaded update is installed after "Restart to
+update", or when you quit with ⌘Q or from the tray while both update switches are on. If an editor has
+unsaved changes, the quit prompt comes first, and Cancel keeps both the app and the update. Nothing is
+installed during a capture, and a quit that cancels a capture installs nothing.
+
+- The install at a quit is still turned off, and a copy without a team in its signature does not update
+  itself at all. Both wait for spike S20 in [performance.md](performance.md). Until then an update is
+  installed with "Restart to update" only.
+- Quit from the Dock and a log-out end Glintshot without installing. The next start deletes the downloaded
+  update and downloads it again. While an update is being installed, Glintshot refuses both.
+- Windows: if the installer does not start, Glintshot ends without a message. The next start offers the
+  version again. **PENDING (Windows)**.
+- A crash during an install can leave folders named `tauri_current_app*` and `tauri_updated_app*` in the
+  temporary folder of the system or next to the app. On Windows the installer stays in `%TEMP%`, also after
+  a successful update. Glintshot does not delete folders that it did not make.
 
 ### E14.4-5 — Low disk space
 

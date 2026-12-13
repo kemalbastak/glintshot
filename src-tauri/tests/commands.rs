@@ -173,6 +173,10 @@ impl QuitShell for MockQuitShell {
     fn exit(&self) {
         self.calls.lock().unwrap().push("exit");
     }
+
+    fn restart(&self) {
+        self.calls.lock().unwrap().push("restart");
+    }
 }
 
 type Hook = Mutex<Option<Box<dyn FnOnce() + Send>>>;
@@ -832,6 +836,7 @@ fn capability_acl_scopes_commands_per_window_label() {
                 "updater_state",
                 "updater_check",
                 "updater_download",
+                "updater_install",
             ],
         ),
         (
@@ -882,7 +887,7 @@ fn capability_acl_scopes_commands_per_window_label() {
 #[test]
 fn every_design_command_is_registered() {
     let h = harness(PermissionState::Granted);
-    assert_eq!(COMMANDS.len(), 39);
+    assert_eq!(COMMANDS.len(), 40);
     for cmd in COMMANDS {
         let error = h.invoke("rogue", cmd, json!({})).unwrap_err();
         assert_eq!(error["code"], json!("invalid-input"), "{cmd}: {error}");

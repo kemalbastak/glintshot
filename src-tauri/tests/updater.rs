@@ -1,6 +1,8 @@
 #![cfg(all(feature = "test-harness", unix))]
 #![allow(clippy::unwrap_used, clippy::panic)]
 
+#[path = "updater/install.rs"]
+mod install;
 #[path = "updater/loopback.rs"]
 mod loopback;
 #[path = "updater/rig.rs"]
@@ -8,7 +10,7 @@ mod rig;
 
 use std::fs;
 use std::net::TcpListener;
-use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::Path;
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex, Weak};
@@ -17,13 +19,15 @@ use std::time::{Duration, Instant};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use glintshot_app::setup::subscribe_system_events;
-use glintshot_app::updater::{BoxFuture, UpdaterConfig, updater_config};
+use glintshot_app::updater::{BoxFuture, InstallOutcome, UpdaterConfig, updater_config};
 use glintshot_app::updater_transport::{
-    PluginTransport, ProgressSink, TransferLimits, UpdateTransport,
+    InstallFailure, PluginTransport, ProgressSink, TransferLimits, UpdateTransport,
 };
 use glintshot_core::system::SystemEvent;
 use glintshot_core::ui_port::ScheduledEvent;
-use glintshot_core::updater::{CheckFailure, DownloadResult, Offer, UpdaterEvent};
+use glintshot_core::updater::{
+    AfterInstall, CheckFailure, DownloadResult, InstallEnd, Offer, UpdaterEvent,
+};
 use serde_json::{Value, json};
 use tauri::async_runtime::{block_on, spawn};
 use tauri::test::MockRuntime;
@@ -109,7 +113,7 @@ fn a_build_without_a_usable_configuration_has_no_updater() {
         assert_eq!(rig.view()["state"], "unconfigured", "{case}");
         assert!(rig.scheduler.scheduled().is_empty(), "{case}");
         assert!(!rig.app.handle().remove_plugin("updater"), "{case}");
-        for cmd in ["updater_check", "updater_download"] {
+        for cmd in ["updater_check", "updater_download", "updater_install"] {
             let refused = rig.invoke(cmd, json!({}));
             assert_eq!(code(refused), "updater-unconfigured", "{case} {cmd}");
         }
@@ -539,6 +543,55 @@ fn a_changed_archive_on_the_disk_is_not_installable() {
 }
 
 #[test]
+fn an_archive_is_verified_again_before_it_replaces_the_app() {
+    type Harm = fn(&Path);
+    let cases: [(&str, Harm, InstallFailure); 4] = [
+        (
+            "changed",
+            |archive| fs::write(archive, b"something else").unwrap(),
+            InstallFailure::Signature,
+        ),
+        (
+            "missing",
+            |archive| fs::remove_file(archive).unwrap(),
+            InstallFailure::ArchiveMissing,
+        ),
+        (
+            "over 100 MB",
+            |archive| {
+                let file = fs::OpenOptions::new().write(true).open(archive).unwrap();
+                file.set_len((100 << 20) + 1).unwrap();
+            },
+            InstallFailure::ArchiveMissing,
+        ),
+        ("verified, but no app", |_| {}, InstallFailure::Replace),
+    ];
+    let program = std::env::current_exe().unwrap();
+    let folder = fs::metadata(program.parent().unwrap()).unwrap().ino();
+    for (case, harm, expected) in cases {
+        let site = Site::new();
+        site.offer("9.9.9", ARCHIVE);
+        let rig = Rig::new(Some(site.config()));
+        let transport = rig.transport(TransferLimits::default());
+        assert_eq!(fetch(&transport, "9.9.9"), DownloadResult::Stored);
+        harm(&rig.archives()[0]);
+        for then in [AfterInstall::Exit, AfterInstall::Restart] {
+            let failure = transport.install(then).unwrap_err();
+            let gone = InstallFailure::ArchiveMissing;
+            let expected = if then == AfterInstall::Exit {
+                expected
+            } else {
+                gone
+            };
+            assert_eq!(failure, expected, "{case}");
+            assert!(rig.archives().is_empty(), "{case}");
+        }
+        let after = fs::metadata(program.parent().unwrap()).unwrap().ino();
+        assert_eq!(after, folder, "{case}");
+    }
+}
+
+#[test]
 fn an_archive_that_was_given_up_while_it_was_written_is_removed() {
     let site = Site::new();
     site.offer("9.9.9", ARCHIVE);
@@ -562,6 +615,24 @@ fn an_archive_that_was_given_up_while_it_was_written_is_removed() {
     std::thread::sleep(Duration::from_millis(50));
     assert!(rig.archives().is_empty());
     assert_eq!(transport.pending_archive(), None);
+}
+
+#[test]
+fn an_archive_that_arrives_during_an_install_is_not_kept() {
+    let site = Site::new();
+    site.offer("9.9.8", ARCHIVE);
+    let rig = Rig::new(Some(site.config()));
+    let transport = Arc::new(rig.transport(TransferLimits::default()));
+    assert_eq!(fetch(&transport, "9.9.8"), DownloadResult::Stored);
+    site.offer("9.9.9", ARCHIVE);
+    let installer = Arc::clone(&transport);
+    rig.fs.before_archive(move || {
+        let failure = installer.install(AfterInstall::Exit);
+        assert_eq!(failure, Err(InstallFailure::Replace));
+    });
+    assert_eq!(fetch(&transport, "9.9.9"), DownloadResult::Failed);
+    assert_eq!(transport.pending_archive(), None);
+    assert!(rig.archives().is_empty());
 }
 
 #[test]
@@ -901,6 +972,10 @@ impl UpdateTransport for ScriptedTransport {
         Box::pin(async { DownloadResult::Failed })
     }
 
+    fn install(&self, _then: AfterInstall) -> Result<(), InstallFailure> {
+        Ok(())
+    }
+
     fn discard(&self) {}
 }
 
@@ -1002,6 +1077,12 @@ fn neither_our_log_nor_our_errors_name_an_address_a_path_or_the_notes() {
     site.server.answer(&archive, Reply::ok("something else"));
     rig.invoke("updater_check", json!({})).unwrap();
     views.push(rig.until_state("signature-invalid").to_string());
+    site.offer("9.9.10", ARCHIVE);
+    rig.invoke("updater_check", json!({})).unwrap();
+    rig.until_state("ready");
+    let run = rig.state().updater.begin_restart().unwrap();
+    assert_eq!(run.install(), InstallOutcome::Ended(InstallEnd::Failed));
+    views.push(rig.until_state("install-failed").to_string());
     drop(guard);
 
     let foreign = FOREIGN_LOG.lock().unwrap().join("\n");
@@ -1015,6 +1096,9 @@ fn neither_our_log_nor_our_errors_name_an_address_a_path_or_the_notes() {
         "updater_check_failed",
         "updater_signature_invalid",
         "9.9.9",
+        "updater_install_started",
+        "updater_replace_failed",
+        "updater_install_failed",
     ] {
         assert!(ours.contains(expected), "{expected} missing in {ours}");
     }

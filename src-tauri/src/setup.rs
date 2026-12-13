@@ -32,7 +32,13 @@ use crate::{i18n, logging, managed_state, paths, platform, tray};
 pub const DISPLAY_DEBOUNCE: Duration = Duration::from_millis(300);
 const SYSTEM_EVENT_QUEUE: usize = 16;
 
-struct LogGuard(Mutex<Option<WorkerGuard>>);
+pub struct LogGuard(Mutex<Option<WorkerGuard>>);
+
+impl LogGuard {
+    pub fn new(guard: WorkerGuard) -> Self {
+        Self(Mutex::new(Some(guard)))
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SystemAction {
@@ -47,7 +53,7 @@ pub fn setup<R: Runtime>(app: &mut App<R>, started: Instant) -> anyhow::Result<(
         glintshot_platform::services(Arc::clone(&runner)).context("platform services")?;
     let paths = paths::resolve(&handle, services.fs.as_ref()).context("app paths")?;
     let guard = logging::init(&paths.logs).context("logging")?;
-    app.manage(LogGuard(Mutex::new(Some(guard))));
+    app.manage(LogGuard::new(guard));
     logging::install_panic_hook();
     platform::set_accessory(app);
 
@@ -285,6 +291,12 @@ pub fn show_settings_reset(state: &AppState) {
 pub fn on_exit<R: Runtime>(app: &AppHandle<R>) {
     if let Some(state) = app.try_state::<AppState>() {
         state.frames.clear();
+    }
+    save_before_installer(app);
+}
+
+pub fn save_before_installer<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(state) = app.try_state::<AppState>() {
         state.drag.sweep();
     }
     if let Some(guard) = app.try_state::<LogGuard>() {

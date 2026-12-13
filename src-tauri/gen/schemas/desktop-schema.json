@@ -405,6 +405,12 @@
           "markdownDescription": "Enables the updater_download command without any pre-configured scope."
         },
         {
+          "description": "Enables the updater_install command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-updater-install",
+          "markdownDescription": "Enables the updater_install command without any pre-configured scope."
+        },
+        {
           "description": "Enables the updater_state command without any pre-configured scope.",
           "type": "string",
           "const": "allow-updater-state",
@@ -637,6 +643,12 @@
           "type": "string",
           "const": "deny-updater-download",
           "markdownDescription": "Denies the updater_download command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the updater_install command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-updater-install",
+          "markdownDescription": "Denies the updater_install command without any pre-configured scope."
         },
         {
           "description": "Denies the updater_state command without any pre-configured scope.",

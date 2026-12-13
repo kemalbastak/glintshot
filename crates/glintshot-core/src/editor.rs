@@ -98,7 +98,7 @@ impl Drop for PromptGuard {
     fn drop(&mut self) {
         let mut state = self.registry.lock();
         match self.owner {
-            PromptOwner::Quit => state.quit_prompt_open = false,
+            PromptOwner::Quit => state.quit_prompt_counted = None,
             PromptOwner::Editor(id) => {
                 if let Some(slot) = state.slot(id) {
                     slot.prompt_open = false;
@@ -120,7 +120,7 @@ struct RegistryState {
     slots: Vec<Slot>,
     last_id: u32,
     last_seq: u64,
-    quit_prompt_open: bool,
+    quit_prompt_counted: Option<Vec<EditorId>>,
 }
 
 impl RegistryState {
@@ -191,6 +191,15 @@ impl EditorRegistry {
         self.lock().slots.iter().any(|slot| slot.entry.dirty)
     }
 
+    pub fn has_unconfirmed_changes(&self) -> bool {
+        let state = self.lock();
+        let counted = state.quit_prompt_counted.as_deref().unwrap_or_default();
+        state
+            .slots
+            .iter()
+            .any(|slot| slot.entry.dirty && !counted.contains(&slot.entry.id))
+    }
+
     pub fn page_opened(&self, id: EditorId) -> Option<EditorEntry> {
         let mut state = self.lock();
         let slot = state.slot(id)?;
@@ -257,14 +266,20 @@ impl EditorRegistry {
 
     pub fn request_quit(self: &Arc<Self>) -> QuitDecision {
         let mut state = self.lock();
-        if state.quit_prompt_open {
+        if state.quit_prompt_counted.is_some() {
             return QuitDecision::Busy;
         }
-        let dirty = state.slots.iter().filter(|slot| slot.entry.dirty).count();
-        if dirty == 0 {
+        let counted: Vec<EditorId> = state
+            .slots
+            .iter()
+            .filter(|slot| slot.entry.dirty)
+            .map(|slot| slot.entry.id)
+            .collect();
+        if counted.is_empty() {
             return QuitDecision::Exit;
         }
-        state.quit_prompt_open = true;
+        let dirty = counted.len();
+        state.quit_prompt_counted = Some(counted);
         QuitDecision::Prompt {
             dirty,
             guard: PromptGuard {
@@ -627,6 +642,24 @@ mod tests {
             "{prompt:?}"
         );
         assert_eq!(registry.request_quit(), QuitDecision::Busy);
+    }
+
+    #[test]
+    fn only_changes_that_the_open_quit_prompt_did_not_count_are_unconfirmed() {
+        let registry = registry();
+        assert!(!registry.has_unconfirmed_changes());
+        let counted = dirty_editor(&registry, 1);
+        let late = opened(&registry, 2);
+        assert!(registry.has_unconfirmed_changes());
+        let prompt = registry.request_quit();
+        assert!(registry.set_dirty(counted, 9, true));
+        assert!(!registry.has_unconfirmed_changes());
+        assert!(registry.set_dirty(late, 1, true));
+        assert!(registry.has_unconfirmed_changes());
+        assert!(registry.set_dirty(late, 2, false));
+        assert!(!registry.has_unconfirmed_changes());
+        drop(prompt);
+        assert!(registry.has_unconfirmed_changes());
     }
 
     #[test]

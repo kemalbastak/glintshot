@@ -3,6 +3,7 @@ use tauri::{AppHandle, Manager, Runtime, WebviewWindow};
 
 use super::{CommandResult, WindowKind, app_state, blocking, require};
 use crate::dto::UpdaterView;
+use crate::quit;
 
 fn ask<R: Runtime>(app: &AppHandle<R>, ev: UpdaterEvent) -> CommandResult<UpdaterView> {
     let state = app_state(app)?;
@@ -32,6 +33,18 @@ pub async fn updater_download<R: Runtime>(window: WebviewWindow<R>) -> CommandRe
     let app = window.app_handle().clone();
     blocking("updater_download", move || {
         ask(&app, UpdaterEvent::DownloadRequested)
+    })
+    .await?
+}
+
+#[tauri::command]
+pub async fn updater_install<R: Runtime>(window: WebviewWindow<R>) -> CommandResult<()> {
+    require(&window, &[WindowKind::Settings])?;
+    let app = window.app_handle().clone();
+    blocking("updater_install", move || {
+        let run = app_state(&app)?.updater.begin_restart()?;
+        quit::request_restart(&app, run);
+        Ok(())
     })
     .await?
 }

@@ -570,4 +570,5 @@ export const commandResultGuards: { [K in CommandName]: Guard<CommandResult[K]> 
   updater_state: isUpdaterView,
   updater_check: isUpdaterView,
   updater_download: isUpdaterView,
+  updater_install: isNull,
 };

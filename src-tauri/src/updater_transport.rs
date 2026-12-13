@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use glintshot_core::updater::{CheckFailure, DownloadResult, Offer};
+use glintshot_core::updater::{AfterInstall, CheckFailure, DownloadResult, Offer};
 use minisign_verify::Signature;
 use tauri::async_runtime::spawn_blocking;
 use tauri::{AppHandle, Runtime, Url};
@@ -24,9 +24,41 @@ const UNHASHED_SIGNATURE: &[u8] = b"Ed";
 
 pub type ProgressSink = Arc<dyn Fn(u64, Option<u64>) + Send + Sync>;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InstallFailure {
+    ArchiveMissing,
+    Signature,
+    Replace,
+    InstallerNotStarted,
+}
+
+pub struct ExitWork {
+    has_run: AtomicBool,
+    work: Box<dyn Fn() + Send + Sync>,
+}
+
+impl ExitWork {
+    pub fn new(work: impl Fn() + Send + Sync + 'static) -> Arc<Self> {
+        Arc::new(Self {
+            has_run: AtomicBool::new(false),
+            work: Box::new(work),
+        })
+    }
+
+    pub fn run(&self) {
+        self.has_run.store(true, Ordering::SeqCst);
+        (self.work)();
+    }
+
+    pub fn has_run(&self) -> bool {
+        self.has_run.load(Ordering::SeqCst)
+    }
+}
+
 pub trait UpdateTransport: Send + Sync {
     fn check(&self) -> BoxFuture<'_, Result<Option<Offer>, CheckFailure>>;
     fn download(&self, version: &str, progress: ProgressSink) -> BoxFuture<'_, DownloadResult>;
+    fn install(&self, then: AfterInstall) -> Result<(), InstallFailure>;
     fn discard(&self);
 }
 
@@ -180,6 +212,7 @@ pub struct PluginTransport<R: Runtime> {
     config: UpdaterConfig,
     cache: UpdateCache,
     limits: TransferLimits,
+    exit_work: Arc<ExitWork>,
     found: Mutex<Option<Update>>,
     archives: SharedArchives,
 }
@@ -190,12 +223,14 @@ impl<R: Runtime> PluginTransport<R> {
         config: UpdaterConfig,
         cache: UpdateCache,
         limits: TransferLimits,
+        exit_work: Arc<ExitWork>,
     ) -> Self {
         Self {
             app,
             config,
             cache,
             limits,
+            exit_work,
             found: Mutex::new(None),
             archives: SharedArchives::default(),
         }
@@ -212,13 +247,17 @@ impl<R: Runtime> PluginTransport<R> {
     fn builder(&self) -> UpdaterBuilder {
         let https_only = self.config.https_only;
         let TransferLimits { connect, stall, .. } = self.limits;
-        self.app.updater_builder().configure_client(move |client| {
-            client
-                .https_only(https_only)
-                .referer(false)
-                .connect_timeout(connect)
-                .read_timeout(stall)
-        })
+        let exit_work = Arc::clone(&self.exit_work);
+        self.app
+            .updater_builder()
+            .on_before_exit(move || exit_work.run())
+            .configure_client(move |client| {
+                client
+                    .https_only(https_only)
+                    .referer(false)
+                    .connect_timeout(connect)
+                    .read_timeout(stall)
+            })
     }
 
     fn is_own_archive(&self, archive: &Url) -> bool {
@@ -335,6 +374,42 @@ impl<R: Runtime> PluginTransport<R> {
             .await
             .unwrap_or(DownloadResult::Failed)
     }
+
+    fn install_pending(&self, then: AfterInstall) -> Result<(), InstallFailure> {
+        let (update, path) = {
+            let mut held = lock(&self.archives);
+            held.receiving = None;
+            let pending = held.pending.as_ref();
+            let pending = pending.ok_or(InstallFailure::ArchiveMissing)?;
+            (pending.update.clone(), pending.path.clone())
+        };
+        let bytes = self.cache.read(&path).map_err(|error| {
+            tracing::warn!(code = "updater_cache_failed", error = %error);
+            InstallFailure::ArchiveMissing
+        })?;
+        let version = update.version.clone();
+        update
+            .restart_after_install(then == AfterInstall::Restart)
+            .install(bytes)
+            .map_err(|error| self.install_failure(&error, &version))
+    }
+
+    fn install_failure(&self, error: &Error, version: &str) -> InstallFailure {
+        if is_bad_signature(error) {
+            tracing::warn!(code = "updater_signature_invalid", version);
+            return InstallFailure::Signature;
+        }
+        if self.exit_work.has_run() {
+            return InstallFailure::InstallerNotStarted;
+        }
+        let kind = match error {
+            Error::Io(error) => Some(error.kind()),
+            _ => None,
+        };
+        let is_app_moved = matches!(error, Error::PreviousAppNotRestored(_));
+        tracing::warn!(code = "updater_replace_failed", kind = ?kind, is_app_moved);
+        InstallFailure::Replace
+    }
 }
 
 impl<R: Runtime> UpdateTransport for PluginTransport<R> {
@@ -344,6 +419,10 @@ impl<R: Runtime> UpdateTransport for PluginTransport<R> {
 
     fn download(&self, version: &str, progress: ProgressSink) -> BoxFuture<'_, DownloadResult> {
         Box::pin(self.receive(version.to_owned(), progress))
+    }
+
+    fn install(&self, then: AfterInstall) -> Result<(), InstallFailure> {
+        self.install_pending(then).inspect_err(|_| self.discard())
     }
 
     fn discard(&self) {

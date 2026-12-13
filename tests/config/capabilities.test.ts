@@ -66,6 +66,7 @@ const EXPECTED: Record<string, string[]> = {
     'allow-updater-state',
     'allow-updater-check',
     'allow-updater-download',
+    'allow-updater-install',
   ],
   editor: [
     'allow-editor-open',
@@ -164,7 +165,7 @@ describe('capabilities', () => {
   });
 
   it('maps every app permission to a build.rs command and every command to a window', () => {
-    expect(buildCommands).toHaveLength(39);
+    expect(buildCommands).toHaveLength(40);
     const granted = new Set(
       capabilities.flatMap((c) => c.permissions).filter((p) => p.startsWith('allow-')),
     );
