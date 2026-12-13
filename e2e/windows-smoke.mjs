@@ -14,6 +14,7 @@ const ELEMENT_KEY = 'element-6066-11e4-a52e-4f735466cecf';
 const KEYS = { control: '', alt: '', f9: '' };
 const POLL_MS = 100;
 const REQUEST_TIMEOUT_MS = 20_000;
+const SESSION_TIMEOUT_MS = 150_000;
 
 export class SmokeError extends Error {}
 
@@ -38,28 +39,47 @@ async function waitFor(what, timeoutMs, attempt) {
   throw new SmokeError(`timed out waiting for ${what} (${lastFailure})`);
 }
 
-function client(driverUrl) {
-  async function send(method, path, body) {
-    const response = await fetch(`${driverUrl}${path}`, {
-      method,
-      headers: { 'content-type': 'application/json' },
-      body: body === undefined ? undefined : JSON.stringify(body),
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-    });
-    const { value } = await response.json();
-    if (!response.ok) {
-      throw new SmokeError(`${method} ${path}: ${value?.error ?? response.status}`);
+function client(driverUrl, requestTimeoutMs) {
+  async function send(method, path, body, limitMs = requestTimeoutMs) {
+    const signal = AbortSignal.timeout(limitMs);
+    try {
+      const response = await fetch(`${driverUrl}${path}`, {
+        method,
+        headers: { 'content-type': 'application/json' },
+        body: body === undefined ? undefined : JSON.stringify(body),
+        signal,
+      });
+      const { value } = await response.json();
+      if (!response.ok) {
+        const reason = [value?.error ?? response.status, value?.message].filter(Boolean).join(': ');
+        throw new SmokeError(`${method} ${path}: ${reason}`);
+      }
+      return value;
+    } catch (error) {
+      if (!signal.aborted || error instanceof SmokeError) throw error;
+      throw new SmokeError(`${method} ${path}: no answer within ${limitMs} ms`, { cause: error });
     }
-    return value;
   }
   return { send };
 }
 
-export async function runSmoke({ driverUrl, application, openSettings, timeoutMs }) {
-  const { send } = client(driverUrl);
-  const created = await send('POST', '/session', {
-    capabilities: { alwaysMatch: { 'tauri:options': { application } } },
-  });
+export async function runSmoke({
+  driverUrl,
+  application,
+  openSettings,
+  timeoutMs,
+  sessionTimeoutMs = SESSION_TIMEOUT_MS,
+  requestTimeoutMs = REQUEST_TIMEOUT_MS,
+}) {
+  const { send } = client(driverUrl, requestTimeoutMs);
+  const startedAt = Date.now();
+  const created = await send(
+    'POST',
+    '/session',
+    { capabilities: { alwaysMatch: { 'tauri:options': { application } } } },
+    sessionTimeoutMs,
+  );
+  const sessionMs = Date.now() - startedAt;
   const base = `/session/${created.sessionId}`;
   const find = async (selector) =>
     (await send('POST', `${base}/element`, { using: 'css selector', value: selector }))[
@@ -128,7 +148,7 @@ export async function runSmoke({ driverUrl, application, openSettings, timeoutMs
       const shown = await text(await find(selectors.capKeys));
       return shown !== previous && shown.includes('F9') && shown;
     });
-    return { language, recorded };
+    return { language, recorded, sessionMs };
   } finally {
     await send('DELETE', base);
   }
@@ -155,7 +175,9 @@ async function main() {
     openSettings: () => startSecondInstance(application),
     timeoutMs: Number(process.env.SMOKE_TIMEOUT_MS ?? 30_000),
   });
-  process.stdout.write(`smoke ok: language ${result.language}, shortcut ${result.recorded}\n`);
+  process.stdout.write(
+    `smoke ok: language ${result.language}, shortcut ${result.recorded}, session after ${result.sessionMs} ms\n`,
+  );
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

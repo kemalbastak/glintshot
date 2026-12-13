@@ -260,6 +260,20 @@ describe('the Windows smoke job', () => {
     expect(text).toContain('node e2e/windows-smoke.mjs');
   });
 
+  it('shows why the app or the driver did not start', () => {
+    const text = runs(smoke).join('\n');
+    expect(text).toContain('msedgedriver --version');
+    expect(text).toContain('F3017226-FE2A-4295-8BDF-00C3A9A7E4C5');
+    expect(text).toContain('--verbose --log-path=');
+    expect(text.trimEnd().endsWith('exit $code')).toBe(true);
+    const scripts = [...text.matchAll(/e2e\/[\w-]+\.ps1/g)].map(([path]) => path);
+    expect(new Set(scripts)).toEqual(new Set(['e2e/windows-start.ps1', 'e2e/windows-state.ps1']));
+    for (const path of scripts) {
+      const script = readFileSync(resolve(import.meta.dirname, '..', '..', path), 'utf8');
+      expect(script, path).not.toMatch(/^\s*#|<#/m);
+    }
+  });
+
   it('uploads nothing', () => {
     expect(uses(smoke).some((used) => used.startsWith('actions/upload'))).toBe(false);
   });

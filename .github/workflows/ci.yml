@@ -148,12 +148,37 @@ jobs:
       - run: cargo install tauri-driver --locked
       - run: Add-Content -Path $env:GITHUB_PATH -Value $env:EdgeWebDriver
         shell: pwsh
-      - run: msedgedriver --version
-        shell: pwsh
-      - name: Run the WebDriver smoke script
+      - name: Show the versions of the driver and of WebView2
         shell: pwsh
         run: |
-          $driver = Start-Process tauri-driver -PassThru -WindowStyle Hidden
+          msedgedriver --version
+          $runtime = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+          "Microsoft Edge WebView2 $((Get-ItemProperty $runtime -ErrorAction SilentlyContinue).pv)"
+      - name: Start the app without a driver
+        continue-on-error: true
+        shell: pwsh
+        env:
+          RUST_LOG: debug
+        run: ./e2e/windows-start.ps1 -Application target/debug/glintshot-app.exe -Logs $env:RUNNER_TEMP
+      - name: Run the WebDriver smoke script
+        shell: pwsh
+        env:
+          RUST_LOG: debug
+        run: |
+          $logs = Join-Path $env:RUNNER_TEMP 'smoke'
+          New-Item $logs -ItemType Directory -Force | Out-Null
+          $native = Join-Path $logs 'msedgedriver.cmd'
+          Set-Content $native "@msedgedriver.exe --verbose --log-path=$logs\msedgedriver.log %*"
+          $driver = Start-Process tauri-driver -ArgumentList '--native-driver', $native -PassThru -WindowStyle Hidden -RedirectStandardOutput "$logs\tauri-driver.out.log" -RedirectStandardError "$logs\tauri-driver.err.log"
           Start-Sleep -Seconds 3
-          try { node e2e/windows-smoke.mjs } finally { Stop-Process -Id $driver.Id }
-          exit $LASTEXITCODE
+          $code = 1
+          try {
+            node e2e/windows-smoke.mjs
+            $code = $LASTEXITCODE
+            if ($code -ne 0) {
+              ./e2e/windows-state.ps1 -Title 'after the failed script' -Logs "$logs\*.log", "$env:APPDATA\app.glintshot.Glintshot\logs\*" -Screenshot
+            }
+          } finally {
+            taskkill /PID $driver.Id /T /F | Out-Null
+          }
+          exit $code

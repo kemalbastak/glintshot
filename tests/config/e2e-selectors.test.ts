@@ -18,7 +18,9 @@ interface Smoke {
     application: string;
     openSettings: () => Promise<void>;
     timeoutMs: number;
-  }) => Promise<{ language: string; recorded: string }>;
+    sessionTimeoutMs?: number;
+    requestTimeoutMs?: number;
+  }) => Promise<{ language: string; recorded: string; sessionMs: number }>;
 }
 
 const smoke = (await import(pathToFileURL(scriptPath).href)) as Smoke;
@@ -48,7 +50,10 @@ describe('the smoke script', () => {
   });
 
   it('bounds every request to the driver', () => {
-    expect(read('e2e/windows-smoke.mjs')).toMatch(/signal: AbortSignal\.timeout\(\w+\)/);
+    const text = read('e2e/windows-smoke.mjs');
+    expect(text).toMatch(/const signal = AbortSignal\.timeout\(\w+\);/);
+    expect(text.match(/\bfetch\(/g)).toHaveLength(1);
+    expect(text).toMatch(/fetch\([^;]*\bsignal,\s*\}\)/);
   });
 
   it('has no comment and no empty catch', () => {
@@ -102,6 +107,8 @@ interface Fake {
 interface FakeOptions {
   settingsAppears: boolean;
   languageChanges: boolean;
+  sessionDelayMs?: number;
+  sessionError?: string;
 }
 
 let open: Server | undefined;
@@ -149,7 +156,14 @@ async function fakeDriver(options: FakeOptions): Promise<Fake> {
       const missing = (): void =>
         reply({ error: 'no such element', message: 'none', stacktrace: '' }, 404);
       const route = `${request.method} ${path}`;
-      if (route === 'POST /session') return reply({ sessionId: 's1', capabilities: {} });
+      if (route === 'POST /session') {
+        await new Promise((done) => setTimeout(done, options.sessionDelayMs ?? 0));
+        if (options.sessionError !== undefined) {
+          const error = { error: 'session not created', message: options.sessionError };
+          return reply({ ...error, stacktrace: '' }, 500);
+        }
+        return reply({ sessionId: 's1', capabilities: {} });
+      }
       if (route === 'DELETE /session') return reply(null);
       if (route === 'GET /window/handles') {
         return reply(options.settingsAppears && state.spawned ? ['main', 'settings'] : ['main']);
@@ -222,10 +236,50 @@ describe('runSmoke against a fake WebDriver', () => {
       openSettings: fake.spawn,
       timeoutMs: 2_000,
     });
-    expect(result).toEqual({ language: 'tr', recorded: 'Ctrl+Alt+F9' });
+    expect(result).toEqual({
+      language: 'tr',
+      recorded: 'Ctrl+Alt+F9',
+      sessionMs: expect.any(Number) as number,
+    });
     expect(fake.calls[0]).toBe('POST /session');
     expect(fake.calls.at(-1)).toBe('DELETE /session');
     expect(fake.calls).toContain('POST /actions');
+  });
+
+  const session = async (fake: FakeOptions, sessionTimeoutMs?: number) => {
+    const { url, spawn } = await fakeDriver(fake);
+    return smoke.runSmoke({
+      driverUrl: url,
+      application: 'glintshot-app.exe',
+      openSettings: spawn,
+      timeoutMs: 2_000,
+      requestTimeoutMs: 250,
+      ...(sessionTimeoutMs !== undefined && { sessionTimeoutMs }),
+    });
+  };
+  const works = { settingsAppears: true, languageChanges: true };
+
+  it('gives the start of the app more time than every other request', async () => {
+    const { sessionMs } = await session({ ...works, sessionDelayMs: 500 });
+    expect(sessionMs).toBeGreaterThanOrEqual(490);
+  });
+
+  it('names the request that got no answer', async () => {
+    await expect(session({ ...works, sessionDelayMs: 1_000 }, 100)).rejects.toThrow(
+      'POST /session: no answer within 100 ms',
+    );
+  });
+
+  it('passes on what the driver says about a failed start', async () => {
+    const sessionError = 'DevToolsActivePort file does not exist';
+    await expect(session({ ...works, sessionError })).rejects.toThrow(
+      `POST /session: session not created: ${sessionError}`,
+    );
+  });
+
+  it('waits longer for the app than the driver itself does', () => {
+    const limit = /SESSION_TIMEOUT_MS = ([\d_]+)/.exec(read('e2e/windows-smoke.mjs'))?.[1] ?? '';
+    expect(Number(limit.replaceAll('_', ''))).toBeGreaterThan(60_000);
   });
 
   it('fails and still ends the session when Settings never opens', async () => {
