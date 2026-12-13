@@ -5,6 +5,7 @@ import type { CommandArgs, ErrorCode, QuickCardView, ToastView } from '../../ipc
 import { useEvent } from '../../ipc/use-event';
 import { LayoutReporter } from './layout-reporter';
 import { PausableTimer } from './pausable-timer';
+import type { PressPoint } from './use-press-drag';
 
 export type CardAction = CommandArgs['quick_card_action']['action'];
 
@@ -18,6 +19,7 @@ export interface QuickCardBindings {
   cardError: ShallowRef<GlintError | null>;
   toasts: ShallowRef<readonly ToastEntry[]>;
   act: (action: CardAction) => Promise<void>;
+  dragCard: (at: PressPoint) => Promise<void>;
   hoverCard: (hovering: boolean) => void;
   hoverToast: (id: number, hovering: boolean) => void;
   dismissToast: (id: number) => void;
@@ -117,6 +119,22 @@ export function useQuickCard(content: Readonly<Ref<HTMLElement | null>>): QuickC
     }
   }
 
+  async function dragCard(at: PressPoint): Promise<void> {
+    const shotId = card.value?.shotId;
+    const key = `${shotId}:drag`;
+    if (shotId === undefined || running.has(key)) return;
+    running.add(key);
+    let error: GlintError | null = null;
+    try {
+      await invokeCommand('quick_card_drag', { shotId, ...at });
+    } catch (e) {
+      error = report(e);
+    } finally {
+      running.delete(key);
+    }
+    if (card.value?.shotId === shotId) cardError.value = error;
+  }
+
   function stopTimer(id: number): void {
     timers.get(id)?.pause();
     timers.delete(id);
@@ -213,6 +231,7 @@ export function useQuickCard(content: Readonly<Ref<HTMLElement | null>>): QuickC
     cardError,
     toasts,
     act,
+    dragCard,
     hoverCard,
     hoverToast,
     dismissToast,

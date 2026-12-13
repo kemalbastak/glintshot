@@ -1,18 +1,22 @@
 <script setup lang="ts">
-import { computed, type ObjectDirective } from 'vue';
+import { computed, watch, type ObjectDirective } from 'vue';
 import { useI18n } from 'vue-i18n';
 import Button from '../../../components/Button.vue';
 import Icon from '../../../components/Icon.vue';
 import type { GlintError } from '../../../ipc/errors';
 import { shotUrl } from '../../../ipc/frame-url';
 import type { QuickCardView } from '../../../ipc/types';
+import { usePressDrag, type PressPoint } from '../use-press-drag';
 import type { CardAction } from '../use-quick-card';
 
 const props = defineProps<{ card: QuickCardView; error: GlintError | null }>();
 
-defineEmits<{ action: [action: CardAction] }>();
+const emit = defineEmits<{ action: [action: CardAction]; drag: [at: PressPoint] }>();
 
 const { t } = useI18n();
+
+const { press, release } = usePressDrag((at) => emit('drag', at));
+watch(() => props.card.shotId, release);
 
 const vReleaseImage: ObjectDirective<HTMLImageElement> = {
   unmounted: (image) => image.removeAttribute('src'),
@@ -37,6 +41,7 @@ const statusText = computed(() => {
         :src="shotUrl(card.shotId, true)"
         alt=""
         draggable="false"
+        @pointerdown="press"
       />
       <button
         type="button"

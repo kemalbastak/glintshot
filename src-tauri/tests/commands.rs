@@ -24,6 +24,7 @@ use glintshot_app::window_manager::{RescalePin, StillWanted, WindowManager, Wind
 use glintshot_app::{TestDeps, build_app};
 use glintshot_core::app_state::LastArea;
 use glintshot_core::capture::CaptureId;
+use glintshot_core::capture::controller::FinishAction;
 use glintshot_core::capture::controller::{CaptureMode, ControllerEvent, ToastKey};
 use glintshot_core::capture::export::parse_finish_meta;
 use glintshot_core::capture::mock::{MockCapturer, layout_of, monitor};
@@ -31,6 +32,7 @@ use glintshot_core::clipboard::ClipboardError;
 use glintshot_core::clipboard::mock::MockClipboard;
 use glintshot_core::clock::{LocalDateTime, MockClock};
 use glintshot_core::drag_out::mock::MockDragSource;
+use glintshot_core::drag_out::{DragEnd, DragError};
 use glintshot_core::editor::{CloseChoice, CloseDecision, QuitDecision};
 use glintshot_core::fs_port::{FileStamp, FsError, FsPort};
 use glintshot_core::geometry::{
@@ -357,6 +359,7 @@ struct Harness {
     shell: Arc<MockShell>,
     dialogs: Arc<MockDialogs>,
     saved: Arc<MockSavedSink>,
+    drag: Arc<MockDragSource>,
     permissions: Arc<MockPermissions>,
     autostart: Arc<MockAutostart>,
     clipboard: Arc<MockClipboard>,
@@ -452,6 +455,7 @@ fn harness_seeded(
         shell,
         dialogs,
         saved,
+        drag,
         permissions,
         autostart,
         clipboard,
@@ -753,6 +757,7 @@ fn capability_acl_scopes_commands_per_window_label() {
                 "quick_card_hover",
                 "quick_card_layout",
                 "quick_card_hide",
+                "quick_card_drag",
                 "toast_action",
                 "toast_dismiss",
             ],
@@ -814,7 +819,7 @@ fn capability_acl_scopes_commands_per_window_label() {
 #[test]
 fn every_design_command_is_registered() {
     let h = harness(PermissionState::Granted);
-    assert_eq!(COMMANDS.len(), 34);
+    assert_eq!(COMMANDS.len(), 35);
     for cmd in COMMANDS {
         let error = h.invoke("rogue", cmd, json!({})).unwrap_err();
         assert_eq!(error["code"], json!("invalid-input"), "{cmd}: {error}");
@@ -991,6 +996,42 @@ fn invalid_inputs_table_per_command() {
             "overlay-1",
             "quick_card_action",
             json!({"shotId": shot, "action": "copy"}),
+            "invalid-input",
+        ),
+        (
+            "quick-card",
+            "quick_card_drag",
+            json!({"shotId": -1, "x": 1.0, "y": 1.0}),
+            "invalid-input",
+        ),
+        (
+            "quick-card",
+            "quick_card_drag",
+            json!({"shotId": shot, "x": 1.0}),
+            "invalid-input",
+        ),
+        (
+            "quick-card",
+            "quick_card_drag",
+            json!({"shotId": shot, "x": -0.5, "y": 1.0}),
+            "invalid-input",
+        ),
+        (
+            "quick-card",
+            "quick_card_drag",
+            json!({"shotId": shot, "x": 1.0, "y": 800.5}),
+            "invalid-input",
+        ),
+        (
+            "quick-card",
+            "quick_card_drag",
+            json!({"shotId": 99, "x": 1.0, "y": 1.0}),
+            "not-found",
+        ),
+        (
+            "overlay-1",
+            "quick_card_drag",
+            json!({"shotId": shot, "x": 1.0, "y": 1.0}),
             "invalid-input",
         ),
         (
@@ -2010,6 +2051,68 @@ fn quick_card_commands_validate_then_delegate() {
         ),
         Ok(Value::Null)
     );
+}
+
+impl Harness {
+    fn drag_card(&self, shot: ShotId) -> Result<Value, Value> {
+        let at = json!({"shotId": shot.0, "x": 100.0, "y": 50.5});
+        self.invoke("quick-card", "quick_card_drag", at)
+    }
+
+    fn drag_files(&self) -> Vec<PathBuf> {
+        let folder = self.state().paths.drag.clone();
+        let mut files: Vec<PathBuf> = self.files().into_keys().collect();
+        files.retain(|path| path.starts_with(&folder));
+        files
+    }
+}
+
+#[test]
+fn a_card_drag_gives_the_exported_file_under_the_pointer_to_the_system() {
+    let h = harness(PermissionState::Granted);
+    let shot = h.insert_shot(5);
+    assert_eq!(h.drag_card(shot), Ok(Value::Null));
+    let [begun] = h.drag.begun().try_into().unwrap();
+    assert_eq!(std::fs::read(&begun.file).unwrap(), [9; 3]);
+    let (origin, size) = (begun.preview.origin, begun.preview.size);
+    let centre = (origin.x + size.width / 2.0, origin.y + size.height / 2.0);
+    assert_eq!(centre, (100.0, 50.5));
+    assert_eq!(h.drag_files(), [begun.file]);
+    assert!(h.drag.end(0, DragEnd::Cancelled));
+    assert_eq!(h.drag_files(), [] as [PathBuf; 0]);
+}
+
+#[test]
+fn a_card_drag_that_does_not_start_is_one_error_without_a_toast_or_a_file() {
+    let h = harness(PermissionState::Granted);
+    let shot = h.insert_shot(5);
+    for error in [DragError::NotPressed, DragError::WindowMissing] {
+        h.drag.set_fail(Some(error));
+        let refused = h.drag_card(shot).unwrap_err();
+        assert_eq!(refused["code"], json!("drag-failed"));
+        assert_eq!(refused["messageKey"], json!("error.drag-failed"));
+        assert_eq!(h.drag_files(), [] as [PathBuf; 0]);
+    }
+    h.drag.set_fail(None);
+    assert_eq!(h.drag_card(shot), Ok(Value::Null));
+    assert_eq!(code(h.drag_card(shot)), "drag-failed");
+    assert_eq!(h.drag.begun().len(), 1);
+    assert_eq!(h.ui.count(UiMethod::Toast), 0);
+}
+
+#[test]
+fn a_closed_card_cannot_be_dragged() {
+    let h = harness(PermissionState::Granted);
+    let shot = h.insert_shot(5);
+    let post = Arc::clone(&h.state().post);
+    let image = h.state().shots.get(shot).unwrap();
+    assert!(post.run(&image, FinishAction::Done, None).card_shown);
+    assert_eq!(h.drag_card(shot), Ok(Value::Null));
+    assert_eq!(h.card_action(shot, "close"), Ok(Value::Null));
+    assert_eq!(h.drag_files().len(), 1);
+    assert!(h.drag.end(0, DragEnd::Dropped));
+    assert_eq!(code(h.drag_card(shot)), "not-found");
+    assert_eq!(h.drag.begun().len(), 1);
 }
 
 #[test]

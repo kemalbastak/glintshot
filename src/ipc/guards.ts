@@ -131,6 +131,7 @@ export const isErrorCode = literal<ErrorCode>(
   'image-invalid',
   'save-target-invalid',
   'limit-reached',
+  'drag-failed',
   'internal',
 );
 const isLastTool = literal<LastToolId>(
@@ -448,6 +449,7 @@ export const commandResultGuards: { [K in CommandName]: Guard<CommandResult[K]> 
   quick_card_hover: isNull,
   quick_card_layout: isNull,
   quick_card_hide: isNull,
+  quick_card_drag: isNull,
   toast_action: isToastResultView,
   toast_dismiss: isNull,
   settings_get: isSettingsView,

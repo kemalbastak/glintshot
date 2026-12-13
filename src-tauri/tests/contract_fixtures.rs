@@ -28,7 +28,7 @@ use glintshot_core::ui_port::{ToastAction, ToastId, ToastSpec};
 use serde::Serialize;
 use serde_json::{Value, json};
 
-const TS_ERROR_CODES: [&str; 18] = [
+const TS_ERROR_CODES: [&str; 19] = [
     "invalid-input",
     "not-found",
     "capture-inactive",
@@ -46,6 +46,7 @@ const TS_ERROR_CODES: [&str; 18] = [
     "image-invalid",
     "save-target-invalid",
     "limit-reached",
+    "drag-failed",
     "internal",
 ];
 

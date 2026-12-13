@@ -241,6 +241,129 @@ describe('quick card actions', () => {
   });
 });
 
+describe('quick card drag', () => {
+  const pointer = async (
+    type: 'pointermove' | 'pointerup' | 'pointercancel',
+    init: MouseEventInit = {},
+  ) => {
+    window.dispatchEvent(new MouseEvent(type, init));
+    await flushPromises();
+  };
+  const press = (button = 0) =>
+    wrapper.get('img').trigger('pointerdown', { button, clientX: 100, clientY: 50 });
+  const move = (clientX: number, clientY: number, buttons = 1) =>
+    pointer('pointermove', { clientX, clientY, buttons });
+  const drags = () => callsTo('quick_card_drag');
+
+  it('starts one drag at the pressed point after 4 px and lets the page keep its image', async () => {
+    await send('quick-card:show', copied);
+    expect(wrapper.get('img').attributes('draggable')).toBe('false');
+    await press();
+    await move(103, 52);
+    expect(drags()).toEqual([]);
+    await move(96, 50);
+    await move(60, 50);
+    expect(drags()).toEqual([{ shotId: 12, x: 100, y: 50 }]);
+  });
+
+  it('starts only from the thumbnail', async () => {
+    await send('quick-card:show', copied);
+    await move(160, 90);
+    await wrapper.get('[data-test="status"]').trigger('pointerdown', { button: 0 });
+    await move(160, 90);
+    expect(drags()).toEqual([]);
+  });
+
+  it.each([
+    ['another button', 2, null, 2],
+    ['a released button', 0, 'pointerup', 1],
+    ['a cancelled pointer', 0, 'pointercancel', 1],
+    ['a release outside the window', 0, null, 0],
+  ] as const)('does not start with %s', async (_name, button, then, buttons) => {
+    await send('quick-card:show', copied);
+    await press(button);
+    if (then) await pointer(then);
+    await move(160, 90, buttons);
+    await move(170, 90);
+    expect(drags()).toEqual([]);
+  });
+
+  it('forgets the press when another card takes the place', async () => {
+    await send('quick-card:show', copied);
+    await press();
+    await send('quick-card:show', { ...copied, shotId: 13 });
+    await move(160, 90);
+    expect(drags()).toEqual([]);
+    await press();
+    await move(160, 90);
+    expect(drags()).toEqual([{ shotId: 13, x: 100, y: 50 }]);
+  });
+
+  it('stops listening to the pointer with the card', async () => {
+    const added = vi.spyOn(window, 'addEventListener');
+    const removed = vi.spyOn(window, 'removeEventListener');
+    const ofPointer = (spy: typeof added | typeof removed) =>
+      spy.mock.calls.filter(([type]) => type.startsWith('pointer'));
+    await send('quick-card:show', copied);
+    expect(ofPointer(added)).toHaveLength(3);
+    await press();
+    await send('quick-card:hide', { shotId: 12 });
+    expect(ofPointer(removed)).toEqual(ofPointer(added));
+    await move(160, 90);
+    expect(drags()).toEqual([]);
+  });
+
+  it.each<[ErrorCode, string]>([
+    ['drag-failed', "Couldn't start the drag. Please try again."],
+    ['not-found', 'This item is no longer available.'],
+  ])('shows %s in the card and clears it with a drag that starts', async (code, text) => {
+    await send('quick-card:show', copied);
+    command.mockImplementationOnce(() => {
+      throw failure(code);
+    });
+    await press();
+    await move(160, 90);
+    expect(wrapper.get('[role="alert"]').text()).toBe(text);
+    expect(callsTo('report_frontend_error')).toEqual([{ code, where: 'quick-card' }]);
+    await press();
+    await move(160, 90);
+    expect(drags()).toHaveLength(2);
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+  });
+
+  it('asks once while a drag starts and keeps its failure away from the next card', async () => {
+    let fail: (error: unknown) => void = () => undefined;
+    await send('quick-card:show', copied);
+    command.mockReturnValueOnce(new Promise((_resolve, reject) => (fail = reject)));
+    for (let drag = 0; drag < 2; drag += 1) {
+      await press();
+      await move(160, 90);
+    }
+    expect(drags()).toHaveLength(1);
+    await send('quick-card:show', { ...copied, shotId: 13 });
+    fail(failure('drag-failed'));
+    await flushPromises();
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+  });
+
+  it('keeps the error of the next card when an older drag starts late', async () => {
+    let start: (result: null) => void = () => undefined;
+    await send('quick-card:show', copied);
+    command.mockReturnValueOnce(new Promise((resolve) => (start = resolve)));
+    await press();
+    await move(160, 90);
+    await send('quick-card:show', { ...copied, shotId: 13 });
+    command.mockImplementationOnce(() => {
+      throw failure('drag-failed');
+    });
+    await press();
+    await move(160, 90);
+    start(null);
+    await flushPromises();
+    expect(wrapper.find('[role="alert"]').exists()).toBe(true);
+  });
+});
+
 describe('quick card page start', () => {
   const names = ['quick-card:show', 'quick-card:hide', 'toast:show', 'toast:hide'] as const;
 

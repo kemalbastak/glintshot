@@ -98,16 +98,17 @@ describe('Rust DTO contract fixtures', () => {
     for (const sample of samples) expect(guard(sample), JSON.stringify(sample)).toBe(true);
   });
 
-  it('covers all 18 error codes in TS order', () => {
+  it('covers all 19 error codes in TS order', () => {
     const codes = fixture('command_error_view')
-      .slice(0, 18)
+      .slice(0, 19)
       .map((sample) => (sample as { code: ErrorCode }).code);
     expect(codes.every(isErrorCode)).toBe(true);
-    expect(new Set(codes).size).toBe(18);
+    expect(new Set(codes).size).toBe(19);
     expect(codes.slice(14)).toEqual([
       'image-invalid',
       'save-target-invalid',
       'limit-reached',
+      'drag-failed',
       'internal',
     ]);
   });

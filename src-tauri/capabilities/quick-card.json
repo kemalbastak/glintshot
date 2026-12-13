@@ -11,6 +11,7 @@
     "allow-quick-card-hover",
     "allow-quick-card-layout",
     "allow-quick-card-hide",
+    "allow-quick-card-drag",
     "allow-toast-action",
     "allow-toast-dismiss",
     "allow-app-info",

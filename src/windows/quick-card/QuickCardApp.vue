@@ -5,8 +5,17 @@ import ToastStack from './components/ToastStack.vue';
 import { useQuickCard } from './use-quick-card';
 
 const content = useTemplateRef<HTMLElement>('content');
-const { card, cardError, toasts, act, hoverCard, hoverToast, dismissToast, chooseFolder } =
-  useQuickCard(content);
+const {
+  card,
+  cardError,
+  toasts,
+  act,
+  dragCard,
+  hoverCard,
+  hoverToast,
+  dismissToast,
+  chooseFolder,
+} = useQuickCard(content);
 </script>
 
 <template>
@@ -23,6 +32,7 @@ const { card, cardError, toasts, act, hoverCard, hoverToast, dismissToast, choos
       :card="card"
       :error="cardError"
       @action="act"
+      @drag="dragCard"
       @mouseenter="hoverCard(true)"
       @mouseleave="hoverCard(false)"
     />

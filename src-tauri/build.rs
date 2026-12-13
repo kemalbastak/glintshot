@@ -11,6 +11,7 @@ const COMMANDS: &[&str] = &[
     "quick_card_hover",
     "quick_card_layout",
     "quick_card_hide",
+    "quick_card_drag",
     "toast_action",
     "toast_dismiss",
     "settings_get",

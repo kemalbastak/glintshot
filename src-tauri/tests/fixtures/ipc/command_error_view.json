@@ -85,6 +85,11 @@
     "params": {}
   },
   {
+    "code": "drag-failed",
+    "messageKey": "error.drag-failed",
+    "params": {}
+  },
+  {
     "code": "internal",
     "messageKey": "error.internal",
     "params": {}

@@ -186,6 +186,7 @@
   "error.image-invalid": "This file isn't an image that can be inserted.",
   "error.save-target-invalid": "This file can't be saved to. Choose a PNG, JPG or WebP file in an existing folder.",
   "error.limit-reached": "Too many of these windows are open. Close one first.",
+  "error.drag-failed": "Couldn't start the drag. Please try again.",
   "error.internal": "Something went wrong.",
   "error.generic": "Something went wrong. Please try again."
 }

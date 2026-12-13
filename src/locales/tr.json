@@ -186,6 +186,7 @@
   "error.image-invalid": "Bu dosya eklenebilecek bir resim değil.",
   "error.save-target-invalid": "Bu dosyaya kaydedilemiyor. Var olan bir klasörde PNG, JPG veya WebP dosyası seç.",
   "error.limit-reached": "Bu pencerelerden çok fazla açık. Önce birini kapat.",
+  "error.drag-failed": "Sürükleme başlatılamadı. Lütfen tekrar deneyin.",
   "error.internal": "Bir şeyler ters gitti.",
   "error.generic": "Bir şeyler ters gitti. Lütfen tekrar deneyin."
 }

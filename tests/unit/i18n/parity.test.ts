@@ -21,6 +21,7 @@ const errorCodes = [
   'image-invalid',
   'save-target-invalid',
   'limit-reached',
+  'drag-failed',
   'internal',
 ];
 

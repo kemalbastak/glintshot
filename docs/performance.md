@@ -539,6 +539,70 @@ Pin menu open for 10 s while a card is showing (status: **pending (manual)**, ne
 3. Right-click another pin while a menu is open: at most one menu is open, and every item of the last menu
    still works.
 
+## Spike S9: drag the capture out of the quick card
+
+Status: **PENDING (manual)**. Question: does AppKit accept a drag session that starts from a made-up
+`leftMouseDragged` event? The event of the web page is gone when the command runs. Pass rule: in 10 drags the
+file arrives 10 times and is byte-identical, the app in front stays active, the end of a drop and of a
+cancelled drag is reported, the count of left button releases rises by the end of each drag, the card timer
+pauses and goes on, and 0 files are left after 60 s.
+
+What the tests show, without a drag:
+
+- The dragging item carries the URL of the file and the preview image, and the event is a left drag at the
+  pointer in the card window (`crates/glintshot-platform/src/drag/macos.rs`).
+- The life of the file, the pause of the card timer, a lost end and a second drag within 30 s
+  (`crates/glintshot-core/src/drag_out.rs`), and the sweep at the start and at the exit
+  (`src-tauri/tests/app_state.rs`).
+
+They do not show that AppKit starts the session. `drag_session_starts`
+(`crates/glintshot-platform/tests/drag_session/macos.rs`) asks AppKit for a real session and was not run,
+because it takes over the pointer of the Mac. To run it, let go of the mouse and type:
+
+```sh
+. "$HOME/.cargo/env" && export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer && cargo test -p glintshot-platform --features contract --locked --test drag_session -- --ignored
+```
+
+It passes when it prints `S9 session=` and `ok`.
+
+| Date    | Drags | Target                     | Arrived, identical | Front app stays active | Files after 60 s |
+| ------- | ----- | -------------------------- | ------------------ | ---------------------- | ---------------- |
+| pending | 1–3   | Finder                     | pending            | pending                | pending          |
+| pending | 4–5   | TextEdit, rich text        | pending            | pending                | pending          |
+| pending | 6–7   | Upload field, in Safari    | pending            | pending                | pending          |
+| pending | 8–9   | Slack or another chat      | pending            | pending                | pending          |
+| pending | 10    | Slow target, held for 20 s | pending            | pending                | pending          |
+
+How to finish S9. Start the app as described under "All manual checks that are still open" and define these
+in a terminal:
+
+```sh
+drag="$HOME/Library/Application Support/app.glintshot.Glintshot/drag"
+ups() { swift -e 'import CoreGraphics; print(CGEventSource.counterForEventType(.combinedSessionState, eventType: .leftMouseUp))'; }
+```
+
+1. Finder: run `ups`. Capture an area with `Done`, press on the image in the card, move and drop it on the
+   desktop. Within 30 s run `shasum -a 256 "$drag"/*.png ~/Desktop/Glintshot*.png`: both sums are the same.
+   Run `ups` again: the count is higher. The file has the name that Save would give it. Do this three times;
+   the third time start from a fullscreen app.
+2. During a drag keep the button pressed for 10 s: the card stays. After the drop the card goes within 6 s,
+   also when the pointer does not come back to it. If it stays until the pointer visits the card again, the
+   page did not see the pointer leave: write that down.
+3. Drop on a rich text window of TextEdit, on an upload field in a browser and on a chat app. The app that
+   was in front before the drag stays in front, and the card never gets the keyboard.
+4. Slow target: keep the file over a Finder folder until it springs open, wait 20 s in all and drop it.
+5. Cancel a drag with Esc, and cancel one by a drop on the menu bar. No file arrives, `ls "$drag"` shows no file of that drag at once, and the card goes after its time.
+6. Drag the same card twice within 30 s: both files arrive, the second one with ` (2)` in its name.
+7. Press Close on the card right after a drop: the file still arrives. Start a drag and press
+   ⌘⇧D while the button is pressed: whether or not the overlay opens, the file still arrives.
+8. Drop the card on a pin, an editor or the settings window of Glintshot: nothing happens.
+9. Wait 60 s after the last drag: `ls "$drag"` is empty. Drag once more and quit within 30 s: it is empty too.
+10. The log has no line with `drag_end_lost`, `drag_end_failed` or `card_drag_failed`.
+
+If the session does not start (the card shows "Couldn't start the drag."), or if a target gets no file,
+write down the target and the log lines. The next step is then a native view over the image that starts the
+drag from its own `mouseDragged:`.
+
 ## NFR-M1-1: hotkey to painted overlay
 
 Status: **pending (manual)**. The target is p95 ≤ 150 ms over 100 runs. The instrumentation exists: the
@@ -643,6 +707,7 @@ have or a person to judge the result.
 | S12 quit prompt, Dock Quit and log-out    | user  | Follow the steps under Spike S12.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | S8 editor open, pan and zoom              | user  | Follow "How to finish S8" and fill the table.                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | S11 paste into the editor                 | user  | Follow "How to finish S11" and fill the table.                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| S9 drag out of the quick card             | user  | Follow "How to finish S9" and fill the table.                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | S13 memory of editors and pins            | user  | Follow "How to finish S13" and fill the table.                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | Pin over other apps                       | user  | With TextEdit in front, pin a selection from the overlay and one from the card: each pin lies over the place it was captured from, and typing goes on in TextEdit. Bring Safari to native fullscreen and change the Space: the pins stay visible. With pins only, there is no Dock icon.                                                                                                                                                                                                                              |
 | Pin with the mouse                        | user  | Drag a pin. Scroll and pinch over it: it grows and shrinks around the pointer, between 10 % and 800 %. Hold ⌥ and scroll: it fades between 10 % and 100 %. Double-click it: an editor opens and the pin stays. Do each also while another app is active, and write down whether the first click only activates the pin.                                                                                                                                                                                               |

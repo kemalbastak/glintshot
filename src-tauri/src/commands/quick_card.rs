@@ -1,7 +1,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use glintshot_core::geometry::LogicalSize;
+use glintshot_core::geometry::{LogicalPoint, LogicalSize};
 use glintshot_core::shots::ShotId;
 use glintshot_core::ui_port::{ToastId, UiError};
 use tauri::{AppHandle, Manager, Runtime, WebviewWindow};
@@ -24,6 +24,14 @@ fn existing_shot(state: &AppState, id: u64) -> CommandResult<ShotId> {
 
 fn card_extent(value: f64) -> CommandResult<f64> {
     if value.is_finite() && (1.0..=MAX_CARD_EXTENT).contains(&value) {
+        Ok(value)
+    } else {
+        Err(CommandError::invalid_input())
+    }
+}
+
+fn card_position(value: f64) -> CommandResult<f64> {
+    if (0.0..=MAX_CARD_EXTENT).contains(&value) {
         Ok(value)
     } else {
         Err(CommandError::invalid_input())
@@ -108,6 +116,27 @@ pub async fn quick_card_hide<R: Runtime>(window: WebviewWindow<R>) -> CommandRes
     .map_err(|error: UiError| CommandError::from(error))
 }
 
+#[tauri::command]
+pub async fn quick_card_drag<R: Runtime>(
+    window: WebviewWindow<R>,
+    shot_id: Arg<u64>,
+    x: Arg<f64>,
+    y: Arg<f64>,
+) -> CommandResult<()> {
+    require(&window, &[WindowKind::QuickCard])?;
+    let shot = ShotId(shot_id.get()?);
+    let at = LogicalPoint {
+        x: card_position(x.get()?)?,
+        y: card_position(y.get()?)?,
+    };
+    let state = app_state(window.app_handle())?;
+    let drag = Arc::clone(&state.drag);
+    let post = Arc::clone(&state.post);
+    blocking("quick_card_drag", move || drag.start(shot, at, post))
+        .await?
+        .map_err(CommandError::from)
+}
+
 fn save_into_chosen<R: Runtime>(
     app: &AppHandle<R>,
     toast: ToastId,
@@ -177,6 +206,17 @@ pub async fn toast_dismiss<R: Runtime>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn card_position_is_within_0_to_800() {
+        for ok in [0.0, 12.5, 800.0] {
+            assert_eq!(card_position(ok), Ok(ok));
+        }
+        for bad in [-0.5, 800.5, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let refused = Err(CommandError::invalid_input());
+            assert_eq!(card_position(bad), refused, "{bad}");
+        }
+    }
 
     #[test]
     fn card_extent_is_finite_and_within_1_to_800() {

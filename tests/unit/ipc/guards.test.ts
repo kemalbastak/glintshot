@@ -199,6 +199,7 @@ const validResults: Record<CommandName, unknown> = {
   quick_card_hover: null,
   quick_card_layout: null,
   quick_card_hide: null,
+  quick_card_drag: null,
   toast_action: { kind: 'saved', fileName: 'a.png' },
   toast_dismiss: null,
   settings_get: settingsView,
@@ -410,7 +411,7 @@ describe('dto guards', () => {
   });
 
   it('CommandErrorView requires a known code and string params', () => {
-    for (const code of ['save-target-invalid', 'limit-reached']) {
+    for (const code of ['save-target-invalid', 'limit-reached', 'drag-failed']) {
       expect(isCommandErrorView({ code, messageKey: `error.${code}`, params: {} })).toBe(true);
     }
     const error = { code: 'save-failed', messageKey: 'error.save-failed', params: { folder: 'x' } };

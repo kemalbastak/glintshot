@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use glintshot_core::capture::CaptureError;
 use glintshot_core::capture::driver::DriverError;
 use glintshot_core::capture::export::ExportError;
+use glintshot_core::drag_out::DragOutError;
 use glintshot_core::errors::PlatformError;
 use glintshot_core::fs_port::FsError;
 use glintshot_core::post_capture::PostCaptureError;
@@ -35,11 +36,12 @@ pub enum ErrorCode {
     ImageInvalid,
     SaveTargetInvalid,
     LimitReached,
+    DragFailed,
     Internal,
 }
 
 impl ErrorCode {
-    pub const ALL: [ErrorCode; 18] = [
+    pub const ALL: [ErrorCode; 19] = [
         Self::InvalidInput,
         Self::NotFound,
         Self::CaptureInactive,
@@ -57,6 +59,7 @@ impl ErrorCode {
         Self::ImageInvalid,
         Self::SaveTargetInvalid,
         Self::LimitReached,
+        Self::DragFailed,
         Self::Internal,
     ];
 
@@ -79,6 +82,7 @@ impl ErrorCode {
             Self::ImageInvalid => "error.image-invalid",
             Self::SaveTargetInvalid => "error.save-target-invalid",
             Self::LimitReached => "error.limit-reached",
+            Self::DragFailed => "error.drag-failed",
             Self::Internal => "error.internal",
         }
     }
@@ -177,6 +181,16 @@ impl From<PostCaptureError> for CommandError {
     }
 }
 
+impl From<DragOutError> for CommandError {
+    fn from(error: DragOutError) -> Self {
+        if error == DragOutError::NotFound {
+            return Self::not_found();
+        }
+        tracing::warn!(code = "card_drag_failed", error = %error);
+        Self::new(ErrorCode::DragFailed)
+    }
+}
+
 impl From<FsError> for CommandError {
     fn from(error: FsError) -> Self {
         tracing::warn!(code = "save_folder_invalid", error = %error);
@@ -221,6 +235,7 @@ impl From<DriverError> for CommandError {
 #[cfg(test)]
 mod tests {
     use glintshot_core::clipboard::ClipboardError;
+    use glintshot_core::drag_out::DragError;
 
     use super::*;
 
@@ -297,6 +312,27 @@ mod tests {
             CommandError::from(PostCaptureError::Ui(UiError::Tauri { operation: "x" })).code,
             ErrorCode::Internal
         );
+    }
+
+    #[test]
+    fn only_a_missing_card_is_told_apart_from_a_failed_drag() {
+        assert_eq!(
+            CommandError::from(DragOutError::NotFound),
+            CommandError::new(ErrorCode::NotFound)
+        );
+        for error in [
+            DragOutError::File(SaveError::CollisionLimit),
+            DragOutError::Folder(FsError::NoSpace),
+            DragOutError::Drag(DragError::Busy),
+            DragOutError::Drag(DragError::Platform(PlatformError::Unsupported {
+                operation: "drag",
+            })),
+        ] {
+            assert_eq!(
+                CommandError::from(error),
+                CommandError::with_key(ErrorCode::DragFailed, "error.drag-failed")
+            );
+        }
     }
 
     #[test]

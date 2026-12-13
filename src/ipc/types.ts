@@ -33,6 +33,7 @@ export type ErrorCode =
   | 'image-invalid'
   | 'save-target-invalid'
   | 'limit-reached'
+  | 'drag-failed'
   | 'internal';
 export interface CommandErrorView {
   code: ErrorCode;
@@ -311,6 +312,7 @@ export interface CommandSpec {
   quick_card_hover: { args: { shotId: number; hovering: boolean }; result: null };
   quick_card_layout: { args: { width: number; height: number }; result: null };
   quick_card_hide: { args: NoArgs; result: null };
+  quick_card_drag: { args: { shotId: number; x: number; y: number }; result: null };
   toast_action: { args: { toastId: number; action: 'chooseFolder' }; result: ToastResultView };
   toast_dismiss: { args: { toastId: number }; result: null };
   settings_get: { args: NoArgs; result: SettingsView };
