@@ -13,6 +13,23 @@ pub struct Tile {
     pub owned: PhysRect,
 }
 
+impl Tile {
+    pub fn word_seams(&self, picture_width: u32) -> Vec<PhysRect> {
+        let owned = self.owned;
+        let seam = |x: i32| PhysRect {
+            x,
+            width: 1,
+            ..self.rect
+        };
+        let inner = |x: &i32| *x > 0 && *x < picture_width as i32;
+        [owned.x, owned.x + owned.width as i32]
+            .into_iter()
+            .filter(inner)
+            .map(seam)
+            .collect()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TilePlan {
     pub tiles: Vec<Tile>,

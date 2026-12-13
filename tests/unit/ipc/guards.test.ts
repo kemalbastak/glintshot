@@ -196,7 +196,7 @@ const validResults: Record<CommandName, unknown> = {
   overlay_painted: null,
   overlay_cancel: null,
   overlay_claim_selection: null,
-  overlay_finish: { shotId: 3 },
+  overlay_finish: { kind: 'shot', shotId: 3 },
   insert_image_pick: new ArrayBuffer(3),
   remember_tool_state: null,
   quick_card_ready: null,
@@ -462,7 +462,12 @@ describe('dto guards', () => {
     for (const key of [
       'toast.tooManyEditors',
       'toast.tooManyPins',
+      'toast.textCopied',
+      'toast.noTextFound',
+      'toast.ocrTooLarge',
       'toast.ocrTimeout',
+      'toast.ocrNoEngine',
+      'toast.ocrBusy',
       'toast.ocrFailed',
       'error.generic',
     ]) {
@@ -518,6 +523,21 @@ describe('dto guards', () => {
     expect(isSettingsView({ ...settingsView, resolvedLocale: 'de' })).toBe(false);
     expect(isPermissionView({ ...permission, screenRecording: 'denied' })).toBe(false);
     expect(isAppInfoView({ ...(validResults.app_info as object), platform: 'linux' })).toBe(false);
-    expect(isFinishOutcomeView({ shotId: -3 })).toBe(false);
+    expect(isFinishOutcomeView({ kind: 'shot', shotId: -3 })).toBe(false);
+  });
+
+  it('a finish is a shot or the state of a text, never the text itself', () => {
+    const text = { kind: 'text', status: 'copied', chars: 12 };
+    expect(isFinishOutcomeView(text)).toBe(true);
+    for (const invalid of [
+      { shotId: 3 },
+      { ...text, kind: 'shot' },
+      { ...text, status: 'done' },
+      { ...text, chars: -1 },
+      { ...text, text: 'Invoice' },
+      without(text, 'status'),
+    ]) {
+      expect(isFinishOutcomeView(invalid), JSON.stringify(invalid)).toBe(false);
+    }
   });
 });

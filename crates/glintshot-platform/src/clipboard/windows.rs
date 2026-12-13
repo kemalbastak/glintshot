@@ -14,20 +14,23 @@ use windows::Win32::System::DataExchange::{
     RegisterClipboardFormatW, SetClipboardData,
 };
 use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
-use windows::Win32::System::Ole::CF_DIBV5;
+use windows::Win32::System::Ole::{CF_DIBV5, CF_UNICODETEXT};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DestroyWindow, HWND_MESSAGE, WINDOW_EX_STYLE, WINDOW_STYLE,
 };
 use windows::core::{Error, PCWSTR, w};
 
 use super::dib::{BITFIELDS, HEADER_BYTES, IMAGES_INTENT};
-use super::win_write::{ClipboardApi, DIB_V5_FORMAT, change_token, image_items, write_items};
+use super::win_write::{
+    ClipboardApi, DIB_V5_FORMAT, UNICODE_TEXT_FORMAT, change_token, clipboard_items, write_items,
+};
 use crate::win_error::os_error;
 
 const _: () = assert!(HEADER_BYTES == size_of::<BITMAPV5HEADER>());
 const _: () = assert!(BITFIELDS == BI_BITFIELDS.0);
 const _: () = assert!(IMAGES_INTENT == LCS_GM_IMAGES as u32);
 const _: () = assert!(DIB_V5_FORMAT == CF_DIBV5.0 as u32);
+const _: () = assert!(UNICODE_TEXT_FORMAT == CF_UNICODETEXT.0 as u32);
 
 const PNG_FORMAT_NAME: PCWSTR = w!("PNG");
 const PREDEFINED_CLASS: PCWSTR = w!("STATIC");
@@ -165,7 +168,7 @@ impl ClipboardBackend for WindowsClipboard {
     fn write(&self, data: &ClipboardWrite<'_>) -> Result<ChangeToken, ClipboardError> {
         let span = tracing::info_span!(SPAN_CLIPBOARD_WRITE, entries = data.entries.len());
         let _entered = span.enter();
-        let items = image_items(data, png_format()?)?;
+        let items = clipboard_items(data, png_format()?)?;
         let owner = OwnerWindow::create()?;
         write_items(
             &owner,

@@ -13,6 +13,7 @@ use glintshot_core::drag_out::{DragOut, DragOutDeps, DragSource};
 use glintshot_core::editor::EditorRegistry;
 use glintshot_core::geometry::MonitorLayout;
 use glintshot_core::i18n::{self as core_i18n, I18nError, Translator};
+use glintshot_core::ocr::{TextReader, TextReaderDeps};
 use glintshot_core::pin::PinRegistry;
 use glintshot_core::post_capture::{PostCaptureDeps, PostCaptureService, SavedSink};
 use glintshot_core::recents::{RecentsError, RecentsStore};
@@ -35,6 +36,7 @@ pub struct AppState {
     pub app_state: Arc<AppStateStore>,
     pub driver: Arc<CaptureDriver>,
     pub post: Arc<PostCaptureService>,
+    pub reader: Arc<TextReader>,
     pub frames: Arc<FrameCache>,
     pub shots: Arc<ShotStore>,
     pub recents: Arc<RecentsStore>,
@@ -310,7 +312,7 @@ pub fn assemble_state(parts: StateParts) -> Result<AppState, SetupError> {
             permission: Arc::clone(&services.permissions),
             system: Arc::clone(&services.system_events),
             app_info: Arc::clone(&services.app_info),
-            clock,
+            clock: Arc::clone(&clock),
             ui: Arc::clone(&ui),
             scheduler,
             frames: Arc::clone(&frames),
@@ -324,12 +326,21 @@ pub fn assemble_state(parts: StateParts) -> Result<AppState, SetupError> {
         ControllerConfig::default(),
         layout,
     ));
+    let reader = Arc::new(TextReader::new(TextReaderDeps {
+        engine: Arc::clone(&services.ocr),
+        driver: Arc::clone(&driver),
+        clipboard: Arc::clone(&services.clipboard),
+        sound: Arc::clone(&services.sound),
+        settings: Arc::clone(&settings),
+        clock,
+    }));
 
     Ok(AppState {
         settings,
         app_state,
         driver,
         post,
+        reader,
         frames,
         shots,
         recents,

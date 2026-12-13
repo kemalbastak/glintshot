@@ -701,6 +701,10 @@ pub struct ReadGuard {
 }
 
 impl ReadGuard {
+    pub fn capture(&self) -> CaptureId {
+        self.capture
+    }
+
     pub fn finish(&self) -> Result<bool, DriverError> {
         self.driver.finish(self.capture, FinishAction::Ocr)
     }

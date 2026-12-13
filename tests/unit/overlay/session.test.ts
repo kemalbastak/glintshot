@@ -344,7 +344,7 @@ describe('overlay session', () => {
     let exportedShapes = 0;
     bridge.finish.mockImplementation(() => {
       exportedShapes = session.view.snapshot.shapeCount;
-      return Promise.resolve({ shotId: 1 });
+      return Promise.resolve({ kind: 'shot', shotId: 1 });
     });
     await session.finish('done');
     expect(exportedShapes).toBe(1);

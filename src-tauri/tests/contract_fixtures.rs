@@ -26,6 +26,7 @@ use glintshot_core::editor::{EditorExportAction, EditorExportMeta, parse_editor_
 use glintshot_core::geometry::{MonitorId, PhysRect};
 use glintshot_core::i18n::Locale;
 use glintshot_core::image_ops::ImageFormat;
+use glintshot_core::ocr::ReadOutcome;
 use glintshot_core::settings::{
     ArrowStyle, LanguagePref, MosaicMode, Platform, Settings, SettingsPatch, Shortcuts,
     StrokeWidth, encode,
@@ -272,7 +273,18 @@ fn fixtures() -> BTreeMap<&'static str, Value> {
         ("pin_zoom_view", samples(&[PinZoomView { scale: 1.25 }])),
         (
             "finish_outcome_view",
-            samples(&[FinishOutcomeView { shot_id: 7 }]),
+            samples(&[
+                FinishOutcomeView::Shot { shot_id: 7 },
+                ReadOutcome::Copied { chars: 1_234 }.into(),
+                ReadOutcome::NoText.into(),
+                ReadOutcome::TooLarge.into(),
+                ReadOutcome::NoEngine.into(),
+                ReadOutcome::Busy.into(),
+                ReadOutcome::Failed.into(),
+                ReadOutcome::ClipboardFailed.into(),
+                ReadOutcome::TimedOut.into(),
+                ReadOutcome::Cancelled.into(),
+            ]),
         ),
         (
             "editor_view",

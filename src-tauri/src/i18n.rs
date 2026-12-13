@@ -61,3 +61,7 @@ pub fn translator(locale: Locale) -> Result<Translator, I18nError> {
 pub fn system_locale() -> Option<String> {
     sys_locale::get_locale()
 }
+
+pub fn system_languages() -> Vec<String> {
+    sys_locale::get_locales().collect()
+}

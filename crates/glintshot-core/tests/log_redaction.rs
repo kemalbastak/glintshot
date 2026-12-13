@@ -592,6 +592,103 @@ fn sentinel_never_logged_by_text_recognition() {
 
 #[cfg(feature = "mock")]
 #[test]
+fn sentinel_never_logged_by_the_text_reader() {
+    use std::sync::Arc;
+
+    use glintshot_core::capture::controller::{CaptureMode, ControllerConfig, ControllerEvent};
+    use glintshot_core::capture::driver::CaptureDriver;
+    use glintshot_core::capture::layout_cell::LayoutCell;
+    use glintshot_core::capture::mock::{DriverMocks, layout_of, monitor};
+    use glintshot_core::clipboard::ClipboardError;
+    use glintshot_core::geometry::PhysRect;
+    use glintshot_core::ocr::mock::{MockOcr, OcrScript};
+    use glintshot_core::ocr::{
+        ExportedPixels, OcrError, OcrLine, OcrOutput, ReadOutcome, TextReader, TextReaderDeps,
+    };
+    use glintshot_core::post_capture::mock::PostCaptureMocks;
+
+    const SENTINEL: &str = "SENTINEL-TEXT-7f3a";
+    const LANGUAGE: &str = "en-SENTINEL-7f3a";
+
+    let layout = layout_of(vec![monitor(1, 0.0, 4.0, 3.0, 2.0)]);
+    let mocks = DriverMocks::new(layout.clone(), 77);
+    let post = PostCaptureMocks::new(&mocks, layout.clone());
+    let driver = Arc::new(CaptureDriver::new(
+        mocks.deps(Arc::new(|_| {})),
+        ControllerConfig::default(),
+        LayoutCell::new(layout),
+    ));
+    let output = |text: &str| OcrOutput {
+        lines: vec![OcrLine {
+            text: Redacted::new(text.to_owned()),
+            bounds: PhysRect {
+                x: 1_377,
+                y: 77,
+                width: 97,
+                height: 27,
+            },
+            words: Vec::new(),
+        }],
+    };
+    let engine = Arc::new(MockOcr::new(
+        vec![LANGUAGE.to_owned()],
+        Ok(output(SENTINEL)),
+    ));
+    let reader = TextReader::new(TextReaderDeps {
+        engine: engine.clone(),
+        driver: Arc::clone(&driver),
+        clipboard: post.clipboard.clone(),
+        sound: post.sound.clone(),
+        settings: Arc::clone(&post.settings),
+        clock: mocks.clock.clone(),
+    });
+    let read = || {
+        mocks.clock.advance(301);
+        driver
+            .dispatch(ControllerEvent::Trigger {
+                mode: CaptureMode::Text,
+            })
+            .unwrap();
+        let capture = driver.active_capture().unwrap();
+        let guard = driver.begin_reading(capture, 10_000).unwrap().unwrap();
+        let image = ExportedPixels {
+            width: 18,
+            height: 4,
+            rgba: Arc::new(SENTINEL.as_bytes().repeat(16)),
+        };
+        let outcome = reader.read(guard, image, &[LANGUAGE.to_owned()]);
+        tracing::info!(outcome = ?outcome, "read");
+        outcome
+    };
+
+    let ((), trace) = common::capture_trace(|| {
+        assert_eq!(read(), ReadOutcome::Copied { chars: 18 });
+        engine.push_script(OcrScript::Answer(Ok(output(" "))));
+        assert_eq!(read(), ReadOutcome::NoText);
+        engine.push_script(OcrScript::Answer(Err(OcrError::NoEngine)));
+        assert_eq!(read(), ReadOutcome::NoEngine);
+        engine.push_script(OcrScript::Panic);
+        assert_eq!(read(), ReadOutcome::Failed);
+        post.clipboard.set_fail(Some(ClipboardError::WriteRejected));
+        assert_eq!(read(), ReadOutcome::ClipboardFailed);
+    });
+
+    assert_eq!(trace.text.matches("ocr_done").count(), 5, "{}", trace.text);
+    let bytes = format!("{:?}", &SENTINEL.as_bytes()[..4]);
+    let pixel_list = bytes.trim_matches(['[', ']']);
+    for secret in ["SENTINEL", "7f3a", "1377", "width: 97", pixel_list] {
+        assert!(
+            !trace.text.contains(secret),
+            "{secret} leaked into the log:\n{}",
+            trace.text
+        );
+    }
+    let calls = format!("{:?}", mocks.ui.calls());
+    assert!(!calls.contains("SENTINEL"), "{calls}");
+}
+
+#[cfg(feature = "mock")]
+#[test]
 fn sentinel_never_logged_by_drags() {
     use std::path::Path;
     use std::sync::Arc;

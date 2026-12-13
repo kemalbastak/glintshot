@@ -1,5 +1,51 @@
 [
   {
+    "kind": "shot",
     "shotId": 7
+  },
+  {
+    "chars": 1234,
+    "kind": "text",
+    "status": "copied"
+  },
+  {
+    "chars": 0,
+    "kind": "text",
+    "status": "no-text"
+  },
+  {
+    "chars": 0,
+    "kind": "text",
+    "status": "too-large"
+  },
+  {
+    "chars": 0,
+    "kind": "text",
+    "status": "no-engine"
+  },
+  {
+    "chars": 0,
+    "kind": "text",
+    "status": "busy"
+  },
+  {
+    "chars": 0,
+    "kind": "text",
+    "status": "failed"
+  },
+  {
+    "chars": 0,
+    "kind": "text",
+    "status": "clipboard-failed"
+  },
+  {
+    "chars": 0,
+    "kind": "text",
+    "status": "timed-out"
+  },
+  {
+    "chars": 0,
+    "kind": "text",
+    "status": "cancelled"
   }
 ]

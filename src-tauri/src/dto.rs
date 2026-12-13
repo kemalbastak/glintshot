@@ -9,6 +9,7 @@ use glintshot_core::filename::validate_pattern;
 use glintshot_core::geometry::{LogicalRect, MonitorId, MonitorInfo};
 use glintshot_core::i18n::{Locale, native_name, resolve};
 use glintshot_core::image_ops::ImageFormat;
+use glintshot_core::ocr::ReadOutcome;
 use glintshot_core::pin::PinAction;
 use glintshot_core::post_capture::{CardAction, EditorSaved};
 use glintshot_core::settings::{
@@ -316,9 +317,45 @@ pub struct FinishMetaView {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct FinishOutcomeView {
-    pub shot_id: u64,
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum FinishOutcomeView {
+    Shot { shot_id: u64 },
+    Text { status: TextStatus, chars: u64 },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TextStatus {
+    Copied,
+    NoText,
+    TooLarge,
+    NoEngine,
+    Busy,
+    Failed,
+    ClipboardFailed,
+    TimedOut,
+    Cancelled,
+}
+
+impl From<ReadOutcome> for FinishOutcomeView {
+    fn from(outcome: ReadOutcome) -> Self {
+        let (status, chars) = match outcome {
+            ReadOutcome::Copied { chars } => (TextStatus::Copied, chars),
+            ReadOutcome::NoText => (TextStatus::NoText, 0),
+            ReadOutcome::TooLarge => (TextStatus::TooLarge, 0),
+            ReadOutcome::NoEngine => (TextStatus::NoEngine, 0),
+            ReadOutcome::Busy => (TextStatus::Busy, 0),
+            ReadOutcome::Failed => (TextStatus::Failed, 0),
+            ReadOutcome::ClipboardFailed => (TextStatus::ClipboardFailed, 0),
+            ReadOutcome::TimedOut => (TextStatus::TimedOut, 0),
+            ReadOutcome::Cancelled => (TextStatus::Cancelled, 0),
+        };
+        Self::Text { status, chars }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

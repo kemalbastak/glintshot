@@ -34,6 +34,7 @@ import type {
   SettingsView,
   ShortcutPairJson,
   ShortcutPressedEvent,
+  TextStatus,
   ToastActionView,
   ToastHideEvent,
   ToastKey,
@@ -249,7 +250,25 @@ export const isFinishMetaView = exact<FinishMetaView>({
   rect: isPixelRect,
   source: literal('area', 'window'),
 });
-export const isFinishOutcomeView = exact<FinishOutcomeView>({ shotId: isUint });
+const isTextStatus = literal<TextStatus>(
+  'copied',
+  'no-text',
+  'too-large',
+  'no-engine',
+  'busy',
+  'failed',
+  'clipboard-failed',
+  'timed-out',
+  'cancelled',
+);
+export const isFinishOutcomeView = oneOf<FinishOutcomeView>(
+  exact<{ kind: 'shot'; shotId: number }>({ kind: literal('shot'), shotId: isUint }),
+  exact<{ kind: 'text'; status: TextStatus; chars: number }>({
+    kind: literal('text'),
+    status: isTextStatus,
+    chars: isUint,
+  }),
+);
 export const isEditorView = exact<EditorView>({
   editorId: isUint,
   shotId: isUint,
@@ -319,7 +338,12 @@ const isToastKey = literal<ToastKey>(
   'toast.imageInvalid',
   'toast.tooManyEditors',
   'toast.tooManyPins',
+  'toast.textCopied',
+  'toast.noTextFound',
+  'toast.ocrTooLarge',
   'toast.ocrTimeout',
+  'toast.ocrNoEngine',
+  'toast.ocrBusy',
   'toast.ocrFailed',
   'error.generic',
 );

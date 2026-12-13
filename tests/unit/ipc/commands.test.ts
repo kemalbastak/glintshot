@@ -82,10 +82,13 @@ describe('finishCapture', () => {
   };
 
   it('sends raw rgba with the strict camelCase meta header', async () => {
-    mockIPC(() => ({ shotId: 11 }));
+    mockIPC(() => ({ kind: 'shot', shotId: 11 }));
     const spy = vi.spyOn(internals(), 'invoke');
     const rgba = new Uint8Array(2 * 1 * 4);
-    await expect(finishCapture({ ...meta }, rgba)).resolves.toEqual({ shotId: 11 });
+    await expect(finishCapture({ ...meta }, rgba)).resolves.toEqual({
+      kind: 'shot',
+      shotId: 11,
+    });
     expect(spy).toHaveBeenCalledTimes(1);
     const [cmd, body, options] = spy.mock.calls[0] ?? [];
     expect(cmd).toBe('overlay_finish');
@@ -104,7 +107,7 @@ describe('finishCapture', () => {
     [12.6, '13'],
     [60_000, '60000'],
   ])('sends export time %d ms as the x-glintshot-export-ms header', async (ms, header) => {
-    mockIPC(() => ({ shotId: 11 }));
+    mockIPC(() => ({ kind: 'shot', shotId: 11 }));
     const spy = vi.spyOn(internals(), 'invoke');
     await finishCapture(meta, new Uint8Array(8), ms);
     const options = spy.mock.calls[0]?.[2] as { headers: Record<string, string> };
@@ -114,7 +117,7 @@ describe('finishCapture', () => {
   it.each([undefined, -1, 60_001, Number.NaN, Number.POSITIVE_INFINITY])(
     'omits an export time of %s',
     async (ms) => {
-      mockIPC(() => ({ shotId: 11 }));
+      mockIPC(() => ({ kind: 'shot', shotId: 11 }));
       const spy = vi.spyOn(internals(), 'invoke');
       await finishCapture(meta, new Uint8Array(8), ms);
       const options = spy.mock.calls[0]?.[2] as { headers: Record<string, string> };
@@ -128,7 +131,7 @@ describe('finishCapture', () => {
     [{ ...meta, extra: 'x' }, 8],
     [meta, 7],
   ])('rejects invalid input %j without invoking', async (badMeta, length) => {
-    const handler = vi.fn(() => ({ shotId: 1 }));
+    const handler = vi.fn(() => ({ kind: 'shot', shotId: 1 }));
     mockIPC(handler);
     const error = await finishCapture(badMeta as FinishMetaView, new Uint8Array(length)).catch(
       (e: unknown) => e,

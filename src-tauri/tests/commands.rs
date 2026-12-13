@@ -32,8 +32,8 @@ use glintshot_core::capture::controller::FinishAction;
 use glintshot_core::capture::controller::{CaptureMode, ControllerEvent, ToastKey};
 use glintshot_core::capture::export::parse_finish_meta;
 use glintshot_core::capture::mock::{MockCapturer, layout_of, monitor};
-use glintshot_core::clipboard::ClipboardError;
 use glintshot_core::clipboard::mock::MockClipboard;
+use glintshot_core::clipboard::{ClipboardError, ClipboardFormat};
 use glintshot_core::clock::{LocalDateTime, MockClock};
 use glintshot_core::drag_out::mock::MockDragSource;
 use glintshot_core::drag_out::{DragEnd, DragError};
@@ -43,13 +43,14 @@ use glintshot_core::geometry::{
     LogicalRect, LogicalSize, MonitorId, MonitorLayout, PhysRect, PhysSize,
 };
 use glintshot_core::i18n::Locale;
-use glintshot_core::image_ops::{ImageFormat, encode};
+use glintshot_core::image_ops::{ImageFormat, decode_png, encode};
 use glintshot_core::image_probe::MAX_IMAGE_FILE_BYTES;
-use glintshot_core::ocr::OcrOutput;
-use glintshot_core::ocr::mock::MockOcr;
+use glintshot_core::ocr::mock::{MockOcr, OcrScript};
+use glintshot_core::ocr::{OcrLine, OcrOutput};
 use glintshot_core::pin::{PinEntry, PinId, PinMenuItem};
 use glintshot_core::post_capture::mock::MockSavedSink;
 use glintshot_core::post_capture::{EditorSaved, SavedSink};
+use glintshot_core::redact::Redacted;
 use glintshot_core::settings::Platform;
 use glintshot_core::shortcut::ShortcutId;
 use glintshot_core::shortcut::mock::{MockRegistrar, RegistrarCall};
@@ -371,6 +372,23 @@ impl FsPort for HookedFs {
     }
 }
 
+const FOUND_TEXT: &str = "SENTINEL-TEXT-7f3a";
+
+fn read_text(text: &str) -> OcrOutput {
+    OcrOutput {
+        lines: vec![OcrLine {
+            text: Redacted::new(text.to_owned()),
+            bounds: PhysRect {
+                x: 0,
+                y: 0,
+                width: 6,
+                height: 3,
+            },
+            words: Vec::new(),
+        }],
+    }
+}
+
 struct Harness {
     app: App<MockRuntime>,
     fs: Arc<HookedFs>,
@@ -385,6 +403,7 @@ struct Harness {
     autostart: Arc<MockAutostart>,
     registrar: Arc<MockRegistrar>,
     clipboard: Arc<MockClipboard>,
+    ocr: Arc<MockOcr>,
     scheduler: Arc<MockScheduler>,
     dir: tempfile::TempDir,
 }
@@ -434,6 +453,7 @@ fn harness_with_windows(
     let permissions = Arc::new(MockPermissions::new(permission));
     let autostart = Arc::new(MockAutostart::default());
     let clipboard = Arc::new(MockClipboard::default());
+    let ocr = Arc::new(MockOcr::new(Vec::new(), Ok(read_text(FOUND_TEXT))));
     let scheduler = Arc::new(MockScheduler::new());
     let saved = Arc::new(MockSavedSink::default());
     let drag = Arc::new(MockDragSource::default());
@@ -448,7 +468,7 @@ fn harness_with_windows(
             sound: Arc::new(MockSound::default()),
             clock: clock.clone(),
             fs: fs.clone(),
-            ocr: Arc::new(MockOcr::new(Vec::new(), Ok(OcrOutput::default()))),
+            ocr: ocr.clone(),
         },
         runner: inline_runner(),
         ui: ui.clone(),
@@ -495,6 +515,7 @@ fn harness_with_windows(
         autostart,
         registrar,
         clipboard,
+        ocr,
         scheduler,
         dir,
     }
@@ -1800,7 +1821,7 @@ fn overlay_finish_runs_post_capture_once_and_accepts_export_ms() {
         )
         .unwrap();
     let shot = outcome["shotId"].as_u64().unwrap();
-    assert_eq!(outcome, json!({"shotId": shot}));
+    assert_eq!(outcome, json!({"kind": "shot", "shotId": shot}));
     assert_eq!(h.state().driver.active_capture(), None);
     assert_eq!(h.clipboard.writes().len(), 1);
     assert!(
@@ -1853,9 +1874,13 @@ fn area_meta(capture: u64, action: &str) -> Value {
 }
 
 fn assert_nothing_written(h: &Harness, before: &BTreeMap<PathBuf, Vec<u8>>, ctx: &str) {
+    assert_eq!(h.clipboard.writes().len(), 0, "{ctx}");
+    assert_nothing_kept(h, before, ctx);
+}
+
+fn assert_nothing_kept(h: &Harness, before: &BTreeMap<PathBuf, Vec<u8>>, ctx: &str) {
     let state = h.state();
     assert_eq!(state.shots.len(), 0, "{ctx}");
-    assert_eq!(h.clipboard.writes().len(), 0, "{ctx}");
     assert_eq!(h.files(), *before, "{ctx}");
     assert_eq!(h.ui.count(UiMethod::ShowQuickCard), 0, "{ctx}");
     assert_eq!(h.ui.count(UiMethod::OpenPin), 0, "{ctx}");
@@ -1890,7 +1915,7 @@ fn a_finish_the_capture_does_not_accept_writes_nothing() {
             let warnings = Warnings::default();
             let refused = tracing::subscriber::with_default(
                 tracing_subscriber::registry().with(warnings.clone()),
-                || finish_capture(&driver, &h.state().post, request),
+                || finish_capture(&driver, &h.state().post, &h.state().reader, request),
             );
             assert_eq!(
                 refused.unwrap_err(),
@@ -1908,16 +1933,110 @@ fn a_finish_the_capture_does_not_accept_writes_nothing() {
     }
 }
 
+fn text_meta(capture: u64) -> Value {
+    changed(meta(capture, 1, 8, 4), "", "action", json!("ocr"))
+}
+
 #[test]
-fn text_is_never_finished_through_the_picture_pipeline() {
+fn text_goes_to_the_clipboard_and_nowhere_else() {
     let h = harness(PermissionState::Granted);
+    let before = h.files();
+    let capture = h.start_capture();
+    let answer = h.finish("overlay-1", Some(text_meta(capture)), vec![200; 128], None);
+    let chars = FOUND_TEXT.len();
+    assert_eq!(
+        answer,
+        Ok(json!({"kind": "text", "status": "copied", "chars": chars}))
+    );
+    let writes = h.clipboard.writes();
+    assert_eq!(writes.len(), 1);
+    let text = FOUND_TEXT.as_bytes().to_vec();
+    assert_eq!(writes[0].entries, [(ClipboardFormat::PlainText, text)]);
+    assert_nothing_kept(&h, &before, "ocr");
+    assert_eq!(h.state().frames.len(), 0);
+    assert_eq!(h.state().driver.active_capture(), None);
+    assert!(!format!("{:?}", h.ui.calls()).contains(FOUND_TEXT));
+}
+
+#[test]
+fn a_selection_too_small_to_read_has_no_text() {
+    let h = harness(PermissionState::Granted);
+    let before = h.files();
+    let capture = h.start_capture();
+    let finish = area_meta(capture, "ocr");
+    assert_eq!(
+        h.finish("overlay-1", Some(finish), vec![200; 32], None),
+        Ok(json!({"kind": "text", "status": "no-text", "chars": 0}))
+    );
+    assert_nothing_written(&h, &before, "ocr");
+    assert_eq!(h.ocr.requests().len(), 0);
+}
+
+#[test]
+fn the_engine_reads_exactly_the_pixels_that_done_encodes() {
+    let h = harness(PermissionState::Granted);
+    let exported: Vec<u8> = (0..8 * 4)
+        .flat_map(|i: u8| [i.wrapping_mul(37), i.wrapping_mul(91), i, 255])
+        .collect();
+    let capture = h.start_capture();
+    h.finish(
+        "overlay-1",
+        Some(text_meta(capture)),
+        exported.clone(),
+        None,
+    )
+    .unwrap();
+    let read = h.ocr.requests().remove(0);
+    assert_eq!((read.stride, read.tile.width, read.tile.height), (32, 8, 4));
+
+    h.clock.advance(301);
+    let done = changed(text_meta(h.start_capture()), "", "action", json!("done"));
+    h.finish("overlay-1", Some(done), exported, None).unwrap();
+    let writes = h.clipboard.writes();
+    let (format, png) = &writes[1].entries[0];
+    assert_eq!(*format, ClipboardFormat::Png);
+    assert_eq!(decode_png(png).unwrap(), (read.pixels.to_vec(), 8, 4));
+}
+
+#[test]
+fn esc_ends_a_read_whose_engine_still_works() {
+    let h = harness(PermissionState::Granted);
+    h.ocr.push_script(OcrScript::Block);
     let capture = h.start_capture();
     let before = h.files();
-    let finish = area_meta(capture, "ocr");
-    let answer = h.finish("overlay-1", Some(finish), vec![200; 32], None);
-    assert_eq!(code(answer), "capture-inactive");
-    assert_nothing_written(&h, &before, "ocr");
-    assert_eq!(h.state().driver.active_capture(), Some(CaptureId(capture)));
+    let answer = std::thread::scope(|scope| {
+        let window = h.windows["overlay-1"].clone();
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            HeaderName::from_static("x-glintshot-meta"),
+            HeaderValue::from_str(&text_meta(capture).to_string()).unwrap(),
+        );
+        let finish = scope.spawn(move || {
+            send(
+                &window,
+                "overlay_finish",
+                InvokeBody::Raw(vec![200; 128]),
+                headers,
+            )
+            .map(|body| body.deserialize::<Value>().unwrap())
+        });
+        let asked = || finish.is_finished() || !h.ocr.requests().is_empty();
+        while !asked() {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(
+            h.invoke("overlay-2", "overlay_cancel", json!({"captureId": capture})),
+            Ok(Value::Null)
+        );
+        finish.join().unwrap()
+    });
+    assert_eq!(
+        answer,
+        Ok(json!({"kind": "text", "status": "cancelled", "chars": 0}))
+    );
+    assert_eq!(h.ui.count(UiMethod::Toast), 0);
+    assert_nothing_written(&h, &before, "esc");
+    h.ocr.release();
 }
 
 #[test]
@@ -1928,6 +2047,7 @@ fn two_finishes_at_the_same_moment_give_one_output() {
         let start = Arc::new(Barrier::new(2));
         let workers = [(); 2].map(|()| {
             let (driver, post) = (Arc::clone(&h.state().driver), Arc::clone(&h.state().post));
+            let reader = Arc::clone(&h.state().reader);
             let start = Arc::clone(&start);
             let finish = area_meta(capture, "copy").to_string();
             std::thread::spawn(move || {
@@ -1938,7 +2058,7 @@ fn two_finishes_at_the_same_moment_give_one_output() {
                     export_ms: None,
                 };
                 start.wait();
-                finish_capture(&driver, &post, request).is_ok()
+                finish_capture(&driver, &post, &reader, request).is_ok()
             })
         });
         let accepted = workers.map(|worker| worker.join().unwrap());
@@ -2164,8 +2284,13 @@ fn overlay_finish_records_only_an_in_range_export_time() {
         );
         assert!(outcome.unwrap()["shotId"].is_u64());
     }
+    let h = harness(PermissionState::Granted);
+    let text = text_meta(h.start_capture());
+    h.finish("overlay-1", Some(text), vec![1; 128], Some("8765"))
+        .unwrap();
     let seen = times.0.lock().unwrap().clone();
     assert_eq!(seen.iter().filter(|ms| **ms == 4321).count(), 1);
+    assert_eq!(seen.iter().filter(|ms| **ms == 8765).count(), 1);
     assert!(!seen.contains(&60_001));
 }
 

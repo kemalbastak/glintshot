@@ -54,7 +54,7 @@ export function fakeBridge() {
   return {
     painted: vi.fn<OverlayBridge['painted']>().mockResolvedValue(undefined),
     cancel: vi.fn<OverlayBridge['cancel']>().mockResolvedValue(undefined),
-    finish: vi.fn<OverlayBridge['finish']>().mockResolvedValue({ shotId: 9 }),
+    finish: vi.fn<OverlayBridge['finish']>().mockResolvedValue({ kind: 'shot', shotId: 9 }),
     pickImage: vi
       .fn<OverlayBridge['pickImage']>()
       .mockRejectedValue(new GlintError('dialog-cancelled', 'error.dialog-cancelled', {})),

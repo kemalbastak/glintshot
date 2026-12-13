@@ -17,14 +17,15 @@ pub use windows::WindowsClipboard;
 pub const MAX_CLIPBOARD_ENTRY_BYTES: usize = 1 << 30;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ImageType {
+pub enum EntryType {
     Png,
     Tiff,
+    Text,
 }
 
-pub(crate) fn image_entries<'a>(
+pub(crate) fn writable_entries<'a>(
     data: &ClipboardWrite<'a>,
-) -> Result<Vec<(ImageType, &'a [u8])>, ClipboardError> {
+) -> Result<Vec<(EntryType, &'a [u8])>, ClipboardError> {
     if data.markers != PrivacyMarkers::default() {
         return Err(ClipboardError::NotImplemented {
             operation: "clipboard_privacy_markers",
@@ -38,8 +39,12 @@ pub(crate) fn image_entries<'a>(
         .iter()
         .map(|(format, bytes)| {
             let kind = match format {
-                ClipboardFormat::Png => ImageType::Png,
-                ClipboardFormat::Tiff => ImageType::Tiff,
+                ClipboardFormat::Png => EntryType::Png,
+                ClipboardFormat::Tiff => EntryType::Tiff,
+                ClipboardFormat::PlainText if std::str::from_utf8(bytes).is_err() => {
+                    return Err(ClipboardError::WriteRejected);
+                }
+                ClipboardFormat::PlainText => EntryType::Text,
                 _ => {
                     return Err(ClipboardError::NotImplemented {
                         operation: "clipboard_write_format",
@@ -76,32 +81,45 @@ mod tests {
             (ClipboardFormat::Tiff, tiff.as_slice()),
         ]);
         assert_eq!(
-            image_entries(&data),
+            writable_entries(&data),
             Ok(vec![
-                (ImageType::Png, png.as_slice()),
-                (ImageType::Tiff, tiff.as_slice())
+                (EntryType::Png, png.as_slice()),
+                (EntryType::Tiff, tiff.as_slice())
             ])
+        );
+    }
+
+    #[test]
+    fn plain_text_is_written_when_it_is_utf_8() {
+        let text = "ışık\nl2".as_bytes();
+        assert_eq!(
+            writable_entries(&write(vec![(ClipboardFormat::PlainText, text)])),
+            Ok(vec![(EntryType::Text, text)])
+        );
+        assert_eq!(
+            writable_entries(&write(vec![(ClipboardFormat::PlainText, &[0xff, 0xfe])])),
+            Err(ClipboardError::WriteRejected)
         );
     }
 
     #[test]
     fn empty_writes_are_rejected() {
         assert_eq!(
-            image_entries(&write(Vec::new())),
+            writable_entries(&write(Vec::new())),
             Err(ClipboardError::WriteRejected)
         );
         let empty: [u8; 0] = [];
         assert_eq!(
-            image_entries(&write(vec![(ClipboardFormat::Png, empty.as_slice())])),
+            writable_entries(&write(vec![(ClipboardFormat::Png, empty.as_slice())])),
             Err(ClipboardError::WriteRejected)
         );
     }
 
     #[test]
-    fn non_image_formats_are_not_implemented_before_v0_4() {
-        let text = b"hello";
+    fn other_formats_are_not_implemented_before_v0_4() {
+        let html = b"hello";
         assert_eq!(
-            image_entries(&write(vec![(ClipboardFormat::PlainText, text.as_slice())])),
+            writable_entries(&write(vec![(ClipboardFormat::Html, html.as_slice())])),
             Err(ClipboardError::NotImplemented {
                 operation: "clipboard_write_format",
                 milestone: "v0.4"
@@ -120,7 +138,7 @@ mod tests {
             },
         };
         assert_eq!(
-            image_entries(&data),
+            writable_entries(&data),
             Err(ClipboardError::NotImplemented {
                 operation: "clipboard_privacy_markers",
                 milestone: "v0.4"
@@ -132,7 +150,7 @@ mod tests {
     fn oversized_entries_are_too_large() {
         let huge = vec![0_u8; MAX_CLIPBOARD_ENTRY_BYTES + 1];
         assert_eq!(
-            image_entries(&write(vec![(ClipboardFormat::Png, huge.as_slice())])),
+            writable_entries(&write(vec![(ClipboardFormat::Png, huge.as_slice())])),
             Err(ClipboardError::TooLarge { len: huge.len() })
         );
     }

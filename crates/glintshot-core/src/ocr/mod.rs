@@ -9,10 +9,14 @@ mod languages;
 mod lines;
 #[cfg(any(test, feature = "mock"))]
 pub mod mock;
+mod reader;
 mod tiles;
 
 pub use languages::{OCR_MAX_LANGUAGES, request_languages};
 pub use lines::{OCR_MAX_BOXES_PER_TILE, OCR_MAX_TEXT_BYTES, join_lines, merge_lines};
+pub use reader::{
+    ExportedPixels, OCR_STUCK_MS, ReadOutcome, TextReader, TextReaderDeps, read_limit_ms,
+};
 pub use tiles::{OCR_MAX_TILES, Tile, TilePlan, TilePlanError, tile_plan, time_limit_ms};
 
 pub const OCR_MAX_PIXELS: u64 = 100_000_000;
@@ -109,6 +113,8 @@ pub trait OcrEngine: Send + Sync {
 
 #[cfg(test)]
 mod tests {
+    use std::path::{Path, PathBuf};
+
     use super::*;
 
     const SENTINEL: &str = "SENTINEL-TEXT-7f3a";
@@ -160,5 +166,39 @@ mod tests {
             "OcrRequest { pixel_bytes: 18, stride: 24, width: 4, height: 3, languages: 2, \
              word_seams: 1 }"
         );
+    }
+
+    fn runtime_sources(dir: &Path) -> Vec<(PathBuf, String)> {
+        std::fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.extension().is_some_and(|extension| extension == "rs"))
+            .filter(|path| path.file_name().is_some_and(|name| name != "mock.rs"))
+            .map(|path| {
+                let source = std::fs::read_to_string(&path).unwrap();
+                let runtime = source.split("#[cfg(test)]\nmod tests {").next();
+                (path, runtime.unwrap().to_owned())
+            })
+            .collect()
+    }
+
+    #[test]
+    fn text_recognition_knows_no_place_that_keeps_a_capture() {
+        let core = Path::new(env!("CARGO_MANIFEST_DIR"));
+        for (dir, files) in [("src/ocr", 5), ("../glintshot-platform/src/ocr", 3)] {
+            let sources = runtime_sources(&core.join(dir));
+            assert!(sources.len() >= files, "{dir}");
+            for (path, source) in sources {
+                for store in [
+                    "ShotStore",
+                    "FrameCache",
+                    "recents",
+                    "frame_cache",
+                    "shots::",
+                ] {
+                    assert!(!source.contains(store), "{store} in {}", path.display());
+                }
+            }
+        }
     }
 }

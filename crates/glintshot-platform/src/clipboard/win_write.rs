@@ -6,9 +6,10 @@ use glintshot_core::image_ops::decode_png;
 use glintshot_core::retry::retry_busy;
 
 use super::dib::dib_v5;
-use super::{ImageType, image_entries};
+use super::{EntryType, writable_entries};
 
 pub(crate) const DIB_V5_FORMAT: u32 = 17;
+pub(crate) const UNICODE_TEXT_FORMAT: u32 = 13;
 pub(crate) const OPEN_RETRY_MS: [u64; 4] = [10, 20, 40, 80];
 
 pub(crate) trait ClipboardApi {
@@ -25,22 +26,42 @@ pub(crate) trait ClipboardApi {
 
 pub(crate) type Item<'a> = (u32, Cow<'a, [u8]>);
 
-pub(crate) fn image_items<'a>(
+pub(crate) fn clipboard_items<'a>(
     data: &ClipboardWrite<'a>,
     png_format: u32,
 ) -> Result<Vec<Item<'a>>, ClipboardError> {
-    let png = image_entries(data)?
-        .into_iter()
-        .find_map(|(kind, bytes)| (kind == ImageType::Png).then_some(bytes))
-        .ok_or(ClipboardError::NotImplemented {
+    let entries = writable_entries(data)?;
+    let of_kind = |wanted| {
+        entries
+            .iter()
+            .find_map(|(kind, bytes)| (*kind == wanted).then_some(*bytes))
+    };
+    let mut items = Vec::new();
+    if let Some(text) = of_kind(EntryType::Text) {
+        items.push((UNICODE_TEXT_FORMAT, Cow::Owned(unicode_text(text)?)));
+    }
+    if let Some(png) = of_kind(EntryType::Png) {
+        let (rgba, width, height) = decode_png(png).map_err(|_| ClipboardError::WriteRejected)?;
+        items.push((png_format, Cow::Borrowed(png)));
+        items.push((DIB_V5_FORMAT, Cow::Owned(dib_v5(&rgba, width, height)?)));
+    }
+    if items.is_empty() {
+        return Err(ClipboardError::NotImplemented {
             operation: "clipboard_write_format",
             milestone: "v0.4",
-        })?;
-    let (rgba, width, height) = decode_png(png).map_err(|_| ClipboardError::WriteRejected)?;
-    Ok(vec![
-        (png_format, Cow::Borrowed(png)),
-        (DIB_V5_FORMAT, Cow::Owned(dib_v5(&rgba, width, height)?)),
-    ])
+        });
+    }
+    Ok(items)
+}
+
+fn unicode_text(text: &[u8]) -> Result<Vec<u8>, ClipboardError> {
+    let text = std::str::from_utf8(text).map_err(|_| ClipboardError::WriteRejected)?;
+    let lines = text.replace("\r\n", "\n").replace('\n', "\r\n");
+    Ok(lines
+        .encode_utf16()
+        .chain([0])
+        .flat_map(u16::to_le_bytes)
+        .collect())
 }
 
 pub(crate) fn change_token(count: u32) -> Result<ChangeToken, ClipboardError> {
@@ -344,7 +365,7 @@ mod tests {
             (ClipboardFormat::Tiff, &[9, 9]),
             (ClipboardFormat::Png, &png),
         ]);
-        let items = image_items(&data, PNG_FORMAT).unwrap();
+        let items = clipboard_items(&data, PNG_FORMAT).unwrap();
         let dib = dib_v5(&rgba, 2, 1).unwrap();
         assert_eq!(
             items,
@@ -360,19 +381,27 @@ mod tests {
         let not_an_image: &[u8] = b"not an image";
         let broken = entries(vec![(ClipboardFormat::Png, not_an_image)]);
         assert_eq!(
-            image_items(&broken, PNG_FORMAT),
+            clipboard_items(&broken, PNG_FORMAT),
             Err(ClipboardError::WriteRejected)
         );
         let only_tiff = entries(vec![(ClipboardFormat::Tiff, not_an_image)]);
-        let text = entries(vec![(ClipboardFormat::PlainText, not_an_image)]);
-        for data in [only_tiff, text] {
-            assert_eq!(
-                image_items(&data, PNG_FORMAT),
-                Err(ClipboardError::NotImplemented {
-                    operation: "clipboard_write_format",
-                    milestone: "v0.4"
-                })
-            );
-        }
+        assert_eq!(
+            clipboard_items(&only_tiff, PNG_FORMAT),
+            Err(ClipboardError::NotImplemented {
+                operation: "clipboard_write_format",
+                milestone: "v0.4"
+            })
+        );
+    }
+
+    #[test]
+    fn text_is_offered_as_utf_16_with_windows_line_ends_and_a_closing_zero() {
+        let data = entries(vec![(ClipboardFormat::PlainText, "ı\n😀\r\nb".as_bytes())]);
+        let units: [u16; 9] = [0x131, 13, 10, 0xd83d, 0xde00, 13, 10, 98, 0];
+        let bytes: Vec<u8> = units.iter().flat_map(|unit| unit.to_le_bytes()).collect();
+        assert_eq!(
+            clipboard_items(&data, PNG_FORMAT),
+            Ok(vec![(UNICODE_TEXT_FORMAT, Cow::Owned(bytes))])
+        );
     }
 }

@@ -222,7 +222,12 @@ pub enum ToastKey {
     ImageInvalid,
     TooManyEditors,
     TooManyPins,
+    TextCopied,
+    NoTextFound,
+    OcrTooLarge,
     OcrTimeout,
+    OcrNoEngine,
+    OcrBusy,
     OcrFailed,
     ActionFailed,
 }
@@ -240,7 +245,12 @@ impl ToastKey {
             Self::ImageInvalid => "toast.imageInvalid",
             Self::TooManyEditors => "toast.tooManyEditors",
             Self::TooManyPins => "toast.tooManyPins",
+            Self::TextCopied => "toast.textCopied",
+            Self::NoTextFound => "toast.noTextFound",
+            Self::OcrTooLarge => "toast.ocrTooLarge",
             Self::OcrTimeout => "toast.ocrTimeout",
+            Self::OcrNoEngine => "toast.ocrNoEngine",
+            Self::OcrBusy => "toast.ocrBusy",
             Self::OcrFailed => "toast.ocrFailed",
             Self::ActionFailed => "error.generic",
         }
@@ -1921,6 +1931,11 @@ mod tests {
         assert_eq!(ToastKey::ImageInvalid.i18n_key(), "toast.imageInvalid");
         assert_eq!(ToastKey::TooManyEditors.i18n_key(), "toast.tooManyEditors");
         assert_eq!(ToastKey::TooManyPins.i18n_key(), "toast.tooManyPins");
+        assert_eq!(ToastKey::TextCopied.i18n_key(), "toast.textCopied");
+        assert_eq!(ToastKey::NoTextFound.i18n_key(), "toast.noTextFound");
+        assert_eq!(ToastKey::OcrTooLarge.i18n_key(), "toast.ocrTooLarge");
+        assert_eq!(ToastKey::OcrNoEngine.i18n_key(), "toast.ocrNoEngine");
+        assert_eq!(ToastKey::OcrBusy.i18n_key(), "toast.ocrBusy");
         assert_eq!(ToastKey::OcrTimeout.i18n_key(), "toast.ocrTimeout");
         assert_eq!(ToastKey::OcrFailed.i18n_key(), "toast.ocrFailed");
         assert_eq!(ToastKey::ActionFailed.i18n_key(), "error.generic");

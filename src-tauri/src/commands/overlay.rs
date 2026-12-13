@@ -8,8 +8,10 @@ use glintshot_core::capture::export::{
     ExportError, FinishMeta, confirmed_area, parse_finish_meta, validate_export,
 };
 use glintshot_core::geometry::MonitorId;
+use glintshot_core::ocr::{ExportedPixels, TextReader, read_limit_ms};
 use glintshot_core::post_capture::PostCaptureService;
 use glintshot_core::shots::Shot;
+use glintshot_core::spans::record_export;
 use glintshot_core::system::AppIdentity;
 use tauri::ipc::{InvokeBody, Request};
 use tauri::{Manager, Runtime, WebviewWindow};
@@ -18,6 +20,7 @@ use super::{Arg, CommandResult, WindowKind, app_state, blocking, caller, require
 use crate::dto::{FinishOutcomeView, SelectionClaimedEvent, ToolStateView};
 use crate::error::{CommandError, ErrorCode};
 use crate::events::{EventName, broadcast};
+use crate::i18n;
 
 pub const META_HEADER: &str = "x-glintshot-meta";
 pub const EXPORT_MS_HEADER: &str = "x-glintshot-export-ms";
@@ -161,19 +164,47 @@ pub struct FinishRequest {
     pub export_ms: Option<u32>,
 }
 
-pub fn finish_capture(
-    driver: &CaptureDriver,
-    post: &PostCaptureService,
+fn read_text(
+    driver: &Arc<CaptureDriver>,
+    reader: &TextReader,
     request: FinishRequest,
 ) -> CommandResult<FinishOutcomeView> {
+    let FinishMeta {
+        capture,
+        width,
+        height,
+        ..
+    } = request.meta;
+    let guard = driver
+        .begin_reading(capture, read_limit_ms(width, height))?
+        .ok_or_else(|| refused_finish(FinishAction::Ocr))?;
+    if let Some(ms) = request.export_ms {
+        record_export(ms);
+    }
+    let image = ExportedPixels {
+        width,
+        height,
+        rgba: Arc::new(request.rgba),
+    };
+    Ok(reader.read(guard, image, &i18n::system_languages()).into())
+}
+
+pub fn finish_capture(
+    driver: &Arc<CaptureDriver>,
+    post: &PostCaptureService,
+    reader: &TextReader,
+    request: FinishRequest,
+) -> CommandResult<FinishOutcomeView> {
+    if request.meta.action == FinishAction::Ocr {
+        return read_text(driver, reader, request);
+    }
     let FinishRequest {
         meta,
         rgba,
         area,
         export_ms,
     } = request;
-    let accepted = meta.action != FinishAction::Ocr && driver.finish(meta.capture, meta.action)?;
-    if !accepted {
+    if !driver.finish(meta.capture, meta.action)? {
         return Err(refused_finish(meta.action));
     }
     let shot = build_finished_shot(post, &meta, rgba, driver.previous_app())?;
@@ -187,7 +218,7 @@ pub fn finish_capture(
         errors = report.errors.len(),
         "post_capture_done"
     );
-    Ok(FinishOutcomeView { shot_id: shot.id.0 })
+    Ok(FinishOutcomeView::Shot { shot_id: shot.id.0 })
 }
 
 #[tauri::command]
@@ -214,6 +245,7 @@ pub async fn overlay_finish<R: Runtime>(
     };
     let driver = Arc::clone(&state.driver);
     let post = Arc::clone(&state.post);
+    let reader = Arc::clone(&state.reader);
     blocking("overlay_finish", move || {
         let request = FinishRequest {
             meta,
@@ -221,7 +253,7 @@ pub async fn overlay_finish<R: Runtime>(
             area,
             export_ms,
         };
-        finish_capture(&driver, &post, request)
+        finish_capture(&driver, &post, &reader, request)
     })
     .await?
 }

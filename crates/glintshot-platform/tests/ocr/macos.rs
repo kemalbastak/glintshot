@@ -4,13 +4,21 @@
 use std::path::Path;
 use std::sync::Arc;
 use std::thread;
+use std::time::{Duration, Instant};
 
+use glintshot_core::capture::controller::{CaptureMode, ControllerConfig, ControllerEvent};
+use glintshot_core::capture::driver::CaptureDriver;
+use glintshot_core::capture::layout_cell::LayoutCell;
+use glintshot_core::capture::mock::{DriverMocks, layout_of, monitor};
 use glintshot_core::errors::PlatformError;
 use glintshot_core::geometry::PhysRect;
 use glintshot_core::image_ops::decode_png;
 use glintshot_core::ocr::{
-    OCR_TILE_SIDE, OcrEngine, OcrError, OcrRequest, Tile, merge_lines, tile_plan,
+    ExportedPixels, OCR_TILE_SIDE, OcrEngine, OcrError, OcrRequest, ReadOutcome, TextReader,
+    TextReaderDeps, Tile, merge_lines, read_limit_ms, tile_plan,
 };
+use glintshot_core::post_capture::mock::PostCaptureMocks;
+use glintshot_platform::clock::SystemClock;
 use glintshot_platform::ocr::VisionOcr;
 use objc2::MainThreadMarker;
 use objc2::rc::autoreleasepool;
@@ -147,20 +155,6 @@ fn fixture(name: &str) -> Picture {
     }
 }
 
-fn word_seams(tile: &Tile, width: u32) -> Vec<PhysRect> {
-    let owned = tile.owned;
-    [owned.x, owned.x + owned.width as i32]
-        .into_iter()
-        .filter(|x| *x > 0 && *x < width as i32)
-        .map(|x| PhysRect {
-            x,
-            y: tile.rect.y,
-            width: 1,
-            height: tile.rect.height,
-        })
-        .collect()
-}
-
 fn read_tiles(picture: &Picture, tiles: &[Tile], languages: &[&str]) -> Vec<String> {
     let languages: Vec<String> = languages.iter().map(|tag| (*tag).to_owned()).collect();
     let parts = tiles
@@ -171,7 +165,7 @@ fn read_tiles(picture: &Picture, tiles: &[Tile], languages: &[&str]) -> Vec<Stri
                 stride: picture.width * 4,
                 tile: tile.rect,
                 languages: &languages,
-                word_seams: &word_seams(tile, picture.width),
+                word_seams: &tile.word_seams(picture.width),
             };
             (*tile, VisionOcr.recognize(&request, &|| false).unwrap())
         })
@@ -462,4 +456,94 @@ fn s23_turkish_page_keeps_every_line() {
     let line_count = expected.len();
     eprintln!("S23 Turkish lines={line_count} misread={}", misread.len());
     assert_readable(&misread);
+}
+
+struct TextCaptures {
+    mocks: DriverMocks,
+    post: PostCaptureMocks,
+    driver: Arc<CaptureDriver>,
+    reader: TextReader,
+}
+
+impl TextCaptures {
+    fn new() -> Self {
+        let layout = layout_of(vec![monitor(1, 0.0, 4.0, 3.0, 2.0)]);
+        let mocks = DriverMocks::new(layout.clone(), 77);
+        let post = PostCaptureMocks::new(&mocks, layout.clone());
+        let driver = Arc::new(CaptureDriver::new(
+            mocks.deps(Arc::new(|_| {})),
+            ControllerConfig::default(),
+            LayoutCell::new(layout),
+        ));
+        let reader = TextReader::new(TextReaderDeps {
+            engine: Arc::new(VisionOcr),
+            driver: Arc::clone(&driver),
+            clipboard: post.clipboard.clone(),
+            sound: post.sound.clone(),
+            settings: Arc::clone(&post.settings),
+            clock: Arc::new(SystemClock::new()),
+        });
+        Self {
+            mocks,
+            post,
+            driver,
+            reader,
+        }
+    }
+
+    fn read(&self, picture: &Picture, cancel_after: Option<Duration>) -> ReadOutcome {
+        self.mocks.clock.advance(301);
+        let mode = CaptureMode::Text;
+        self.driver
+            .dispatch(ControllerEvent::Trigger { mode })
+            .unwrap();
+        let capture = self.driver.active_capture().unwrap();
+        let limit_ms = read_limit_ms(picture.width, picture.height);
+        let guard = self.driver.begin_reading(capture, limit_ms);
+        let guard = guard.unwrap().unwrap();
+        let image = ExportedPixels {
+            width: picture.width,
+            height: picture.height,
+            rgba: Arc::clone(&picture.pixels),
+        };
+        thread::scope(|scope| {
+            if let Some(delay) = cancel_after {
+                scope.spawn(move || {
+                    thread::sleep(delay);
+                    self.driver
+                        .dispatch(ControllerEvent::Cancel { capture })
+                        .unwrap();
+                });
+            }
+            self.reader.read(guard, image, &["en-US".to_owned()])
+        })
+    }
+}
+
+#[test]
+fn a_cancelled_read_never_spoils_the_next_one() {
+    let captures = TextCaptures::new();
+    let (dense, latin) = (fixture("dense-2048"), fixture("latin"));
+    for (round, delay_ms) in [0, 50, 300, 600, 1_000, 1_500].into_iter().enumerate() {
+        let delay = Duration::from_millis(delay_ms);
+        let started = Instant::now();
+        assert_eq!(
+            captures.read(&dense, Some(delay)),
+            ReadOutcome::Cancelled,
+            "{delay_ms}"
+        );
+        let left_ms = started.elapsed().saturating_sub(delay).as_millis();
+        assert!(left_ms < 1_000, "{delay_ms}: left {left_ms} ms after Esc");
+        assert_eq!(captures.post.clipboard.writes().len(), round);
+
+        let next = captures.read(&latin, None);
+        assert!(matches!(next, ReadOutcome::Copied { .. }), "{delay_ms}");
+        let mut written = captures.post.clipboard.writes().remove(round);
+        let text = String::from_utf8(written.entries.remove(0).1).unwrap();
+        assert_eq!(
+            text.lines().next(),
+            Some("The quick brown fox jumps over the lazy dog"),
+            "{delay_ms}"
+        );
+    }
 }

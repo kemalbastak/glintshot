@@ -3,6 +3,7 @@ pub const SPAN_CAPTURE: &str = "capture";
 pub const SPAN_WINDOW_LIST: &str = "window_list";
 pub const SPAN_OVERLAY_SHOW: &str = "overlay_show";
 pub const SPAN_EXPORT: &str = "export";
+pub const SPAN_OCR: &str = "ocr";
 pub const SPAN_CLIPBOARD_WRITE: &str = "clipboard_write";
 pub const SPAN_SAVE: &str = "save";
 pub const SPAN_EDITOR_OPEN: &str = "editor_open";
@@ -39,7 +40,7 @@ pub fn record_editor_open(editor_open_ms: u64) {
 #[cfg(test)]
 pub(crate) mod trace_capture {
     use std::io::{self, Write};
-    use std::sync::{Arc, Mutex, PoisonError};
+    use std::sync::{Arc, Mutex, Once, PoisonError};
 
     use tracing_subscriber::fmt::MakeWriter;
     use tracing_subscriber::fmt::format::FmtSpan;
@@ -69,7 +70,20 @@ pub(crate) mod trace_capture {
         }
     }
 
+    static UNTRACED_THREADS_SINK: Once = Once::new();
+
+    fn route_untraced_threads_to_a_discarding_registry() {
+        UNTRACED_THREADS_SINK.call_once(|| {
+            let installed = tracing::subscriber::set_global_default(tracing_subscriber::registry());
+            assert!(
+                installed.is_ok(),
+                "a global tracing subscriber was already installed"
+            );
+        });
+    }
+
     pub(crate) fn capture_trace<R>(run: impl FnOnce() -> R) -> (R, String) {
+        route_untraced_threads_to_a_discarding_registry();
         let buffer = Buffer::default();
         let subscriber = tracing_subscriber::fmt()
             .with_writer(buffer.clone())

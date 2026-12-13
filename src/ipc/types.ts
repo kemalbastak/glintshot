@@ -121,9 +121,18 @@ export interface FinishMetaView {
   rect: PixelRectView;
   source: FinishSource;
 }
-export interface FinishOutcomeView {
-  shotId: number;
-}
+export type TextStatus =
+  | 'copied'
+  | 'no-text'
+  | 'too-large'
+  | 'no-engine'
+  | 'busy'
+  | 'failed'
+  | 'clipboard-failed'
+  | 'timed-out'
+  | 'cancelled';
+export type FinishOutcomeView =
+  { kind: 'shot'; shotId: number } | { kind: 'text'; status: TextStatus; chars: number };
 export interface EditorView {
   editorId: number;
   shotId: number;
@@ -191,7 +200,12 @@ export type ToastKey =
   | 'toast.imageInvalid'
   | 'toast.tooManyEditors'
   | 'toast.tooManyPins'
+  | 'toast.textCopied'
+  | 'toast.noTextFound'
+  | 'toast.ocrTooLarge'
   | 'toast.ocrTimeout'
+  | 'toast.ocrNoEngine'
+  | 'toast.ocrBusy'
   | 'toast.ocrFailed'
   | 'error.generic';
 export interface ToastActionView {
