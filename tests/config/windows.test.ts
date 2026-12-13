@@ -30,6 +30,7 @@ describe('window builders', () => {
       '.content_protected(true)',
       '.decorations(false)',
       '.focused(false)',
+      '.maximizable(false)',
       '.resizable(false)',
       '.shadow(false)',
       '.skip_taskbar(true)',
@@ -48,11 +49,19 @@ describe('window builders', () => {
 
   it('give a pin all of its flags, its navigation guard and its events', () => {
     const pin = builders.find((builder) => builder.includes('PIN_URL')) ?? '';
-    expect(pinFlags).toHaveLength(9);
+    expect(pinFlags).toHaveLength(10);
+    expect(pinFlags).toContain('maximizable');
     for (const flag of pinFlags) expect(pin).toContain(`.${flag}(config.${flag})`);
     expect(pin).toContain('.on_navigation(pin_guard)');
     expect(shell).toContain('pin_windows::on_window_event(&app, id, event)');
     expect(read('lib.rs')).toContain('pin_windows::on_menu(app, event.id())');
+  });
+
+  it('set the app menu only on the system that shows it outside of the windows', () => {
+    const [before = '', ...after] = shell.split('self.app.set_menu(');
+    expect(after).toHaveLength(1);
+    const guard = 'if !app_menu::is_used_on(current_platform()) {\n            return Ok(());';
+    expect(before.slice(before.lastIndexOf('fn rebuild_app_menu'))).toContain(guard);
   });
 
   it('open the pin menu outside the event callback, only through the platform module', () => {

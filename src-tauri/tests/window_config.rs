@@ -27,6 +27,7 @@ fn pin_window_config_is_a_bare_protected_window_that_takes_no_focus() {
             transparent: true,
             shadow: false,
             resizable: false,
+            maximizable: false,
             skip_taskbar: true,
             always_on_top: true,
             content_protected: true,

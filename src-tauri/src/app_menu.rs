@@ -1,4 +1,5 @@
 use glintshot_core::i18n::Translator;
+use glintshot_core::settings::Platform;
 use glintshot_core::tray_model::{MenuItemId, menu_id_string};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::{AppHandle, Runtime};
@@ -22,6 +23,10 @@ pub enum AppMenuEntry {
 pub struct AppSubmenu {
     pub title: String,
     pub entries: Vec<AppMenuEntry>,
+}
+
+pub fn is_used_on(platform: Platform) -> bool {
+    platform == Platform::MacOs
 }
 
 pub fn spec(app_name: &str, translator: &Translator) -> [AppSubmenu; 2] {
@@ -105,6 +110,12 @@ mod tests {
             };
             assert_eq!(menu(locale)[0].entries, [quit]);
         }
+    }
+
+    #[test]
+    fn only_macos_has_an_app_menu() {
+        assert!(is_used_on(Platform::MacOs));
+        assert!(!is_used_on(Platform::Windows));
     }
 
     #[test]

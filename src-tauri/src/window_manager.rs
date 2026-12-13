@@ -470,6 +470,7 @@ impl<R: Runtime> WindowManager<R> {
         .decorations(false)
         .transparent(true)
         .resizable(false)
+        .maximizable(false)
         .shadow(false)
         .visible(false)
         .focused(false)
@@ -1031,6 +1032,7 @@ impl<R: Runtime> UiPort for WindowManager<R> {
                 .transparent(config.transparent)
                 .shadow(config.shadow)
                 .resizable(config.resizable)
+                .maximizable(config.maximizable)
                 .skip_taskbar(config.skip_taskbar)
                 .always_on_top(config.always_on_top)
                 .content_protected(config.content_protected)
@@ -1118,6 +1120,9 @@ impl<R: Runtime> WindowShell for WindowManager<R> {
     }
 
     fn rebuild_app_menu(&self) -> Result<(), UiError> {
+        if !app_menu::is_used_on(current_platform()) {
+            return Ok(());
+        }
         let Some(state) = managed_state(&self.app) else {
             return Ok(());
         };
