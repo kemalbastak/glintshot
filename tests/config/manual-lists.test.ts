@@ -1,0 +1,270 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { describe, expect, it } from 'vitest';
+
+const repoRoot = resolve(import.meta.dirname, '..', '..');
+const performance = readFileSync(resolve(repoRoot, 'docs', 'performance.md'), 'utf8');
+
+interface Row {
+  cells: string[];
+}
+
+function section(heading: string): string {
+  const start = performance.indexOf(`\n## ${heading}`);
+  expect(start, heading).toBeGreaterThan(-1);
+  const next = performance.indexOf('\n## ', start + 1);
+  return performance.slice(start, next === -1 ? undefined : next);
+}
+
+function rows(text: string): Row[] {
+  return text
+    .split('\n')
+    .filter((line) => line.startsWith('| ') && !/^\|[\s-|]+$/.test(line))
+    .map((line) => ({
+      cells: line
+        .split('|')
+        .slice(1, -1)
+        .map((cell) => cell.trim()),
+    }))
+    .slice(1);
+}
+
+const mac = rows(section('All manual checks that are still open (macOS)'));
+const windows = rows(section('All manual checks for a Windows PC'));
+const macIds = mac.map((row) => row.cells[0] as string);
+const windowsIds = windows.map((row) => row.cells[0] as string);
+
+const expectedMac = [
+  'M2-DRAG (S9)',
+  'M2-PIN-MENU-10S (S13)',
+  'M2-UNSAVED (S12)',
+  'M2-RESERVED (S14)',
+  'M2-DIALOG (S10)',
+  'M2-PASTE (S11)',
+  'M2-EDITOR-PERF (S8)',
+  'M2-MEMORY (S13)',
+  'M2-PIN-ABOVE',
+  'M2-PIN-MOUSE',
+  'M2-PIN-KEYS',
+  'M2-WINDOW',
+  'M2-FULL',
+  'M2-RECAPTURE',
+  'M2-NFR-TIMING (NFR-M2-1, NFR-M2-3)',
+  'M2-EDITOR',
+  'M2-DOCK',
+  'M2-STARTUP-DIALOG',
+  'S1 capture half',
+  'M-SWATCH',
+  'S3 flash',
+  'S5 fullscreen apps',
+  'FR-M1-19',
+  'FR-M1-33',
+  'FR-M1-34',
+  'M-EDIT-KEYS',
+  'M-CARD-HOVER',
+  'M-PANEL-FRONT',
+  'D-M1-8',
+  'Memory and latency, displays awake',
+  'No flicker after a renewal',
+  'Tab order in the real WKWebView',
+  'Start with the displays asleep, then wake',
+  'Card and toast on two displays',
+  'Window sizes on a small display',
+  'Network',
+  'One-hour idle soak',
+  'First-run Screen Recording flow',
+  'FR-M1-41',
+  'FR-M1-43',
+  'FR-M1-44',
+  'FR-M1-9, FR-M1-46',
+  'FR-M1-46 unsupported language',
+  'FR-M1-47',
+  'FR-M1-12',
+  'FR-M1-8',
+  'FR-M1-5',
+  'FR-M1-6',
+  'FR-M1-10',
+  'FR-M1-11 sleep and wake',
+  'FR-M1-14',
+  'FR-M1-21 resolution change',
+  'FR-M1-40',
+  'FR-M1-42',
+  'FR-M1-31 to FR-M1-37, every tool',
+  'NFR-M1-3 timing',
+  'NFR-M1-6 timing',
+];
+
+const expectedWindows = [
+  'W-WINLIST-ORDER',
+  'W-CAP-SPEED',
+  'W-CAP-WGC-PANIC',
+  'W-DRAG-START',
+  'W-DRAG-POINTER-END',
+  'W-DRAG-ELEVATED',
+  'W-CLIP-ALPHA',
+  'W-DRAG-NO-EFFECT',
+  'W-SYS-OVERLAY-PAINT',
+  'W-SYS-OVERLAY-FOCUS',
+  'W-PIN-FOCUS',
+  'W-SYS-SLEEP',
+  'W-CAP-OVERLAYS',
+  'W-WIN-FIRSTSHOW',
+  'W-SHORTCUT-STARTUP-FAIL',
+  'W-SHORTCUT-HELD',
+  'W-SHORTCUT-CAP-FOCUS',
+  'W-SHORTCUT-NEEDS-MODIFIER',
+  'W-SHORTCUT-CONFLICT',
+  'W-DIALOG-INSERT-IMAGE',
+  'W-DRAG-FAST',
+  'W-DRAG-CANCEL',
+  'W-DRAG-FOCUS',
+  'W-DRAG-IMAGE',
+  'W-DRAG-OWN',
+  'W-DRAG-HELD',
+  'W-DRAG-SLOW',
+  'W-DRAG-BUTTONS',
+  'W-DRAG-LINKED',
+  'W-CLIP-BUSY',
+  'W-CLIP-PASTE',
+  'W-CLIP-HISTORY',
+  'W-CLIP-OUTLIVE',
+  'W-CLIP-MEMORY',
+  'W-CAP-SIZE',
+  'W-CAP-MIXED',
+  'W-CAP-NEGATIVE',
+  'W-CAP-WGC',
+  'W-CAP-GDI',
+  'W-CAP-HDR',
+  'W-CAP-PROTECTED',
+  'W-CAP-UNPLUG',
+  'W-CAP-HANDLES',
+  'W-WINLIST-BOUNDS',
+  'W-WINLIST-HIDDEN',
+  'W-WINLIST-ELEVATED',
+  'W-WINLIST-SPEED',
+  'W-WIN-OWN',
+  'W-WIN-FULLSCREEN',
+  'W-WIN-CORNERS',
+  'W-WIN-MENUBAR',
+  'W-WIN-EDITKEYS',
+  'W-WIN-MAXIMIZE',
+  'W-WIN-MIXED',
+  'W-WIN-TASKBAR',
+  'W-WIN-SCALE-CHANGE',
+  'W-WIN-ALTTAB',
+  'W-PIN-MOVE',
+  'W-PIN-MENU',
+  'W-SYS-LOCK',
+  'W-SYS-DISPLAYS',
+  'W-TRAY-AUTOSTART',
+  'W-TRAY-SECOND',
+  'W-TRAY-MENU',
+  'W-TRAY-APPNAME',
+  'W-TRAY-REACTIVATE',
+  'W-TRAY-SOUND',
+  'W-TRAY-CLOCK',
+  'W-TRAY-PERMISSION',
+  'W-FOLDER-SAVE',
+  'W-FOLDER-DEFAULT',
+  'W-FOLDER-ACCESS',
+  'W-PAGE-ADDRESSES',
+  'W-CI-WINDOWS',
+  'W-CI-SMOKE',
+];
+
+describe('the macOS manual list', () => {
+  it('holds every check once and loses none, most doubtful first', () => {
+    expect(macIds).toEqual(expectedMac);
+    expect(new Set(macIds).size).toBe(macIds.length);
+  });
+
+  it('starts with the real drag and the pin menu that stays open for 10 s', () => {
+    expect(macIds.slice(0, 2)).toEqual(['M2-DRAG (S9)', 'M2-PIN-MENU-10S (S13)']);
+  });
+
+  it('names every M2 manual check of the packet', () => {
+    for (const id of [
+      'M2-WINDOW',
+      'M2-FULL',
+      'M2-RECAPTURE',
+      'M2-EDITOR',
+      'M2-PIN-ABOVE',
+      'M2-DOCK',
+    ]) {
+      expect(macIds, id).toContain(id);
+    }
+    expect(macIds.join('\n')).toMatch(/M2-UNSAVED[\s\S]*M2-RESERVED[\s\S]*M2-MEMORY/);
+  });
+
+  it('has an owner and steps in every row', () => {
+    for (const row of mac) {
+      expect(row.cells).toHaveLength(3);
+      expect(row.cells[1]).toBe('user');
+      expect(row.cells[2]?.length).toBeGreaterThan(20);
+    }
+  });
+
+  it('says that the real drag is not proven', () => {
+    expect(mac[0]?.cells[2]).toContain('not verified');
+  });
+});
+
+describe('the Windows manual list', () => {
+  it('holds every check once and loses none', () => {
+    expect(windowsIds).toEqual(expectedWindows);
+    expect(new Set(windowsIds).size).toBe(windowsIds.length);
+  });
+
+  it('marks every row UNVERIFIED and names its requirement', () => {
+    for (const row of windows) {
+      expect(row.cells).toHaveLength(5);
+      expect(row.cells[4]).toBe('UNVERIFIED');
+      expect(row.cells[1]).toMatch(/\(FR-M2-(?:22|3[0-7])\)/);
+    }
+  });
+
+  it('has one row for each of FR-M2-30 to FR-M2-37', () => {
+    for (let n = 30; n <= 37; n += 1) {
+      expect(
+        windows.some((row) => row.cells[1]?.includes(`FR-M2-${n}`)),
+        `FR-M2-${n}`,
+      ).toBe(true);
+    }
+  });
+
+  it('puts the doubtful rows first', () => {
+    expect(windowsIds.slice(0, 3)).toEqual(['W-WINLIST-ORDER', 'W-CAP-SPEED', 'W-CAP-WGC-PANIC']);
+    expect(windowsIds.indexOf('W-DRAG-START')).toBeLessThan(windowsIds.indexOf('W-CAP-SIZE'));
+  });
+
+  it('does not repeat a macOS check', () => {
+    for (const id of windowsIds) expect(macIds).not.toContain(id);
+  });
+
+  it('corrects the expectation after unplugging a monitor', () => {
+    const row = windows.find((candidate) => candidate.cells[0] === 'W-CAP-UNPLUG');
+    expect(row?.cells[3]).toContain('wgc_failed');
+    expect(row?.cells[3]).not.toMatch(/still `backend="wgc"`/);
+  });
+});
+
+describe('what the documents claim', () => {
+  const readme = readFileSync(resolve(repoRoot, 'README.md'), 'utf8');
+  const limits = readFileSync(resolve(repoRoot, 'docs', 'known-limitations.md'), 'utf8');
+
+  it('says that CI never ran', () => {
+    expect(readme).toMatch(/has never run/);
+    expect(performance).toContain('CI has never run');
+  });
+
+  it('describes Windows as implemented but unverified, not as working', () => {
+    expect(readme).toContain('Implemented, not verified');
+    expect(limits).toContain('### L-WIN-RUNTIME — Windows is implemented but unverified');
+    expect(`${readme}${limits}`).not.toMatch(/Windows (?:works|is supported|support is complete)/i);
+  });
+
+  it('describes the drag out on macOS as waiting for its manual check', () => {
+    expect(readme).toMatch(/implemented and waiting for its manual check/);
+    expect(limits).toContain('waiting for the');
+  });
+});
