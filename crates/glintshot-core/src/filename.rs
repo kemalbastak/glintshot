@@ -160,12 +160,22 @@ pub fn is_reserved(stem: &str) -> bool {
     let base = stem
         .split_once('.')
         .map_or(stem, |(base, _)| base)
-        .trim_end_matches(' ');
-    match base.to_ascii_uppercase().as_bytes() {
-        b"CON" | b"PRN" | b"AUX" | b"NUL" => true,
-        [b'C', b'O', b'M', digit] | [b'L', b'P', b'T', digit] => (b'1'..=b'9').contains(digit),
-        _ => false,
+        .trim_end_matches(' ')
+        .to_ascii_uppercase();
+    if matches!(base.as_str(), "CON" | "PRN" | "AUX" | "NUL") {
+        return true;
     }
+    let Some(port) = base
+        .strip_prefix("COM")
+        .or_else(|| base.strip_prefix("LPT"))
+    else {
+        return false;
+    };
+    let mut port = port.chars();
+    matches!(
+        (port.next(), port.next()),
+        (Some('0'..='9' | '¹' | '²' | '³'), None)
+    )
 }
 
 #[cfg(test)]
@@ -223,11 +233,19 @@ mod tests {
             "LPT5.png",
             "CON .png",
             "nul  .tar.gz",
+            "COM0",
+            "lpt0.png",
+            "COM¹",
+            "com²",
+            "COM³.png",
+            "LPT¹",
+            "LPT² .png",
+            "lpt³",
         ] {
             assert!(is_reserved(name), "{name}");
         }
         for name in [
-            "", "CONSOLE", "COM0", "LPT10", "xCON", "AUX_", "com", ".con",
+            "", "CONSOLE", "LPT10", "COM¹0", "COM⁴", "LPT⁰", "xCON", "AUX_", "com", ".con",
         ] {
             assert!(!is_reserved(name), "{name}");
         }
@@ -235,6 +253,8 @@ mod tests {
         assert_eq!(sanitize_stem("Aux.report", 0), "Aux_.report");
         assert_eq!(sanitize_stem("COM7...", 0), "COM7_");
         assert_eq!(sanitize_stem("CON .png", 0), "CON _.png");
+        assert_eq!(sanitize_stem("COM0", 0), "COM0_");
+        assert_eq!(sanitize_stem("LPT².old", 0), "LPT²_.old");
     }
 
     #[test]
@@ -332,7 +352,7 @@ mod tests {
     }
 
     fn reserved_like() -> impl Strategy<Value = String> {
-        "(con|CON|Aux|nul|com[1-9]|LPT[1-9]) {0,2}(\\.[a-z]{0,3})?[ .]{0,3}"
+        "(con|CON|Aux|nul|com[0-9¹²³]|LPT[0-9¹²³]) {0,2}(\\.[a-z]{0,3})?[ .]{0,3}"
     }
 
     proptest! {
