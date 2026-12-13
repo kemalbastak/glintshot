@@ -22,6 +22,30 @@ describe('window builders', () => {
     for (const builder of builders) expect(builder).toContain('.content_protected(');
   });
 
+  it('build an overlay that is bare, hidden, on top and out of the taskbar on every system', () => {
+    const overlay = builders.find((builder) => builder.includes('overlay/index.html')) ?? '';
+    const flags = [...overlay.matchAll(/\.(\w+)\((true|false)\)/g)].map((match) => match[0]);
+    expect(flags.sort()).toEqual([
+      '.always_on_top(true)',
+      '.content_protected(true)',
+      '.decorations(false)',
+      '.focused(false)',
+      '.resizable(false)',
+      '.shadow(false)',
+      '.skip_taskbar(true)',
+      '.transparent(true)',
+      '.visible(false)',
+      '.visible_on_all_workspaces(true)',
+    ]);
+  });
+
+  it('show, hide and focus overlays, cards and pins only through the platform module', () => {
+    expect(shell).not.toContain('window.hide()');
+    expect(shell).toContain('platform::hide_window(window, "hide_overlay")');
+    expect(shell).toContain('platform::hide_window(&window, "hide_quick_card")');
+    expect(shell).toContain('platform::focus_window(&window, "focus_overlay")');
+  });
+
   it('give a pin all of its flags, its navigation guard and its events', () => {
     const pin = builders.find((builder) => builder.includes('PIN_URL')) ?? '';
     expect(pinFlags).toHaveLength(9);
@@ -35,5 +59,7 @@ describe('window builders', () => {
     expect(shell).toContain('platform::popup_menu(&window, menu)');
     expect(shell + read('pin_windows.rs')).not.toContain('.popup_menu(');
     expect(read('platform/macos.rs')).toContain('schedule_menu(&MENU_OPEN, perform_on_main_loop');
+    expect(read('platform/windows.rs')).toContain('perform_on_this_loop(job)');
+    expect(read('platform/windows.rs')).toContain('schedule_menu(&MENU_OPEN, schedule');
   });
 });

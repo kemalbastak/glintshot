@@ -1,4 +1,4 @@
-use super::{LogicalRect, MonitorId, MonitorInfo, MonitorLayout};
+use super::{LogicalPoint, LogicalRect, MonitorId, MonitorInfo, MonitorLayout};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DesktopSpace {
@@ -70,6 +70,36 @@ pub fn monitor_at_desktop(l: &MonitorLayout, x: f64, y: f64, s: DesktopSpace) ->
             x >= frame.x && x < frame.right() && y >= frame.y && y < frame.bottom()
         })
         .map(|m| m.id)
+}
+
+pub fn from_desktop(m: &MonitorInfo, x: f64, y: f64, s: DesktopSpace) -> LogicalPoint {
+    let points = |v: f64| match s {
+        DesktopSpace::Points => v,
+        DesktopSpace::Pixels => v / m.scale.get(),
+    };
+    LogicalPoint {
+        x: points(x),
+        y: points(y),
+    }
+}
+
+fn shared_area(a: DesktopRect, b: DesktopRect) -> f64 {
+    let width = a.right().min(b.right()) - a.x.max(b.x);
+    let height = a.bottom().min(b.bottom()) - a.y.max(b.y);
+    width.max(0.0) * height.max(0.0)
+}
+
+pub fn monitor_of_window(
+    l: &MonitorLayout,
+    window: DesktopRect,
+    s: DesktopSpace,
+) -> Option<&MonitorInfo> {
+    l.monitors()
+        .iter()
+        .map(|m| (m, shared_area(window, to_desktop(m, m.logical, s))))
+        .filter(|(_, area)| *area > 0.0)
+        .reduce(|best, next| if next.1 > best.1 { next } else { best })
+        .map(|(m, _)| m)
 }
 
 #[cfg(test)]
@@ -173,12 +203,72 @@ mod tests {
     }
 
     #[test]
-    fn the_monitor_under_a_desktop_position_depends_on_the_space() {
-        let layout = layout_of(vec![
+    fn a_desktop_position_becomes_a_logical_one_of_its_monitor() {
+        let right = monitor(3, 3072.0, 1536.0, 864.0, 1.25);
+        for (space, x, y, expected) in [
+            (DesktopSpace::Pixels, 3840.0, -10.0, (3072.0, -8.0)),
+            (DesktopSpace::Points, 3840.0, -10.5, (3840.0, -10.5)),
+        ] {
+            let LogicalPoint { x, y } = from_desktop(&right, x, y, space);
+            assert_eq!((x, y), expected, "{space:?}");
+        }
+    }
+
+    #[test]
+    fn a_window_belongs_to_the_monitor_that_shows_most_of_it() {
+        let layout = mixed_layout();
+        for (space, window, expected) in [
+            (
+                DesktopSpace::Pixels,
+                rect(3700.0, 0.0, 300.0, 100.0),
+                Some(3),
+            ),
+            (
+                DesktopSpace::Pixels,
+                rect(3680.0, 0.0, 300.0, 100.0),
+                Some(1),
+            ),
+            (
+                DesktopSpace::Pixels,
+                rect(3100.0, 0.0, 300.0, 100.0),
+                Some(1),
+            ),
+            (
+                DesktopSpace::Points,
+                rect(3100.0, 0.0, 300.0, 100.0),
+                Some(3),
+            ),
+            (
+                DesktopSpace::Pixels,
+                rect(-200.0, 500.0, 201.0, 100.0),
+                Some(2),
+            ),
+            (
+                DesktopSpace::Pixels,
+                rect(100.0, 2160.0, 300.0, 100.0),
+                None,
+            ),
+            (DesktopSpace::Points, rect(2560.0, 0.0, 512.0, 100.0), None),
+        ] {
+            assert_eq!(
+                monitor_of_window(&layout, window, space).map(|m| m.id.0),
+                expected,
+                "{space:?} {window:?}"
+            );
+        }
+    }
+
+    fn mixed_layout() -> MonitorLayout {
+        layout_of(vec![
             monitor(1, 0.0, 2560.0, 1440.0, 1.5),
             monitor(2, -1920.0, 1920.0, 1080.0, 1.0),
             monitor(3, 3072.0, 1536.0, 864.0, 1.25),
-        ]);
+        ])
+    }
+
+    #[test]
+    fn the_monitor_under_a_desktop_position_depends_on_the_space() {
+        let layout = mixed_layout();
         let cases = [
             (DesktopSpace::Pixels, 3839.0, 2159.0, Some(1)),
             (DesktopSpace::Pixels, 3840.0, 0.0, Some(3)),

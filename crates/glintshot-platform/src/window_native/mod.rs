@@ -4,13 +4,10 @@ use glintshot_core::geometry::LogicalRect;
 
 #[cfg(target_os = "macos")]
 mod macos;
-#[cfg(any(target_os = "windows", test))]
-mod windows;
+pub mod win_policy;
 
 #[cfg(target_os = "macos")]
 pub use macos::NsWindowHandle;
-#[cfg(any(target_os = "windows", test))]
-pub use windows::UnsupportedWindow;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct WindowPolicy {

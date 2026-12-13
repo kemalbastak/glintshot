@@ -1,10 +1,8 @@
 use glintshot_core::drag_out::DragSource;
-use glintshot_core::errors::PlatformError;
-use glintshot_core::geometry::LogicalRect;
+use glintshot_core::geometry::{LogicalRect, MonitorInfo};
 use glintshot_core::ui_port::UiError;
 use glintshot_platform::drag::AppKitDragSource;
 use glintshot_platform::main_loop::perform_on_main_loop;
-use glintshot_platform::main_thread::MainJob;
 use glintshot_platform::window_native::{
     NativeWindow, NsWindowHandle, apply_policy, dismiss, overlay_policy, pin_policy,
     quick_card_policy,
@@ -12,7 +10,7 @@ use glintshot_platform::window_native::{
 use glintshot_platform::{QueuedRunner, on_main};
 use std::ffi::CStr;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, OnceLock};
 
 use objc2::ffi::class_addMethod;
@@ -22,9 +20,10 @@ use objc2_app_kit::NSApplication;
 use tauri::menu::Menu;
 use tauri::{ActivationPolicy, App, AppHandle, Manager, Runtime, WebviewWindow};
 
+use super::menu_slot::schedule_menu;
 use crate::main_thread::TauriMainThread;
 use crate::quit;
-use crate::window_manager::QUICK_CARD_LABEL;
+use crate::window_manager::{QUICK_CARD_LABEL, tauri_failed};
 
 pub const STARTUP_ACTIVATION_POLICY: ActivationPolicy = ActivationPolicy::Accessory;
 
@@ -178,40 +177,32 @@ pub fn order_front_regardless<R: Runtime>(w: &WebviewWindow<R>) -> Result<(), Ui
     Ok(())
 }
 
-pub fn set_frame_exact<R: Runtime>(w: &WebviewWindow<R>, r: LogicalRect) -> Result<(), UiError> {
+pub fn set_frame_exact<R: Runtime>(
+    w: &WebviewWindow<R>,
+    r: LogicalRect,
+    _m: &MonitorInfo,
+) -> Result<(), UiError> {
     native(w)?.set_frame_exact(r);
     Ok(())
 }
 
+pub fn hide_window<R: Runtime>(
+    w: &WebviewWindow<R>,
+    operation: &'static str,
+) -> Result<(), UiError> {
+    w.hide().map_err(tauri_failed(operation))
+}
+
+pub fn focus_window<R: Runtime>(
+    w: &WebviewWindow<R>,
+    operation: &'static str,
+) -> Result<(), UiError> {
+    w.set_focus().map_err(tauri_failed(operation))
+}
+
+pub fn keep_out_of_captures<R: Runtime>(_w: &WebviewWindow<R>) {}
+
 static MENU_OPEN: AtomicBool = AtomicBool::new(false);
-
-struct MenuSlot(&'static AtomicBool);
-
-impl MenuSlot {
-    fn claim(open: &'static AtomicBool) -> Option<Self> {
-        (!open.swap(true, Ordering::AcqRel)).then(|| Self(open))
-    }
-}
-
-impl Drop for MenuSlot {
-    fn drop(&mut self) {
-        self.0.store(false, Ordering::Release);
-    }
-}
-
-fn schedule_menu(
-    open: &'static AtomicBool,
-    schedule: impl FnOnce(MainJob) -> Result<(), PlatformError>,
-    track: impl FnOnce() + Send + 'static,
-) -> Result<(), PlatformError> {
-    let Some(slot) = MenuSlot::claim(open) else {
-        return Ok(());
-    };
-    schedule(Box::new(move || {
-        let _slot = slot;
-        track();
-    }))
-}
 
 pub fn popup_menu<R: Runtime>(w: &WebviewWindow<R>, menu: Menu<R>) -> Result<(), UiError> {
     let window = w.clone();
@@ -230,73 +221,7 @@ pub fn popup_menu<R: Runtime>(w: &WebviewWindow<R>, menu: Menu<R>) -> Result<(),
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::AtomicU32;
-
     use super::*;
-
-    #[test]
-    fn a_second_menu_is_dropped_until_the_first_one_is_closed() {
-        static OPEN: AtomicBool = AtomicBool::new(false);
-        let shown = Arc::new(AtomicU32::new(0));
-        let ask = |queue: &mut Vec<MainJob>| {
-            let shown = Arc::clone(&shown);
-            schedule_menu(
-                &OPEN,
-                |job| {
-                    queue.push(job);
-                    Ok(())
-                },
-                move || {
-                    shown.fetch_add(1, Ordering::SeqCst);
-                    let mut nested = Vec::new();
-                    schedule_menu(
-                        &OPEN,
-                        |job| {
-                            nested.push(job);
-                            Ok(())
-                        },
-                        || {},
-                    )
-                    .unwrap();
-                    assert_eq!(nested.len(), 0, "while the menu is open");
-                },
-            )
-        };
-        let mut queue = Vec::new();
-        for _ in 0..2 {
-            ask(&mut queue).unwrap();
-            ask(&mut queue).unwrap();
-            assert_eq!(queue.len(), 1, "before the menu opens");
-            queue.remove(0)();
-        }
-        assert_eq!(shown.load(Ordering::SeqCst), 2);
-    }
-
-    #[test]
-    fn a_menu_that_fails_or_never_opens_does_not_block_the_next_one() {
-        static OPEN: AtomicBool = AtomicBool::new(false);
-        let unavailable = PlatformError::Unavailable { operation: "test" };
-        let refused = schedule_menu(&OPEN, |_| Err(unavailable), || {});
-        assert_eq!(refused, Err(unavailable));
-
-        let ask = |track: fn()| {
-            let mut queued = None;
-            schedule_menu(
-                &OPEN,
-                |job| {
-                    queued = Some(job);
-                    Ok(())
-                },
-                track,
-            )
-            .unwrap();
-            queued
-        };
-        let broken = ask(|| panic!("menu failed")).unwrap();
-        assert!(catch_unwind(AssertUnwindSafe(broken)).is_err());
-        drop(ask(|| {}).unwrap());
-        assert!(ask(|| {}).is_some());
-    }
 
     #[test]
     fn termination_is_refused_only_while_it_may_not_happen() {

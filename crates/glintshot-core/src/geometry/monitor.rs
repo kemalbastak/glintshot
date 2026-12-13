@@ -1,10 +1,12 @@
+use std::fmt;
+
 use serde::{Deserialize, Serialize};
 
 use super::{GeometryError, LogicalPoint, LogicalRect, MonitorId, PhysSize, ScaleFactor};
 
 pub const MAX_MONITORS: usize = 16;
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MonitorInfo {
     pub id: MonitorId,
@@ -14,6 +16,20 @@ pub struct MonitorInfo {
     pub scale: ScaleFactor,
     pub work_area: Option<LogicalRect>,
     pub is_primary: bool,
+}
+
+impl fmt::Debug for MonitorInfo {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("MonitorInfo")
+            .field("id", &self.id)
+            .field("name_len", &self.name.len())
+            .field("logical", &self.logical)
+            .field("physical", &self.physical)
+            .field("scale", &self.scale)
+            .field("work_area", &self.work_area)
+            .field("is_primary", &self.is_primary)
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -125,7 +141,7 @@ pub fn apply_work_areas(layout: &mut MonitorLayout, areas: &[(LogicalRect, Logic
             .iter()
             .find(|(frame, _)| same_origin(*frame, monitor.logical))
         {
-            monitor.work_area = Some(*work_area);
+            monitor.work_area.get_or_insert(*work_area);
             matched += 1;
         }
     }
@@ -236,6 +252,20 @@ mod tests {
                 height: 1440,
             }
         );
+    }
+
+    #[test]
+    fn a_work_area_from_the_capturer_is_never_replaced() {
+        let mut layout = two_monitors();
+        let own = rect(0.0, 0.0, 1728.0, 1080.0);
+        let other = rect(0.0, 0.0, 10.0, 10.0);
+        layout.set_work_area(MonitorId(1), own).unwrap();
+        let areas = layout.monitors().iter().map(|m| (m.logical, other));
+        let areas: Vec<(LogicalRect, LogicalRect)> = areas.collect();
+        assert_eq!(apply_work_areas(&mut layout, &areas), 2);
+        let applied: Vec<Option<LogicalRect>> =
+            layout.monitors().iter().map(|m| m.work_area).collect();
+        assert_eq!(applied, [Some(own), Some(other)]);
     }
 
     #[test]

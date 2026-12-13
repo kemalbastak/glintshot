@@ -327,7 +327,9 @@ impl UiPort for MockUi {
     }
 
     fn open_pin(&self, entry: &PinEntry) -> Result<(), UiError> {
-        self.record(UiCall::OpenPin { entry: *entry })
+        self.record(UiCall::OpenPin {
+            entry: entry.clone(),
+        })
     }
 
     fn close_pin(&self, id: PinId) -> Result<(), UiError> {

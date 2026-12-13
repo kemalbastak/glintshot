@@ -1,8 +1,10 @@
-use glintshot_core::geometry::{LogicalPoint, LogicalRect};
+use glintshot_core::geometry::{DesktopRect, DesktopSpace, LogicalRect, MonitorInfo};
 use glintshot_core::pin::{PinAction, PinId, PinMenuItem, parse_pin_menu_id};
 use glintshot_core::ui_port::UiError;
 use tauri::menu::{Menu, MenuId, MenuItem};
-use tauri::{AppHandle, Manager, Runtime, WebviewWindow, WindowEvent};
+use tauri::{
+    AppHandle, Manager, PhysicalPosition, PhysicalSize, Runtime, WebviewWindow, WindowEvent,
+};
 
 use crate::app_state::AppState;
 use crate::commands::app_state;
@@ -53,22 +55,42 @@ pub fn pin_window_config() -> PinWindowConfig {
 }
 
 pub trait PinSurface<R: Runtime>: Send + Sync {
-    fn present(&self, window: &WebviewWindow<R>, frame: LogicalRect) -> Result<(), UiError>;
-    fn set_frame(&self, window: &WebviewWindow<R>, frame: LogicalRect) -> Result<(), UiError>;
+    fn present(
+        &self,
+        window: &WebviewWindow<R>,
+        frame: LogicalRect,
+        monitor: &MonitorInfo,
+    ) -> Result<(), UiError>;
+    fn set_frame(
+        &self,
+        window: &WebviewWindow<R>,
+        frame: LogicalRect,
+        monitor: &MonitorInfo,
+    ) -> Result<(), UiError>;
     fn end_sheet(&self, window: &WebviewWindow<R>) -> Result<(), UiError>;
 }
 
 pub struct NativePins;
 
 impl<R: Runtime> PinSurface<R> for NativePins {
-    fn present(&self, window: &WebviewWindow<R>, frame: LogicalRect) -> Result<(), UiError> {
+    fn present(
+        &self,
+        window: &WebviewWindow<R>,
+        frame: LogicalRect,
+        monitor: &MonitorInfo,
+    ) -> Result<(), UiError> {
         platform::apply_pin_policy(window)?;
-        platform::set_frame_exact(window, frame)?;
+        platform::set_frame_exact(window, frame, monitor)?;
         platform::order_front_regardless(window)
     }
 
-    fn set_frame(&self, window: &WebviewWindow<R>, frame: LogicalRect) -> Result<(), UiError> {
-        platform::set_frame_exact(window, frame)
+    fn set_frame(
+        &self,
+        window: &WebviewWindow<R>,
+        frame: LogicalRect,
+        monitor: &MonitorInfo,
+    ) -> Result<(), UiError> {
+        platform::set_frame_exact(window, frame, monitor)
     }
 
     fn end_sheet(&self, window: &WebviewWindow<R>) -> Result<(), UiError> {
@@ -146,19 +168,37 @@ pub fn on_window_event<R: Runtime>(app: &AppHandle<R>, id: PinId, event: &Window
     }
 }
 
+fn window_rect(
+    at: PhysicalPosition<i32>,
+    size: PhysicalSize<u32>,
+    scale: f64,
+    space: DesktopSpace,
+) -> DesktopRect {
+    let scale = match space {
+        DesktopSpace::Points => scale,
+        DesktopSpace::Pixels => 1.0,
+    };
+    let (at, size) = (at.to_logical::<f64>(scale), size.to_logical::<f64>(scale));
+    DesktopRect {
+        x: at.x,
+        y: at.y,
+        width: size.width,
+        height: size.height,
+    }
+}
+
 fn on_moved<R: Runtime>(app: &AppHandle<R>, id: PinId) {
     let (Some(state), Some(window)) = (managed_state(app), app.get_webview_window(&pin_label(id)))
     else {
         return;
     };
-    let origin = || -> tauri::Result<LogicalPoint> {
-        let at = window
-            .outer_position()?
-            .to_logical::<f64>(window.scale_factor()?);
-        Ok(LogicalPoint { x: at.x, y: at.y })
+    let space = state.pins.space();
+    let frame = || -> tauri::Result<DesktopRect> {
+        let (at, size) = (window.outer_position()?, window.outer_size()?);
+        Ok(window_rect(at, size, window.scale_factor()?, space))
     };
-    match origin() {
-        Ok(origin) => state.pins.moved(id, origin),
+    match frame() {
+        Ok(frame) => state.pins.moved(id, frame, &state.driver.layout()),
         Err(error) => {
             tracing::warn!(code = "pin_position_failed", pin = id.0, error = %error);
         }
@@ -174,6 +214,27 @@ pub fn on_destroyed<R: Runtime>(app: &AppHandle<R>, id: PinId) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_moved_window_is_read_in_the_space_of_the_desktop() {
+        let at = PhysicalPosition::new(-3000, 150);
+        let size = PhysicalSize::new(600, 300);
+        for (space, (x, y, width, height)) in [
+            (DesktopSpace::Points, (-2000.0, 100.0, 400.0, 200.0)),
+            (DesktopSpace::Pixels, (-3000.0, 150.0, 600.0, 300.0)),
+        ] {
+            assert_eq!(
+                window_rect(at, size, 1.5, space),
+                DesktopRect {
+                    x,
+                    y,
+                    width,
+                    height
+                },
+                "{space:?}"
+            );
+        }
+    }
 
     #[test]
     fn pin_labels_round_trip_and_reject_other_spellings() {

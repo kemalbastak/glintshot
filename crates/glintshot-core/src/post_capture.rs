@@ -577,10 +577,9 @@ impl PostCaptureService {
 
     pub fn pin(&self, shot: &Shot) -> Result<PinId, PostCaptureError> {
         let monitor = self.card_monitor(None).map_err(PostCaptureError::Ui)?;
-        let area = monitor.work_area.unwrap_or(monitor.logical);
-        let frame = place_pin(shot, &self.deps.layout.get(), area);
         let pins = &self.deps.pins;
-        let opened = pins.open(shot.id, shot.logical_size(), frame);
+        let place = place_pin(shot, &self.deps.layout.get(), &monitor, pins.space());
+        let opened = pins.open(shot.id, shot.logical_size(), place);
         let Some(entry) = opened.and_then(|id| pins.get(id)) else {
             return Err(self.pin_refused(shot));
         };
@@ -3065,6 +3064,7 @@ mod tests {
                     shot: shot.id,
                     base: shot.logical_size(),
                     frame: logical(1.5, 0.5, 1.0, 0.5),
+                    monitor: monitor(1, 0.0, 4.0, 3.0, 2.0),
                     scale: 1.0,
                 }
             }]

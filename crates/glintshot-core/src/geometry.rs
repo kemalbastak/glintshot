@@ -6,7 +6,8 @@ mod topology;
 use serde::{Deserialize, Serialize};
 
 pub use desktop::{
-    DesktopRect, DesktopSpace, SignedPxRect, monitor_at_desktop, to_desktop, to_monitor_px,
+    DesktopRect, DesktopSpace, SignedPxRect, from_desktop, monitor_at_desktop, monitor_of_window,
+    to_desktop, to_monitor_px,
 };
 pub use monitor::{MAX_MONITORS, MonitorInfo, MonitorLayout, apply_work_areas, expected_physical};
 pub use placement::{overlay_window_frame, place_quick_card};

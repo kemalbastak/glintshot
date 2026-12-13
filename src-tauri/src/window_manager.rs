@@ -220,29 +220,30 @@ const ONBOARDING_WINDOW: DockWindow = DockWindow {
 #[derive(Debug, Default)]
 struct CardPlacement {
     shot: Option<ShotId>,
-    area: Option<LogicalRect>,
-    requested: Option<LogicalRect>,
+    monitor: Option<MonitorInfo>,
+    requested: Option<MonitorInfo>,
 }
 
 impl CardPlacement {
-    fn move_to(&mut self, area: LogicalRect) {
-        self.area = Some(area);
-        self.requested = Some(area);
+    fn move_to(&mut self, monitor: MonitorInfo) {
+        self.requested = Some(monitor.clone());
+        self.monitor = Some(monitor);
     }
 
-    fn request(&mut self, area: Option<LogicalRect>) {
-        if area.is_some() || self.area.is_none() {
-            self.requested = area;
+    fn request(&mut self, monitor: Option<MonitorInfo>) {
+        if monitor.is_some() || self.monitor.is_none() {
+            self.requested = monitor;
         }
     }
 
-    fn present(&mut self, primary: Option<LogicalRect>) -> Option<LogicalRect> {
-        self.area = self.area.or(self.requested).or(primary);
-        self.area
+    fn present(&mut self, primary: Option<MonitorInfo>) -> Option<MonitorInfo> {
+        let shown = self.monitor.take();
+        self.monitor = shown.or_else(|| self.requested.clone()).or(primary);
+        self.monitor.clone()
     }
 
     fn hidden(&mut self) {
-        self.area = None;
+        self.monitor = None;
     }
 }
 
@@ -259,7 +260,7 @@ pub struct WindowManager<R: Runtime> {
 
 type DismissWindow<R> = Arc<dyn Fn(&WebviewWindow<R>) -> Result<(), UiError> + Send + Sync>;
 
-fn tauri_failed(operation: &'static str) -> impl FnOnce(tauri::Error) -> UiError {
+pub(crate) fn tauri_failed(operation: &'static str) -> impl FnOnce(tauri::Error) -> UiError {
     move |error| {
         tracing::warn!(code = "window_failed", operation, error = %error);
         UiError::Tauri { operation }
@@ -338,13 +339,12 @@ fn destroy_and_wait<R: Runtime>(window: &WebviewWindow<R>) -> Result<(), UiError
     })
 }
 
-fn primary_area(layout: &MonitorLayout) -> Option<LogicalRect> {
+fn primary_monitor(layout: &MonitorLayout) -> Option<&MonitorInfo> {
     let monitors = layout.monitors();
     monitors
         .iter()
         .find(|m| m.is_primary)
         .or_else(|| monitors.first())
-        .map(usable_area)
 }
 
 impl<R: Runtime> WindowManager<R> {
@@ -507,7 +507,7 @@ impl<R: Runtime> WindowManager<R> {
         self.on_main(op, move || {
             for window in &overlays {
                 dismiss(window)?;
-                window.hide().map_err(tauri_failed("hide_overlay"))?;
+                platform::hide_window(window, "hide_overlay")?;
             }
             Ok(())
         })
@@ -661,6 +661,7 @@ impl<R: Runtime> WindowManager<R> {
         };
         platform::set_dock_visible(&self.app, true);
         window.show().map_err(tauri_failed("show_window"))?;
+        platform::keep_out_of_captures(&window);
         window.set_focus().map_err(tauri_failed("focus_window"))
     }
 
@@ -686,14 +687,25 @@ impl<R: Runtime> WindowManager<R> {
         }
     }
 
-    fn primary_work_area(&self) -> Option<LogicalRect> {
-        managed_state(&self.app).and_then(|state| primary_area(&state.driver.layout()))
+    fn primary_monitor(&self) -> Option<MonitorInfo> {
+        let state = managed_state(&self.app)?;
+        primary_monitor(&state.driver.layout()).cloned()
     }
 
-    fn frame_card(&self, rect: LogicalRect, order_front: bool) -> Result<(), UiError> {
+    fn primary_work_area(&self) -> Option<LogicalRect> {
+        self.primary_monitor().as_ref().map(usable_area)
+    }
+
+    fn frame_card(
+        &self,
+        monitor: MonitorInfo,
+        size: LogicalSize,
+        order_front: bool,
+    ) -> Result<(), UiError> {
         let window = self.quick_card()?;
+        let rect = place_quick_card(usable_area(&monitor), size, CARD_MARGIN);
         self.on_main("frame_quick_card", move || {
-            platform::set_frame_exact(&window, rect)?;
+            platform::set_frame_exact(&window, rect, &monitor)?;
             if order_front {
                 platform::order_front_regardless(&window)?;
             }
@@ -711,18 +723,18 @@ impl<R: Runtime> WindowManager<R> {
 
     pub fn resize_quick_card(&self, size: LogicalSize) -> Result<(), UiError> {
         self.card_page().laid_out();
-        let primary = self.primary_work_area();
-        let area = self
+        let primary = self.primary_monitor();
+        let monitor = self
             .card()
             .present(primary)
             .ok_or_else(|| missing(QUICK_CARD_LABEL.to_owned()))?;
-        self.frame_card(place_quick_card(area, size, CARD_MARGIN), true)
+        self.frame_card(monitor, size, true)
     }
 
     fn hide_card_window(&self, op: &'static str, window: WebviewWindow<R>) -> Result<(), UiError> {
         self.card().hidden();
         self.on_main(op, move || {
-            window.hide().map_err(tauri_failed("hide_quick_card"))
+            platform::hide_window(&window, "hide_quick_card")
         })
     }
 }
@@ -813,8 +825,9 @@ impl<R: Runtime> UiPort for WindowManager<R> {
             }
             let rect = overlay_window_frame(monitor);
             let target = window.clone();
+            let on = monitor.clone();
             self.on_main("present_overlay", move || {
-                platform::set_frame_exact(&target, rect)?;
+                platform::set_frame_exact(&target, rect, &on)?;
                 match OVERLAY_SHOW_STRATEGY {
                     OverlayShowStrategy::AlphaFade => {
                         platform::set_alpha(&target, 0.0)?;
@@ -847,7 +860,7 @@ impl<R: Runtime> UiPort for WindowManager<R> {
             }
             platform::set_alpha(&window, 1.0)?;
             if focus {
-                window.set_focus().map_err(tauri_failed("focus_overlay"))?;
+                platform::focus_window(&window, "focus_overlay")?;
             }
             Ok(())
         })
@@ -882,8 +895,9 @@ impl<R: Runtime> UiPort for WindowManager<R> {
             };
             let window = self.overlay(monitor)?;
             let rect = overlay_window_frame(monitor);
+            let on = monitor.clone();
             self.on_main("reframe_overlay", move || {
-                platform::set_frame_exact(&window, rect)
+                platform::set_frame_exact(&window, rect, &on)
             })?;
         }
         Ok(())
@@ -905,14 +919,13 @@ impl<R: Runtime> UiPort for WindowManager<R> {
     }
 
     fn show_quick_card(&self, view: &QuickCardView, monitor: &MonitorInfo) -> Result<(), UiError> {
-        let area = usable_area(monitor);
         {
             let mut placement = self.card();
-            placement.move_to(area);
+            placement.move_to(monitor.clone());
             placement.shot = Some(view.shot_id);
         }
         if self.card_page().expect_content() {
-            self.frame_card(place_quick_card(area, CARD_SIZE, CARD_MARGIN), false)?;
+            self.frame_card(monitor.clone(), CARD_SIZE, false)?;
         }
         self.post_to_card_page(CardPageEvent::ShowCard(view.clone()))
     }
@@ -932,7 +945,7 @@ impl<R: Runtime> UiPort for WindowManager<R> {
         if self.card_page().expect_content() {
             self.ensure_quick_card()?;
         }
-        self.card().request(monitor.map(usable_area));
+        self.card().request(monitor.cloned());
         self.post_to_card_page(CardPageEvent::ShowToast(spec.clone()))
     }
 
@@ -1007,6 +1020,7 @@ impl<R: Runtime> UiPort for WindowManager<R> {
 
     fn open_pin(&self, entry: &PinEntry) -> Result<(), UiError> {
         let PinEntry { id, frame, .. } = *entry;
+        let monitor = entry.monitor.clone();
         let config = pin_window_config();
         let window =
             WebviewWindowBuilder::new(&self.app, pin_label(id), WebviewUrl::App(PIN_URL.into()))
@@ -1029,12 +1043,14 @@ impl<R: Runtime> UiPort for WindowManager<R> {
         window.on_window_event(move |event| pin_windows::on_window_event(&app, id, event));
         let pins = Arc::clone(&self.pins);
         let target = window.clone();
-        self.on_main("present_pin", move || pins.present(&target, frame))
-            .inspect_err(|_| {
-                if let Err(error) = self.close_pin_window(window) {
-                    tracing::warn!(code = "pin_window_left", pin = id.0, error = %error);
-                }
-            })
+        self.on_main("present_pin", move || {
+            pins.present(&target, frame, &monitor)
+        })
+        .inspect_err(|_| {
+            if let Err(error) = self.close_pin_window(window) {
+                tracing::warn!(code = "pin_window_left", pin = id.0, error = %error);
+            }
+        })
     }
 
     fn close_pin(&self, id: PinId) -> Result<(), UiError> {
@@ -1155,7 +1171,7 @@ impl<R: Runtime> WindowShell for WindowManager<R> {
             let Some(entry) = rescale() else {
                 return Ok(None);
             };
-            pins.set_frame(&window, entry.frame)?;
+            pins.set_frame(&window, entry.frame, &entry.monitor)?;
             Ok(Some(entry))
         })
     }
@@ -1324,26 +1340,33 @@ mod tests {
         }
     }
 
+    fn two_screens() -> (Option<MonitorInfo>, Option<MonitorInfo>) {
+        (
+            Some(monitor(1, 0.0, 1440.0, 900.0, 2.0)),
+            Some(monitor(2, 1440.0, 1920.0, 1080.0, 1.0)),
+        )
+    }
+
     #[test]
     fn a_hidden_card_window_chooses_its_monitor_again() {
-        let (first, second) = (work_area(1440.0, 860.0), work_area(1920.0, 1040.0));
+        let (first, second) = two_screens();
         let mut placement = CardPlacement::default();
-        placement.move_to(first.unwrap());
+        placement.move_to(first.clone().unwrap());
         placement.hidden();
-        placement.request(second);
-        assert_eq!(placement.present(first), second);
+        placement.request(second.clone());
+        assert_eq!(placement.present(first.clone()), second);
         placement.hidden();
         placement.request(None);
-        assert_eq!(placement.present(first), first);
+        assert_eq!(placement.present(first.clone()), first);
     }
 
     #[test]
     fn a_visible_card_window_stays_on_its_monitor_until_it_is_hidden() {
-        let (first, second) = (work_area(1440.0, 860.0), work_area(1920.0, 1040.0));
+        let (first, second) = two_screens();
         let mut placement = CardPlacement::default();
-        placement.request(first);
+        placement.request(first.clone());
         assert_eq!(placement.present(None), first);
-        placement.request(second);
+        placement.request(second.clone());
         placement.request(None);
         assert_eq!(placement.present(None), first);
         placement.hidden();
@@ -1352,9 +1375,9 @@ mod tests {
 
     #[test]
     fn a_card_that_arrives_during_a_hide_keeps_its_monitor() {
-        let (first, second) = (work_area(1440.0, 860.0), work_area(1920.0, 1040.0));
+        let (first, second) = two_screens();
         let mut placement = CardPlacement::default();
-        placement.move_to(second.unwrap());
+        placement.move_to(second.clone().unwrap());
         placement.hidden();
         assert_eq!(placement.present(first), second);
     }
@@ -1371,15 +1394,15 @@ mod tests {
             .build()
             .unwrap();
         let manager = WindowManager::new(app.handle().clone());
-        let area = work_area(1440.0, 860.0);
+        let (first, _) = two_screens();
 
-        manager.card().move_to(area.unwrap());
+        manager.card().move_to(first.clone().unwrap());
         manager.hide_quick_card().unwrap();
-        assert_eq!(manager.card().area, None);
+        assert_eq!(manager.card().monitor, None);
 
-        manager.card().move_to(area.unwrap());
+        manager.card().move_to(first.clone().unwrap());
         manager.hide_quick_card_view().unwrap();
-        assert_eq!(manager.card().area, None);
+        assert_eq!(manager.card().monitor, None);
 
         let next = monitor(2, 1728.0, 800.0, 600.0, 1.0);
         let toast = ToastSpec {
@@ -1389,7 +1412,7 @@ mod tests {
             action: None,
         };
         manager.toast(&toast, Some(&next)).unwrap();
-        assert_eq!(manager.card().present(area), Some(next.logical));
+        assert_eq!(manager.card().present(first), Some(next));
     }
 
     #[cfg(feature = "test-harness")]
@@ -1439,7 +1462,7 @@ mod tests {
                 CardPageEvent::ShowToast(toast(2)),
             ]
         );
-        assert_eq!(manager.card().present(None), Some(screen.logical));
+        assert_eq!(manager.card().present(None), Some(screen));
     }
 
     #[cfg(feature = "test-harness")]
@@ -1645,9 +1668,9 @@ mod tests {
 
     #[cfg(feature = "test-harness")]
     impl RecordingPins {
-        fn record(&self, call: &str, label: &str, frame: Option<LogicalRect>) {
-            let frame = frame.map_or_else(String::new, |r| {
-                format!(" {},{} {}x{}", r.x, r.y, r.width, r.height)
+        fn record(&self, call: &str, label: &str, frame: Option<(LogicalRect, &MonitorInfo)>) {
+            let frame = frame.map_or_else(String::new, |(r, m)| {
+                format!(" {},{} {}x{} on {}", r.x, r.y, r.width, r.height, m.id.0)
             });
             self.calls
                 .lock()
@@ -1670,8 +1693,9 @@ mod tests {
             &self,
             window: &WebviewWindow<tauri::test::MockRuntime>,
             frame: LogicalRect,
+            monitor: &MonitorInfo,
         ) -> Result<(), UiError> {
-            self.record("present", window.label(), Some(frame));
+            self.record("present", window.label(), Some((frame, monitor)));
             self.answer()
         }
 
@@ -1679,8 +1703,9 @@ mod tests {
             &self,
             window: &WebviewWindow<tauri::test::MockRuntime>,
             frame: LogicalRect,
+            monitor: &MonitorInfo,
         ) -> Result<(), UiError> {
-            self.record("frame", window.label(), Some(frame));
+            self.record("frame", window.label(), Some((frame, monitor)));
             self.answer()
         }
 
@@ -1705,6 +1730,7 @@ mod tests {
                 width: 40.0,
                 height: 20.0,
             },
+            monitor: monitor(2, 0.0, 800.0, 600.0, 1.0),
             scale: 1.0,
         }
     }
@@ -1728,12 +1754,17 @@ mod tests {
         assert!(manager.window("pin-3").is_some());
         let mut zoomed = pin_entry(3);
         zoomed.frame.width = 80.0;
-        let answer = manager.zoom_pin(PinId(3), Box::new(move || Some(zoomed)));
+        zoomed.monitor.id = MonitorId(5);
+        let rescaled = zoomed.clone();
+        let answer = manager.zoom_pin(PinId(3), Box::new(move || Some(rescaled)));
         assert_eq!(answer, Ok(Some(zoomed)));
         assert_eq!(manager.zoom_pin(PinId(3), Box::new(|| None)), Ok(None));
         assert_eq!(
             *pins.calls.lock().unwrap(),
-            ["present pin-3 10,20 40x20", "frame pin-3 10,20 80x20"]
+            [
+                "present pin-3 10,20 40x20 on 2",
+                "frame pin-3 10,20 80x20 on 5"
+            ]
         );
     }
 
@@ -1774,7 +1805,7 @@ mod tests {
         );
         assert_eq!(
             *pins.calls.lock().unwrap(),
-            ["present pin-3 10,20 40x20", "end_sheet pin-3"]
+            ["present pin-3 10,20 40x20 on 2", "end_sheet pin-3"]
         );
         assert!(ends_with_its_last_window(app));
     }
@@ -1864,6 +1895,6 @@ mod tests {
         };
         primary.work_area = Some(work);
         let layout = layout_of(vec![monitor(2, 1728.0, 800.0, 600.0, 1.0), primary]);
-        assert_eq!(primary_area(&layout), Some(work));
+        assert_eq!(primary_monitor(&layout).map(usable_area), Some(work));
     }
 }

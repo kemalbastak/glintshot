@@ -47,6 +47,13 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = [
     "NSResponder",
 ] }
 
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { version = "=0.62.2", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
 [dev-dependencies]
 glintshot-core = { path = "../crates/glintshot-core", features = ["mock"] }
 tempfile = "3.23.0"

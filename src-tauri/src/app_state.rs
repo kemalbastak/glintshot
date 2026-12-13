@@ -266,7 +266,10 @@ pub fn assemble_state(parts: StateParts) -> Result<AppState, SetupError> {
     ));
     let layout = LayoutCell::new(layout);
     let editors = Arc::new(EditorRegistry::new());
-    let pins = Arc::new(PinRegistry::new(Arc::clone(&shots)));
+    let pins = Arc::new(PinRegistry::new(
+        Arc::clone(&shots),
+        services.capturer.desktop_space(),
+    ));
     let drag = Arc::new(DragOut::new(DragOutDeps {
         fs: Arc::clone(&fs),
         dir: paths.drag.clone(),

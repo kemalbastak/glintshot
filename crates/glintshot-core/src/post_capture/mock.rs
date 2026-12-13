@@ -3,6 +3,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use super::{AfterCapture, EditorSaved, PostCaptureDeps, PostCaptureService, SavedSink};
 use crate::app_state::AppStateStore;
+use crate::capture::Capturer;
 use crate::capture::layout_cell::LayoutCell;
 use crate::capture::mock::DriverMocks;
 use crate::clipboard::mock::MockClipboard;
@@ -89,7 +90,10 @@ impl PostCaptureMocks {
         let clipboard = Arc::new(MockClipboard::default());
         let sound = Arc::new(MockSound::default());
         let editors = Arc::new(EditorRegistry::new());
-        let pins = Arc::new(PinRegistry::new(Arc::clone(&driver.shots)));
+        let pins = Arc::new(PinRegistry::new(
+            Arc::clone(&driver.shots),
+            driver.capturer.desktop_space(),
+        ));
         let saved = Arc::new(MockSavedSink::default());
         let drag_source = Arc::new(MockDragSource::default());
         let drag = Arc::new(DragOut::new(DragOutDeps {
