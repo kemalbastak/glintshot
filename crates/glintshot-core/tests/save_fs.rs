@@ -9,7 +9,7 @@ use glintshot_core::clock::LocalDateTime;
 use glintshot_core::filename::FilenameContext;
 use glintshot_core::fs_port::{FileStamp, FsError, FsPort};
 use glintshot_core::image_ops::ImageFormat;
-use glintshot_core::save::{SaveRequest, save_image};
+use glintshot_core::save::{SaveRequest, SaveTarget, save_to};
 
 struct TestFs;
 
@@ -141,17 +141,19 @@ fn traversal_and_symlink_rejected() {
     std::os::unix::fs::symlink(outside.join("victim.png"), shots.join("x.png")).unwrap();
     std::os::unix::fs::symlink(&shots, root.join("link")).unwrap();
 
-    let dotted = tmp.path().join("shots/../shots");
-    let traversal = save_image(&TestFs, &request(&dotted, &fallback, "../outside/x")).unwrap();
+    let save = |folder: &Path, pattern: &str| {
+        let request = request(folder, &fallback, pattern);
+        save_to(&TestFs, &request, &SaveTarget::Configured).unwrap()
+    };
+    let traversal = save(&tmp.path().join("shots/../shots"), "../outside/x");
     assert_eq!(traversal.path().parent(), Some(shots.as_path()));
     assert_eq!(traversal.file_name, "..outsidex.png");
 
-    let app = save_image(&TestFs, &request(&shots, &fallback, "{app}")).unwrap();
+    let app = save(&shots, "{app}");
     assert_eq!(app.path().parent(), Some(shots.as_path()));
     assert_eq!(app.file_name, "....evil.png");
 
-    let link = root.join("link");
-    let symlinked = save_image(&TestFs, &request(&link, &fallback, "x")).unwrap();
+    let symlinked = save(&root.join("link"), "x");
     assert_eq!(symlinked.path(), shots.join("x (2).png"));
     assert!(!symlinked.used_fallback);
 

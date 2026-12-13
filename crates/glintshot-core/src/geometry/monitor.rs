@@ -2,7 +2,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use super::{GeometryError, LogicalPoint, LogicalRect, MonitorId, PhysSize, ScaleFactor};
+use super::{GeometryError, LogicalRect, MonitorId, PhysSize, ScaleFactor};
 
 pub const MAX_MONITORS: usize = 16;
 
@@ -76,13 +76,6 @@ impl MonitorLayout {
         self.index_of(id).map(|i| &self.monitors[i])
     }
 
-    pub fn monitor_at(&self, p: LogicalPoint) -> Option<MonitorId> {
-        self.monitors
-            .iter()
-            .find(|m| contains(m.logical, p))
-            .map(|m| m.id)
-    }
-
     pub fn total_physical_pixels(&self) -> u64 {
         self.monitors
             .iter()
@@ -107,10 +100,6 @@ fn has_zero_size(m: &MonitorInfo) -> bool {
     m.physical.width == 0
         || m.physical.height == 0
         || !(m.logical.width > 0.0 && m.logical.height > 0.0)
-}
-
-fn contains(r: LogicalRect, p: LogicalPoint) -> bool {
-    p.x >= r.x && p.x < r.x + r.width && p.y >= r.y && p.y < r.y + r.height
 }
 
 const ORIGIN_TOLERANCE: f64 = 1.0;

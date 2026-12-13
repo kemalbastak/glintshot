@@ -149,10 +149,6 @@ fn last_component(path: &Path) -> String {
         .unwrap_or_default()
 }
 
-pub fn save_image(fs: &dyn FsPort, req: &SaveRequest<'_>) -> Result<SaveOutcome, SaveError> {
-    save_to(fs, req, &SaveTarget::Configured)
-}
-
 pub fn pattern_stem(pattern: &str, ctx: &FilenameContext<'_>, ext: &str) -> String {
     let reserve = format!(" ({MAX_COLLISION_SUFFIX}).{ext}").chars().count();
     sanitize_stem(&render_pattern(pattern, ctx), reserve)
@@ -316,6 +312,10 @@ mod tests {
         }
     }
 
+    fn save_configured(fs: &MockFs, req: &SaveRequest<'_>) -> Result<SaveOutcome, SaveError> {
+        save_to(fs, req, &SaveTarget::Configured)
+    }
+
     fn names(fs: &MockFs, dir: &str) -> Vec<String> {
         fs.files_in(Path::new(dir))
             .iter()
@@ -327,7 +327,7 @@ mod tests {
     fn saves_rendered_name_into_configured_folder() {
         let fs = MockFs::new();
         fs.add_dir(Path::new("/Users/me/Shots"));
-        let outcome = save_image(
+        let outcome = save_configured(
             &fs,
             &request(Path::new("/Users/me/Shots"), "Glintshot {date} {time}"),
         )
@@ -348,7 +348,7 @@ mod tests {
         let fs = MockFs::new();
         fs.add_file(Path::new("/s/x.png"), b"old");
         fs.add_file(Path::new("/s/x (2).png"), b"old");
-        let outcome = save_image(&fs, &request(Path::new("/s"), "x")).unwrap();
+        let outcome = save_configured(&fs, &request(Path::new("/s"), "x")).unwrap();
         assert_eq!(outcome.file_name, "x (3).png");
         assert_eq!(fs.file(Path::new("/s/x.png")).unwrap(), b"old");
         assert_eq!(fs.file(Path::new("/s/x (2).png")).unwrap(), b"old");
@@ -361,10 +361,10 @@ mod tests {
         for n in 2..MAX_COLLISION_SUFFIX {
             fs.add_file(&PathBuf::from(format!("/s/x ({n}).png")), b"old");
         }
-        let last = save_image(&fs, &request(Path::new("/s"), "x")).unwrap();
+        let last = save_configured(&fs, &request(Path::new("/s"), "x")).unwrap();
         assert_eq!(last.file_name, "x (9999).png");
         assert_eq!(
-            save_image(&fs, &request(Path::new("/s"), "x")).map(|o| o.file_name),
+            save_configured(&fs, &request(Path::new("/s"), "x")).map(|o| o.file_name),
             Err(SaveError::CollisionLimit)
         );
     }
@@ -372,7 +372,7 @@ mod tests {
     #[test]
     fn missing_folder_fallback_notifies_once() {
         let fs = MockFs::new();
-        let outcome = save_image(&fs, &request(Path::new("/Users/me/Gone"), "x")).unwrap();
+        let outcome = save_configured(&fs, &request(Path::new("/Users/me/Gone"), "x")).unwrap();
         assert!(outcome.used_fallback);
         assert_eq!(outcome.folder_display, "Glintshot");
         assert_eq!(names(&fs, DEFAULT), ["x.png"]);
@@ -384,7 +384,7 @@ mod tests {
     #[test]
     fn default_folder_created_without_fallback() {
         let fs = MockFs::new();
-        let outcome = save_image(&fs, &request(Path::new(DEFAULT), "x")).unwrap();
+        let outcome = save_configured(&fs, &request(Path::new(DEFAULT), "x")).unwrap();
         assert!(!outcome.used_fallback);
         assert_eq!(names(&fs, DEFAULT), ["x.png"]);
         assert_eq!(
@@ -398,7 +398,7 @@ mod tests {
         let fs = MockFs::new();
         fs.add_dir(Path::new("/Volumes/ro"));
         fs.set_writable(Path::new("/Volumes/ro"), false);
-        let outcome = save_image(&fs, &request(Path::new("/Volumes/ro"), "x")).unwrap();
+        let outcome = save_configured(&fs, &request(Path::new("/Volumes/ro"), "x")).unwrap();
         assert!(outcome.used_fallback);
         assert!(names(&fs, "/Volumes/ro").is_empty());
         assert_eq!(names(&fs, DEFAULT), ["x.png"]);
@@ -412,7 +412,7 @@ mod tests {
             Path::new(DEFAULT),
             FsError::PermissionDenied,
         );
-        let unavailable = save_image(&fs, &request(Path::new("/Users/me/Gone"), "x"))
+        let unavailable = save_configured(&fs, &request(Path::new("/Users/me/Gone"), "x"))
             .map(|o| o.file_name)
             .unwrap_err();
         assert_eq!(unavailable, SaveError::FolderUnavailable);
@@ -420,14 +420,16 @@ mod tests {
         let full = MockFs::new();
         full.add_dir(Path::new("/s"));
         full.fail(FsOp::WriteNew, Path::new("/s/x.png"), FsError::NoSpace);
-        let write = save_image(&full, &request(Path::new("/s"), "x"))
+        let write = save_configured(&full, &request(Path::new("/s"), "x"))
             .map(|o| o.file_name)
             .unwrap_err();
         assert_eq!(write, SaveError::Write(FsError::NoSpace));
 
         let mut bad = request(Path::new("/s"), "x");
         bad.width = 0;
-        let encode = save_image(&full, &bad).map(|o| o.file_name).unwrap_err();
+        let encode = save_configured(&full, &bad)
+            .map(|o| o.file_name)
+            .unwrap_err();
         assert_eq!(encode, SaveError::Encode(ImageOpsError::ZeroSize));
         assert!(names(&full, "/s").is_empty());
 
@@ -441,11 +443,11 @@ mod tests {
     fn folder_persisted_only_on_success() {
         let fs = MockFs::new();
         fs.add_dir(Path::new("/chosen"));
-        let ok = save_image(&fs, &request(Path::new("/chosen"), "x")).unwrap();
+        let ok = save_configured(&fs, &request(Path::new("/chosen"), "x")).unwrap();
         assert_eq!(ok.folder_to_persist(), Some(Path::new("/chosen")));
 
         fs.set_writable(Path::new("/chosen"), false);
-        let fallback = save_image(&fs, &request(Path::new("/chosen"), "x")).unwrap();
+        let fallback = save_configured(&fs, &request(Path::new("/chosen"), "x")).unwrap();
         assert!(fallback.used_fallback);
         assert_eq!(fallback.folder_to_persist(), None);
     }
@@ -485,7 +487,7 @@ mod tests {
             Path::new("/s/x.png"),
             FsError::PermissionDenied,
         );
-        let outcome = save_image(&fs, &request(Path::new("/s"), "x")).unwrap();
+        let outcome = save_configured(&fs, &request(Path::new("/s"), "x")).unwrap();
         assert_eq!(outcome.saved_file().stamp, UNMATCHABLE_STAMP);
     }
 
@@ -659,7 +661,7 @@ mod tests {
     fn toast_params_folder_name_only() {
         let fs = MockFs::new();
         fs.add_dir(Path::new("/Users/me/Secret Project/Shots"));
-        let outcome = save_image(
+        let outcome = save_configured(
             &fs,
             &request(Path::new("/Users/me/Secret Project/Shots"), "x"),
         )

@@ -1,9 +1,10 @@
 use std::collections::BTreeMap;
 
 use glintshot_core::geometry::{
-    LogicalPoint, LogicalRect, LogicalSize, MonitorId, MonitorInfo, MonitorLayout, PhysPoint,
-    PhysRect, ScaleFactor, TopologyDiff, clamp_rect, expected_physical, overlay_window_frame,
-    place_quick_card, to_logical_point, to_physical_point, topology_diff,
+    DesktopSpace, LogicalPoint, LogicalRect, LogicalSize, MonitorId, MonitorInfo, MonitorLayout,
+    PhysPoint, PhysRect, ScaleFactor, TopologyDiff, clamp_rect, expected_physical,
+    monitor_at_desktop, overlay_window_frame, place_quick_card, to_logical_point,
+    to_physical_point, topology_diff,
 };
 use proptest::prelude::*;
 use serde::Deserialize;
@@ -57,12 +58,16 @@ fn layouts_fixture_a_to_e() {
     );
 }
 
+fn monitor_at(layout: &MonitorLayout, p: LogicalPoint) -> Option<MonitorId> {
+    monitor_at_desktop(layout, p.x, p.y, DesktopSpace::Points)
+}
+
 #[test]
-fn monitor_at_shared_edges_and_gaps() {
+fn monitor_at_desktop_shared_edges_and_gaps() {
     for (name, entry) in fixture().layouts {
         for lookup in &entry.lookups {
             assert_eq!(
-                entry.monitors.monitor_at(lookup.point),
+                monitor_at(&entry.monitors, lookup.point),
                 lookup.monitor,
                 "layout {name} point {:?}",
                 lookup.point
@@ -99,7 +104,7 @@ fn check_roundtrip(layout: &MonitorLayout, index: usize, fx: f64, fy: f64) {
         x: logical.x + m.logical.x,
         y: logical.y + m.logical.y,
     };
-    assert_eq!(layout.monitor_at(on_desktop), Some(m.id), "{phys:?}");
+    assert_eq!(monitor_at(layout, on_desktop), Some(m.id), "{phys:?}");
 }
 
 macro_rules! roundtrip_prop {

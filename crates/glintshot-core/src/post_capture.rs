@@ -725,50 +725,6 @@ impl PostCaptureService {
         })
     }
 
-    pub fn open_recent(&self, id: ShotId) -> Result<QuickCardView, PostCaptureError> {
-        let png = self
-            .deps
-            .recents
-            .read_png(id)
-            .map_err(PostCaptureError::Recents)?;
-        let (rgba, width, height) = decode_png(&png).map_err(PostCaptureError::Encode)?;
-        let monitor = self.card_monitor(None).map_err(PostCaptureError::Ui)?;
-        let entry = self
-            .deps
-            .recents
-            .list()
-            .into_iter()
-            .find(|entry| entry.id == id)
-            .ok_or(PostCaptureError::UnknownShot { id: id.0 })?;
-        let shot = Shot::new(ShotInit {
-            id,
-            width,
-            height,
-            monitor: Some(monitor.id),
-            created_unix_ms: entry.created_unix_ms,
-            source_app: None,
-            source: ShotSource::Recent,
-            scale: entry.scale,
-            place: None,
-            rgba,
-            png,
-        });
-        let shot = self.store(shot, ShotHolder::Card);
-        if let Some(saved) = entry.saved {
-            self.deps.shots.set_saved(id, saved);
-        }
-        self.present_card(&shot, CardStatus::Plain, &monitor)
-            .inspect_err(|_| {
-                self.deps.shots.release(id, ShotHolder::Card);
-                self.toast(
-                    ToastKey::CaptureFailed,
-                    BTreeMap::new(),
-                    None,
-                    Some(monitor.id),
-                );
-            })
-    }
-
     fn stored(&self, id: ShotId) -> Result<Arc<Shot>, PostCaptureError> {
         self.deps
             .shots
@@ -2012,21 +1968,6 @@ mod tests {
     }
 
     #[test]
-    fn open_recent_restores_the_scale_and_the_saved_file() {
-        let rig = rig();
-        let shot = rig.shot_on(1);
-        rig.service.run(&shot, FinishAction::Save, None);
-        rig.service.card_action(shot.id, CardAction::Close).unwrap();
-        assert_eq!(rig.driver.shots.len(), 0);
-
-        rig.service.open_recent(shot.id).unwrap();
-        let reopened = rig.driver.shots.get(shot.id).unwrap();
-        assert_eq!(reopened.scale.to_bits(), 2.0_f64.to_bits());
-        assert!(rig.recent_saved().is_some());
-        assert_eq!(rig.driver.shots.saved(shot.id), rig.recent_saved());
-    }
-
-    #[test]
     fn fallback_toast_once_per_session_per_path() {
         let rig = rig();
         rig.post
@@ -2324,7 +2265,7 @@ mod tests {
             assert!(!rig.driver.shots.is_held_by(shot.id, ShotHolder::Card));
             assert!(rig.driver.shots.get(shot.id).is_some());
 
-            rig.service.open_recent(shot.id).unwrap();
+            assert!(rig.service.run(&shot, FinishAction::Done, None).card_shown);
             let ticks = rig.ticks(shot.id);
             rig.post.drag_source.end(0, DragEnd::Dropped);
             assert_eq!(rig.ticks(shot.id), ticks);
@@ -2347,68 +2288,16 @@ mod tests {
     }
 
     #[test]
-    fn open_recent_decodes_and_shows_a_plain_card_on_the_cursor_monitor() {
+    fn load_recent_rejects_a_corrupt_file() {
         let rig = rig();
-        let shot = rig.shown_card();
-        rig.service.card_action(shot.id, CardAction::Close).unwrap();
-        assert_eq!(rig.driver.shots.len(), 0);
-        rig.driver.ui.set_cursor_monitor(Some(MonitorId(2)));
-
-        let view = rig.service.open_recent(shot.id).unwrap();
-        assert_eq!(
-            view,
-            QuickCardView {
-                shot_id: shot.id,
-                width: 2,
-                height: 1,
-                status: CardStatus::Plain
-            }
-        );
-        assert_eq!(
-            rig.driver.ui.calls().last(),
-            Some(&UiCall::ShowQuickCard {
-                view,
-                monitor: MonitorId(2)
-            })
-        );
-        let reopened = rig.driver.shots.get(shot.id).unwrap();
-        assert_eq!(reopened.source, ShotSource::Recent);
-        assert_eq!(reopened.pixels().unwrap(), &[10; 8][..]);
-        assert_eq!(reopened.created_unix_ms, shot.created_unix_ms);
-        assert!(rig.driver.shots.release(shot.id, ShotHolder::Card));
-    }
-
-    #[test]
-    fn open_recent_rejects_unknown_and_corrupt_files() {
-        let rig = rig();
-        assert_eq!(
-            rig.service.open_recent(ShotId(5)),
-            Err(PostCaptureError::Recents(RecentsError::Unknown { id: 5 }))
-        );
         let shot = rig.shown_card();
         rig.service.card_action(shot.id, CardAction::Close).unwrap();
         let file = std::path::Path::new(mock::RECENTS_DIR).join("1.png");
         rig.post.fs.add_file(&file, b"not a png");
         assert!(matches!(
-            rig.service.open_recent(shot.id),
+            rig.service.load_recent(shot.id),
             Err(PostCaptureError::Encode(_))
         ));
-        assert_eq!(rig.driver.shots.len(), 0);
-    }
-
-    #[test]
-    fn open_recent_show_failure_toasts_and_frees() {
-        let rig = rig();
-        let shot = rig.shown_card();
-        rig.service.card_action(shot.id, CardAction::Close).unwrap();
-        rig.driver.ui.set_fail(UiMethod::ShowQuickCard, true);
-        assert_eq!(
-            rig.service.open_recent(shot.id),
-            Err(PostCaptureError::Ui(UiError::Tauri {
-                operation: "show_quick_card"
-            }))
-        );
-        assert_eq!(rig.toast_keys(), [ToastKey::CaptureFailed]);
         assert_eq!(rig.driver.shots.len(), 0);
     }
 
@@ -2905,6 +2794,7 @@ mod tests {
         assert_eq!(loaded.source, ShotSource::Recent);
         assert_eq!(loaded.pixels().unwrap(), &[10; 8][..]);
         assert_eq!(loaded.scale.to_bits(), 2.0_f64.to_bits());
+        assert_eq!(loaded.created_unix_ms, shot.created_unix_ms);
         assert_eq!(rig.held(shot.id), [false, true, false]);
         assert_eq!(rig.driver.shots.saved(shot.id), rig.recent_saved());
         assert_eq!(rig.driver.ui.count(UiMethod::ShowQuickCard), cards);
