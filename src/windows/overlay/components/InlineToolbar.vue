@@ -1,17 +1,15 @@
 <script setup lang="ts">
-import { computed, useTemplateRef } from 'vue';
 import { useI18n } from 'vue-i18n';
 import Button from '../../../components/Button.vue';
 import IconButton from '../../../components/IconButton.vue';
 import ColorStrokePopover from '../../../annotation-ui/ColorStrokePopover.vue';
-import { placeToolbar, pxStyle } from '../../../annotation-ui/placement';
 import { toolItems } from '../../../annotation-ui/toolbar-items';
 import type { Box, EngineSnapshot, StrokeLevel, ToolId } from '../../../annotation';
 import type { FinishAction } from '../../../ipc/types';
 import { OVERLAY_TOOLS } from '../selection/keyboard';
-import { useElementSize } from '../use-overlay';
+import FloatingPanel from './FloatingPanel.vue';
 
-const props = defineProps<{ selection: Box; monitor: Box; snapshot: EngineSnapshot }>();
+defineProps<{ selection: Box; monitor: Box; snapshot: EngineSnapshot }>();
 
 defineEmits<{
   cancel: [];
@@ -23,18 +21,14 @@ defineEmits<{
 }>();
 
 const { t } = useI18n();
-const root = useTemplateRef<HTMLElement>('root');
-const size = useElementSize(root);
-const position = computed(() => pxStyle(placeToolbar(props.selection, size.value, props.monitor)));
 </script>
 
 <template>
-  <div
-    ref="root"
-    class="toolbar"
+  <FloatingPanel
+    :selection="selection"
+    :monitor="monitor"
     role="toolbar"
     :aria-label="t('overlay.toolbar')"
-    :style="position"
   >
     <IconButton icon="cancel" :label="t('overlay.cancel')" @click="$emit('cancel')" />
     <span class="separator" aria-hidden="true" />
@@ -62,31 +56,17 @@ const position = computed(() => pxStyle(placeToolbar(props.selection, size.value
       @click="$emit('undo')"
     />
     <span class="separator" aria-hidden="true" />
+    <IconButton icon="ocr" :label="t('action.ocrCopy')" @click="$emit('finish', 'ocr')" />
     <IconButton icon="pin" :label="t('action.pin')" @click="$emit('finish', 'pin')" />
     <IconButton icon="save" :label="t('action.save')" @click="$emit('finish', 'save')" />
     <IconButton icon="copy" :label="t('action.copy')" @click="$emit('finish', 'copy')" />
     <Button class="done" variant="primary" @click="$emit('finish', 'done')">
       {{ t('action.done') }}
     </Button>
-  </div>
+  </FloatingPanel>
 </template>
 
 <style scoped>
-.toolbar {
-  position: absolute;
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  inline-size: max-content;
-  padding-block: 6px;
-  padding-inline: 8px;
-  border: 1px solid var(--border-panel);
-  border-radius: var(--r-12);
-  background: var(--surface-panel);
-  box-shadow: var(--shadow-toolbar);
-  color: var(--text-primary);
-}
-
 .separator {
   flex: none;
   inline-size: 1px;

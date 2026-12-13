@@ -553,10 +553,11 @@ mod tests {
         result
     }
 
-    use ShortcutId::{CaptureArea, CaptureFull, CaptureText, CaptureWindow};
+    use ShortcutId::{CaptureArea, CaptureFull, CaptureText, CaptureWindow, OpenRecent};
 
     const AREA: &str = "super+shift+KeyD";
     const AREA_X: &str = "super+shift+KeyX";
+    const TEXT: &str = "alt+shift+Digit5";
 
     #[test]
     fn a_change_takes_the_old_combination_away_before_it_registers_the_new_one() {
@@ -655,7 +656,7 @@ mod tests {
     }
 
     #[test]
-    fn startup_registers_the_four_capture_shortcuts() {
+    fn startup_registers_the_five_capture_shortcuts() {
         let live = live(Platform::MacOs);
         live.shortcuts.flags.hotkey_failed.add(&[CaptureArea]);
         assert_eq!(live.shortcuts.register().registered, CAPTURE_SHORTCUTS);
@@ -668,21 +669,21 @@ mod tests {
     #[test]
     fn failing_captures_are_named_and_warned_about() {
         let live = live(Platform::MacOs);
-        live.probe.inner.set_failing_combos(&["alt+shift+Digit3"]);
+        live.probe.inner.set_failing_combos(&[TEXT]);
         let report = live.shortcuts.register();
         assert_eq!(report.failed.len(), 1);
         assert!(matches!(
             report.failed[0],
             (
-                CaptureFull,
+                CaptureText,
                 HotkeyError::Unavailable {
                     reason: UnavailableReason::RegistrationFailed,
                     ..
                 }
             )
         ));
-        assert_eq!(live.active().len(), 3);
-        assert!(live.shortcuts.flags.hotkey_failed.contains(CaptureFull));
+        assert_eq!(live.active().len(), 4);
+        assert!(live.shortcuts.flags.hotkey_failed.contains(CaptureText));
         assert!(!live.shortcuts.flags.hotkey_failed.contains(CaptureArea));
     }
 
@@ -697,7 +698,7 @@ mod tests {
         registrar.set_fail(None);
         for _ in 0..2 {
             assert_eq!(service.reregister().registered, CAPTURE_SHORTCUTS);
-            assert_eq!(live.active().len(), 4);
+            assert_eq!(live.active().len(), 5);
         }
         assert!(!live.warns());
         assert_eq!(registrar.unregister_calls(), 3);
@@ -721,6 +722,23 @@ mod tests {
         assert_eq!(live.shortcuts.patch(set(CaptureArea, None)), Ok(()));
         assert_eq!(live.stored(CaptureArea), None);
         assert!(!live.active().iter().any(|(id, _)| *id == CaptureArea));
+    }
+
+    #[test]
+    fn the_text_capture_shortcut_is_changed_live_and_reverts_when_it_is_refused() {
+        let live = Live::registered();
+        let changed = live.shortcuts.patch(set(CaptureText, Some("Cmd+Shift+X")));
+        assert_eq!(changed, Ok(()));
+        assert_eq!(
+            live.probe.inner.calls(),
+            [unregister(CaptureText, TEXT), register(CaptureText, AREA_X)]
+        );
+        live.probe.inner.set_failing_combos(&[TEXT]);
+        let refused = live.shortcuts.patch(set(CaptureText, Some("Alt+Shift+5")));
+        assert!(matches!(refused, Err(ShortcutPatchError::Change(_))));
+        assert_eq!(live.stored(CaptureText).as_deref(), Some("Cmd+Shift+X"));
+        assert!(live.active().contains(&(CaptureText, AREA_X.to_owned())));
+        assert!(!live.warns());
     }
 
     #[test]
@@ -814,9 +832,9 @@ mod tests {
     fn a_shortcut_without_a_feature_yet_is_only_stored() {
         let live = Live::registered();
         live.shortcuts
-            .patch(set(CaptureText, Some("Cmd+Shift+X")))
+            .patch(set(OpenRecent, Some("Cmd+Shift+X")))
             .unwrap();
-        assert_eq!(live.stored(CaptureText).as_deref(), Some("Cmd+Shift+X"));
+        assert_eq!(live.stored(OpenRecent).as_deref(), Some("Cmd+Shift+X"));
         assert!(live.probe.inner.calls().is_empty());
     }
 
@@ -958,8 +976,8 @@ mod tests {
     }
 
     #[test]
-    fn reset_registers_four_shortcuts_on_macos_and_one_on_windows() {
-        for (platform, count) in [(Platform::MacOs, 4), (Platform::Windows, 1)] {
+    fn reset_registers_five_shortcuts_on_macos_and_one_on_windows() {
+        for (platform, count) in [(Platform::MacOs, 5), (Platform::Windows, 1)] {
             let live = live(platform);
             live.shortcuts.register();
             live.shortcuts
@@ -992,7 +1010,7 @@ mod tests {
             .patch(SettingsPatch::RestoreShortcuts(Box::new(previous.clone())))
             .unwrap();
         assert!(live.active().contains(&(CaptureArea, AREA_X.to_owned())));
-        assert_eq!(live.active().len(), 4);
+        assert_eq!(live.active().len(), 5);
         assert_eq!(live.shortcuts.settings.get().shortcuts, previous);
     }
 
@@ -1017,7 +1035,7 @@ mod tests {
             Err(SettingsError::Io(FsError::NoSpace).into())
         );
         assert!(live.probe.inner.calls().is_empty());
-        assert_eq!(live.active().len(), 4);
+        assert_eq!(live.active().len(), 5);
     }
 
     #[test]
@@ -1069,7 +1087,7 @@ mod tests {
         assert_eq!(report.registered, CAPTURE_SHORTCUTS);
         assert_eq!(live.stored(CaptureArea).as_deref(), Some("Cmd+Shift+X"));
         assert!(live.active().contains(&(CaptureArea, AREA_X.to_owned())));
-        assert_eq!(live.active().len(), 4);
+        assert_eq!(live.active().len(), 5);
         assert!(live.probe.always_locked());
     }
 

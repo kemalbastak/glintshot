@@ -16,6 +16,7 @@ pub enum MenuItemId {
     CaptureWindow,
     CaptureFull,
     RecaptureLast,
+    CaptureText,
     ClipboardHistory,
     RecentHeader,
     Recent(ShotId),
@@ -142,6 +143,12 @@ pub fn build_menu(
             &shortcuts.recapture_last,
         ),
         (
+            MenuItemId::CaptureText,
+            "tray.captureText",
+            true,
+            &shortcuts.capture_text,
+        ),
+        (
             MenuItemId::ClipboardHistory,
             "tray.clipboardHistory",
             false,
@@ -192,6 +199,7 @@ pub fn menu_action(id: &MenuItemId) -> MenuAction {
         MenuItemId::CaptureWindow => MenuAction::Trigger(CaptureMode::Window),
         MenuItemId::CaptureFull => MenuAction::Trigger(CaptureMode::Full),
         MenuItemId::RecaptureLast => MenuAction::Trigger(CaptureMode::Recapture),
+        MenuItemId::CaptureText => MenuAction::Trigger(CaptureMode::Text),
         MenuItemId::WarnShortcuts => MenuAction::OpenSettings {
             tab: SettingsTab::Shortcuts,
         },
@@ -231,6 +239,7 @@ pub fn menu_id_string(id: &MenuItemId) -> String {
         MenuItemId::CaptureWindow => "capture-window",
         MenuItemId::CaptureFull => "capture-full",
         MenuItemId::RecaptureLast => "recapture-last",
+        MenuItemId::CaptureText => "capture-text",
         MenuItemId::ClipboardHistory => "clipboard-history",
         MenuItemId::RecentHeader => "recent-header",
         MenuItemId::ShowAll => "show-all",
@@ -249,6 +258,7 @@ pub fn parse_menu_id(s: &str) -> Option<MenuItemId> {
         "capture-window" => MenuItemId::CaptureWindow,
         "capture-full" => MenuItemId::CaptureFull,
         "recapture-last" => MenuItemId::RecaptureLast,
+        "capture-text" => MenuItemId::CaptureText,
         "clipboard-history" => MenuItemId::ClipboardHistory,
         "recent-header" => MenuItemId::RecentHeader,
         "show-all" => MenuItemId::ShowAll,
@@ -369,6 +379,7 @@ mod tests {
                     true,
                     Some("Alt+Shift+4")
                 ),
+                item(CaptureText, "Capture text", true, Some("Alt+Shift+5")),
                 item(
                     ClipboardHistory,
                     "Clipboard history",
@@ -406,6 +417,7 @@ mod tests {
             MenuItemId::CaptureWindow,
             MenuItemId::CaptureFull,
             MenuItemId::RecaptureLast,
+            MenuItemId::CaptureText,
         ] {
             assert_eq!(accel(id), Some(None), "{id:?}");
         }
@@ -435,6 +447,7 @@ mod tests {
                     (CaptureWindow, true),
                     (CaptureFull, true),
                     (RecaptureLast, true),
+                    (CaptureText, true),
                     (ClipboardHistory, false),
                     (ShowAll, false),
                     (Settings, true),
@@ -509,7 +522,7 @@ mod tests {
         for language in ["en", "tr"] {
             let t = translator(&LanguagePref::Tag(language.to_owned()));
             let all = labels(&build_menu(&everything, &t, &shortcuts(), NOW));
-            assert_eq!(all.len(), 15, "{language}");
+            assert_eq!(all.len(), 16, "{language}");
             for label in all {
                 assert!(!label.is_empty());
                 assert!(
@@ -542,6 +555,7 @@ mod tests {
                 "Pencere yakala",
                 "Tam ekran yakala",
                 "Son alanı tekrar yakala",
+                "Metni yakala",
                 "Pano geçmişi",
                 "Son çekimler",
                 "Ekran görüntüsü · az önce",
@@ -569,6 +583,7 @@ mod tests {
                 Some(CaptureWindow),
                 Some(CaptureFull),
                 Some(RecaptureLast),
+                Some(CaptureText),
                 Some(ClipboardHistory),
                 None,
                 Some(Settings),
@@ -610,6 +625,7 @@ mod tests {
             (CaptureWindow, MenuAction::Trigger(CaptureMode::Window)),
             (CaptureFull, MenuAction::Trigger(CaptureMode::Full)),
             (RecaptureLast, MenuAction::Trigger(CaptureMode::Recapture)),
+            (CaptureText, MenuAction::Trigger(CaptureMode::Text)),
             (ClipboardHistory, MenuAction::None),
             (RecentHeader, MenuAction::None),
             (Recent(ShotId(7)), MenuAction::OpenRecent(ShotId(7))),
@@ -665,6 +681,7 @@ mod tests {
             (CaptureWindow, "capture-window"),
             (CaptureFull, "capture-full"),
             (RecaptureLast, "recapture-last"),
+            (CaptureText, "capture-text"),
             (ClipboardHistory, "clipboard-history"),
             (RecentHeader, "recent-header"),
             (Recent(ShotId(42)), "recent-42"),

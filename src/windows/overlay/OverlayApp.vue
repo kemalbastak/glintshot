@@ -6,8 +6,10 @@ import ErrorBanner from './components/ErrorBanner.vue';
 import HintPill from './components/HintPill.vue';
 import InlineToolbar from './components/InlineToolbar.vue';
 import Loupe from './components/Loupe.vue';
+import ReadingPill from './components/ReadingPill.vue';
 import SelectionChrome from './components/SelectionChrome.vue';
 import SizeLabel from './components/SizeLabel.vue';
+import TextToolbar from './components/TextToolbar.vue';
 import WindowHighlight from './components/WindowHighlight.vue';
 import type { OverlaySession } from './session';
 import { useOverlay } from './use-overlay';
@@ -15,9 +17,18 @@ import { useOverlay } from './use-overlay';
 const props = defineProps<{ session: OverlaySession }>();
 
 const stage = useTemplateRef<HTMLElement>('stage');
-const { capture, snapshot, selection, pointer, error, mode, hoveredWindow, phase } = useOverlay(
-  props.session,
-);
+const {
+  capture,
+  snapshot,
+  selection,
+  pointer,
+  error,
+  mode,
+  intent,
+  reading,
+  hoveredWindow,
+  phase,
+} = useOverlay(props.session);
 
 function toCss(rect: Box | null): Box | null {
   const scale = capture.value?.scale;
@@ -31,6 +42,9 @@ function toCss(rect: Box | null): Box | null {
 }
 
 const cssRect = computed(() => toCss(selection.value.rect));
+const toolbarRect = computed(() =>
+  phase.value === 'selected' && !reading.value ? cssRect.value : null,
+);
 const highlight = computed(() => toCss(hoveredWindow.value));
 
 function keepFocus(event: MouseEvent): void {
@@ -84,10 +98,29 @@ onBeforeUnmount(() => {
         :monitor="capture.monitor"
         :source="capture.source"
       />
-      <HintPill :phase="phase" :platform="capture.platform" :mode="mode" />
-      <InlineToolbar
-        v-if="cssRect && phase === 'selected'"
+      <HintPill
+        v-if="!reading"
+        :phase="phase"
+        :platform="capture.platform"
+        :mode="mode"
+        :intent="intent"
+      />
+      <ReadingPill
+        v-if="cssRect && reading === 'here'"
         :selection="cssRect"
+        :monitor="capture.monitor"
+        @cancel="session.cancel()"
+      />
+      <TextToolbar
+        v-else-if="toolbarRect && intent === 'text'"
+        :selection="toolbarRect"
+        :monitor="capture.monitor"
+        @cancel="session.cancel()"
+        @finish="session.finish($event)"
+      />
+      <InlineToolbar
+        v-else-if="toolbarRect"
+        :selection="toolbarRect"
         :monitor="capture.monitor"
         :snapshot="snapshot"
         @cancel="session.cancel()"

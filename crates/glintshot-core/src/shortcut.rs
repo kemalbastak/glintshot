@@ -327,11 +327,12 @@ pub trait ShortcutRegistrar: Send + Sync {
     fn unregister_all(&self) -> Result<(), HotkeyError>;
 }
 
-pub const CAPTURE_SHORTCUTS: [ShortcutId; 4] = [
+pub const CAPTURE_SHORTCUTS: [ShortcutId; 5] = [
     ShortcutId::CaptureArea,
     ShortcutId::CaptureWindow,
     ShortcutId::CaptureFull,
     ShortcutId::RecaptureLast,
+    ShortcutId::CaptureText,
 ];
 
 pub fn is_registered_now(id: ShortcutId) -> bool {
@@ -344,10 +345,8 @@ pub fn capture_mode(id: ShortcutId) -> Option<CaptureMode> {
         ShortcutId::CaptureWindow => Some(CaptureMode::Window),
         ShortcutId::CaptureFull => Some(CaptureMode::Full),
         ShortcutId::RecaptureLast => Some(CaptureMode::Recapture),
-        ShortcutId::CaptureText
-        | ShortcutId::ClipboardHistory
-        | ShortcutId::OpenRecent
-        | ShortcutId::PasteNextQueued => None,
+        ShortcutId::CaptureText => Some(CaptureMode::Text),
+        ShortcutId::ClipboardHistory | ShortcutId::OpenRecent | ShortcutId::PasteNextQueued => None,
     }
 }
 
@@ -603,7 +602,7 @@ mod tests {
             (CaptureWindow, Some(CaptureMode::Window)),
             (CaptureFull, Some(CaptureMode::Full)),
             (RecaptureLast, Some(CaptureMode::Recapture)),
-            (CaptureText, None),
+            (CaptureText, Some(CaptureMode::Text)),
             (ClipboardHistory, None),
             (OpenRecent, None),
             (PasteNextQueued, None),
@@ -640,6 +639,7 @@ mod tests {
             (ShortcutId::CaptureWindow, "Alt+Shift+2"),
             (ShortcutId::CaptureFull, "Alt+Shift+3"),
             (ShortcutId::RecaptureLast, "Alt+Shift+4"),
+            (ShortcutId::CaptureText, "Alt+Shift+5"),
         ];
         let windows = [(ShortcutId::CaptureArea, "Ctrl+Shift+D")];
         for (platform, expected) in [
@@ -660,8 +660,8 @@ mod tests {
     }
 
     #[test]
-    fn one_failing_shortcut_leaves_the_other_three_registered() {
-        let reg = MockRegistrar::failing_only(&[ShortcutId::CaptureFull]);
+    fn one_failing_shortcut_leaves_the_other_four_registered() {
+        let reg = MockRegistrar::failing_only(&[ShortcutId::CaptureText]);
         let report = register_captures(&reg, &shortcuts(), Platform::MacOs);
         assert!(report.any_failed());
         assert_eq!(
@@ -669,20 +669,21 @@ mod tests {
             [
                 ShortcutId::CaptureArea,
                 ShortcutId::CaptureWindow,
+                ShortcutId::CaptureFull,
                 ShortcutId::RecaptureLast
             ]
         );
         assert_eq!(
             report.failed,
             [(
-                ShortcutId::CaptureFull,
+                ShortcutId::CaptureText,
                 HotkeyError::Unavailable {
-                    shortcut: "alt+shift+Digit3".to_owned(),
+                    shortcut: "alt+shift+Digit5".to_owned(),
                     reason: UnavailableReason::RegistrationFailed,
                 }
             )]
         );
-        assert_eq!(reg.registered().len(), 3);
+        assert_eq!(reg.registered().len(), 4);
     }
 
     #[test]
@@ -709,7 +710,7 @@ mod tests {
             )]
         );
         assert_eq!(report.registered, CAPTURE_SHORTCUTS[1..]);
-        assert_eq!(reg.registered().len(), 3);
+        assert_eq!(reg.registered().len(), 4);
     }
 
     #[test]

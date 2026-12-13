@@ -62,7 +62,7 @@ describe('overlay keyboard path', () => {
     const reached: string[] = [];
     const withoutRing: string[] = [];
     const tooSmall: string[] = [];
-    for (let step = 0; step < 17; step += 1) {
+    for (let step = 0; step < 18; step += 1) {
       await userEvent.tab();
       reached.push(focusedName());
       const focused = document.activeElement as Element;
@@ -75,6 +75,7 @@ describe('overlay keyboard path', () => {
       'Cancel',
       ...TOOL_NAMES,
       'Color and stroke',
+      'Copy text',
       'Pin',
       'Save',
       'Copy',
@@ -97,7 +98,7 @@ describe('overlay keyboard path', () => {
     }
     expect(reached).toEqual(names);
     await userEvent.tab();
-    expect(focusedName()).toBe('Pin');
+    expect(focusedName()).toBe('Copy text');
     expect(document.querySelector('.panel')).toBeNull();
     expect(session.view.selection.rect).not.toBeNull();
   });
@@ -120,6 +121,35 @@ describe('overlay keyboard path', () => {
     expect(session.view.selection.rect).toBeNull();
     await userEvent.keyboard('{Escape}');
     await expect.poll(() => bridge.cancel.mock.calls).toEqual([[4]]);
+  });
+
+  it('copies text and stops the reading with the keyboard alone', async () => {
+    const unusable = (): string[] => {
+      const { width, height } = document.activeElement?.getBoundingClientRect() ?? new DOMRect();
+      const { outlineStyle, outlineWidth } = getComputedStyle(document.activeElement as Element);
+      const usable =
+        width >= 36 && height >= 36 && `${outlineStyle} ${outlineWidth}` === 'solid 2px';
+      return usable ? [] : [focusedName()];
+    };
+    session.end();
+    await session.begin(beginEvent({ captureId: 5, intent: 'text' }));
+    session.pointerDown(at(20, 20));
+    session.pointerUp(at(50, 40));
+    await expect.poll(() => document.querySelectorAll('[role="toolbar"] button').length).toBe(2);
+    bridge.finish.mockReturnValue(new Promise(() => undefined));
+    await tabTo('Cancel');
+    expect(unusable()).toEqual([]);
+    await tabTo('Copy text');
+    expect(unusable()).toEqual([]);
+    await userEvent.keyboard('{Enter}');
+    await expect.poll(() => bridge.finish.mock.calls.map(([meta]) => meta.action)).toEqual(['ocr']);
+    session.captureReading({ captureId: 5 });
+    await expect.poll(() => document.querySelector('[role="status"]')).not.toBeNull();
+    await tabTo('Esc: cancel');
+    expect(unusable()).toEqual([]);
+    (document.activeElement as HTMLElement).blur();
+    await userEvent.keyboard('{Escape}');
+    await expect.poll(() => bridge.cancel.mock.calls).toEqual([[5]]);
   });
 
   it('keeps the typed text when Tab leaves the text field', async () => {

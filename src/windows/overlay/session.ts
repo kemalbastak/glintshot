@@ -58,6 +58,8 @@ import { frameUrl } from '../../ipc/frame-url';
 import type {
   CaptureBeginEvent,
   CaptureEndEvent,
+  CaptureIntent,
+  CaptureReadingEvent,
   FinishAction,
   FinishMetaView,
   FinishOutcomeView,
@@ -87,6 +89,8 @@ export interface OverlayCapture {
   source: CanvasImageSource;
 }
 
+export type ReadingPlace = 'here' | 'elsewhere';
+
 export interface OverlayView {
   capture: OverlayCapture | null;
   snapshot: EngineSnapshot;
@@ -94,6 +98,8 @@ export interface OverlayView {
   pointer: Pt | null;
   error: GlintError | null;
   mode: OverlayMode;
+  intent: CaptureIntent;
+  reading: ReadingPlace | null;
   hoveredWindow: Box | null;
 }
 
@@ -123,6 +129,8 @@ export const idleView: Readonly<OverlayView> = {
   pointer: null,
   error: null,
   mode: 'area',
+  intent: 'capture',
+  reading: null,
   hoveredWindow: null,
 };
 
@@ -147,7 +155,8 @@ interface Run {
   pickedWindow: Box | null;
   ownsSelection: boolean;
   inserting: boolean;
-  finish: 'open' | 'exporting' | 'sent';
+  finish: 'open' | 'exporting' | 'sent' | 'reading';
+  readRect: Box | null;
   cancelling: boolean;
   remembered: ToolStateView;
 }
@@ -169,6 +178,14 @@ function sameBox(a: Box, b: Box): boolean {
   return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
 }
 
+function selectedSel(rect: Box): SelState {
+  return { ...initialSel, phase: 'selected', rect };
+}
+
+function isInactive(error: unknown): boolean {
+  return toGlintError(error).code === 'capture-inactive';
+}
+
 function roundPt(p: Pt): Pt {
   return { x: Math.round(p.x), y: Math.round(p.y) };
 }
@@ -187,6 +204,7 @@ export class OverlaySession {
   private readonly listeners = new Set<(view: OverlayView) => void>();
   private current: OverlayView = idleView;
   private run: Run | null = null;
+  private readCaptureId: number | null = null;
 
   constructor(root: HTMLElement, bridge: OverlayBridge, textLabel: () => string) {
     this.root = root;
@@ -206,6 +224,7 @@ export class OverlaySession {
   }
 
   async begin(event: CaptureBeginEvent): Promise<void> {
+    if (event.captureId === this.readCaptureId) return;
     this.end();
     const run = this.open(event);
     this.run = run;
@@ -238,10 +257,24 @@ export class OverlaySession {
     if (this.run?.event.captureId === event.captureId) this.end();
   }
 
+  captureReading({ captureId }: CaptureReadingEvent): void {
+    this.readCaptureId = captureId;
+    const run = this.run;
+    if (!run || run.event.captureId !== captureId || run.finish === 'reading') return;
+    this.pointerCancel();
+    run.engine.cancelText();
+    run.finish = 'reading';
+    run.cursor = null;
+    this.root.style.cursor = 'default';
+    const { readRect } = run;
+    this.setSelection(readRect ? selectedSel(readRect) : clearSel());
+    this.update({ reading: readRect ? 'here' : 'elsewhere' });
+  }
+
   selectionClaimed(event: SelectionClaimedEvent): void {
     const run = this.run;
     if (!run || run.event.captureId !== event.captureId) return;
-    if (run.event.monitor.id === event.monitorId) return;
+    if (run.event.monitor.id === event.monitorId || run.finish === 'reading') return;
     run.ownsSelection = false;
     run.drag = 'none';
     run.cursor = null;
@@ -312,13 +345,14 @@ export class OverlaySession {
         offscreenStage,
       );
     } catch (error) {
-      run.finish = 'open';
+      if (run.finish === 'exporting') run.finish = 'open';
       this.showError(run, error);
       return;
     }
     const exportMs = performance.now() - started;
-    if (this.run !== run) return;
+    if (this.run !== run || run.finish !== 'exporting') return;
     run.finish = 'sent';
+    if (action === 'ocr') run.readRect = rect;
     try {
       const { data, width, height } = exported;
       const { captureId, monitor } = run.event;
@@ -329,7 +363,8 @@ export class OverlaySession {
       );
       if (this.run === run) this.end();
     } catch (error) {
-      this.showError(run, error);
+      if (isInactive(error)) this.bridge.report(toGlintError(error));
+      else this.showError(run, error);
     }
   }
 
@@ -342,6 +377,7 @@ export class OverlaySession {
     } catch (error) {
       run.ownsSelection = false;
       this.bridge.report(toGlintError(error));
+      if (isInactive(error)) this.captureReading(run.event);
     }
   }
 
@@ -449,6 +485,12 @@ export class OverlaySession {
       return;
     }
     if (activatesButton(event)) return;
+    if (run.finish === 'reading') {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      void this.cancel();
+      return;
+    }
     const action = overlayKey(event, {
       rect: this.current.selection.rect,
       bounds: run.bounds,
@@ -458,6 +500,7 @@ export class OverlaySession {
       platform,
       scale: monitor.scale,
       mode: this.current.mode,
+      intent: run.event.intent,
     });
     if (action.kind === 'none') return;
     event.preventDefault();
@@ -506,10 +549,11 @@ export class OverlaySession {
     const assets = new AssetStore();
     const bounds = { x: 0, y: 0, width: frame.width, height: frame.height };
     const { tool, color, stroke, fontSizePt, mosaicIntensity } = tools;
+    const { intent, mode } = event;
     const engine = new AnnotationEngine({
       scale: monitor.scale,
       bounds,
-      tool,
+      tool: intent === 'text' ? null : tool,
       style: { color, stroke, fontSizePt, mosaicIntensity },
       assets,
     });
@@ -536,13 +580,14 @@ export class OverlaySession {
       ownsSelection: false,
       inserting: false,
       finish: 'open',
+      readRect: null,
       cancelling: false,
       remembered: { tool, color, stroke },
     };
     engine.setTextFlush(() => text.commit());
     engine.subscribe((snapshot, doc, preview) => this.onEngine(run, snapshot, doc, preview));
     this.root.style.cursor = 'crosshair';
-    this.update({ ...idleView, snapshot: engine.snapshot, mode: event.mode });
+    this.update({ ...idleView, snapshot: engine.snapshot, mode, intent });
     return run;
   }
 
@@ -634,9 +679,9 @@ export class OverlaySession {
     } else if (action.kind === 'toggle-mode') {
       this.setMode(run, this.current.mode === 'window' ? 'area' : 'window');
     } else if (action.kind === 'rect') {
-      this.setSelection({ ...initialSel, phase: 'selected', rect: action.rect });
+      this.setSelection(selectedSel(action.rect));
     } else if (action.kind === 'confirm') {
-      void this.finish('done');
+      void this.finish(run.event.intent === 'text' ? 'ocr' : 'done');
     } else if (action.kind === 'copy') {
       void this.finish('copy');
     } else if (action.kind === 'undo') {
@@ -652,7 +697,9 @@ export class OverlaySession {
   }
 
   private interactive(): Run | null {
-    return this.run?.frame && this.run.finish !== 'exporting' ? this.run : null;
+    const run = this.run;
+    const blocked = run?.finish === 'exporting' || run?.finish === 'reading';
+    return run?.frame && !blocked ? run : null;
   }
 
   private activeTool(): ToolId | null {
@@ -708,7 +755,7 @@ export class OverlaySession {
 
   private restoreStart(): void {
     const { start } = this.current.selection;
-    this.setSelection(start ? { ...initialSel, phase: 'selected', rect: start } : clearSel());
+    this.setSelection(start ? selectedSel(start) : clearSel());
   }
 
   private keepStartOrCancel(): void {
@@ -724,7 +771,7 @@ export class OverlaySession {
       return;
     }
     run.pickedWindow = boxOf(picked);
-    this.setSelection({ ...initialSel, phase: 'selected', rect: run.pickedWindow });
+    this.setSelection(selectedSel(run.pickedWindow));
   }
 
   private dismissInsertProblem(): void {
@@ -756,6 +803,7 @@ export async function connectOverlayEvents(
     onEvent('capture:begin', (event) => {
       if (event.monitor.id === monitorId) void session.begin(event);
     }),
+    onEvent('capture:reading', (event) => session.captureReading(event)),
     onEvent('capture:end', (event) => session.captureEnded(event)),
     onEvent('overlay:selection-claimed', (event) => session.selectionClaimed(event)),
     onEvent('tools:changed', (tools) => session.toolsChanged(tools)),

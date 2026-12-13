@@ -31,7 +31,6 @@ const TOOL_LABELS = {
 } as const satisfies Record<ToolShortcutName, string>;
 
 const AVAILABLE_FROM: Partial<Record<ShortcutName, string>> = {
-  captureText: '0.3',
   clipboardHistory: '0.4',
   pasteNextQueued: '0.4',
 };

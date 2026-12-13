@@ -12,8 +12,8 @@ import type { Box, EngineSnapshot, Pt } from '../../annotation';
 import type { Size } from '../../annotation-ui/placement';
 import type { SelState } from '../../annotation-ui/selection-machine';
 import type { GlintError } from '../../ipc/errors';
-import type { OverlayMode } from '../../ipc/types';
-import type { OverlayCapture, OverlaySession } from './session';
+import type { CaptureIntent, OverlayMode } from '../../ipc/types';
+import type { OverlayCapture, OverlaySession, ReadingPlace } from './session';
 
 export type OverlayPhase = 'selecting' | 'selected';
 
@@ -24,6 +24,8 @@ export interface OverlayBindings {
   pointer: ShallowRef<Pt | null>;
   error: ShallowRef<GlintError | null>;
   mode: ShallowRef<OverlayMode>;
+  intent: ShallowRef<CaptureIntent>;
+  reading: ShallowRef<ReadingPlace | null>;
   hoveredWindow: ShallowRef<Box | null>;
   phase: ComputedRef<OverlayPhase>;
 }
@@ -36,6 +38,8 @@ export function useOverlay(session: OverlaySession): OverlayBindings {
   const pointer = shallowRef(view.pointer);
   const error = shallowRef(view.error);
   const mode = shallowRef(view.mode);
+  const intent = shallowRef(view.intent);
+  const reading = shallowRef(view.reading);
   const hoveredWindow = shallowRef(view.hoveredWindow);
   const unsubscribe = session.subscribe((next) => {
     capture.value = next.capture;
@@ -44,6 +48,8 @@ export function useOverlay(session: OverlaySession): OverlayBindings {
     pointer.value = next.pointer;
     error.value = next.error;
     mode.value = next.mode;
+    intent.value = next.intent;
+    reading.value = next.reading;
     hoveredWindow.value = next.hoveredWindow;
   });
   onScopeDispose(unsubscribe);
@@ -51,7 +57,18 @@ export function useOverlay(session: OverlaySession): OverlayBindings {
     const { phase: current } = selection.value;
     return current === 'idle' || current === 'creating' ? 'selecting' : 'selected';
   });
-  return { capture, snapshot, selection, pointer, error, mode, hoveredWindow, phase };
+  return {
+    capture,
+    snapshot,
+    selection,
+    pointer,
+    error,
+    mode,
+    intent,
+    reading,
+    hoveredWindow,
+    phase,
+  };
 }
 
 export function useElementSize(element: Readonly<Ref<HTMLElement | null>>): ShallowRef<Size> {

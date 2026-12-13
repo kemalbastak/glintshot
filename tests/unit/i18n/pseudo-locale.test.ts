@@ -11,6 +11,8 @@ import { useSettingsStore } from '../../../src/stores/settings';
 import EditorApp from '../../../src/windows/editor/EditorApp.vue';
 import HintPill from '../../../src/windows/overlay/components/HintPill.vue';
 import InlineToolbar from '../../../src/windows/overlay/components/InlineToolbar.vue';
+import ReadingPill from '../../../src/windows/overlay/components/ReadingPill.vue';
+import TextToolbar from '../../../src/windows/overlay/components/TextToolbar.vue';
 import { idleView } from '../../../src/windows/overlay/session';
 import PinApp from '../../../src/windows/pin/PinApp.vue';
 import { providePlatform } from '../../../src/windows/platform';
@@ -157,11 +159,14 @@ describe('pseudo-locale-40pct-no-clip', () => {
     }
   });
 
-  it.each(['area', 'window'])('overlay hint pill in %s mode', (mode) => {
-    const props = { phase: 'selecting', platform: 'macos', mode };
-    const host = mountInBrowser(HintPill, props, [pseudoI18n()]);
+  it.each([
+    ['area', { phase: 'selecting', mode: 'area', intent: 'capture' }, 'Spaceéé'],
+    ['window', { phase: 'selecting', mode: 'window', intent: 'capture' }, 'Spaceéé'],
+    ['text', { phase: 'selected', mode: 'area', intent: 'text' }, 'copyéé'],
+  ])('overlay hint pill in %s mode', (_name, state, text) => {
+    const host = mountInBrowser(HintPill, { platform: 'macos', ...state }, [pseudoI18n()]);
     const pill = host.firstElementChild as Element;
-    expect(pill.textContent).toContain('Spaceéé');
+    expect(pill.textContent).toContain(text);
     expect(clipped(pill)).toEqual([]);
     const { left, right } = pill.getBoundingClientRect();
     expect(left).toBeGreaterThanOrEqual(0);
@@ -180,6 +185,22 @@ describe('pseudo-locale-40pct-no-clip', () => {
     );
     expect(host.textContent).toContain('Doneéé');
     expect(clipped(host.firstElementChild as Element)).toEqual([]);
+  });
+
+  it.each([
+    ['text toolbar', TextToolbar, 'Copyéé'],
+    ['reading pill', ReadingPill, 'Readingéé'],
+  ])('overlay %s', (_name, component, text) => {
+    const selection = { x: 700, y: 500, width: 20, height: 60 };
+    const monitor = { x: 0, y: 0, ...SETTINGS_WINDOW };
+    const host = mountInBrowser(component, { selection, monitor }, [pseudoI18n()]);
+    const panel = host.firstElementChild as Element;
+    expect(panel.textContent).toContain(text);
+    expect(clipped(panel)).toEqual([]);
+    for (const button of panel.querySelectorAll('button')) {
+      const { width, height } = button.getBoundingClientRect();
+      expect(Math.min(width, height)).toBeGreaterThanOrEqual(36);
+    }
   });
 
   it('pin that cannot show its image', async () => {

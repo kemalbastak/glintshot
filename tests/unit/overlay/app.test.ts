@@ -8,6 +8,7 @@ import { GlintError } from '../../../src/ipc/errors';
 import OverlayApp from '../../../src/windows/overlay/OverlayApp.vue';
 import Loupe from '../../../src/windows/overlay/components/Loupe.vue';
 import { connectOverlayEvents } from '../../../src/windows/overlay/session';
+import { accessibleName } from '../../setup/a11y';
 import { installKonvaStub, stubCanvas } from '../../setup/konva-stub';
 import { beginEvent, makeSession, stubFrames } from '../../setup/overlay';
 
@@ -193,7 +194,54 @@ describe('OverlayApp', () => {
     expect(stop).toHaveBeenCalledTimes(1);
   });
 
-  it('drives the session from the three capture events', async () => {
+  it('copies the text of the selection from the toolbar of a normal capture', async () => {
+    const { bridge, wrapper, select } = await overlay();
+    await select();
+    await wrapper.get('[aria-label="Copy text"]').trigger('click');
+    await vi.waitFor(() => expect(bridge.finish).toHaveBeenCalledTimes(1));
+    const [meta, rgba] = bridge.finish.mock.calls[0] ?? [];
+    expect(meta).toMatchObject({ action: 'ocr', width: 100, height: 60 });
+    expect(rgba).toHaveLength(100 * 60 * 4);
+  });
+
+  it('offers only Cancel and Copy text in a text capture', async () => {
+    const { bridge, wrapper, select } = await overlay(beginEvent({ intent: 'text' }));
+    await select();
+    const buttons = wrapper.findAll('button');
+    expect(buttons.map((button) => accessibleName(button.element))).toEqual([
+      'Cancel',
+      'Copy text',
+    ]);
+    expect(wrapper.findAll('[data-segment]').map((segment) => segment.text())).toEqual([
+      'Entercopy text',
+      'Esccancel',
+    ]);
+    await buttons[0]?.trigger('click');
+    expect(bridge.cancel).toHaveBeenCalledExactlyOnceWith(4);
+  });
+
+  it('shows what is being read on the page of the selection only', async () => {
+    const here = await overlay(beginEvent({ intent: 'text' }));
+    const monitor = { ...beginEvent().monitor, id: 2 };
+    const elsewhere = await overlay(beginEvent({ intent: 'text', monitor }));
+    await here.select();
+    here.bridge.finish.mockReturnValue(new Promise(() => undefined));
+    await here.wrapper.get('.copy-text').trigger('click');
+    await vi.waitFor(() => expect(here.bridge.finish).toHaveBeenCalledTimes(1));
+    for (const { session } of [here, elsewhere]) session.captureReading({ captureId: 4 });
+    await here.wrapper.vm.$nextTick();
+    const status = here.wrapper.get('[role="status"]');
+    expect(status.text()).toContain('Reading text …');
+    expect(elsewhere.wrapper.find('[role="status"]').exists()).toBe(false);
+    for (const { wrapper } of [here, elsewhere]) {
+      expect(wrapper.find('[role="toolbar"]').exists()).toBe(false);
+      expect(wrapper.find('[data-segment]').exists()).toBe(false);
+    }
+    await status.get('button').trigger('click');
+    expect(here.bridge.cancel).toHaveBeenCalledExactlyOnceWith(4);
+  });
+
+  it('drives the session from the four capture events', async () => {
     const { session, bridge } = makeSession();
     const stop = await connectOverlayEvents(session, 1);
     await emit('capture:begin', beginEvent({ captureId: 8 }));
@@ -204,6 +252,8 @@ describe('OverlayApp', () => {
     expect(session.view.selection.phase).toBe('creating');
     await emit('overlay:selection-claimed', { captureId: 8, monitorId: 2 });
     expect(session.view.selection.phase).toBe('idle');
+    await emit('capture:reading', { captureId: 8 });
+    expect(session.view.reading).toBe('elsewhere');
     await emit('capture:end', { captureId: 8, reason: 'cancelled' });
     expect(session.view.capture).toBeNull();
     stop();

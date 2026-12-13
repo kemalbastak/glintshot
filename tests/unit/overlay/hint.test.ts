@@ -1,7 +1,7 @@
 import { mount } from '@vue/test-utils';
 import { describe, expect, it } from 'vitest';
 import { createAppI18n } from '../../../src/i18n';
-import type { OverlayMode, Platform } from '../../../src/ipc/types';
+import type { CaptureIntent, OverlayMode, Platform } from '../../../src/ipc/types';
 import en from '../../../src/locales/en.json';
 import tr from '../../../src/locales/tr.json';
 import HintPill from '../../../src/windows/overlay/components/HintPill.vue';
@@ -13,9 +13,10 @@ function segments(
   platform: Platform,
   i18n = createAppI18n('en'),
   mode: OverlayMode = 'area',
+  intent: CaptureIntent = 'capture',
 ) {
   const wrapper = mount(HintPill, {
-    props: { phase, platform, mode },
+    props: { phase, platform, mode, intent },
     global: { plugins: [i18n] },
   });
   return wrapper
@@ -51,6 +52,20 @@ describe('hint pill', () => {
       'Ctrl+C',
       'Esc',
     ]);
+  });
+
+  it('offers only copying the text and cancelling once a text capture has a selection', () => {
+    const shown = (locale: 'en' | 'tr', phase: Phase) =>
+      segments(phase, 'macos', createAppI18n(locale), 'area', 'text');
+    expect(shown('en', 'selected')).toEqual([
+      ['Enter', 'copy text'],
+      ['Esc', 'cancel'],
+    ]);
+    expect(shown('tr', 'selected')).toEqual([
+      ['Enter', 'metni kopyala'],
+      ['Esc', 'iptal'],
+    ]);
+    expect(shown('en', 'selecting')).toEqual(segments('selecting', 'macos'));
   });
 
   it('takes every key name from the catalog', () => {

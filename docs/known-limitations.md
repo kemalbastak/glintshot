@@ -83,13 +83,6 @@ paste, cut, select all and undo work in text fields. While the Dock icon is visi
 Settings or the welcome window is open, the macOS menu bar shows `Glintshot` and `Edit`. Pins alone show
 no Dock icon.
 
-### L-OCR-ROW — The Shortcuts tab shows a row for text capture that does nothing
-
-Target: v0.3
-
-The row for capturing text is shown so that the layout will not change later. No shortcut is registered
-for it, and there is no text capture in 0.2.
-
 ### L-EDITOR-V03 — Some options of the Editor tab are disabled
 
 Target: v0.3

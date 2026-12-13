@@ -45,6 +45,7 @@ describe('inline toolbar', () => {
       'Insert image',
       'Color and stroke',
       'Undo',
+      'Copy text',
       'Pin',
       'Save',
       'Copy',
@@ -66,6 +67,7 @@ describe('inline toolbar', () => {
       'Resim ekle',
       'Renk ve kalınlık',
       'Geri al',
+      'Metni kopyala',
       'Sabitle',
       'Kaydet',
       'Kopyala',
@@ -99,8 +101,8 @@ describe('inline toolbar', () => {
 
   it('emits one intent per control', async () => {
     const wrapper = toolbar({ canUndo: true });
-    const named = ['Cancel', 'Select', 'Mosaic', 'Insert image', 'Undo', 'Pin', 'Save', 'Copy'];
-    for (const name of named) {
+    const tools = ['Cancel', 'Select', 'Mosaic', 'Insert image', 'Undo'];
+    for (const name of [...tools, 'Copy text', 'Pin', 'Save', 'Copy']) {
       await wrapper.get(`[aria-label="${name}"]`).trigger('click');
     }
     const buttons = wrapper.findAll('button');
@@ -109,7 +111,7 @@ describe('inline toolbar', () => {
       cancel: [[]],
       tool: [['select'], ['mosaic'], ['image']],
       undo: [[]],
-      finish: [['pin'], ['save'], ['copy'], ['done']],
+      finish: [['ocr'], ['pin'], ['save'], ['copy'], ['done']],
     });
   });
 

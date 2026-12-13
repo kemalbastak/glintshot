@@ -25,6 +25,7 @@ const ctx: OverlayKeyContext = {
   platform: 'macos',
   scale: 2,
   mode: 'area',
+  intent: 'capture',
 };
 
 function key(name: string, mods: Partial<KeyLike> = {}): KeyLike {
@@ -150,6 +151,28 @@ describe('overlay keyboard', () => {
         expect(press(name, { [mod]: true }), mod).toEqual({ kind: 'none' });
       }
     }
+  });
+
+  it('keeps only selection, confirm and Escape in a text capture', () => {
+    const text = { intent: 'text' } as const;
+    const ignored: Array<[string, Partial<KeyLike>]> = [
+      ['r', {}],
+      ['i', {}],
+      ['Delete', {}],
+      ['z', { metaKey: true }],
+      ['z', { metaKey: true, shiftKey: true }],
+      ['c', { metaKey: true, code: 'KeyC' }],
+    ];
+    for (const [name, mods] of ignored) {
+      expect(press(name, mods, text), name).toEqual({ kind: 'none' });
+    }
+    expect(press('Enter', {}, text)).toEqual({ kind: 'confirm' });
+    expect(press('Enter', {}, { ...text, rect: null })).toEqual({ kind: 'none' });
+    expect(press('ArrowRight', {}, text)).toEqual({ kind: 'rect', rect: { ...rect, x: 102 } });
+    expect(press(' ', {}, { ...text, rect: null })).toEqual({ kind: 'toggle-mode' });
+    expect(press('Escape', {}, { ...text, mode: 'window' })).toEqual({ kind: 'area-mode' });
+    expect(press('Escape', {}, text)).toEqual({ kind: 'clear-selection' });
+    expect(press('Escape', {}, { ...text, rect: null })).toEqual({ kind: 'close' });
   });
 
   it('offers no selection command without a selection', () => {

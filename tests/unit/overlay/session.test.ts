@@ -2,7 +2,7 @@ import { clearMocks } from '@tauri-apps/api/mocks';
 import Konva from 'konva';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GlintError } from '../../../src/ipc/errors';
-import type { CaptureBeginEvent } from '../../../src/ipc/types';
+import type { CaptureBeginEvent, FinishOutcomeView } from '../../../src/ipc/types';
 import type { OverlaySession, PointerInput } from '../../../src/windows/overlay/session';
 import { installKonvaStub } from '../../setup/konva-stub';
 import { TEXT_LABEL, beginEvent, makeSession, stubFrames } from '../../setup/overlay';
@@ -727,5 +727,194 @@ describe('overlay windows', () => {
     expect(session.view).toMatchObject({ mode: 'area', hoveredWindow: null });
     await session.begin(beginEvent({ captureId: 5, windows }));
     expect(session.view).toMatchObject({ mode: 'area', hoveredWindow: null });
+  });
+});
+
+describe('text capture', () => {
+  const textCapture = (over: Parameters<typeof beginEvent>[0] = {}) =>
+    beginEvent({ intent: 'text', ...over });
+  const otherMonitor = { ...beginEvent().monitor, id: 2 };
+  const cleared = { phase: 'idle', rect: null };
+
+  function pendingFinish(bridge: Awaited<ReturnType<typeof started>>['bridge']) {
+    let settle: { resolve: (view: FinishOutcomeView) => void; reject: (error: unknown) => void } = {
+      resolve: () => undefined,
+      reject: () => undefined,
+    };
+    bridge.finish.mockImplementation(
+      () => new Promise((resolve, reject) => (settle = { resolve, reject })),
+    );
+    return {
+      resolve: (view: FinishOutcomeView) => settle.resolve(view),
+      reject: (error: unknown) => settle.reject(error),
+    };
+  }
+
+  async function reading() {
+    const here = await withSelection(textCapture());
+    const elsewhere = await started(textCapture({ monitor: otherMonitor }));
+    const response = pendingFinish(here.bridge);
+    press(here.session, 'Enter');
+    await vi.waitFor(() => expect(here.bridge.finish).toHaveBeenCalledTimes(1));
+    for (const { session } of [here, elsewhere]) session.captureReading({ captureId: 4 });
+    return { here, elsewhere, response };
+  }
+
+  it('reads the selection on Enter and never draws a shape', async () => {
+    const { session, bridge } = await started(textCapture({ toolState: { tool: 'pen' } }));
+    press(session, 'Enter');
+    expect(session.view).toMatchObject({ intent: 'text', snapshot: { tool: null } });
+    drag(session, [10, 10], [60, 40]);
+    press(session, 'r');
+    drag(session, [35, 25], [40, 30]);
+    expect(session.view.snapshot).toMatchObject({ tool: null, shapeCount: 0 });
+    expect(session.view.selection.rect).toEqual({ ...selection, x: 30, y: 30 });
+    expect(bridge.finish).not.toHaveBeenCalled();
+    press(session, 'Enter');
+    await vi.waitFor(() => expect(bridge.finish).toHaveBeenCalledTimes(1));
+    expect(bridge.finish.mock.calls[0]?.[0]).toMatchObject({
+      action: 'ocr',
+      rect: { ...selection, x: 30, y: 30 },
+    });
+  });
+
+  it('stops both pages while the text is read and keeps the selection on its own page', async () => {
+    const { here, elsewhere } = await reading();
+    expect(here.session.view).toMatchObject({ reading: 'here', selection: { rect: selection } });
+    expect(elsewhere.session.view).toMatchObject({ reading: 'elsewhere', selection: cleared });
+    for (const { session, bridge } of [here, elsewhere]) {
+      const before = session.view;
+      bridge.claim.mockClear();
+      drag(session, [70, 50], [79, 59]);
+      drag(session, [20, 20], [30, 30]);
+      for (const key of ['ArrowRight', 'Enter', ' ', 'r', 'Delete']) press(session, key);
+      session.toggleTool('rect');
+      await session.finish('done');
+      expect(session.view).toEqual(before);
+      expect(bridge.claim).not.toHaveBeenCalled();
+      expect(bridge.cancel).not.toHaveBeenCalled();
+    }
+    expect(here.bridge.finish).toHaveBeenCalledTimes(1);
+    expect(elsewhere.bridge.finish).not.toHaveBeenCalled();
+  });
+
+  it.each(['here', 'elsewhere'] as const)('cancels once with Escape %s', async (page) => {
+    const { session, bridge } = (await reading())[page];
+    expect(press(session, 'Escape').defaultPrevented).toBe(true);
+    expect(bridge.cancel).toHaveBeenCalledExactlyOnceWith(4);
+    press(session, 'Escape');
+    expect(bridge.cancel).toHaveBeenCalledTimes(1);
+  });
+
+  it('can be cancelled again with Escape after a cancel that failed', async () => {
+    const { session, bridge } = (await reading()).here;
+    bridge.cancel.mockRejectedValueOnce(new GlintError('internal', 'error.internal', {}));
+    press(session, 'Escape');
+    await vi.waitFor(() => expect(session.view.error?.code).toBe('internal'));
+    press(session, 'Escape');
+    expect(bridge.cancel).toHaveBeenCalledTimes(2);
+  });
+
+  it('ignores a selection claim that arrives after the reading began', async () => {
+    const { here } = await reading();
+    here.session.selectionClaimed({ captureId: 4, monitorId: 2 });
+    expect(here.session.view).toMatchObject({ reading: 'here', selection: { rect: selection } });
+  });
+
+  it('keeps the sent selection when a new drag began before the reading', async () => {
+    const { session, bridge } = await withSelection();
+    pendingFinish(bridge);
+    void session.finish('ocr');
+    await vi.waitFor(() => expect(bridge.finish).toHaveBeenCalledTimes(1));
+    session.pointerDown(at(70, 50));
+    session.captureReading({ captureId: 4 });
+    session.pointerMove(at(79, 59));
+    expect(session.view).toMatchObject({
+      reading: 'here',
+      pointer: null,
+      selection: { phase: 'selected', rect: selection },
+    });
+  });
+
+  it('closes an open text field so that Escape reaches the reading', async () => {
+    const { session } = await withSelection(beginEvent({ toolState: { tool: 'text' } }));
+    drag(session, [20, 25], [20, 25]);
+    expect(session.root.querySelector('textarea')).not.toBeNull();
+    session.captureReading({ captureId: 4 });
+    expect(session.root.querySelector('textarea')).toBeNull();
+  });
+
+  it('drops a half-drawn shape when the reading begins', async () => {
+    const { session } = await withSelection(beginEvent({ toolState: { tool: 'rect' } }));
+    const nodes = () => Konva.stages[0]?.find('Shape').length;
+    const before = nodes();
+    session.pointerDown(at(25, 20));
+    session.pointerMove(at(45, 30));
+    expect(nodes()).toBeGreaterThan(before ?? Number.NaN);
+    session.captureReading({ captureId: 4 });
+    expect(nodes()).toBe(before);
+  });
+
+  it('sends nothing when another page is read during the export', async () => {
+    const { session, bridge } = await withSelection();
+    const done = session.finish('done');
+    session.captureReading({ captureId: 4 });
+    await done;
+    expect(bridge.finish).not.toHaveBeenCalled();
+    expect(session.view).toMatchObject({ reading: 'elsewhere', selection: cleared });
+  });
+
+  it('stays inert when a capture begins that is already read', async () => {
+    const { session, bridge } = makeSession();
+    session.captureReading({ captureId: 4 });
+    await session.begin(textCapture());
+    drag(session, [10, 10], [60, 40]);
+    expect(session.view).toMatchObject({ capture: null, selection: cleared });
+    expect(frames.fetchFrame).not.toHaveBeenCalled();
+    expect(bridge.painted).not.toHaveBeenCalled();
+    await session.begin(textCapture({ captureId: 5 }));
+    expect(bridge.painted).toHaveBeenCalledExactlyOnceWith(5, 1);
+    expect(session.view.reading).toBeNull();
+  });
+
+  it('becomes inert when its claim tells that the capture is already read', async () => {
+    const { session, bridge } = await started(textCapture());
+    const inactive = new GlintError('capture-inactive', 'error.capture-inactive', {});
+    bridge.claim.mockRejectedValueOnce(inactive);
+    drag(session, [10, 10], [60, 40]);
+    await vi.waitFor(() => expect(session.view.reading).toBe('elsewhere'));
+    expect(session.view).toMatchObject({ selection: cleared, error: null });
+  });
+
+  it('keeps reading when the event belongs to another capture', async () => {
+    const { session } = await withSelection(textCapture());
+    session.captureReading({ captureId: 3 });
+    expect(session.view).toMatchObject({ reading: null, selection: { rect: selection } });
+  });
+
+  it.each([
+    'copied',
+    'no-text',
+    'too-large',
+    'no-engine',
+    'busy',
+    'failed',
+    'clipboard-failed',
+    'timed-out',
+    'cancelled',
+  ] as const)('ends without an error when the answer is %s', async (status) => {
+    const { here, response } = await reading();
+    response.resolve({ kind: 'text', status, chars: 0 });
+    await vi.waitFor(() => expect(here.session.view.capture).toBeNull());
+    expect(here.session.view.error).toBeNull();
+    expect(here.bridge.cancel).not.toHaveBeenCalled();
+  });
+
+  it('shows no error when the capture was already over', async () => {
+    const { here, response } = await reading();
+    response.reject(new GlintError('capture-inactive', 'error.capture-inactive', {}));
+    await vi.waitFor(() => expect(here.bridge.report).toHaveBeenCalledTimes(1));
+    expect(here.session.view).toMatchObject({ reading: 'here', error: null });
+    expect(here.bridge.cancel).not.toHaveBeenCalled();
   });
 });

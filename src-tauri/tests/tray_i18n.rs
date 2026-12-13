@@ -63,6 +63,7 @@ fn the_windows_tray_has_windows_shortcuts_and_no_mac_glyphs() {
                 "Capture window -",
                 "Capture full screen -",
                 "Recapture last area -",
+                "Capture text -",
                 "Clipboard history Ctrl+Shift+V",
             ],
         ),
@@ -74,6 +75,7 @@ fn the_windows_tray_has_windows_shortcuts_and_no_mac_glyphs() {
                 "Pencere yakala -",
                 "Tam ekran yakala -",
                 "Son alanı tekrar yakala -",
+                "Metni yakala -",
                 "Pano geçmişi Ctrl+Shift+V",
             ],
         ),
@@ -122,7 +124,7 @@ fn rust_keys_list_every_tray_time_window_dialog_and_pin_key() {
 fn tray_labels_resolve_in_en_and_tr() {
     let en = labels(Locale::En);
     let tr = labels(Locale::Tr);
-    assert_eq!(en.len(), 15);
+    assert_eq!(en.len(), 16);
     assert_eq!(
         en.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
         tr.iter().map(|(id, _)| *id).collect::<Vec<_>>()
