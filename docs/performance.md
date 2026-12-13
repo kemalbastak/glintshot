@@ -792,12 +792,13 @@ Status: **pending (manual)**. The app logs `tray_ready_ms` on the `tray_ready` l
 Target: 15 MB, and 25 MB for the universal macOS build. The universal build runs in CI only; the local
 Apple Silicon file is a lower bound.
 
-| Build                                | Target | Measured              | Date       | Method                                                       |
-| ------------------------------------ | ------ | --------------------- | ---------- | ------------------------------------------------------------ |
-| `Glintshot_0.1.0_aarch64.dmg`, local | 15 MB  | 6.10 MB (5.82 MiB)    | 2026-12-12 | `pnpm tauri build --bundles app,dmg`, then `pnpm check:size` |
-| Universal dmg                        | 25 MB  | pending (CI artifact) |            | `pnpm check:size` in the CI macOS job                        |
+| Build                                | Target | Measured              | Date       | Method                                                               |
+| ------------------------------------ | ------ | --------------------- | ---------- | -------------------------------------------------------------------- |
+| `Glintshot_0.2.0_aarch64.dmg`, local | 15 MB  | 6.66 MB (6.35 MiB)    | 2026-12-13 | `CI=true pnpm tauri build --bundles app,dmg`, then `pnpm check:size` |
+| `Glintshot_0.1.0_aarch64.dmg`, local | 15 MB  | 6.10 MB (5.82 MiB)    | 2026-12-12 | `pnpm tauri build --bundles app,dmg`, then `pnpm check:size`         |
+| Universal dmg                        | 25 MB  | pending (CI artifact) |            | `pnpm check:size` in the CI macOS job                                |
 
-The app bundle itself is 19.84 MiB.
+The app bundle itself is 21.66 MiB in 0.2.0 (19.84 MiB in 0.1.0).
 
 ## Benchmarks
 
