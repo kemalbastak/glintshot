@@ -5,11 +5,13 @@ use crate::errors::PlatformError;
 use crate::geometry::PhysRect;
 use crate::redact::Redacted;
 
+mod languages;
 mod lines;
 #[cfg(any(test, feature = "mock"))]
 pub mod mock;
 mod tiles;
 
+pub use languages::{OCR_MAX_LANGUAGES, request_languages};
 pub use lines::{OCR_MAX_BOXES_PER_TILE, OCR_MAX_TEXT_BYTES, join_lines, merge_lines};
 pub use tiles::{OCR_MAX_TILES, Tile, TilePlan, tile_plan, time_limit_ms};
 
