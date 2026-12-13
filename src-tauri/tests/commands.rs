@@ -304,6 +304,10 @@ impl FsPort for HookedFs {
         StdFs.ensure_dir(path, private)
     }
 
+    fn require_unlinked_dir(&self, path: &Path) -> Result<(), FsError> {
+        StdFs.require_unlinked_dir(path)
+    }
+
     fn canonical_dir(&self, path: &Path) -> Result<PathBuf, FsError> {
         StdFs.canonical_dir(path)
     }

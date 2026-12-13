@@ -105,6 +105,14 @@ impl FsPort for StdFs {
         Ok(())
     }
 
+    fn require_unlinked_dir(&self, path: &Path) -> Result<(), FsError> {
+        if fs::symlink_metadata(path)?.is_dir() {
+            Ok(())
+        } else {
+            Err(FsError::NotADirectory)
+        }
+    }
+
     fn canonical_dir(&self, path: &Path) -> Result<PathBuf, FsError> {
         let canonical = fs::canonicalize(path)?;
         require_dir(&canonical)?;
@@ -331,6 +339,37 @@ mod tests {
         let file = dir.path().join("f");
         fs::write(&file, b"x").unwrap();
         assert_eq!(StdFs.ensure_dir(&file, true), Err(FsError::NotADirectory));
+    }
+
+    #[test]
+    fn an_unlinked_dir_is_a_real_directory() {
+        let dir = tmp();
+        let (folder, file) = (dir.path().join("folder"), dir.path().join("f"));
+        fs::create_dir(&folder).unwrap();
+        fs::write(&file, b"x").unwrap();
+        assert_eq!(StdFs.require_unlinked_dir(&folder), Ok(()));
+        let refused = Err(FsError::NotADirectory);
+        assert_eq!(StdFs.require_unlinked_dir(&file), refused);
+        let gone = dir.path().join("gone");
+        assert_eq!(StdFs.require_unlinked_dir(&gone), Err(FsError::NotFound));
+        #[cfg(unix)]
+        for (name, target) in [("a", &folder), ("b", &file), ("c", &gone)] {
+            let link = dir.path().join(name);
+            std::os::unix::fs::symlink(target, &link).unwrap();
+            assert_eq!(StdFs.require_unlinked_dir(&link), refused, "{target:?}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ensure_dir_accepts_a_link_to_a_directory() {
+        let dir = tmp();
+        let (folder, link) = (dir.path().join("folder"), dir.path().join("link"));
+        fs::create_dir(&folder).unwrap();
+        std::os::unix::fs::symlink(&folder, &link).unwrap();
+        for private in [false, true] {
+            assert_eq!(StdFs.ensure_dir(&link, private), Ok(()));
+        }
     }
 
     #[test]

@@ -8,6 +8,7 @@ use super::{FileStamp, FsError, FsPort};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum FsOp {
     EnsureDir,
+    RequireUnlinkedDir,
     CanonicalDir,
     IsWritableDir,
     WriteNew,
@@ -243,6 +244,16 @@ impl FsPort for MockFs {
         let mut state = self.lock();
         let path = state.enter(FsOp::EnsureDir, path)?;
         state.create_dirs(&path, private)
+    }
+
+    fn require_unlinked_dir(&self, path: &Path) -> Result<(), FsError> {
+        let mut state = self.lock();
+        let path = state.enter(FsOp::RequireUnlinkedDir, path)?;
+        match state.nodes.get(&path) {
+            Some(Node::Dir { .. }) => Ok(()),
+            Some(Node::File { .. }) => Err(FsError::NotADirectory),
+            None => Err(FsError::NotFound),
+        }
     }
 
     fn canonical_dir(&self, path: &Path) -> Result<PathBuf, FsError> {

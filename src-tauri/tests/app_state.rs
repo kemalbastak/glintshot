@@ -190,14 +190,8 @@ fn an_unwritable_state_file_leaves_the_recent_images_alone() {
         FsError::PermissionDenied,
     );
     parts.services.fs = fs.clone();
-    let drag = parts.paths.drag.clone();
     assemble_state(parts).unwrap();
-    let listed: Vec<PathBuf> = fs
-        .calls()
-        .into_iter()
-        .filter_map(|(op, path)| (op == FsOp::ListFiles).then_some(path))
-        .collect();
-    assert_eq!(listed, [drag]);
+    assert_eq!(fs.count(FsOp::ListFiles), 0);
 }
 
 #[test]
@@ -452,6 +446,141 @@ fn the_app_removes_the_file_of_an_open_drag_when_it_exits() {
         .unwrap();
     on_exit(app.handle());
     assert_eq!(files_in(&folder), [] as [PathBuf; 0]);
+}
+
+#[cfg(unix)]
+mod drag_folder {
+    use std::collections::BTreeMap;
+    use std::fs;
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    use glintshot_core::drag_out::DragOutError;
+
+    use super::*;
+
+    const OWN_NAME: &str = "Glintshot 2026-12-11 09.30.00.png";
+
+    #[allow(clippy::unwrap_used)]
+    fn mode(path: &Path) -> u32 {
+        fs::metadata(path).unwrap().permissions().mode() & 0o777
+    }
+
+    #[allow(clippy::unwrap_used)]
+    fn foreign_folder(path: &Path) {
+        fs::create_dir_all(path).unwrap();
+        for name in ["holiday.png", OWN_NAME] {
+            fs::write(path.join(name), name).unwrap();
+        }
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    #[allow(clippy::unwrap_used)]
+    fn contents(folder: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+        files_in(folder)
+            .into_iter()
+            .map(|file| (file.clone(), fs::read(file).unwrap()))
+            .collect()
+    }
+
+    #[allow(clippy::unwrap_used)]
+    fn exit(state: AppState) {
+        let app = build_app(mock_builder(), Some(TestDeps { state }))
+            .build(mock_context(noop_assets()))
+            .unwrap();
+        on_exit(app.handle());
+    }
+
+    #[test]
+    fn a_linked_drag_folder_is_neither_swept_nor_written_to() {
+        let dir = tempfile::tempdir().unwrap();
+        let foreign = dir.path().join("foreign");
+        foreign_folder(&foreign);
+        let before = contents(&foreign);
+        let parts = parts(dir.path(), Arc::new(MockUi::new()), None);
+        fs::create_dir_all(&parts.paths.data).unwrap();
+        symlink(&foreign, &parts.paths.drag).unwrap();
+
+        let state = assemble_state(parts).unwrap();
+        assert_eq!(contents(&foreign), before);
+
+        let shot = card_shot(&state);
+        let card = Arc::clone(&state.post) as Arc<dyn CardTimer>;
+        let at = LogicalPoint { x: 10.0, y: 10.0 };
+        assert_eq!(
+            state.drag.start(shot, at, card),
+            Err(DragOutError::Folder(FsError::NotADirectory))
+        );
+        assert_eq!(contents(&foreign), before);
+        assert_eq!(mode(&foreign), 0o755);
+
+        exit(state);
+        assert_eq!(contents(&foreign), before);
+        assert_eq!(mode(&foreign), 0o755);
+    }
+
+    #[test]
+    fn the_sweeps_remove_only_regular_files_with_a_name_of_the_app() {
+        let dir = tempfile::tempdir().unwrap();
+        let foreign = dir.path().join("foreign");
+        foreign_folder(&foreign);
+        let parts = parts(dir.path(), Arc::new(MockUi::new()), None);
+        let folder = parts.paths.drag.clone();
+        let subfolder = folder.join("Glintshot 2026-12-11 09.30.01.png");
+        foreign_folder(&subfolder);
+        symlink(
+            foreign.join("holiday.png"),
+            folder.join("Glintshot 2026-12-11 09.30.02.png"),
+        )
+        .unwrap();
+        symlink(&foreign, folder.join("Glintshot 2026-12-11 09.30.03.png")).unwrap();
+        for name in ["holiday.png", "notes.txt"] {
+            fs::write(folder.join(name), b"x").unwrap();
+        }
+        let mut kept = files_in(&folder);
+        kept.sort();
+        let outside = [contents(&foreign), contents(&subfolder)];
+        let own = [OWN_NAME, "Glintshot 2026-12-11 09.30.00 (2).png"];
+        for name in own {
+            fs::write(folder.join(name), b"x").unwrap();
+        }
+        let left = || {
+            let mut left = files_in(&folder);
+            left.sort();
+            left
+        };
+
+        let state = assemble_state(parts).unwrap();
+        assert_eq!(left(), kept);
+        for name in own {
+            fs::write(folder.join(name), b"x").unwrap();
+        }
+        exit(state);
+        assert_eq!(left(), kept);
+        assert_eq!([contents(&foreign), contents(&subfolder)], outside);
+    }
+
+    #[test]
+    fn linked_data_and_recents_folders_are_used_like_real_ones() {
+        let dir = tempfile::tempdir().unwrap();
+        let (data, recents) = (dir.path().join("disk"), dir.path().join("recent images"));
+        for folder in [&data, &recents] {
+            fs::create_dir(folder).unwrap();
+        }
+        let parts = parts(dir.path(), Arc::new(MockUi::new()), None);
+        symlink(&data, &parts.paths.data).unwrap();
+        symlink(&recents, &parts.paths.recents).unwrap();
+
+        let state = assemble_state(parts).unwrap();
+        let shot = card_shot(&state);
+        assert_eq!(files_in(&recents).len(), 1);
+        assert!(data.join("state.json").is_file());
+        drag(&state, shot);
+        assert_eq!(files_in(&data.join("drag")).len(), 1);
+        assert_eq!([&data, &recents].map(|folder| mode(folder)), [0o700; 2]);
+        exit(state);
+        assert_eq!(files_in(&data.join("drag")), [] as [PathBuf; 0]);
+        assert_eq!(files_in(&recents).len(), 1);
+    }
 }
 
 #[test]

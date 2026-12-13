@@ -18,6 +18,14 @@ impl FsPort for TestFs {
         Ok(fs::create_dir_all(path)?)
     }
 
+    fn require_unlinked_dir(&self, path: &Path) -> Result<(), FsError> {
+        if fs::symlink_metadata(path)?.is_dir() {
+            Ok(())
+        } else {
+            Err(FsError::NotADirectory)
+        }
+    }
+
     fn canonical_dir(&self, path: &Path) -> Result<PathBuf, FsError> {
         let canonical = fs::canonicalize(path)?;
         if canonical.is_dir() {

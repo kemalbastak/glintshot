@@ -44,6 +44,7 @@ pub struct FileStamp {
 
 pub trait FsPort: Send + Sync {
     fn ensure_dir(&self, path: &Path, private: bool) -> Result<(), FsError>;
+    fn require_unlinked_dir(&self, path: &Path) -> Result<(), FsError>;
     fn canonical_dir(&self, path: &Path) -> Result<PathBuf, FsError>;
     fn is_writable_dir(&self, path: &Path) -> Result<bool, FsError>;
     fn write_new(&self, path: &Path, bytes: &[u8], private: bool) -> Result<(), FsError>;
