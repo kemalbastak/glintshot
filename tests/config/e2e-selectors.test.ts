@@ -1,0 +1,241 @@
+import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { createServer, type IncomingMessage, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { afterEach, describe, expect, it } from 'vitest';
+
+const repoRoot = resolve(import.meta.dirname, '..', '..');
+const scriptPath = resolve(repoRoot, 'e2e', 'windows-smoke.mjs');
+const read = (file: string): string => readFileSync(resolve(repoRoot, file), 'utf8');
+
+interface Smoke {
+  selectors: Record<'language' | 'tab' | 'cap' | 'capKeys', string>;
+  settingsPath: string;
+  runSmoke: (options: {
+    driverUrl: string;
+    application: string;
+    openSettings: () => Promise<void>;
+    timeoutMs: number;
+  }) => Promise<{ language: string; recorded: string }>;
+}
+
+const smoke = (await import(pathToFileURL(scriptPath).href)) as Smoke;
+
+describe('the smoke script', () => {
+  it('is valid JavaScript', () => {
+    const result = spawnSync(process.execPath, ['--check', scriptPath], { encoding: 'utf8' });
+    expect(result.stderr).toBe('');
+    expect(result.status).toBe(0);
+  });
+
+  it('needs no npm package', () => {
+    const imports = [...read('e2e/windows-smoke.mjs').matchAll(/from '([^']+)'/g)].map(
+      (match) => match[1] as string,
+    );
+    for (const name of imports) expect(name.startsWith('node:'), name).toBe(true);
+  });
+
+  it('has no comment and no empty catch', () => {
+    const text = read('e2e/windows-smoke.mjs');
+    expect(text).not.toMatch(/^\s*\/\/|\/\*/m);
+    expect(text).not.toMatch(/catch\s*(?:\(\s*\w*\s*\))?\s*\{\s*\}/);
+  });
+});
+
+describe('the selectors of the script', () => {
+  const settings = read('src/windows/settings/components/SettingsNav.vue');
+  const select = read('src/components/Select.vue');
+  const keyCap = read('src/windows/settings/components/KeyCap.vue');
+  const language = read('src/windows/settings/components/LanguageSelect.vue');
+  const shortcuts = read('src/windows/settings/components/ShortcutsTab.vue');
+  const windowManager = read('src-tauri/src/window_manager.rs');
+
+  it('find the language select of the General tab', () => {
+    expect(smoke.selectors.language).toBe('select.select__control');
+    expect(select).toContain('<select v-model="value" class="select__control"');
+    expect(language).toContain('<Select v-model="selected"');
+  });
+
+  it('find the tabs of the navigation', () => {
+    expect(smoke.selectors.tab).toBe('.nav__item');
+    expect(settings).toContain('class="nav__item"');
+    expect(settings).toContain("['general', 'shortcuts', 'editor']");
+  });
+
+  it('find the shortcut caps and their key text on the Shortcuts tab', () => {
+    expect(smoke.selectors.cap).toBe('button.cap');
+    expect(smoke.selectors.capKeys).toBe('kbd.cap__keys');
+    expect(keyCap).toContain('class="cap"');
+    expect(keyCap).toContain('<button');
+    expect(keyCap).toContain('class="cap__keys"');
+    expect(keyCap).toContain('<kbd');
+    expect(shortcuts).toContain('<ShortcutRow');
+  });
+
+  it('look for the settings page that the window manager opens', () => {
+    expect(windowManager).toContain(`url: "${smoke.settingsPath}"`);
+  });
+});
+
+interface Fake {
+  url: string;
+  calls: string[];
+  spawn: () => Promise<void>;
+}
+
+interface FakeOptions {
+  settingsAppears: boolean;
+  languageChanges: boolean;
+}
+
+let open: Server | undefined;
+
+afterEach(() => {
+  open?.close();
+  open = undefined;
+});
+
+async function body(request: IncomingMessage): Promise<Record<string, unknown>> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of request) chunks.push(chunk as Buffer);
+  const text = Buffer.concat(chunks).toString('utf8');
+  return text === '' ? {} : (JSON.parse(text) as Record<string, unknown>);
+}
+
+async function fakeDriver(options: FakeOptions): Promise<Fake> {
+  const calls: string[] = [];
+  const state = {
+    current: 'main',
+    language: 'system',
+    keys: 'Ctrl+Shift+D',
+    tab: 'general',
+    spawned: false,
+  };
+  const server = createServer((request, response) => {
+    void (async () => {
+      const cors = {
+        'access-control-allow-origin': '*',
+        'access-control-allow-headers': 'content-type',
+        'access-control-allow-methods': 'GET, POST, DELETE',
+      };
+      if (request.method === 'OPTIONS') {
+        response.writeHead(204, cors);
+        response.end();
+        return;
+      }
+      const path = (request.url ?? '').replace('/session/s1', '') || '/session';
+      const payload = await body(request);
+      calls.push(`${request.method} ${path}`);
+      const reply = (value: unknown, status = 200): void => {
+        response.writeHead(status, { ...cors, 'content-type': 'application/json' });
+        response.end(JSON.stringify({ value }));
+      };
+      const missing = (): void =>
+        reply({ error: 'no such element', message: 'none', stacktrace: '' }, 404);
+      const route = `${request.method} ${path}`;
+      if (route === 'POST /session') return reply({ sessionId: 's1', capabilities: {} });
+      if (route === 'DELETE /session') return reply(null);
+      if (route === 'GET /window/handles') {
+        return reply(options.settingsAppears && state.spawned ? ['main', 'settings'] : ['main']);
+      }
+      if (route === 'POST /window') {
+        state.current = String(payload.handle);
+        return reply(null);
+      }
+      if (route === 'GET /url') {
+        return reply(
+          state.current === 'settings'
+            ? 'http://tauri.localhost/windows/settings/index.html'
+            : 'about:blank',
+        );
+      }
+      if (route === 'POST /element' || route === 'POST /elements') {
+        if (state.current !== 'settings') return missing();
+        const using = String(payload.value);
+        const found = [
+          ['select.select__control', 'language'],
+          ['.nav__item', 'tab-0', 'tab-1', 'tab-2'],
+          ['button.cap', 'cap-0'],
+          ['kbd.cap__keys', 'keys-0'],
+        ].find((entry) => entry[0] === using);
+        if (!found || (using === 'button.cap' && state.tab !== 'shortcuts')) return missing();
+        const ids = found.slice(1).map((id) => ({ 'element-6066-11e4-a52e-4f735466cecf': id }));
+        return reply(route === 'POST /elements' ? ids : ids[0]);
+      }
+      if (route === 'POST /execute/sync') {
+        const script = String(payload.script);
+        if (script.includes('dispatchEvent')) {
+          if (options.languageChanges) state.language = String((payload.args as string[])[1]);
+          return reply(null);
+        }
+        return reply(state.language);
+      }
+      const click = /^POST \/element\/(tab-\d|cap-0)\/click$/.exec(route);
+      if (click) {
+        if (click[1] === 'tab-1') state.tab = 'shortcuts';
+        return reply(null);
+      }
+      if (route === 'POST /actions') {
+        state.keys = 'Ctrl+Alt+F9';
+        return reply(null);
+      }
+      const text = /^GET \/element\/([\w-]+)\/text$/.exec(route);
+      if (text) {
+        if (text[1] === 'keys-0') return reply(state.keys);
+        const tr = state.language === 'tr';
+        return reply(text[1] === 'tab-0' ? (tr ? 'Genel' : 'General') : 'x');
+      }
+      return reply({ error: 'unknown command', message: route, stacktrace: '' }, 404);
+    })();
+  });
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+  open = server;
+  const { port } = server.address() as AddressInfo;
+  const spawn = async (): Promise<void> => {
+    state.spawned = true;
+  };
+  return { url: `http://127.0.0.1:${port}`, calls, spawn };
+}
+
+describe('runSmoke against a fake WebDriver', () => {
+  it('opens Settings, changes the language and records a shortcut', async () => {
+    const fake = await fakeDriver({ settingsAppears: true, languageChanges: true });
+    const result = await smoke.runSmoke({
+      driverUrl: fake.url,
+      application: 'glintshot-app.exe',
+      openSettings: fake.spawn,
+      timeoutMs: 2_000,
+    });
+    expect(result).toEqual({ language: 'tr', recorded: 'Ctrl+Alt+F9' });
+    expect(fake.calls[0]).toBe('POST /session');
+    expect(fake.calls.at(-1)).toBe('DELETE /session');
+    expect(fake.calls).toContain('POST /actions');
+  });
+
+  it('fails and still ends the session when Settings never opens', async () => {
+    const fake = await fakeDriver({ settingsAppears: false, languageChanges: true });
+    await expect(
+      smoke.runSmoke({
+        driverUrl: fake.url,
+        application: 'glintshot-app.exe',
+        openSettings: fake.spawn,
+        timeoutMs: 300,
+      }),
+    ).rejects.toThrow('settings window');
+    expect(fake.calls.at(-1)).toBe('DELETE /session');
+  });
+
+  it('fails when the language does not change', async () => {
+    const fake = await fakeDriver({ settingsAppears: true, languageChanges: false });
+    await expect(
+      smoke.runSmoke({
+        driverUrl: fake.url,
+        application: 'glintshot-app.exe',
+        openSettings: fake.spawn,
+        timeoutMs: 300,
+      }),
+    ).rejects.toThrow('language');
+  });
+});

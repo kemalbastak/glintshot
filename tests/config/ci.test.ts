@@ -1,0 +1,240 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { describe, expect, it } from 'vitest';
+
+const workflowPath = resolve(import.meta.dirname, '..', '..', '.github', 'workflows', 'ci.yml');
+const source = readFileSync(workflowPath, 'utf8');
+
+type Yaml = string | boolean | Yaml[] | { [key: string]: Yaml };
+interface Line {
+  indent: number;
+  text: string;
+}
+
+const keyLine = /^([A-Za-z0-9_.-]+):(?:\s+(.*))?$/;
+
+function scalar(text: string): Yaml {
+  const value = text.trim();
+  if (value === 'true') return true;
+  if (value === 'false') return false;
+  if (value.startsWith('[') && value.endsWith(']')) {
+    return value
+      .slice(1, -1)
+      .split(',')
+      .map((part) => scalar(part))
+      .filter((part) => part !== '');
+  }
+  const quoted = /^(['"])(.*)\1$/.exec(value);
+  return quoted ? (quoted[2] as string) : value;
+}
+
+function parseYaml(text: string): Yaml {
+  if (text.includes('\t')) throw new Error('tab in workflow');
+  const lines: Line[] = text
+    .split('\n')
+    .filter((line) => line.trim() !== '')
+    .map((line) => ({ indent: line.length - line.trimStart().length, text: line.trim() }));
+  let at = 0;
+
+  function block(indent: number): Yaml {
+    const first = lines[at] as Line;
+    return first.text.startsWith('- ') ? sequence(indent) : mapping(indent);
+  }
+
+  function sequence(indent: number): Yaml {
+    const items: Yaml[] = [];
+    while (at < lines.length && (lines[at] as Line).indent === indent) {
+      const line = lines[at] as Line;
+      if (!line.text.startsWith('- ')) break;
+      const rest = line.text.slice(2);
+      if (keyLine.test(rest)) {
+        lines[at] = { indent: indent + 2, text: rest };
+        items.push(mapping(indent + 2));
+      } else {
+        at += 1;
+        items.push(scalar(rest));
+      }
+    }
+    return items;
+  }
+
+  function mapping(indent: number): Yaml {
+    const map: { [key: string]: Yaml } = {};
+    while (at < lines.length && (lines[at] as Line).indent === indent) {
+      const line = lines[at] as Line;
+      const match = keyLine.exec(line.text);
+      if (!match) throw new Error(`not a mapping line: ${line.text}`);
+      const key = match[1] as string;
+      if (key in map) throw new Error(`duplicate key: ${key}`);
+      const value = match[2];
+      at += 1;
+      if (value === '|') {
+        const body: string[] = [];
+        while (at < lines.length && (lines[at] as Line).indent > indent) {
+          body.push((lines[at] as Line).text);
+          at += 1;
+        }
+        map[key] = body.join('\n');
+      } else if (value === undefined) {
+        const next = lines[at];
+        map[key] = next && next.indent > indent ? block(next.indent) : '';
+      } else {
+        map[key] = scalar(value);
+      }
+    }
+    return map;
+  }
+
+  const parsed = block(0);
+  if (at !== lines.length) throw new Error(`unparsed line: ${(lines[at] as Line).text}`);
+  return parsed;
+}
+
+interface Step {
+  name?: string;
+  uses?: string;
+  run?: string;
+  with?: Record<string, string>;
+  shell?: string;
+}
+interface Job {
+  'runs-on': string;
+  needs?: string;
+  'continue-on-error'?: boolean;
+  'timeout-minutes'?: string;
+  permissions?: unknown;
+  steps: Step[];
+}
+interface Workflow {
+  name: string;
+  on: Record<string, unknown>;
+  permissions: Record<string, string>;
+  env: Record<string, string>;
+  jobs: Record<string, Job>;
+}
+
+const workflow = parseYaml(source) as unknown as Workflow;
+const jobs = workflow.jobs;
+const runs = (job: Job | undefined): string[] =>
+  (job?.steps ?? []).flatMap((step) => (step.run === undefined ? [] : [step.run.trim()]));
+const uses = (job: Job | undefined): string[] =>
+  (job?.steps ?? []).flatMap((step) => (step.uses === undefined ? [] : [step.uses]));
+
+const macosOnly = new Set([
+  'rustup target add aarch64-apple-darwin x86_64-apple-darwin && rustup component add llvm-tools-preview',
+  'cargo llvm-cov -p glintshot-core --all-features --locked --fail-under-lines 80',
+  'pnpm test:coverage',
+  'pnpm exec playwright install webkit',
+  'pnpm test:canvas',
+  'pnpm tauri build --target universal-apple-darwin --bundles app,dmg',
+  'pnpm check:dist && pnpm check:size',
+]);
+const windowsOnly = new Set(['cargo build --workspace --locked']);
+const m2List = [
+  'cargo test --workspace --all-features --locked',
+  'pnpm test',
+  'pnpm lint',
+  'pnpm typecheck',
+  'pnpm i18n:check',
+  'pnpm check:arch',
+  'cargo build --workspace --locked',
+];
+
+describe('the workflow file', () => {
+  it('parses and has the expected jobs', () => {
+    expect(Object.keys(workflow)).toEqual([
+      'name',
+      'on',
+      'permissions',
+      'concurrency',
+      'env',
+      'jobs',
+    ]);
+    expect(Object.keys(jobs)).toEqual(['toolchain-check', 'macos', 'windows', 'windows-smoke']);
+  });
+
+  it('keeps least privilege: read-only contents, no job-level permissions, no secrets', () => {
+    expect(workflow.permissions).toEqual({ contents: 'read' });
+    for (const job of Object.values(jobs)) expect(job.permissions).toBeUndefined();
+    expect(source).not.toMatch(/secrets\b/i);
+    expect(source).not.toMatch(/\bGITHUB_TOKEN\b|\btoken:/);
+  });
+
+  it('has no release, signing, store or publishing step', () => {
+    const text = Object.values(jobs)
+      .flatMap((job) => [...runs(job), ...uses(job)])
+      .join('\n');
+    expect(text).not.toMatch(/release|publish|notari[sz]|codesign|signtool|apple_|gh /i);
+  });
+
+  it('pins every action to a version tag that the earlier jobs already use', () => {
+    const known = new Set([
+      ...uses(jobs.macos),
+      ...uses(jobs.windows),
+      ...uses(jobs['toolchain-check']),
+    ]);
+    for (const used of uses(jobs['windows-smoke'])) {
+      expect(used).toMatch(/^[\w.-]+\/[\w.-]+@v\d+$/);
+      expect(known.has(used)).toBe(true);
+    }
+    for (const job of Object.values(jobs)) {
+      for (const used of uses(job)) expect(used).toMatch(/^[\w.-]+\/[\w.-]+@v\d+$/);
+    }
+  });
+});
+
+describe('the Windows job', () => {
+  it('runs on windows-latest and carries the FR-M2-37 list', () => {
+    expect(jobs.windows?.['runs-on']).toBe('windows-latest');
+    expect(jobs.windows?.['continue-on-error']).toBeUndefined();
+    for (const command of m2List) expect(runs(jobs.windows)).toContain(command);
+  });
+
+  it('equals the macOS job minus the macOS-only steps, plus the Windows build', () => {
+    const windows = new Set(runs(jobs.windows));
+    const macos = new Set(runs(jobs.macos));
+    for (const command of macos) {
+      if (!macosOnly.has(command)) expect(windows.has(command), command).toBe(true);
+    }
+    for (const command of windows) {
+      if (!windowsOnly.has(command)) expect(macos.has(command), command).toBe(true);
+    }
+    for (const command of macosOnly) expect(windows.has(command), command).toBe(false);
+  });
+});
+
+describe('the Windows smoke job', () => {
+  const smoke = jobs['windows-smoke'];
+
+  it('never blocks the build and runs only on the CI machine', () => {
+    expect(smoke?.['continue-on-error']).toBe(true);
+    expect(smoke?.['runs-on']).toBe('windows-latest');
+    expect(smoke?.needs).toBe('toolchain-check');
+    expect(Number(smoke?.['timeout-minutes'])).toBeGreaterThan(0);
+  });
+
+  it('builds the app, installs the driver and runs the script', () => {
+    const text = runs(smoke).join('\n');
+    expect(text).toContain('pnpm tauri build --debug --no-bundle');
+    expect(text).toContain('cargo install tauri-driver --locked');
+    expect(text).toMatch(/msedgedriver/i);
+    expect(text).toContain('node e2e/windows-smoke.mjs');
+  });
+
+  it('uploads nothing', () => {
+    expect(uses(smoke).some((used) => used.startsWith('actions/upload'))).toBe(false);
+  });
+});
+
+describe('the workflow parser', () => {
+  it('rejects a duplicate key and a tab', () => {
+    expect(() => parseYaml('a: 1\na: 2\n')).toThrow('duplicate key');
+    expect(() => parseYaml('a:\n\tb: 1\n')).toThrow('tab');
+  });
+
+  it('reads block scalars and flow lists', () => {
+    expect(parseYaml('a:\n  run: |\n    one\n    two\n  b: [x, y]\n')).toEqual({
+      a: { run: 'one\ntwo', b: ['x', 'y'] },
+    });
+  });
+});

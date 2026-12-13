@@ -91,3 +91,31 @@ jobs:
       - run: pnpm i18n:check
       - run: pnpm check:arch
       - run: pnpm check:docs
+  windows-smoke:
+    needs: toolchain-check
+    runs-on: windows-latest
+    continue-on-error: true
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm tauri build --debug --no-bundle
+      - run: cargo install tauri-driver --locked
+      - run: Add-Content -Path $env:GITHUB_PATH -Value $env:EdgeWebDriver
+        shell: pwsh
+      - run: msedgedriver --version
+        shell: pwsh
+      - name: Run the WebDriver smoke script
+        shell: pwsh
+        run: |
+          $driver = Start-Process tauri-driver -PassThru -WindowStyle Hidden
+          Start-Sleep -Seconds 3
+          try { node e2e/windows-smoke.mjs } finally { Stop-Process -Id $driver.Id }
+          exit $LASTEXITCODE
