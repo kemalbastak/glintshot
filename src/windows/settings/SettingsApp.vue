@@ -4,13 +4,14 @@ import { useI18n } from 'vue-i18n';
 import type { SettingsTab } from '../../ipc/types';
 import { useEvent } from '../../ipc/use-event';
 import { useSettingsStore } from '../../stores/settings';
+import AboutTab from './components/AboutTab.vue';
 import EditorTab from './components/EditorTab.vue';
 import GeneralTab from './components/GeneralTab.vue';
 import SettingsNav, { SETTINGS_TABS } from './components/SettingsNav.vue';
 import ShortcutsTab from './components/ShortcutsTab.vue';
 import { useShortcutText } from './shortcut-text';
 
-const views = { general: GeneralTab, shortcuts: ShortcutsTab, editor: EditorTab };
+const views = { general: GeneralTab, shortcuts: ShortcutsTab, editor: EditorTab, about: AboutTab };
 
 const { t } = useI18n();
 const { commandErrorText } = useShortcutText();

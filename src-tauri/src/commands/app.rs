@@ -1,11 +1,13 @@
-use std::sync::PoisonError;
+use std::sync::{Arc, PoisonError};
 
+use glintshot_core::system::license_id;
 use glintshot_platform::current_platform;
 use tauri::{Manager, Runtime, WebviewWindow};
 
-use super::{Arg, CommandResult, app_state, caller};
+use super::{Arg, CommandResult, WindowKind, app_state, blocking, caller, require};
 use crate::dto::{AppInfoView, FrontendContext, platform_name};
 use crate::error::CommandError;
+use crate::links::{self, LinkId, REPOSITORY, link_url};
 
 pub const MAX_FRONTEND_CODE: usize = 64;
 
@@ -30,7 +32,20 @@ pub async fn app_info<R: Runtime>(window: WebviewWindow<R>) -> CommandResult<App
         platform: platform_name(current_platform()),
         locale: locale.tag(),
         window_label: window.label().to_owned(),
+        license: license_id(option_env!("CARGO_PKG_LICENSE")),
+        links: link_url(REPOSITORY, LinkId::Source).is_some(),
     })
+}
+
+#[tauri::command]
+pub async fn open_link<R: Runtime>(window: WebviewWindow<R>, id: Arg<LinkId>) -> CommandResult<()> {
+    require(&window, &[WindowKind::Settings])?;
+    let id = id.get()?;
+    let opener = Arc::clone(&app_state(window.app_handle())?.platform.opener);
+    blocking("open_link", move || {
+        links::open(REPOSITORY, id, opener.as_ref())
+    })
+    .await?
 }
 
 #[tauri::command]

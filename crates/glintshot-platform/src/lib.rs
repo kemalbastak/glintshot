@@ -8,6 +8,7 @@ pub mod fs;
 pub mod main_loop;
 pub mod main_thread;
 pub mod ocr;
+pub mod opener;
 pub mod paste;
 pub mod permissions;
 pub mod services;

@@ -5,7 +5,7 @@ import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { nextTick } from 'vue';
 import '../../../src/styles/base.css';
 import { createAppI18n, type AppI18n, type MessageSchema } from '../../../src/i18n';
-import type { SettingsPatchView } from '../../../src/ipc/types';
+import type { SettingsPatchView, UpdaterView } from '../../../src/ipc/types';
 import en from '../../../src/locales/en.json';
 import { useSettingsStore } from '../../../src/stores/settings';
 import EditorApp from '../../../src/windows/editor/EditorApp.vue';
@@ -17,6 +17,7 @@ import TextToolbar from '../../../src/windows/overlay/components/TextToolbar.vue
 import { idleView } from '../../../src/windows/overlay/session';
 import PinApp from '../../../src/windows/pin/PinApp.vue';
 import { providePlatform } from '../../../src/windows/platform';
+import AboutTab from '../../../src/windows/settings/components/AboutTab.vue';
 import EditorTab from '../../../src/windows/settings/components/EditorTab.vue';
 import GeneralTab from '../../../src/windows/settings/components/GeneralTab.vue';
 import SettingsNav from '../../../src/windows/settings/components/SettingsNav.vue';
@@ -25,6 +26,7 @@ import { mountInBrowser } from '../../setup/browser-mount';
 import { editorView, makeEditor, onImage, serveShot } from '../../setup/editor';
 import { settingsView } from '../../setup/settings';
 import { routeTauriEvents } from '../../setup/tauri-events';
+import { appInfo, updaterView } from '../../setup/updater';
 
 const SETTINGS_WINDOW = { width: 720, height: 560 };
 const EDITOR_WINDOW = { width: 760, height: 480 };
@@ -160,6 +162,60 @@ describe('pseudo-locale-40pct-no-clip', () => {
     for (const label of content.querySelectorAll('.row__label')) {
       expect(label.getBoundingClientRect().width).toBeGreaterThan(50);
     }
+  });
+
+  const version = '10.20.30';
+  it.each<[string, Partial<UpdaterView>, string]>([
+    ['unconfigured', { state: 'unconfigured' }, 'build.éé'],
+    ['idle', { state: 'idle', lastCheck: 1_800_000_000_000 }, 'checkéé'],
+    ['checking', { state: 'checking' }, 'Checkingéé'],
+    [
+      'available',
+      { state: 'available', version, notes: `${'x'.repeat(200)}\nFaster` },
+      'Downloadéé',
+    ],
+    ['downloading', { state: 'downloading', version, percent: 42 }, '42%'],
+    ['ready', { state: 'ready', version, installsOnQuit: true, problem: 'signature' }, 'Restartéé'],
+    ['installing', { state: 'ready', version, activity: 'installing' }, 'Installingéé'],
+    ['manual-only', { state: 'manual-only', version }, 'releaseéé'],
+    ['check-failed', { state: 'check-failed', problem: 'offline' }, 'connectionéé'],
+    ['signature-invalid', { state: 'signature-invalid', problem: 'signature' }, 'securityéé'],
+    ['install-failed', { state: 'install-failed', version }, 'installedéé'],
+  ])('settings about tab, %s', async (_name, over, text) => {
+    const content = settingsContent();
+    const answers: Record<string, unknown> = {
+      app_info: appInfo({ links: true, license: 'Apache-2.0' }),
+      updater_state: updaterView(over),
+    };
+    routeTauriEvents('settings', (name) => answers[name] ?? null);
+    const plugins = [createPinia(), pseudoI18n(), providePlatform('windows')];
+    mountInBrowser(AboutTab, { view: settingsView() }, plugins, content);
+    await expect.poll(() => content.textContent).toContain(text);
+    await expect.poll(() => content.textContent).toContain('translateéé');
+    expect(clipped(content)).toEqual([]);
+    for (const button of content.querySelectorAll('button')) {
+      expect(button.getBoundingClientRect().height).toBeGreaterThanOrEqual(36);
+    }
+    clearMocks();
+  });
+
+  it('settings licence list with an open text', async () => {
+    const content = settingsContent();
+    routeTauriEvents('settings', (name) => (name === 'app_info' ? appInfo() : updaterView()));
+    const plugins = [createPinia(), pseudoI18n(), providePlatform('windows')];
+    mountInBrowser(AboutTab, { view: settingsView() }, plugins, content);
+    const buttons = () => [...content.querySelectorAll('button')];
+    buttons().at(-1)?.click();
+    await expect.poll(() => content.querySelectorAll('[data-test="component"]').length).toBe(50);
+    content.querySelector<HTMLElement>('[data-test="component"] button')?.click();
+    await expect.poll(() => content.textContent).toContain('Permission is hereby granted');
+    expect(clipped(content)).toEqual([]);
+    for (const button of buttons()) {
+      expect(button.getBoundingClientRect().height).toBeGreaterThanOrEqual(36);
+    }
+    buttons()[0]?.focus();
+    expect(getComputedStyle(buttons()[0] as Element).outlineStyle).toBe('solid');
+    clearMocks();
   });
 
   it.each([

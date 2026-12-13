@@ -2,7 +2,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use super::{
     AppIdentity, AppInfoProvider, Autostart, AutostartError, PermissionProbe, PermissionState,
-    SessionState, SoundPlayer, SystemEvent, SystemEventSink, SystemEvents,
+    SessionState, SoundPlayer, SystemEvent, SystemEventSink, SystemEvents, UrlOpener,
 };
 use crate::errors::PlatformError;
 use crate::spans::timed_main_thread;
@@ -193,6 +193,32 @@ impl SoundPlayer for MockSound {
             *lock(&self.plays) += 1;
             Ok(())
         })
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct MockOpener {
+    opened: Mutex<Vec<String>>,
+    failure: Mutex<Option<PlatformError>>,
+}
+
+impl MockOpener {
+    pub fn fail_with(&self, error: PlatformError) {
+        *lock(&self.failure) = Some(error);
+    }
+
+    pub fn opened(&self) -> Vec<String> {
+        lock(&self.opened).clone()
+    }
+}
+
+impl UrlOpener for MockOpener {
+    fn open(&self, url: &str) -> Result<(), PlatformError> {
+        if let Some(error) = *lock(&self.failure) {
+            return Err(error);
+        }
+        lock(&self.opened).push(url.to_owned());
+        Ok(())
     }
 }
 

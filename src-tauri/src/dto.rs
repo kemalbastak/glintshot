@@ -440,6 +440,10 @@ impl UpdaterView {
         Self::plain(UpdaterStateName::Unconfigured)
     }
 
+    pub fn is_ready(&self) -> bool {
+        self.state == UpdaterStateName::Ready
+    }
+
     pub fn new(state: &UpdaterState, switches: Updates, last_check: Option<u64>) -> Self {
         let installs_on_quit = switches.auto_check && switches.auto_download;
         Self {
@@ -947,6 +951,8 @@ pub struct AppInfoView {
     pub platform: &'static str,
     pub locale: &'static str,
     pub window_label: String,
+    pub license: Option<String>,
+    pub links: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]

@@ -414,12 +414,24 @@ fn fixtures() -> BTreeMap<&'static str, Value> {
         ),
         (
             "app_info_view",
-            samples(&[AppInfoView {
-                version: "0.1.0".to_owned(),
-                platform: "macos",
-                locale: "tr",
-                window_label: "overlay-1".to_owned(),
-            }]),
+            samples(&[
+                AppInfoView {
+                    version: "0.1.0".to_owned(),
+                    platform: "macos",
+                    locale: "tr",
+                    window_label: "overlay-1".to_owned(),
+                    license: None,
+                    links: false,
+                },
+                AppInfoView {
+                    version: "0.2.0".to_owned(),
+                    platform: "windows",
+                    locale: "en",
+                    window_label: "settings".to_owned(),
+                    license: Some("MIT".to_owned()),
+                    links: true,
+                },
+            ]),
         ),
         (
             "finish_meta_view",
@@ -610,6 +622,7 @@ fn fixtures() -> BTreeMap<&'static str, Value> {
                     SettingsTab::General,
                     SettingsTab::Shortcuts,
                     SettingsTab::Editor,
+                    SettingsTab::About,
                 ]
                 .map(|tab| ShowTabEvent { tab: tab.as_str() }),
             ),

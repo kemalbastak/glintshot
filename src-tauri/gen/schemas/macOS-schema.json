@@ -231,6 +231,12 @@
           "markdownDescription": "Enables the onboarding_restart command without any pre-configured scope."
         },
         {
+          "description": "Enables the open_link command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-open-link",
+          "markdownDescription": "Enables the open_link command without any pre-configured scope."
+        },
+        {
           "description": "Enables the open_screen_recording_settings command without any pre-configured scope.",
           "type": "string",
           "const": "allow-open-screen-recording-settings",
@@ -469,6 +475,12 @@
           "type": "string",
           "const": "deny-onboarding-restart",
           "markdownDescription": "Denies the onboarding_restart command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the open_link command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-open-link",
+          "markdownDescription": "Denies the open_link command without any pre-configured scope."
         },
         {
           "description": "Denies the open_screen_recording_settings command without any pre-configured scope.",

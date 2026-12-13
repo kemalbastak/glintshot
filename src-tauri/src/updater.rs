@@ -11,7 +11,7 @@ use glintshot_core::capture::driver::{CaptureDriver, InstallGuard};
 use glintshot_core::clock::Clock;
 use glintshot_core::editor::EditorRegistry;
 use glintshot_core::settings::{SettingsStore, Updates};
-use glintshot_core::ui_port::{ScheduledEvent, Scheduler};
+use glintshot_core::ui_port::{ScheduledEvent, Scheduler, UiPort};
 use glintshot_core::updater::{
     AfterInstall, CheckFailure, CheckResult, DownloadResult, InstallEnd, ManualReason, Now,
     Placement, RequestRefused, UpdaterEffect, UpdaterEvent, UpdaterMachine, UpdaterState,
@@ -108,11 +108,13 @@ pub struct UpdaterDeps {
     pub state: Arc<AppStateStore>,
     pub settings: Arc<SettingsStore>,
     pub show: ViewSink,
+    pub ui: Arc<dyn UiPort>,
 }
 
 enum Step {
     Run(UpdaterEffect),
     Show(UpdaterView),
+    RefreshTray,
 }
 
 struct Core {
@@ -121,6 +123,7 @@ struct Core {
     switches: Updates,
     last_check: Option<u64>,
     last_shown: UpdaterView,
+    is_in_tray: bool,
     may_install_on_quit: bool,
     is_installing: bool,
     to_install: Option<AfterInstall>,
@@ -164,6 +167,9 @@ impl Core {
         }
         if !busy {
             self.show_if_changed();
+            if self.view().is_ready() != self.is_in_tray {
+                self.steps.push_back(Step::RefreshTray);
+            }
         }
     }
 }
@@ -208,6 +214,7 @@ impl UpdaterService {
         let core = Core {
             machine: UpdaterMachine::new(is_configured, last_check, switches),
             last_shown: UpdaterView::new(&state, switches, last_check),
+            is_in_tray: false,
             state,
             switches,
             last_check,
@@ -336,7 +343,24 @@ impl UpdaterService {
             match step {
                 Step::Run(effect) => self.run(effect),
                 Step::Show(view) => (self.deps.show)(&view),
+                Step::RefreshTray => self.refresh_tray(),
             }
+        }
+    }
+
+    fn refresh_tray(&self) {
+        if self.deps.driver.is_busy() {
+            return;
+        }
+        {
+            let mut core = self.lock();
+            let is_ready = core.view().is_ready();
+            if std::mem::replace(&mut core.is_in_tray, is_ready) == is_ready {
+                return;
+            }
+        }
+        if let Err(error) = self.deps.ui.refresh_tray() {
+            tracing::warn!(code = "tray_rebuild_failed", error = %error);
         }
     }
 
@@ -679,6 +703,7 @@ pub fn start_updater<R: Runtime>(
         clock: Arc::clone(&state.platform.clock),
         state: Arc::clone(&state.app_state),
         settings: Arc::clone(&state.settings),
+        ui: Arc::clone(&state.ui),
         show: Arc::new(move |view| {
             if let Err(error) = emit_to(&app, SETTINGS_LABEL, EventName::UpdaterChanged, view) {
                 tracing::warn!(code = "updater_view_lost", error = %error);

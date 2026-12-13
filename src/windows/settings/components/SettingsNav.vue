@@ -1,7 +1,7 @@
 <script lang="ts">
 import type { SettingsTab } from '../../../ipc/types';
 
-export const SETTINGS_TABS: readonly SettingsTab[] = ['general', 'shortcuts', 'editor'];
+export const SETTINGS_TABS: readonly SettingsTab[] = ['general', 'shortcuts', 'editor', 'about'];
 </script>
 
 <script setup lang="ts">
@@ -10,6 +10,13 @@ import { useI18n } from 'vue-i18n';
 defineProps<{ tab: SettingsTab }>();
 
 defineEmits<{ select: [tab: SettingsTab] }>();
+
+const LABELS = {
+  general: 'settings.general',
+  shortcuts: 'settings.shortcuts',
+  editor: 'settings.editor',
+  about: 'settings.nav.about',
+} as const satisfies Record<SettingsTab, string>;
 
 const { t } = useI18n();
 </script>
@@ -25,7 +32,7 @@ const { t } = useI18n();
       :aria-current="name === tab ? 'page' : undefined"
       @click="$emit('select', name)"
     >
-      {{ t(`settings.${name}`) }}
+      {{ t(LABELS[name]) }}
     </button>
   </nav>
 </template>

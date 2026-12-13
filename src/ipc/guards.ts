@@ -468,7 +468,7 @@ export const isSettingsView = exact<SettingsView>({
   launchError: nullable(isCommandErrorView),
 });
 export const isSettingsShowTabEvent = exact<SettingsShowTabEvent>({
-  tab: literal('general', 'shortcuts', 'editor'),
+  tab: literal('general', 'shortcuts', 'editor', 'about'),
 });
 export const isShortcutPressedEvent = exact<ShortcutPressedEvent>({
   id: literal(
@@ -487,6 +487,8 @@ export const isAppInfoView = exact<AppInfoView>({
   platform: isPlatform,
   locale: isLocale,
   windowLabel: isString,
+  license: nullable(isString),
+  links: isBool,
 });
 export const isUpdaterView = exact<UpdaterView>({
   state: literal(
@@ -555,6 +557,7 @@ export const commandResultGuards: { [K in CommandName]: Guard<CommandResult[K]> 
   onboarding_close: isNull,
   onboarding_restart: isNull,
   app_info: isAppInfoView,
+  open_link: isNull,
   report_frontend_error: isNull,
   editor_open: isEditorView,
   editor_painted: isNull,

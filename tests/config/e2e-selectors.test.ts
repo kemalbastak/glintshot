@@ -80,7 +80,7 @@ describe('the selectors of the script', () => {
   it('find the tabs of the navigation', () => {
     expect(smoke.selectors.tab).toBe('.nav__item');
     expect(settings).toContain('class="nav__item"');
-    expect(settings).toContain("['general', 'shortcuts', 'editor']");
+    expect(settings).toContain("['general', 'shortcuts', 'editor', 'about']");
   });
 
   it('find the shortcut caps and their key text on the Shortcuts tab', () => {

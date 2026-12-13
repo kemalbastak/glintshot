@@ -64,6 +64,21 @@ describe('check-dist', () => {
     expect(run().status).toBe(1);
   });
 
+  it('accepts addresses in the licence texts only if the file is the generated one', () => {
+    const texts = JSON.stringify({ packages: [], texts: ['see https://example.com/licence'] });
+    const asset = 'dist/assets/third-party-licenses-Ab12_x.json';
+    cleanDist();
+    put(asset, texts);
+    expect(run().status).toBe(1);
+    put('src/assets/third-party-licenses.json', texts);
+    expect(run().status).toBe(0);
+    put(asset, texts.replace('example.com', 'example.org'));
+    expect(run().out).toContain('third-party-licenses-Ab12_x.json');
+    put(asset, texts);
+    put('dist/assets/copy.json', texts);
+    expect(run().out).toContain('copy.json');
+  });
+
   it('scans binary assets for font cdn hosts', () => {
     cleanDist();
     put('dist/assets/x.png', new TextEncoder().encode('\u0000fonts.gstatic.com\u0000'));

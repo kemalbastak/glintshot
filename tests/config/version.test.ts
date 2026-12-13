@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
+import { settingsWindow } from '../setup/settings-window';
+import { appInfo, updaterView } from '../setup/updater';
 
 const repoRoot = resolve(import.meta.dirname, '..', '..');
 const read = (file: string): string => readFileSync(resolve(repoRoot, file), 'utf8');
@@ -24,6 +26,9 @@ function lockVersions(): Record<string, string> {
 
 describe('the version of the app', () => {
   const version = workspaceVersion();
+  let closePage: () => void = () => undefined;
+
+  afterEach(() => closePage());
 
   it('is the one of this milestone', () => {
     expect(version).toBe('0.2.0');
@@ -34,6 +39,16 @@ describe('the version of the app', () => {
     const tauriConf = JSON.parse(read('src-tauri/tauri.conf.json')) as { version: string };
     expect(packageJson.version).toBe(version);
     expect(tauriConf.version).toBe(version);
+  });
+
+  it('is the one that About shows', async () => {
+    const tauriConf = JSON.parse(read('src-tauri/tauri.conf.json')) as { version: string };
+    const page = settingsWindow();
+    closePage = page.close;
+    page.responses.app_info = () => appInfo({ version: tauriConf.version });
+    page.responses.updater_state = () => updaterView();
+    const about = await page.open('#about');
+    expect(about.text()).toContain(`Version ${version}`);
   });
 
   it('is used by every workspace crate and by the lock file', () => {

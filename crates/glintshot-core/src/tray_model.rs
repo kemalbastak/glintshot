@@ -10,6 +10,7 @@ use crate::system::PermissionState;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum MenuItemId {
     Header,
+    UpdateReady,
     WarnShortcuts,
     WarnPermission,
     CaptureArea,
@@ -40,6 +41,7 @@ pub enum MenuEntry {
 pub struct TrayState {
     pub version: String,
     pub platform: Platform,
+    pub update_ready: bool,
     pub hotkey_failed: bool,
     pub screen_recording: PermissionState,
     pub recents: Vec<RecentEntry>,
@@ -50,12 +52,14 @@ pub enum SettingsTab {
     General,
     Shortcuts,
     Editor,
+    About,
 }
 
 named_enum!(SettingsTab {
     General => "general",
     Shortcuts => "shortcuts",
     Editor => "editor",
+    About => "about",
 });
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -101,6 +105,14 @@ pub fn build_menu(
         false,
         None,
     )];
+    if state.update_ready {
+        menu.push(item(
+            MenuItemId::UpdateReady,
+            t.t("tray.updateReady"),
+            true,
+            None,
+        ));
+    }
     if state.hotkey_failed {
         menu.push(item(
             MenuItemId::WarnShortcuts,
@@ -200,6 +212,9 @@ pub fn menu_action(id: &MenuItemId) -> MenuAction {
         MenuItemId::CaptureFull => MenuAction::Trigger(CaptureMode::Full),
         MenuItemId::RecaptureLast => MenuAction::Trigger(CaptureMode::Recapture),
         MenuItemId::CaptureText => MenuAction::Trigger(CaptureMode::Text),
+        MenuItemId::UpdateReady => MenuAction::OpenSettings {
+            tab: SettingsTab::About,
+        },
         MenuItemId::WarnShortcuts => MenuAction::OpenSettings {
             tab: SettingsTab::Shortcuts,
         },
@@ -233,6 +248,7 @@ pub fn menu_id_string(id: &MenuItemId) -> String {
     let fixed = match id {
         MenuItemId::Recent(shot) => return format!("{RECENT_PREFIX}{}", shot.0),
         MenuItemId::Header => "header",
+        MenuItemId::UpdateReady => "update-ready",
         MenuItemId::WarnShortcuts => "warn-shortcuts",
         MenuItemId::WarnPermission => "warn-permission",
         MenuItemId::CaptureArea => "capture-area",
@@ -252,6 +268,7 @@ pub fn menu_id_string(id: &MenuItemId) -> String {
 pub fn parse_menu_id(s: &str) -> Option<MenuItemId> {
     let id = match s {
         "header" => MenuItemId::Header,
+        "update-ready" => MenuItemId::UpdateReady,
         "warn-shortcuts" => MenuItemId::WarnShortcuts,
         "warn-permission" => MenuItemId::WarnPermission,
         "capture-area" => MenuItemId::CaptureArea,
@@ -324,6 +341,7 @@ mod tests {
         TrayState {
             version: "0.1.0".to_owned(),
             platform,
+            update_ready: false,
             hotkey_failed: false,
             screen_recording: PermissionState::Granted,
             recents: vec![recent(2, NOW - 10_000), recent(1, NOW - 5 * MINUTE)],
@@ -508,8 +526,28 @@ mod tests {
     }
 
     #[test]
+    fn a_waiting_update_has_a_row_directly_under_the_header() {
+        let menu = |update_ready| {
+            let s = TrayState {
+                update_ready,
+                hotkey_failed: true,
+                ..state(Platform::MacOs)
+            };
+            build_menu(&s, &en(), &shortcuts(), NOW)
+        };
+        let (without, with) = (menu(false), menu(true));
+        assert_eq!(with[0], without[0]);
+        assert_eq!(
+            with[1],
+            item(MenuItemId::UpdateReady, "Update ready", true, None)
+        );
+        assert_eq!(with[2..], without[1..]);
+    }
+
+    #[test]
     fn labels_resolve_en_tr() {
         let everything = TrayState {
+            update_ready: true,
             hotkey_failed: true,
             screen_recording: PermissionState::NotGranted,
             recents: vec![
@@ -522,7 +560,7 @@ mod tests {
         for language in ["en", "tr"] {
             let t = translator(&LanguagePref::Tag(language.to_owned()));
             let all = labels(&build_menu(&everything, &t, &shortcuts(), NOW));
-            assert_eq!(all.len(), 16, "{language}");
+            assert_eq!(all.len(), 17, "{language}");
             for label in all {
                 assert!(!label.is_empty());
                 assert!(
@@ -615,6 +653,12 @@ mod tests {
         let table = [
             (Header, MenuAction::None),
             (
+                UpdateReady,
+                MenuAction::OpenSettings {
+                    tab: SettingsTab::About,
+                },
+            ),
+            (
                 WarnShortcuts,
                 MenuAction::OpenSettings {
                     tab: SettingsTab::Shortcuts,
@@ -675,6 +719,7 @@ mod tests {
         use MenuItemId::*;
         let table = [
             (Header, "header"),
+            (UpdateReady, "update-ready"),
             (WarnShortcuts, "warn-shortcuts"),
             (WarnPermission, "warn-permission"),
             (CaptureArea, "capture-area"),

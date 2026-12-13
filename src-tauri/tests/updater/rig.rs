@@ -7,6 +7,7 @@ use base64::engine::general_purpose::STANDARD;
 use glintshot_app::app_state::{AppState, StateParts, assemble_state};
 use glintshot_app::paths::AppPaths;
 use glintshot_app::scheduler::deliver;
+use glintshot_app::tray::menu_model;
 use glintshot_app::updater::{
     UpdaterConfig, UpdaterDeps, UpdaterService, start_updater, updater_config,
 };
@@ -28,8 +29,9 @@ use glintshot_core::settings::Platform;
 use glintshot_core::shortcut::mock::MockRegistrar;
 use glintshot_core::system::PermissionState;
 use glintshot_core::system::mock::{
-    MockAppInfo, MockAutostart, MockPermissions, MockSound, MockSystemEvents,
+    MockAppInfo, MockAutostart, MockOpener, MockPermissions, MockSound, MockSystemEvents,
 };
+use glintshot_core::tray_model::{MenuEntry, MenuItemId};
 use glintshot_core::ui_port::mock::{MockScheduler, MockUi};
 use glintshot_core::updater::Placement;
 use glintshot_platform::fs::StdFs;
@@ -267,6 +269,7 @@ impl Rig {
                 clock: clock.clone(),
                 fs: fs.clone(),
                 ocr: Arc::new(MockOcr::new(Vec::new(), Ok(OcrOutput::default()))),
+                opener: Arc::new(MockOpener::default()),
             },
             runner: inline_runner(),
             ui: ui.clone(),
@@ -353,6 +356,7 @@ impl Rig {
             clock: self.clock.clone(),
             state: Arc::clone(&state.app_state),
             settings: Arc::clone(&state.settings),
+            ui: self.ui.clone(),
             show: Arc::new(move |view| {
                 tauri::Emitter::emit_to(&window, "settings", "updater:changed", view).unwrap();
             }),
@@ -391,6 +395,20 @@ impl Rig {
     pub fn switch(&self, op: &str, on: bool) {
         self.invoke("settings_update", json!({"patch": {"op": op, "value": on}}))
             .unwrap();
+    }
+
+    pub fn has_update_row(&self) -> bool {
+        menu_model(&self.state(), "0.2.0".to_owned())
+            .iter()
+            .any(|entry| {
+                matches!(
+                    entry,
+                    MenuEntry::Item {
+                        id: MenuItemId::UpdateReady,
+                        ..
+                    }
+                )
+            })
     }
 
     pub fn until_state(&self, name: &str) -> Value {

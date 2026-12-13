@@ -25,6 +25,7 @@ use glintshot_app::updater_transport::{
 };
 use glintshot_core::system::SystemEvent;
 use glintshot_core::ui_port::ScheduledEvent;
+use glintshot_core::ui_port::mock::{UiCall, UiMethod};
 use glintshot_core::updater::{
     AfterInstall, CheckFailure, DownloadResult, InstallEnd, Offer, UpdaterEvent,
 };
@@ -676,12 +677,14 @@ fn an_update_is_found_fetched_and_shown_without_a_question() {
     });
     let shown = rig.shown();
     assert!(shown.windows(2).all(|pair| pair[0] != pair[1]));
+    assert!(rig.has_update_row());
     let percents: Vec<u64> = shown
         .iter()
         .filter_map(|view| view["percent"].as_u64())
         .collect();
     assert!(percents.len() > 1 && percents.is_sorted_by(|a, b| a < b));
-    assert_eq!(rig.ui.calls().len(), before);
+    until("the tray is refreshed", || rig.ui.calls().len() > before);
+    assert_eq!(rig.ui.calls()[before..], [UiCall::RefreshTray]);
 }
 
 #[test]
@@ -886,11 +889,15 @@ fn a_running_download_shows_nothing_during_a_capture() {
     assert!(rig.shown().len() <= shown + already_on_its_way);
     assert_eq!(rig.ui.calls().len(), calls);
     assert_eq!(rig.view()["state"], "downloading");
+    let refreshes = rig.ui.count(UiMethod::RefreshTray);
     rig.cancel_capture();
     until("the update is shown", || {
         rig.shown()
             .last()
             .is_some_and(|view| view["state"] == "ready")
+    });
+    until("the tray is refreshed", || {
+        rig.ui.count(UiMethod::RefreshTray) > refreshes
     });
 }
 

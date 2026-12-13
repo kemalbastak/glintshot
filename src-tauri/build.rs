@@ -25,6 +25,7 @@ const COMMANDS: &[&str] = &[
     "onboarding_close",
     "onboarding_restart",
     "app_info",
+    "open_link",
     "report_frontend_error",
     "editor_open",
     "editor_painted",

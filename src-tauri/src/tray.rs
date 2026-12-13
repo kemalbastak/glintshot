@@ -19,6 +19,7 @@ pub fn menu_model(state: &AppState, version: String) -> Vec<MenuEntry> {
     let tray_state = TrayState {
         version,
         platform: current_platform(),
+        update_ready: state.updater.view().is_ready(),
         hotkey_failed: state.flags.hotkey_failed.any(),
         screen_recording: state.platform.permissions.screen_recording(),
         recents: state.recents.list(),

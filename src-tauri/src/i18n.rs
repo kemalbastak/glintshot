@@ -5,6 +5,7 @@ const TR_JSON: &str = include_str!("../../src/locales/tr.json");
 
 pub const RUST_KEYS: &[&str] = &[
     "tray.header",
+    "tray.updateReady",
     "tray.captureArea",
     "tray.captureWindow",
     "tray.captureFull",

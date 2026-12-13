@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { isCommandErrorView } from './guards';
-import type { ErrorCode, FrontendContext } from './types';
+import type { CommandErrorView, ErrorCode, FrontendContext } from './types';
 
 export class GlintError extends Error {
   readonly code: ErrorCode;
@@ -33,4 +33,14 @@ export function reportError(where: FrontendContext, e: GlintError): void {
     .catch(() => {
       console.error(`glintshot: report_frontend_error failed for ${code} in ${where}`);
     });
+}
+
+export function shownError(
+  where: FrontendContext,
+  e: unknown,
+  expected: ReadonlySet<ErrorCode>,
+): CommandErrorView {
+  const error = toGlintError(e);
+  if (!expected.has(error.code)) reportError(where, error);
+  return { code: error.code, messageKey: error.messageKey, params: { ...error.params } };
 }

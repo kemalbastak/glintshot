@@ -1,8 +1,18 @@
 [
   {
+    "license": null,
+    "links": false,
     "locale": "tr",
     "platform": "macos",
     "version": "0.1.0",
     "windowLabel": "overlay-1"
+  },
+  {
+    "license": "MIT",
+    "links": true,
+    "locale": "en",
+    "platform": "windows",
+    "version": "0.2.0",
+    "windowLabel": "settings"
   }
 ]

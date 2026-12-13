@@ -265,7 +265,7 @@ export type SettingsPatchView =
   | { op: 'setAutoCheck'; value: boolean }
   | { op: 'setAutoDownload'; value: boolean };
 export type FontSizePt = 14 | 18 | 24 | 32;
-export type SettingsTab = 'general' | 'shortcuts' | 'editor';
+export type SettingsTab = 'general' | 'shortcuts' | 'editor' | 'about';
 export interface SettingsShowTabEvent {
   tab: SettingsTab;
 }
@@ -277,7 +277,10 @@ export interface AppInfoView {
   platform: Platform;
   locale: 'en' | 'tr';
   windowLabel: string;
+  license: string | null;
+  links: boolean;
 }
+export type LinkId = 'source' | 'issues' | 'translate' | 'release';
 export type UpdaterStateName =
   | 'unconfigured'
   | 'idle'
@@ -406,6 +409,7 @@ export interface CommandSpec {
   onboarding_close: { args: NoArgs; result: null };
   onboarding_restart: { args: NoArgs; result: null };
   app_info: { args: NoArgs; result: AppInfoView };
+  open_link: { args: { id: LinkId }; result: null };
   report_frontend_error: { args: { code: string; where: FrontendContext }; result: null };
   editor_open: { args: NoArgs; result: EditorView };
   editor_painted: { args: NoArgs; result: null };

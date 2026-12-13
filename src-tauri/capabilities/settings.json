@@ -16,6 +16,7 @@
     "allow-updater-install",
     "allow-permission-status",
     "allow-open-screen-recording-settings",
+    "allow-open-link",
     "allow-app-info",
     "allow-report-frontend-error"
   ]

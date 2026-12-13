@@ -68,6 +68,14 @@ pub trait SoundPlayer: Send + Sync {
     fn play_shutter(&self) -> Result<(), PlatformError>;
 }
 
+pub trait UrlOpener: Send + Sync {
+    fn open(&self, url: &str) -> Result<(), PlatformError>;
+}
+
+pub fn license_id(manifest: Option<&str>) -> Option<String> {
+    manifest.filter(|id| !id.is_empty()).map(str::to_owned)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum AutostartError {
     #[error("{operation} failed")]
@@ -79,4 +87,16 @@ pub enum AutostartError {
 pub trait Autostart: Send + Sync {
     fn is_enabled(&self) -> Result<bool, AutostartError>;
     fn set_enabled(&self, on: bool) -> Result<(), AutostartError>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_manifest_without_a_license_has_no_license_id() {
+        assert_eq!(license_id(None), None);
+        assert_eq!(license_id(Some("")), None);
+        assert_eq!(license_id(Some("MIT")), Some("MIT".to_owned()));
+    }
 }

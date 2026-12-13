@@ -371,12 +371,13 @@ describe('settings window', () => {
       .findAll('nav button')
       .map((item) => [item.text(), item.attributes('aria-current') ?? null]);
 
-  it('has three sections and marks the one that is shown', async () => {
+  it('has four sections and marks the one that is shown', async () => {
     await open();
     expect(sections()).toEqual([
       ['General', 'page'],
       ['Shortcuts', null],
       ['Editor', null],
+      ['About', null],
     ]);
     expect(wrapper.findAll('nav a')).toHaveLength(0);
     await button('Editor').trigger('click');
@@ -384,6 +385,7 @@ describe('settings window', () => {
       ['General', null],
       ['Shortcuts', null],
       ['Editor', 'page'],
+      ['About', null],
     ]);
     expect(wrapper.findAll('h2').map((heading) => heading.text())).toEqual([
       'Default drawing style',
@@ -397,6 +399,7 @@ describe('settings window', () => {
   it.each([
     ['#shortcuts', 'Shortcuts'],
     ['#editor', 'Editor'],
+    ['#about', 'About'],
     ['', 'General'],
     ['#clipboard', 'General'],
   ])('opens on the section of its address: "%s"', async (hash, name) => {

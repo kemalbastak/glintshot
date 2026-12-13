@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia';
 import { ref, shallowRef } from 'vue';
 import { invokeCommand } from '../ipc/commands';
-import { reportError, toGlintError } from '../ipc/errors';
+import { shownError } from '../ipc/errors';
 import type {
   CommandErrorView,
   ErrorCode,
@@ -25,11 +25,7 @@ const EXPLAINED_IN_PLACE: ReadonlySet<SettingsPatchView['op']> = new Set([
   'setToolKey',
 ]);
 
-function failure(e: unknown): CommandErrorView {
-  const error = toGlintError(e);
-  if (!USER_OUTCOMES.has(error.code)) reportError('settings', error);
-  return { code: error.code, messageKey: error.messageKey, params: { ...error.params } };
-}
+const failure = (e: unknown): CommandErrorView => shownError('settings', e, USER_OUTCOMES);
 
 function patchedSettings(settings: SettingsJsonV1, patch: SettingsPatchView): SettingsJsonV1 {
   const { general, editor, updates } = settings;

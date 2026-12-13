@@ -6,7 +6,14 @@ import { installKonvaStub } from '../../setup/konva-stub';
 import { routeTauriEvents } from '../../setup/tauri-events';
 
 const LABEL = 'editor-2';
-const appInfo = { version: '0.2.0', platform: 'macos', locale: 'tr', windowLabel: LABEL };
+const appInfo = {
+  version: '0.2.0',
+  platform: 'macos',
+  locale: 'tr',
+  windowLabel: LABEL,
+  license: null,
+  links: false,
+};
 const command = vi.fn<(name: string, args: Record<string, unknown>) => unknown>();
 const called = (name: string) => command.mock.calls.filter(([cmd]) => cmd === name);
 

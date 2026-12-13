@@ -4,7 +4,14 @@ import { settingsView } from '../../setup/settings';
 import { routeTauriEvents } from '../../setup/tauri-events';
 
 const LABEL = 'pin-2';
-const appInfo = { version: '0.2.0', platform: 'macos', locale: 'en', windowLabel: LABEL };
+const appInfo = {
+  version: '0.2.0',
+  platform: 'macos',
+  locale: 'en',
+  windowLabel: LABEL,
+  license: null,
+  links: false,
+};
 const view = {
   shotId: 7,
   logicalWidth: 400,

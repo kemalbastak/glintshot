@@ -4,9 +4,11 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use glintshot_app::app_state::AppState;
 use glintshot_app::dialogs::Dialogs;
+use glintshot_app::dto::{UpdaterActivity, UpdaterStateName};
 use glintshot_app::quit::{QuitShell, may_terminate_with, quit_now, restart_now};
 use glintshot_app::setup::{LogGuard, on_exit, save_before_installer};
 use glintshot_app::updater::{BoxFuture, QuitStep, UpdaterDeps};
@@ -15,6 +17,7 @@ use glintshot_core::capture::controller::{CaptureMode, ControllerEvent};
 use glintshot_core::editor::{CloseChoice, OpenDecision, QuitDecision};
 use glintshot_core::settings::SettingsPatch;
 use glintshot_core::shots::{EditorId, Shot, ShotId, ShotInit, ShotSource};
+use glintshot_core::ui_port::mock::UiMethod;
 use glintshot_core::updater::{
     AfterInstall, CheckFailure, DownloadResult, ManualReason, Offer, Placement, RequestRefused,
 };
@@ -22,7 +25,7 @@ use serde_json::{Value, json};
 use tauri::Manager;
 
 use super::MINUTE;
-use super::rig::Rig;
+use super::rig::{Rig, until};
 
 type Hook = Mutex<Option<Box<dyn FnOnce() + Send>>>;
 
@@ -363,6 +366,50 @@ fn each_way_back_from_a_restart_leaves_a_working_app() {
         assert!(!flow.calls().contains(&"exit"), "{case}");
         flow.assert_app_goes_on(case, state);
     }
+}
+
+#[test]
+fn the_tray_row_goes_with_the_update_and_stays_through_an_install() {
+    let flow = Flow::new();
+    let refreshes = || flow.rig.ui.count(UiMethod::RefreshTray);
+    until("the row appears", || refreshes() == 1);
+    assert!(flow.rig.has_update_row());
+
+    let (app, ui) = (flow.rig.app.handle().clone(), flow.rig.ui.clone());
+    let seen = Arc::new(Mutex::new(None));
+    let sink = Arc::clone(&seen);
+    set(&flow.installer.during, move || {
+        let view = app.state::<AppState>().updater.view();
+        *sink.lock().unwrap() = Some((view.activity, ui.count(UiMethod::RefreshTray)));
+    });
+    flow.fail(InstallFailure::Replace);
+    flow.restart();
+    let installing = Some(UpdaterActivity::Installing);
+    assert_eq!(*seen.lock().unwrap(), Some((installing, 1)));
+    flow.rig.until_state("install-failed");
+    until("the row disappears", || refreshes() == 2);
+    assert!(!flow.rig.has_update_row());
+}
+
+#[test]
+fn a_capture_that_starts_first_delays_the_tray_row() {
+    let flow = Flow::with(|deps| {
+        let (show, driver) = (Arc::clone(&deps.show), Arc::clone(&deps.driver));
+        deps.show = Arc::new(move |view| {
+            show(view);
+            if view.state == UpdaterStateName::Ready {
+                let mode = CaptureMode::Area;
+                driver.dispatch(ControllerEvent::Trigger { mode }).unwrap();
+            }
+        });
+    });
+    until("the capture runs", || flow.rig.state().driver.is_busy());
+    std::thread::sleep(Duration::from_millis(50));
+    assert_eq!(flow.rig.ui.count(UiMethod::RefreshTray), 0);
+    flow.rig.cancel_capture();
+    until("the row appears", || {
+        flow.rig.ui.count(UiMethod::RefreshTray) == 1
+    });
 }
 
 #[test]

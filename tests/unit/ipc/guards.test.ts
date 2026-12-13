@@ -231,7 +231,15 @@ const validResults: Record<CommandName, unknown> = {
   open_screen_recording_settings: null,
   onboarding_close: null,
   onboarding_restart: null,
-  app_info: { version: '0.1.0', platform: 'macos', locale: 'en', windowLabel: 'settings' },
+  app_info: {
+    version: '0.1.0',
+    platform: 'macos',
+    locale: 'en',
+    windowLabel: 'settings',
+    license: null,
+    links: false,
+  },
+  open_link: null,
   report_frontend_error: null,
   editor_open: editorView,
   editor_painted: null,
@@ -271,12 +279,8 @@ describe('event guards', () => {
 
   it('settings:show-tab and shortcut:pressed accept known names only', () => {
     const showTab = eventGuards['settings:show-tab'];
-    expect(['general', 'shortcuts', 'editor', 'clipboard'].map((tab) => showTab({ tab }))).toEqual([
-      true,
-      true,
-      true,
-      false,
-    ]);
+    const tabs = ['general', 'shortcuts', 'editor', 'about', 'clipboard'];
+    expect(tabs.map((tab) => showTab({ tab }))).toEqual([true, true, true, true, false]);
     expect(eventGuards['shortcut:pressed']({ id: 'captureMoon' })).toBe(false);
   });
 
@@ -554,6 +558,8 @@ describe('dto guards', () => {
     expect(isSettingsView({ ...settingsView, resolvedLocale: 'de' })).toBe(false);
     expect(isPermissionView({ ...permission, screenRecording: 'denied' })).toBe(false);
     expect(isAppInfoView({ ...(validResults.app_info as object), platform: 'linux' })).toBe(false);
+    expect(isAppInfoView({ ...(validResults.app_info as object), license: 'MIT' })).toBe(true);
+    expect(isAppInfoView({ ...(validResults.app_info as object), links: 'no' })).toBe(false);
     expect(isFinishOutcomeView({ kind: 'shot', shotId: -3 })).toBe(false);
   });
 

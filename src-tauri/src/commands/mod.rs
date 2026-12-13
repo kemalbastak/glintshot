@@ -25,7 +25,7 @@ use crate::window_manager::{
     ONBOARDING_LABEL, QUICK_CARD_LABEL, SETTINGS_LABEL, WindowShell, overlay_label,
 };
 
-pub const COMMANDS: [&str; 40] = [
+pub const COMMANDS: [&str; 41] = [
     "overlay_ready",
     "overlay_painted",
     "overlay_cancel",
@@ -50,6 +50,7 @@ pub const COMMANDS: [&str; 40] = [
     "onboarding_close",
     "onboarding_restart",
     "app_info",
+    "open_link",
     "report_frontend_error",
     "editor_open",
     "editor_painted",
@@ -215,6 +216,7 @@ pub fn handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + 
         permissions::onboarding_close,
         permissions::onboarding_restart,
         app::app_info,
+        app::open_link,
         app::report_frontend_error,
         editor::editor_open,
         editor::editor_painted,

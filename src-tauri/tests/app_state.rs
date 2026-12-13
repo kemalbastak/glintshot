@@ -36,7 +36,7 @@ use glintshot_core::shortcut::mock::MockRegistrar;
 use glintshot_core::shots::{ShotId, ShotSource};
 use glintshot_core::system::PermissionState;
 use glintshot_core::system::mock::{
-    MockAppInfo, MockAutostart, MockPermissions, MockSound, MockSystemEvents,
+    MockAppInfo, MockAutostart, MockOpener, MockPermissions, MockSound, MockSystemEvents,
 };
 use glintshot_core::ui_port::ScheduledEvent;
 use glintshot_core::ui_port::mock::{MockScheduler, MockUi, UiCall, UiMethod};
@@ -78,6 +78,7 @@ fn parts(dir: &Path, ui: Arc<MockUi>, system_locale: Option<&str>) -> StateParts
             clock: Arc::new(MockClock::new(0, 1_800_000_000_000, LOCAL)),
             fs: Arc::new(StdFs),
             ocr: Arc::new(MockOcr::new(Vec::new(), Ok(OcrOutput::default()))),
+            opener: Arc::new(MockOpener::default()),
         },
         runner: inline_runner(),
         ui,

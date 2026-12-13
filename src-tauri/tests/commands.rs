@@ -56,7 +56,7 @@ use glintshot_core::shortcut::ShortcutId;
 use glintshot_core::shortcut::mock::{MockRegistrar, RegistrarCall};
 use glintshot_core::shots::{EditorId, Shot, ShotHolder, ShotId, ShotInit, ShotSource};
 use glintshot_core::system::mock::{
-    MockAppInfo, MockAutostart, MockPermissions, MockSound, MockSystemEvents,
+    MockAppInfo, MockAutostart, MockOpener, MockPermissions, MockSound, MockSystemEvents,
 };
 use glintshot_core::system::{Autostart, AutostartError, PermissionState};
 use glintshot_core::tray_model::{MenuEntry, MenuItemId, SettingsTab};
@@ -408,6 +408,7 @@ struct Harness {
     registrar: Arc<MockRegistrar>,
     clipboard: Arc<MockClipboard>,
     ocr: Arc<MockOcr>,
+    opener: Arc<MockOpener>,
     scheduler: Arc<MockScheduler>,
     dir: tempfile::TempDir,
 }
@@ -458,6 +459,7 @@ fn harness_with_windows(
     let autostart = Arc::new(MockAutostart::default());
     let clipboard = Arc::new(MockClipboard::default());
     let ocr = Arc::new(MockOcr::new(Vec::new(), Ok(read_text(FOUND_TEXT))));
+    let opener = Arc::new(MockOpener::default());
     let scheduler = Arc::new(MockScheduler::new());
     let saved = Arc::new(MockSavedSink::default());
     let drag = Arc::new(MockDragSource::default());
@@ -473,6 +475,7 @@ fn harness_with_windows(
             clock: clock.clone(),
             fs: fs.clone(),
             ocr: ocr.clone(),
+            opener: opener.clone(),
         },
         runner: inline_runner(),
         ui: ui.clone(),
@@ -520,6 +523,7 @@ fn harness_with_windows(
         registrar,
         clipboard,
         ocr,
+        opener,
         scheduler,
         dir,
     }
@@ -837,6 +841,7 @@ fn capability_acl_scopes_commands_per_window_label() {
                 "updater_check",
                 "updater_download",
                 "updater_install",
+                "open_link",
             ],
         ),
         (
@@ -873,6 +878,8 @@ fn capability_acl_scopes_commands_per_window_label() {
         "plugin:global-shortcut|register",
         "plugin:window|close",
         "plugin:updater|check",
+        "plugin:opener|open_url",
+        "plugin:shell|open",
     ] {
         assert!(
             matches!(
@@ -887,7 +894,7 @@ fn capability_acl_scopes_commands_per_window_label() {
 #[test]
 fn every_design_command_is_registered() {
     let h = harness(PermissionState::Granted);
-    assert_eq!(COMMANDS.len(), 40);
+    assert_eq!(COMMANDS.len(), 41);
     for cmd in COMMANDS {
         let error = h.invoke("rogue", cmd, json!({})).unwrap_err();
         assert_eq!(error["code"], json!("invalid-input"), "{cmd}: {error}");
@@ -1007,6 +1014,31 @@ fn invalid_inputs_table_per_command() {
         ),
         ("settings", "insert_image_pick", json!({}), "invalid-input"),
         ("editor-1", "updater_install", json!({}), "invalid-input"),
+        ("settings", "open_link", json!({}), "invalid-input"),
+        (
+            "settings",
+            "open_link",
+            json!({"id": "https://github.com/owner/repo"}),
+            "invalid-input",
+        ),
+        (
+            "settings",
+            "open_link",
+            json!({"id": "home"}),
+            "invalid-input",
+        ),
+        (
+            "onboarding",
+            "open_link",
+            json!({"id": "source"}),
+            "invalid-input",
+        ),
+        (
+            "settings",
+            "open_link",
+            json!({"id": "source"}),
+            "not-found",
+        ),
         (
             "settings",
             "updater_install",
@@ -1405,6 +1437,7 @@ fn invalid_inputs_table_per_command() {
             "{label} {cmd} {args}"
         );
     }
+    assert_eq!(h.opener.opened(), [""; 0]);
 
     let rgba = |w: usize, h: usize| vec![0u8; w * h * 4];
     let finish_cases: Vec<(&str, Option<Value>, Vec<u8>, &str)> = vec![
@@ -3222,15 +3255,28 @@ fn an_open_settings_window_is_told_which_tab_to_show() {
     for tab in [
         SettingsTab::Shortcuts,
         SettingsTab::Editor,
+        SettingsTab::About,
         SettingsTab::General,
     ] {
         assert_eq!(manager.open_settings(tab), Ok(()));
     }
     assert_eq!(
         *shown.lock().unwrap(),
-        ["shortcuts", "editor", "general"].map(|tab| json!({ "tab": tab }))
+        ["shortcuts", "editor", "about", "general"].map(|tab| json!({ "tab": tab }))
     );
     assert!(elsewhere.lock().unwrap().is_empty());
+}
+
+#[test]
+fn the_app_info_names_the_version_of_the_manifests_and_nothing_that_is_undecided() {
+    let h = harness_in(
+        PermissionState::Granted,
+        tauri::generate_context!(test = true),
+    );
+    let info = h.invoke("settings", "app_info", json!({})).unwrap();
+    assert_eq!(info["version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(info["links"], false);
+    assert_eq!(info["license"], Value::Null);
 }
 
 #[test]

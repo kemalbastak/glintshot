@@ -63,7 +63,14 @@ describe('locale sync', () => {
       vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(context as never);
       const permission = { screenRecording: 'notGranted', requestedThisSession: false };
       const answers: Record<string, unknown> = {
-        app_info: { version: '0.1.0', platform: 'macos', locale: 'en', windowLabel: label },
+        app_info: {
+          version: '0.1.0',
+          platform: 'macos',
+          locale: 'en',
+          windowLabel: label,
+          license: null,
+          links: false,
+        },
         settings_get: settingsView(),
         permission_status: permission,
       };

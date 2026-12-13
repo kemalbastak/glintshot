@@ -21,6 +21,7 @@ fn full_state() -> TrayState {
     TrayState {
         version: "0.1.0".to_owned(),
         platform: Platform::MacOs,
+        update_ready: true,
         hotkey_failed: true,
         screen_recording: PermissionState::NotGranted,
         recents: vec![
@@ -48,6 +49,7 @@ fn labels(locale: Locale) -> Vec<(MenuItemId, String)> {
 fn the_windows_tray_has_windows_shortcuts_and_no_mac_glyphs() {
     let state = TrayState {
         platform: Platform::Windows,
+        update_ready: false,
         hotkey_failed: false,
         screen_recording: PermissionState::Granted,
         recents: Vec::new(),
@@ -124,7 +126,7 @@ fn rust_keys_list_every_tray_time_window_dialog_and_pin_key() {
 fn tray_labels_resolve_in_en_and_tr() {
     let en = labels(Locale::En);
     let tr = labels(Locale::Tr);
-    assert_eq!(en.len(), 16);
+    assert_eq!(en.len(), 17);
     assert_eq!(
         en.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
         tr.iter().map(|(id, _)| *id).collect::<Vec<_>>()
@@ -143,6 +145,8 @@ fn tray_labels_resolve_in_en_and_tr() {
             .map(|(_, label)| label.clone())
             .unwrap()
     };
+    assert_eq!(find(&en, MenuItemId::UpdateReady), "Update ready");
+    assert_eq!(find(&tr, MenuItemId::UpdateReady), "Güncelleme hazır");
     assert_eq!(find(&en, MenuItemId::CaptureArea), "Capture area");
     assert_eq!(find(&tr, MenuItemId::CaptureArea), "Alan yakala");
     assert_eq!(

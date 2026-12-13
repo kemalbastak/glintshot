@@ -13,6 +13,8 @@ const errorMessageLinks = [
   'https://vuejs.org/error-reference/#runtime-',
   'https://konvajs.org/docs/posts/Tainted_Canvas.html',
 ];
+const licenceTexts = join(root, 'src', 'assets', 'third-party-licenses.json');
+const licenceAsset = /^assets\/third-party-licenses-[\w-]+\.json$/;
 const requiredFonts = [
   { name: 'InterVariable', pattern: /^InterVariable(?:-[\w-]+)?\.woff2$/ },
   { name: 'JetBrainsMono-Regular', pattern: /^JetBrainsMono-Regular(?:-[\w-]+)?\.woff2$/ },
@@ -25,6 +27,14 @@ function walk(dir, found = []) {
     else found.push(path);
   }
   return found;
+}
+
+function isLicenceTexts(shown, path) {
+  return (
+    licenceAsset.test(shown) &&
+    existsSync(licenceTexts) &&
+    readFileSync(path).equals(readFileSync(licenceTexts))
+  );
 }
 
 if (!existsSync(dist)) {
@@ -41,7 +51,7 @@ for (const path of files) {
     if (content.includes(host)) errors.push(`${shown}: references ${host}`);
   }
   const fetchable = errorMessageLinks.reduce((text, link) => text.replaceAll(link, ''), content);
-  if (textFile.test(path) && fetchable.includes('https://')) {
+  if (textFile.test(path) && fetchable.includes('https://') && !isLicenceTexts(shown, path)) {
     errors.push(`${shown}: contains an https:// URL`);
   }
 }

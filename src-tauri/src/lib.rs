@@ -11,6 +11,7 @@ pub mod error;
 pub mod events;
 pub mod hotkeys;
 pub mod i18n;
+pub mod links;
 pub mod logging;
 pub mod main_thread;
 pub mod navigation;

@@ -15,7 +15,7 @@ export type AppI18n = I18n<
 
 export const SUPPORTED_LOCALES: readonly AppLocale[] = ['en', 'tr'];
 
-function asciiLower(text: string): string {
+export function asciiLower(text: string): string {
   return text.replace(/[A-Z]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 32));
 }
 

@@ -7,7 +7,9 @@ use glintshot_core::errors::PlatformError;
 use glintshot_core::fs_port::FsPort;
 use glintshot_core::ocr::OcrEngine;
 use glintshot_core::settings::Platform;
-use glintshot_core::system::{AppInfoProvider, PermissionProbe, SoundPlayer, SystemEvents};
+use glintshot_core::system::{
+    AppInfoProvider, PermissionProbe, SoundPlayer, SystemEvents, UrlOpener,
+};
 
 use crate::main_thread::MainThreadRunner;
 
@@ -21,6 +23,7 @@ pub struct PlatformServices {
     pub clock: Arc<dyn Clock>,
     pub fs: Arc<dyn FsPort>,
     pub ocr: Arc<dyn OcrEngine>,
+    pub opener: Arc<dyn UrlOpener>,
 }
 
 #[cfg(target_os = "macos")]
@@ -33,10 +36,11 @@ pub fn services(runner: Arc<dyn MainThreadRunner>) -> Result<PlatformServices, P
         permissions: Arc::new(crate::permissions::CgPermissionProbe),
         app_info: Arc::new(crate::app_info::WorkspaceAppInfo::new(Arc::clone(&runner))),
         system_events: Arc::new(crate::system_events::MacSystemEvents::new()),
-        sound: Arc::new(crate::sound::NsSoundPlayer::new(runner)),
+        sound: Arc::new(crate::sound::NsSoundPlayer::new(Arc::clone(&runner))),
         clock: Arc::new(crate::clock::SystemClock::new()),
         fs: Arc::new(crate::fs::StdFs),
         ocr: Arc::new(crate::ocr::VisionOcr),
+        opener: Arc::new(crate::opener::WorkspaceOpener::new(runner)),
     })
 }
 
@@ -52,6 +56,7 @@ pub fn services(_runner: Arc<dyn MainThreadRunner>) -> Result<PlatformServices, 
         clock: Arc::new(crate::clock::SystemClock::new()),
         fs: Arc::new(crate::fs::StdFs),
         ocr: Arc::new(crate::ocr::WinRtOcr),
+        opener: Arc::new(crate::opener::ShellOpener),
     })
 }
 
