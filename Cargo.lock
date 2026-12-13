@@ -1717,7 +1717,7 @@ dependencies = [
 
 [[package]]
 name = "glintshot-app"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "glintshot-core",
@@ -1744,7 +1744,7 @@ dependencies = [
 
 [[package]]
 name = "glintshot-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "fast_image_resize",
@@ -1761,7 +1761,7 @@ dependencies = [
 
 [[package]]
 name = "glintshot-platform"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "block2",
  "glintshot-core",
