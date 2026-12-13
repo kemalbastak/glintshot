@@ -640,6 +640,29 @@ Settings › Shortcuts.
 If the warning appears only while the system shortcut is off, this is the known limitation
 `L-RESERVED-KEYS`.
 
+## Spike S15: type check for Windows on the dev Mac
+
+Status: **pass**. Question: can the Windows code be type-checked on this Mac? Pass rule: both library
+crates check and lint clean for `x86_64-pc-windows-msvc`. Fallback: record the refusal and continue with
+the tests of the pure decisions.
+
+The target was added with `rustup target add x86_64-pc-windows-msvc` (exit 0, user level, `~/.rustup`).
+No Windows SDK, MSVC linker or Windows machine is involved: nothing was linked and **no Windows code was
+run**.
+
+| Command (2026-12-13, rustc 1.100.1)                                                                                                  | Exit | Result                                                                                                              |
+| ------------------------------------------------------------------------------------------------------------------------------------ | ---- | ------------------------------------------------------------------------------------------------------------------- |
+| `cargo check --locked --target x86_64-pc-windows-msvc -p glintshot-core -p glintshot-platform`                                       | 0    | clean                                                                                                               |
+| `cargo clippy --locked --target x86_64-pc-windows-msvc -p glintshot-core -p glintshot-platform -- -D warnings`                       | 0    | clean                                                                                                               |
+| `cargo clippy --locked --all-targets --target x86_64-pc-windows-msvc -p glintshot-platform -- -D warnings`                           | 0    | clean, tests included                                                                                               |
+| `PATH="/opt/homebrew/opt/llvm/bin:$PATH" cargo check --locked --target x86_64-pc-windows-msvc -p glintshot-app` (after `pnpm build`) | 0    | clean; the Homebrew LLVM gives `llvm-rc` for the resource step                                                      |
+| `cargo clippy --locked --all-targets --target x86_64-pc-windows-msvc -p glintshot-core -p glintshot-platform -- -D warnings`         | 101  | refused: `alloca 0.4.0` (through `criterion`, a dev-dependency of `glintshot-core`) compiles C and needs `malloc.h` |
+
+So the tests and the benchmark of `glintshot-core` are the only part that cannot be type-checked for
+Windows without the Windows SDK.
+
+The app check writes `src-tauri/gen/schemas/windows-schema.json`; it is not part of the repository.
+
 ## NFR-M1-1: hotkey to painted overlay
 
 Status: **pending (manual)**. The target is p95 ≤ 150 ms over 100 runs. The instrumentation exists: the
