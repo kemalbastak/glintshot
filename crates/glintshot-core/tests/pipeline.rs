@@ -24,16 +24,19 @@ use glintshot_core::capture::mock::{
 };
 use glintshot_core::capture::window_list::{RawWindow, WindowTarget};
 use glintshot_core::capture::{CaptureError, CaptureId};
+use glintshot_core::clipboard::ClipboardFormat;
 use glintshot_core::clipboard::PasteInjector;
 use glintshot_core::clipboard::PasteMode;
 use glintshot_core::clipboard::mock::MockPasteInjector;
 use glintshot_core::clock::Clock;
+use glintshot_core::drag_out::mock::MockCardTimer;
 use glintshot_core::fs_port::FsError;
 use glintshot_core::fs_port::mock::FsOp;
 use glintshot_core::geometry::{
-    DesktopRect, LogicalRect, MonitorId, MonitorLayout, PhysRect, PhysSize, TopologyDiff,
-    apply_work_areas,
+    DesktopRect, LogicalPoint, LogicalRect, MonitorId, MonitorLayout, PhysRect, PhysSize,
+    TopologyDiff, apply_work_areas,
 };
+use glintshot_core::image_ops::{decode_png, encode_tiff};
 use glintshot_core::ocr::mock::MockOcr;
 use glintshot_core::ocr::{OcrEngine, OcrOutput, OcrRequest};
 use glintshot_core::post_capture::mock::{PICTURES_DIR, PostCaptureMocks};
@@ -41,6 +44,7 @@ use glintshot_core::post_capture::{
     AfterCapture, CardAction, CardStatus, PostCaptureDeps, PostCaptureReport, PostCaptureService,
     QuickCardView,
 };
+use glintshot_core::save::SaveTarget;
 use glintshot_core::settings::{Platform, SettingsStore};
 use glintshot_core::shortcut::{HotkeyError, HotkeyReport, ShortcutId, UnavailableReason};
 use glintshot_core::shots::{Shot, ShotHolder, ShotId, ShotInit, ShotSource};
@@ -885,6 +889,15 @@ impl Pipeline {
         action: FinishAction,
         export_ms: Option<u32>,
     ) -> (Arc<Shot>, PostCaptureReport) {
+        self.finish_with(vec![200; 16], action, export_ms)
+    }
+
+    fn finish_with(
+        &self,
+        exported: Vec<u8>,
+        action: FinishAction,
+        export_ms: Option<u32>,
+    ) -> (Arc<Shot>, PostCaptureReport) {
         self.rig.open_overlay();
         self.rig
             .driver
@@ -904,7 +917,7 @@ impl Pipeline {
         };
         let shot = self
             .service
-            .build_shot(&meta, vec![200; 16], self.rig.driver.previous_app())
+            .build_shot(&meta, exported, self.rig.driver.previous_app())
             .unwrap();
         let report = self.service.run(&shot, action, export_ms);
         (shot, report)
@@ -995,6 +1008,48 @@ fn full_done_pipeline_effect_order() {
     let shots = &pipeline.rig.mocks.shots;
     assert!(!shots.release(shot.id, ShotHolder::Pipeline));
     assert!(shots.release(shot.id, ShotHolder::Card));
+}
+
+#[test]
+fn every_artifact_holds_the_exported_pixels() {
+    let exported: Vec<u8> = (0..16)
+        .map(|i| if i % 4 == 3 { 255 } else { i * 9 })
+        .collect();
+    let pipeline = Pipeline::with_after(true, true, false);
+    let post = &pipeline.post;
+    let (shot, report) = pipeline.finish_with(exported.clone(), FinishAction::Done, None);
+    assert_eq!(report.errors, []);
+    let saved = pipeline
+        .service
+        .save_shot(&shot, SaveTarget::Configured)
+        .unwrap();
+    let pin = pipeline.service.pin(&shot).unwrap();
+    let grabbed = LogicalPoint { x: 10.0, y: 10.0 };
+    post.drag
+        .start(shot.id, grabbed, Arc::new(MockCardTimer::default()))
+        .unwrap();
+
+    let copied = &post.clipboard.writes()[0].entries;
+    assert_eq!(copied[0].0, ClipboardFormat::Png);
+    let tiff = encode_tiff(&exported, 2, 2).unwrap();
+    assert_eq!(copied[1], (ClipboardFormat::Tiff, tiff));
+    let card = pipeline.rig.mocks.shots.get(shot.id).unwrap();
+    let dragged = post.drag_source.begun()[0].file.clone();
+    let pictures = [
+        ("clipboard", copied[0].1.clone()),
+        ("saved file", post.fs.file(saved.path()).unwrap()),
+        ("card", card.card_thumbnail().unwrap().to_vec()),
+        (
+            "pin",
+            pipeline.service.pinned_shot(pin).unwrap().png().to_vec(),
+        ),
+        ("drag file", post.fs.file(&dragged).unwrap()),
+        ("recent", post.recents.read_png(shot.id).unwrap()),
+    ];
+    for (artifact, png) in pictures {
+        let decoded = decode_png(&png);
+        assert_eq!(decoded, Ok((exported.clone(), 2, 2)), "{artifact}");
+    }
 }
 
 #[test]

@@ -97,11 +97,15 @@ afterEach(() => {
   clearMocks();
 });
 
-it.each(documents)('text is read from the pixels of Done: %s', async (name, edit) => {
+const otherActions: FinishAction[] = ['copy', 'save', 'pin', 'ocr'];
+
+it.each(documents)('every action gets the pixels of Done: %s', async (name, edit) => {
   const done = await sent(edit, 'done');
-  const ocr = await sent(edit, 'ocr');
-  expect(ocr.data).toEqual(done.data);
-  expect(ocr.meta).toEqual({ ...done.meta, action: 'ocr' });
+  for (const action of otherActions) {
+    const other = await sent(edit, action);
+    expect(other.data, action).toEqual(done.data);
+    expect(other.meta).toEqual({ ...done.meta, action });
+  }
   const bare = new Uint8Array(copyRows(frame, done.meta.rect));
   expect(done.data.length).toBe(bare.length);
   expect(done.data.every((byte, i) => byte === bare[i])).toBe(name === 'no shapes');
