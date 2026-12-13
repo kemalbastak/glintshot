@@ -29,9 +29,10 @@ pub fn merge_lines(parts: Vec<(Tile, OcrOutput)>) -> Vec<Redacted<String>> {
 
 fn merge_within(parts: Vec<(Tile, OcrOutput)>, limits: &Limits) -> Vec<Redacted<String>> {
     let mut checks = limits.checks;
-    let (pieces, fragments) = owned_pieces(parts, limits);
-    let pieces = without_doubles(pieces, &mut checks);
+    let (mut pieces, fragments) = pieces_of(parts, limits);
     let groups = same_line_groups(&fragments, &mut checks);
+    drop_words_of_other_tiles(&mut pieces, &fragments, &groups);
+    let pieces = without_doubles(pieces, &mut checks);
     if checks == 0 {
         tracing::warn!(code = "ocr_checks_spent", pieces = pieces.len());
     }
@@ -65,10 +66,22 @@ impl Span {
         self.end.min(other.end) - self.start.max(other.start)
     }
 
-    fn covers_the_same_as(self, other: Self) -> bool {
-        let is_drifted_copy = (self.start - other.start).abs() <= COPY_DRIFT
-            && (self.end - other.end).abs() <= COPY_DRIFT;
-        is_drifted_copy || 2 * self.overlap(other) > self.len().min(other.len())
+    fn hull(self, other: Self) -> Self {
+        Self {
+            start: self.start.min(other.start),
+            end: self.end.max(other.end),
+        }
+    }
+
+    fn widened(self, by: i64) -> Self {
+        Self {
+            start: self.start - by,
+            end: self.end + by,
+        }
+    }
+
+    fn is_within(self, other: Self, drift: i64) -> bool {
+        other.start - drift <= self.start && self.end <= other.end + drift
     }
 
     fn is_level_with(self, other: Self) -> bool {
@@ -91,13 +104,13 @@ impl From<PhysRect> for Area {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 struct InnerBorder {
     tile_edge: i64,
     line: i64,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 struct TileAxis {
     low: Option<InnerBorder>,
     high: Option<InnerBorder>,
@@ -145,26 +158,57 @@ struct Piece {
     area: Area,
     tile: usize,
     fragment: Option<usize>,
+    is_owned: bool,
     room: i64,
     cut_before: bool,
     cut_after: bool,
 }
 
 impl Piece {
-    fn is_double_of(&self, other: &Self) -> bool {
+    fn can_be_copy_of(&self, other: &Self) -> bool {
+        let (one, two) = (self.area.y, other.area.y);
         self.tile != other.tile
-            && self.area.y.is_level_with(other.area.y)
-            && self.area.x.covers_the_same_as(other.area.x)
-            && !self.is_first_half_before(other)
-            && !other.is_first_half_before(self)
+            && (one.is_level_with(two) || (!self.is_owned && one.overlap(two) > 0))
+            && !self.goes_on_where_it_is_cut(other)
     }
 
-    fn is_first_half_before(&self, other: &Self) -> bool {
-        self.cut_after
-            && other.cut_before
-            && self.area.x.start + COPY_DRIFT < other.area.x.start
-            && self.area.x.end + COPY_DRIFT < other.area.x.end
+    fn is_covered_by(&self, copies: impl Iterator<Item = Span>) -> bool {
+        let x = self.area.x;
+        let letter = COPY_DRIFT.max(self.area.y.len() / 2);
+        let reach = if self.is_owned { 0 } else { letter };
+        let mut covered: Option<Span> = None;
+        for copy in copies {
+            if x.is_within(copy, COPY_DRIFT) {
+                return true;
+            }
+            let copy = copy.widened(reach);
+            if x.overlap(copy) <= 0 {
+                continue;
+            }
+            let hull = covered.map_or(copy, |span| span.hull(copy));
+            let shared = x.overlap(hull);
+            if 2 * shared > x.len() && x.len() - shared <= letter {
+                return true;
+            }
+            covered = Some(hull);
+        }
+        false
     }
+
+    fn goes_on_where_it_is_cut(&self, other: &Self) -> bool {
+        (other.cut_before && self.area.x.start + COPY_DRIFT < other.area.x.start)
+            || (other.cut_after && self.area.x.end > other.area.x.end + COPY_DRIFT)
+    }
+
+    fn shares_text_with(&self, other: &Self) -> bool {
+        let (one, two) = (self.area.x, other.area.x);
+        one.overlap(two) > 0 || one.is_within(two, COPY_DRIFT) || two.is_within(one, COPY_DRIFT)
+    }
+}
+
+struct Fragment {
+    area: Area,
+    columns: TileAxis,
 }
 
 struct Frame {
@@ -189,6 +233,7 @@ impl Frame {
             area,
             tile: self.index,
             fragment,
+            is_owned: self.columns.owns(area.x, BORDER_SLACK),
             room: self.columns.room(area.x).min(self.rows.room(area.y)),
             cut_before: self.columns.room_before(area.x) < area.y.len(),
             cut_after: self.columns.room_after(area.x) < area.y.len(),
@@ -196,7 +241,7 @@ impl Frame {
     }
 }
 
-fn owned_pieces(parts: Vec<(Tile, OcrOutput)>, limits: &Limits) -> (Vec<Piece>, Vec<Area>) {
+fn pieces_of(parts: Vec<(Tile, OcrOutput)>, limits: &Limits) -> (Vec<Piece>, Vec<Fragment>) {
     let mut pieces = Vec::new();
     let mut fragments = Vec::new();
     for (index, (tile, output)) in within_limits(parts, limits).into_iter().enumerate() {
@@ -208,11 +253,13 @@ fn owned_pieces(parts: Vec<(Tile, OcrOutput)>, limits: &Limits) -> (Vec<Piece>, 
             }
             if frame.columns.is_near_border(area.x) {
                 let fragment = Some(fragments.len());
-                fragments.push(area);
+                fragments.push(Fragment {
+                    area,
+                    columns: frame.columns,
+                });
                 pieces.extend(
                     words_of(line)
                         .into_iter()
-                        .filter(|(_, x)| frame.columns.owns(*x, BORDER_SLACK))
                         .map(|(text, x)| frame.piece(text, Area { x, y: area.y }, fragment)),
                 );
             } else if frame.columns.owns(area.x, 0) {
@@ -267,28 +314,100 @@ fn is_blank(text: &Redacted<String>) -> bool {
     text.expose().trim().is_empty()
 }
 
+fn drop_words_of_other_tiles(pieces: &mut Vec<Piece>, fragments: &[Fragment], groups: &[usize]) {
+    let mut readers: Vec<Vec<TileAxis>> = groups.iter().map(|_| Vec::new()).collect();
+    for (fragment, group) in fragments.iter().zip(groups) {
+        if !readers[*group].contains(&fragment.columns) {
+            readers[*group].push(fragment.columns);
+        }
+    }
+    pieces.retain(|piece| {
+        let is_owned_by = |columns: &TileAxis| columns.owns(piece.area.x, BORDER_SLACK);
+        piece
+            .fragment
+            .is_none_or(|fragment| readers[groups[fragment]].iter().any(is_owned_by))
+    });
+}
+
+struct Candidate {
+    index: usize,
+    turn: (bool, usize),
+}
+
+const BEST_READING_OF_AN_OWNED_PLACE: (bool, usize) = (false, 0);
+
+fn by_best_reading(pieces: &[Piece], checks: &mut usize) -> Vec<Candidate> {
+    let areas: Vec<Area> = pieces.iter().map(|piece| piece.area).collect();
+    let places = connected(&areas, checks, |one, other| {
+        pieces[one].shares_text_with(&pieces[other])
+    });
+    let mut order: Vec<usize> = (0..pieces.len()).collect();
+    order.sort_by_key(|index| {
+        let piece = &pieces[*index];
+        (places[*index], piece.tile, piece.area.x.start)
+    });
+    let mut candidates = Vec::with_capacity(pieces.len());
+    for place in order.chunk_by(|a, b| places[*a] == places[*b]) {
+        let is_unclaimed = !place.iter().any(|index| pieces[*index].is_owned);
+        for (rank, reading) in ranked_readings(place, pieces, &areas).iter().enumerate() {
+            candidates.extend(reading.iter().map(|index| Candidate {
+                index: *index,
+                turn: (is_unclaimed, rank),
+            }));
+        }
+    }
+    candidates.sort_by_key(|candidate| candidate.turn);
+    candidates
+}
+
+fn ranked_readings<'a>(place: &'a [usize], pieces: &[Piece], areas: &[Area]) -> Vec<&'a [usize]> {
+    let mut readings: Vec<(i64, &[usize])> = place
+        .chunk_by(|a, b| pieces[*a].tile == pieces[*b].tile)
+        .map(|reading| (covered_width(reading, areas), reading))
+        .collect();
+    let widest = readings.iter().map(|(width, _)| *width).max();
+    let height = place.iter().map(|index| areas[*index].y.len()).max();
+    let wide_enough = widest.zip(height).map(|(width, height)| width - height);
+    readings.sort_by_key(|(width, reading)| {
+        let room = reading.iter().map(|index| pieces[*index].room).min();
+        (Some(*width) < wide_enough, Reverse(room))
+    });
+    readings.into_iter().map(|(_, reading)| reading).collect()
+}
+
+fn covered_width(reading: &[usize], areas: &[Area]) -> i64 {
+    let mut covered = 0;
+    let mut end = i64::MIN;
+    for index in reading {
+        let x = areas[*index].x;
+        covered += (x.end - x.start.max(end)).max(0);
+        end = end.max(x.end);
+    }
+    covered
+}
+
 fn without_doubles(mut pieces: Vec<Piece>, checks: &mut usize) -> Vec<Piece> {
     pieces.sort_by_key(|piece| piece.area.y.doubled_middle());
-    let mut by_room: Vec<usize> = (0..pieces.len()).collect();
-    by_room.sort_by_key(|index| (Reverse(pieces[*index].room), pieces[*index].tile));
     let mut kept = vec![false; pieces.len()];
-    for index in by_room {
-        let piece = &pieces[index];
-        let is_level = |other: &usize| {
-            let distance = piece.area.y.doubled_middle() - pieces[*other].area.y.doubled_middle();
-            distance.abs() < piece.area.y.len()
-        };
-        let above = (0..index).rev().take_while(is_level);
-        let below = (index + 1..pieces.len()).take_while(is_level);
-        let mut is_double = false;
-        for other in above.chain(below) {
-            if is_double || *checks == 0 {
-                break;
-            }
-            *checks -= 1;
-            is_double = kept[other] && piece.is_double_of(&pieces[other]);
+    for Candidate { index, turn } in by_best_reading(&pieces, checks) {
+        if turn == BEST_READING_OF_AN_OWNED_PLACE {
+            kept[index] = true;
+            continue;
         }
-        kept[index] = !is_double;
+        let piece = &pieces[index];
+        let farthest = piece.area.y.len() * if piece.is_owned { 1 } else { 2 };
+        let is_near = |other: &usize| {
+            let distance = piece.area.y.doubled_middle() - pieces[*other].area.y.doubled_middle();
+            distance.abs() < farthest
+        };
+        let above = (0..index).rev().take_while(is_near);
+        let below = (index + 1..pieces.len()).take_while(is_near);
+        let copies = above
+            .chain(below)
+            .take_while(|_| spend(checks))
+            .filter(|other| kept[*other] && piece.can_be_copy_of(&pieces[*other]))
+            .map(|other| pieces[other].area.x);
+        kept[index] = !piece.is_covered_by(copies);
     }
     pieces
         .into_iter()
@@ -297,26 +416,43 @@ fn without_doubles(mut pieces: Vec<Piece>, checks: &mut usize) -> Vec<Piece> {
         .collect()
 }
 
-fn same_line_groups(fragments: &[Area], checks: &mut usize) -> Vec<usize> {
-    let mut sorted: Vec<usize> = (0..fragments.len()).collect();
-    sorted.sort_by_key(|index| fragments[*index].y.doubled_middle());
-    let mut parents: Vec<usize> = (0..fragments.len()).collect();
+fn spend(checks: &mut usize) -> bool {
+    let is_left = *checks > 0;
+    *checks = checks.saturating_sub(1);
+    is_left
+}
+
+fn same_line_groups(fragments: &[Fragment], checks: &mut usize) -> Vec<usize> {
+    let areas: Vec<Area> = fragments.iter().map(|fragment| fragment.area).collect();
+    connected(&areas, checks, |one, other| {
+        areas[one].x.overlap(areas[other].x) > 0
+    })
+}
+
+fn connected(
+    areas: &[Area],
+    checks: &mut usize,
+    is_linked: impl Fn(usize, usize) -> bool,
+) -> Vec<usize> {
+    let mut sorted: Vec<usize> = (0..areas.len()).collect();
+    sorted.sort_by_key(|index| areas[*index].y.doubled_middle());
+    let mut parents: Vec<usize> = (0..areas.len()).collect();
     for (position, first) in sorted.iter().enumerate() {
-        let one = fragments[*first];
+        let one = areas[*first].y;
         for second in &sorted[position + 1..] {
-            let other = fragments[*second];
-            let distance = other.y.doubled_middle() - one.y.doubled_middle();
-            if distance >= one.y.len() || *checks == 0 {
+            let other = areas[*second].y;
+            let distance = other.doubled_middle() - one.doubled_middle();
+            if distance >= one.len() || *checks == 0 {
                 break;
             }
             *checks -= 1;
-            if one.y.is_level_with(other.y) && one.x.overlap(other.x) > 0 {
+            if one.is_level_with(other) && is_linked(*first, *second) {
                 let (a, b) = (root(&mut parents, *first), root(&mut parents, *second));
                 parents[a.max(b)] = a.min(b);
             }
         }
     }
-    (0..fragments.len())
+    (0..areas.len())
         .map(|index| root(&mut parents, index))
         .collect()
 }
@@ -474,8 +610,12 @@ mod tests {
         }
     }
 
+    fn planned(width: u32, height: u32) -> Vec<Tile> {
+        tile_plan(width, height, OCR_TILE_SIDE).tiles
+    }
+
     fn parts(width: u32, height: u32, lines: Vec<Vec<OcrLine>>) -> Vec<(Tile, OcrOutput)> {
-        let tiles = tile_plan(width, height, OCR_TILE_SIDE).tiles;
+        let tiles = planned(width, height);
         assert_eq!(tiles.len(), lines.len());
         tiles
             .into_iter()
@@ -497,14 +637,14 @@ mod tests {
 
     #[test]
     fn the_seams_of_the_table_pages() {
-        let wide = tile_plan(2_880, 700, OCR_TILE_SIDE).tiles;
+        let wide = planned(2_880, 700);
         assert_eq!(wide[0].rect, rect(0, 0, 2_048, 700));
         assert_eq!(wide[1].rect, rect(832, 0, 2_048, 700));
         assert_eq!(wide[1].owned.x, 1_440);
-        let large = tile_plan(2_880, 2_600, OCR_TILE_SIDE).tiles;
+        let large = planned(2_880, 2_600);
         assert_eq!(large[3].rect, rect(832, 552, 2_048, 2_048));
         assert_eq!((large[3].owned.x, large[3].owned.y), (1_440, 1_300));
-        let narrow = tile_plan(3_840, 700, OCR_TILE_SIDE).tiles;
+        let narrow = planned(3_840, 700);
         assert_eq!(narrow[1].rect.x, 1_792);
         assert_eq!(narrow[1].owned.x, 1_920);
     }
@@ -647,10 +787,43 @@ mod tests {
     #[test]
     fn words_of_one_row_join_below_one_line_height_only() {
         for (gap, expected) in [(25, vec!["end start"]), (26, vec!["end", "start"])] {
-            let left = worded(100, 26, &[("end", 1_300, 100)]);
-            let right = worded(100, 26, &[("start", 1_400 + gap, 200)]);
-            assert_eq!(merged(2_880, 700, vec![vec![left], vec![right]]), expected);
+            for shift in [0, 35] {
+                let left = worded(100, 26, &[("end", 1_300 + shift, 100)]);
+                let right = worded(100, 26, &[("start", 1_400 + shift + gap, 200)]);
+                assert_eq!(merged(2_880, 700, vec![vec![left], vec![right]]), expected);
+            }
         }
+    }
+
+    #[test]
+    fn a_line_away_from_the_border_joins_no_other_line() {
+        let across = || {
+            vec![worded(
+                100,
+                26,
+                &[("left", 1_300, 100), ("mid", 1_410, 190)],
+            )]
+        };
+        let mut right = across();
+        right.push(whole("other", rect(1_610, 100, 200, 26)));
+        assert_eq!(
+            merged(2_880, 700, vec![across(), right]),
+            ["left mid", "other"]
+        );
+    }
+
+    #[test]
+    fn a_small_line_beside_the_middle_of_a_tall_one_stays_apart() {
+        let lines = || {
+            vec![
+                worded(100, 80, &[("TITLE", 1_300, 300)]),
+                worded(155, 10, &[("small", 1_310, 280)]),
+            ]
+        };
+        assert_eq!(
+            merged(2_880, 700, vec![lines(), lines()]),
+            ["TITLE", "small"]
+        );
     }
 
     #[test]
@@ -784,15 +957,15 @@ mod tests {
     #[test]
     fn a_copy_of_a_removed_copy_is_not_lost() {
         let far = whole("far", rect(0, 1_290, 100, 26));
-        let middle = whole("middle", rect(40, 1_289, 100, 26));
+        let middle = whole("middle", rect(10, 1_289, 160, 26));
         let near = whole("near", rect(80, 1_288, 100, 26));
         let mut pages = parts(2_880, 2_600, vec![vec![], vec![], vec![], vec![]]);
         pages[0].1.lines = vec![near, far];
         pages[2].1.lines = vec![middle];
         assert_eq!(exposed(&merge_lines(pages.clone())), ["middle"]);
 
-        pages[0].1.lines[1].bounds.y = 1_280;
-        pages[0].1.lines[0].bounds.y = 1_293;
+        pages[2].1.lines[0].bounds.x = 40;
+        pages[2].1.lines[0].bounds.width = 100;
         assert_eq!(exposed(&merge_lines(pages)), ["far", "near"]);
     }
 
@@ -826,6 +999,127 @@ mod tests {
         assert_eq!(
             merged(2_880, 700, vec![vec![blank_words], vec![]]),
             ["label"]
+        );
+    }
+
+    #[test]
+    fn a_word_that_two_tiles_split_differently_comes_out_once() {
+        let readings: [&[(&str, i32, u32)]; 5] = [
+            &[("foo-bar", 0, 86)],
+            &[("foo-ba", 0, 84), ("r", 87, 3)],
+            &[("foo-", 0, 48), ("bar", 50, 40)],
+            &[("foo", 0, 36), ("-bar", 38, 52)],
+            &[("f", 0, 10), ("oo-ba", 12, 72), ("r", 86, 4)],
+        ];
+        for shift in 1_300..=1_500 {
+            let line = |reading: &[(&str, i32, u32)]| {
+                let mut words = vec![("one", shift - 60, 50)];
+                words.extend(reading.iter().map(|(text, x, w)| (*text, x + shift, *w)));
+                words.push(("two", shift + 100, 50));
+                vec![worded(100, 26, &words)]
+            };
+            for left in readings {
+                for right in readings {
+                    let lines = merged(2_880, 700, vec![line(left), line(right)]);
+                    let letters: Vec<String> = lines.iter().map(|l| l.replace(' ', "")).collect();
+                    assert_eq!(letters, ["onefoo-bartwo"], "{shift} {left:?} {right:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_word_that_only_the_other_tile_reads_is_not_lost() {
+        let complete = [("one", 1_300, 50), ("two", 1_360, 50), ("six", 1_420, 50)];
+        let gap = [complete[0], complete[2]];
+        assert_eq!(
+            merged(
+                2_880,
+                700,
+                vec![
+                    vec![worded(100, 26, &gap)],
+                    vec![worded(100, 26, &complete)]
+                ]
+            ),
+            ["one two six"]
+        );
+    }
+
+    #[test]
+    fn a_line_without_words_in_one_tile_loses_nothing_to_the_words_of_the_other() {
+        let words = [("one", 900, 400), ("two", 1_310, 150), ("six", 1_470, 300)];
+        let complete = || vec![worded(100, 26, &words)];
+        let wordless = || vec![whole("one two six", rect(901, 101, 870, 26))];
+        for lines in [vec![wordless(), complete()], vec![complete(), wordless()]] {
+            assert_eq!(merged(2_880, 700, lines), ["one two six"]);
+        }
+    }
+
+    #[test]
+    fn a_word_beyond_the_cut_end_of_a_longer_copy_is_not_lost() {
+        let wordless = vec![whole("one two thre", rect(500, 100, 1_548, 26))];
+        let words = vec![worded(
+            100,
+            26,
+            &[("ne", 832, 500), ("two", 1_350, 600), ("three", 1_960, 100)],
+        )];
+        assert_eq!(
+            merged(2_880, 700, vec![wordless, words]),
+            ["one two thre three"]
+        );
+
+        let words = vec![worded(
+            100,
+            26,
+            &[("one", 820, 100), ("two", 930, 600), ("thr", 1_540, 508)],
+        )];
+        let wordless = vec![whole("ne two three", rect(832, 100, 1_548, 26))];
+        assert_eq!(
+            merged(2_880, 700, vec![words, wordless]),
+            ["one ne two three"]
+        );
+    }
+
+    #[test]
+    fn a_half_covered_word_keeps_its_letters() {
+        let left = vec![worded(100, 26, &[("foobar", 1_300, 135), ("x", 1_440, 30)])];
+        let right = vec![worded(100, 26, &[("barx", 1_390, 110), ("y", 1_520, 30)])];
+        assert_eq!(merged(2_880, 700, vec![left, right]), ["foobar barx x y"]);
+    }
+
+    #[test]
+    fn copies_far_from_the_border_come_out_once_when_their_boxes_drift() {
+        let words = |dx: i32| {
+            [
+                ("one", 1_000 + dx, 20),
+                ("two", 1_030 + dx, 14),
+                ("six", 1_060 + dx, 18),
+                ("i", 1_100 + dx, 8),
+                ("end", 1_400, 100),
+            ]
+        };
+        for (dx, dy) in [(0, 0), (8, 0), (8, -1), (-8, 1), (0, 7), (0, -7)] {
+            let first = vec![worded(1_294, 13, &words(0))];
+            let second = vec![worded(1_294 + dy, 13, &words(dx))];
+            let link = vec![worded(1_294 + dy / 2, 13, &words(0))];
+            assert_eq!(
+                merged(2_880, 2_600, vec![first, second, link, vec![]]),
+                ["one two six i end"],
+                "{dx} {dy}"
+            );
+        }
+    }
+
+    #[test]
+    fn lines_that_two_tiles_break_differently_come_out_once() {
+        let upper = vec![whole("a b", rect(100, 1_285, 300, 26))];
+        let lower = vec![
+            whole("a", rect(100, 1_285, 60, 26)),
+            whole("b c", rect(190, 1_285, 340, 26)),
+        ];
+        assert_eq!(
+            merged(2_880, 2_600, vec![upper, vec![], lower, vec![]]),
+            ["a", "b c"]
         );
     }
 
@@ -930,10 +1224,13 @@ mod tests {
             checks,
         };
         assert_eq!(exposed(&merge_within(copies(), &limits(2))), ["upper"]);
-        assert_eq!(
-            exposed(&merge_within(copies(), &limits(0))),
-            ["upper", "lower"]
-        );
+        for spent in [0, 1] {
+            assert_eq!(
+                exposed(&merge_within(copies(), &limits(spent))),
+                ["upper", "lower"],
+                "{spent}"
+            );
+        }
     }
 
     #[test]
@@ -1056,8 +1353,7 @@ mod tests {
     }
 
     fn vertical_borders(width: i32, height: i32) -> Vec<i32> {
-        tile_plan(width as u32, height as u32, OCR_TILE_SIDE)
-            .tiles
+        planned(width as u32, height as u32)
             .iter()
             .map(|tile| tile.owned.x)
             .filter(|x| *x > 0)
@@ -1251,10 +1547,9 @@ mod tests {
 
     fn read_page(seed: u64, page: &Page) -> Vec<String> {
         let mut rng = Rng(!seed);
-        let plan = tile_plan(page.width as u32, page.height as u32, OCR_TILE_SIDE);
-        assert!(plan.tiles.len() > 1, "seed {seed:#x}");
-        let parts = plan
-            .tiles
+        let tiles = planned(page.width as u32, page.height as u32);
+        assert!(tiles.len() > 1, "seed {seed:#x}");
+        let parts = tiles
             .iter()
             .map(|tile| (*tile, seen_by(&mut rng, page, tile)))
             .collect();
@@ -1324,8 +1619,7 @@ mod tests {
         for seed in FIRST_SEED..FIRST_SEED + PAGES {
             let page = page(seed);
             let borders = vertical_borders(page.width, page.height);
-            let rows: Vec<i32> = tile_plan(page.width as u32, page.height as u32, OCR_TILE_SIDE)
-                .tiles
+            let rows: Vec<i32> = planned(page.width as u32, page.height as u32)
                 .iter()
                 .map(|tile| tile.owned.y)
                 .filter(|y| *y > 0)
