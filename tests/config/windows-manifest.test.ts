@@ -44,8 +44,12 @@ describe('windows-app-manifest.xml', () => {
     expect(manifest).toContain('publicKeyToken="6595b64144ccf1df"');
   });
 
-  it('asks for no administrator rights', () => {
-    expect(manifest).not.toMatch(/requestedExecutionLevel[^>]*requireAdministrator/);
+  it('asks for no administrator rights and says so', () => {
+    expect(manifest).not.toMatch(
+      /requestedExecutionLevel[^>]*(?:requireAdministrator|highestAvailable)/,
+    );
+    expect(manifest).toMatch(/<requestedExecutionLevel level="asInvoker" uiAccess="false" \/>/);
+    expect(manifest.match(/requestedExecutionLevel/g)).toHaveLength(1);
   });
 });
 

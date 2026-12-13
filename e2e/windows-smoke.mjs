@@ -13,6 +13,7 @@ export const settingsPath = 'windows/settings/index.html';
 const ELEMENT_KEY = 'element-6066-11e4-a52e-4f735466cecf';
 const KEYS = { control: '', alt: '', f9: '' };
 const POLL_MS = 100;
+const REQUEST_TIMEOUT_MS = 20_000;
 
 export class SmokeError extends Error {}
 
@@ -43,6 +44,7 @@ function client(driverUrl) {
       method,
       headers: { 'content-type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
     const { value } = await response.json();
     if (!response.ok) {

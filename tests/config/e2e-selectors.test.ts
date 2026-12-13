@@ -37,6 +37,20 @@ describe('the smoke script', () => {
     for (const name of imports) expect(name.startsWith('node:'), name).toBe(true);
   });
 
+  it('ends with exit code 1 and a message when the driver is not there', () => {
+    const result = spawnSync(process.execPath, [scriptPath], {
+      encoding: 'utf8',
+      env: { ...process.env, TAURI_DRIVER_URL: 'http://127.0.0.1:1', SMOKE_TIMEOUT_MS: '500' },
+      timeout: 20_000,
+    });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('smoke failed');
+  });
+
+  it('bounds every request to the driver', () => {
+    expect(read('e2e/windows-smoke.mjs')).toMatch(/signal: AbortSignal\.timeout\(\w+\)/);
+  });
+
   it('has no comment and no empty catch', () => {
     const text = read('e2e/windows-smoke.mjs');
     expect(text).not.toMatch(/^\s*\/\/|\/\*/m);
