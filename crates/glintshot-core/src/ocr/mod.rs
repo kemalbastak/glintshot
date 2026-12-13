@@ -13,7 +13,7 @@ mod tiles;
 
 pub use languages::{OCR_MAX_LANGUAGES, request_languages};
 pub use lines::{OCR_MAX_BOXES_PER_TILE, OCR_MAX_TEXT_BYTES, join_lines, merge_lines};
-pub use tiles::{OCR_MAX_TILES, Tile, TilePlan, tile_plan, time_limit_ms};
+pub use tiles::{OCR_MAX_TILES, Tile, TilePlan, TilePlanError, tile_plan, time_limit_ms};
 
 pub const OCR_MAX_PIXELS: u64 = 100_000_000;
 pub const OCR_TILE_SIDE: u32 = 2_048;

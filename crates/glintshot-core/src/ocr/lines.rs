@@ -611,7 +611,7 @@ mod tests {
     }
 
     fn planned(width: u32, height: u32) -> Vec<Tile> {
-        tile_plan(width, height, OCR_TILE_SIDE).tiles
+        tile_plan(width, height, OCR_TILE_SIDE).unwrap().tiles
     }
 
     fn parts(width: u32, height: u32, lines: Vec<Vec<OcrLine>>) -> Vec<(Tile, OcrOutput)> {

@@ -13,9 +13,17 @@ pub struct Tile {
     pub owned: PhysRect,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TilePlan {
     pub tiles: Vec<Tile>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum TilePlanError {
+    #[error("the picture has no pixels")]
+    Empty,
+    #[error("the picture is too large for OCR")]
+    TooLarge,
 }
 
 struct AxisTile {
@@ -25,23 +33,25 @@ struct AxisTile {
     owned_end: u32,
 }
 
-pub fn tile_plan(width: u32, height: u32, max_side: u32) -> TilePlan {
+pub fn tile_plan(width: u32, height: u32, max_side: u32) -> Result<TilePlan, TilePlanError> {
     let side = max_side.min(OCR_TILE_SIDE);
     let pixels = u64::from(width) * u64::from(height);
-    if pixels == 0 || pixels > OCR_MAX_PIXELS {
-        return TilePlan::default();
+    if pixels == 0 {
+        return Err(TilePlanError::Empty);
     }
-    let (Some(columns), Some(rows)) = (axis_tiles(width, side), axis_tiles(height, side)) else {
-        return TilePlan::default();
-    };
+    if pixels > OCR_MAX_PIXELS {
+        return Err(TilePlanError::TooLarge);
+    }
+    let columns = axis_tiles(width, side).ok_or(TilePlanError::TooLarge)?;
+    let rows = axis_tiles(height, side).ok_or(TilePlanError::TooLarge)?;
     if columns.len() * rows.len() > OCR_MAX_TILES {
-        return TilePlan::default();
+        return Err(TilePlanError::TooLarge);
     }
     let tiles = rows
         .iter()
         .flat_map(|row| columns.iter().map(move |column| tile_at(column, row)))
         .collect();
-    TilePlan { tiles }
+    Ok(TilePlan { tiles })
 }
 
 fn axis_tiles(length: u32, limit: u32) -> Option<Vec<AxisTile>> {
@@ -107,6 +117,10 @@ mod tests {
 
     type Span = (i32, u32);
 
+    fn planned(width: u32, height: u32, max_side: u32) -> Vec<Tile> {
+        tile_plan(width, height, max_side).unwrap().tiles
+    }
+
     fn spans(tiles: &[Tile], of: impl Fn(&Tile) -> (Span, Span)) -> (Vec<Span>, Vec<Span>) {
         let (mut columns, mut rows): (Vec<Span>, Vec<Span>) = tiles.iter().map(of).unzip();
         columns.sort_unstable();
@@ -159,12 +173,12 @@ mod tests {
             ),
         ];
         for (length, rects, owned) in cases {
-            let wide = tile_plan(length, 10, side).tiles;
+            let wide = planned(length, 10, side);
             assert_eq!(spans(&wide, rect_spans).0, rects, "{length}");
             assert_eq!(spans(&wide, owned_spans).0, owned, "{length}");
             assert_eq!(spans(&wide, rect_spans).1, [(0, 10)], "{length}");
 
-            let tall = tile_plan(10, length, side).tiles;
+            let tall = planned(10, length, side);
             assert_eq!(spans(&tall, rect_spans).1, rects, "{length}");
             assert_eq!(spans(&tall, owned_spans).1, owned, "{length}");
             assert_eq!(spans(&tall, rect_spans).0, [(0, 10)], "{length}");
@@ -173,8 +187,7 @@ mod tests {
 
     #[test]
     fn tiles_run_row_by_row() {
-        let starts: Vec<(i32, i32)> = tile_plan(5_120, 2_880, OCR_TILE_SIDE)
-            .tiles
+        let starts: Vec<(i32, i32)> = planned(5_120, 2_880, OCR_TILE_SIDE)
             .iter()
             .map(|tile| (tile.rect.x, tile.rect.y))
             .collect();
@@ -204,7 +217,7 @@ mod tests {
         ];
         for ((width, height), count) in cases {
             assert_eq!(
-                tile_plan(width, height, OCR_TILE_SIDE).tiles.len(),
+                planned(width, height, OCR_TILE_SIDE).len(),
                 count,
                 "{width} x {height}"
             );
@@ -233,15 +246,18 @@ mod tests {
             ("limit of the overlap", 257, 10, OCR_OVERLAP),
             ("too many tiles", 10_000, 10_000, 1_024),
             ("too many tiles on one axis", 100_000, 10, side),
+            ("longest allowed strip", 100_000_000, 1, side),
         ];
         for (case, width, height, max_side) in cases {
-            assert_eq!(tile_plan(width, height, max_side).tiles, [], "{case}");
+            let refusal = if width == 0 || height == 0 {
+                TilePlanError::Empty
+            } else {
+                TilePlanError::TooLarge
+            };
+            assert_eq!(tile_plan(width, height, max_side), Err(refusal), "{case}");
         }
-        assert_eq!(tile_plan(OCR_OVERLAP, 10, OCR_OVERLAP).tiles.len(), 1);
-        assert_eq!(
-            tile_plan(OCR_OVERLAP + 1, 10, OCR_OVERLAP + 1).tiles.len(),
-            1
-        );
+        assert_eq!(planned(OCR_OVERLAP, 10, OCR_OVERLAP).len(), 1);
+        assert_eq!(planned(OCR_OVERLAP + 1, 10, OCR_OVERLAP + 1).len(), 1);
     }
 
     #[test]
@@ -275,7 +291,7 @@ mod tests {
             max_side in 1_024u32..=4_096,
         ) {
             let side = max_side.min(OCR_TILE_SIDE);
-            let tiles = tile_plan(width, height, max_side).tiles;
+            let plan = tile_plan(width, height, max_side);
             let axis_tiles = |length: u32| {
                 if length <= side {
                     1
@@ -286,9 +302,10 @@ mod tests {
             let expected = axis_tiles(width) * axis_tiles(height);
             let pixels = u64::from(width) * u64::from(height);
             if pixels > OCR_MAX_PIXELS || expected > OCR_MAX_TILES {
-                prop_assert_eq!(tiles.len(), 0);
+                prop_assert_eq!(plan, Err(TilePlanError::TooLarge));
                 return Ok(());
             }
+            let tiles = plan.unwrap().tiles;
             prop_assert_eq!(tiles.len(), expected);
 
             let (columns, rows) = spans(&tiles, rect_spans);

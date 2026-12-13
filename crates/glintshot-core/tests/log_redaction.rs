@@ -506,7 +506,7 @@ fn sentinel_never_logged_by_text_recognition() {
     };
     let languages = vec![LANGUAGE.to_owned()];
     let mock = MockOcr::new(languages.clone(), Ok(output(SENTINEL)));
-    let plan = tile_plan(2_880, 700, OCR_TILE_SIDE);
+    let plan = tile_plan(2_880, 700, OCR_TILE_SIDE).unwrap();
     let pixels = Arc::new(SENTINEL.as_bytes().repeat(8));
 
     let read = || {
