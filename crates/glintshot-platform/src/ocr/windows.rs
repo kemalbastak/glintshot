@@ -12,7 +12,18 @@ impl OcrEngine for UnsupportedOcr {
         .into())
     }
 
-    fn recognize(&self, _req: &OcrRequest<'_>) -> Result<OcrOutput, OcrError> {
+    fn max_side(&self) -> Result<u32, OcrError> {
+        Err(PlatformError::Unsupported {
+            operation: "ocr_max_side",
+        }
+        .into())
+    }
+
+    fn recognize(
+        &self,
+        _req: &OcrRequest<'_>,
+        _cancelled: &(dyn Fn() -> bool + Sync),
+    ) -> Result<OcrOutput, OcrError> {
         Err(PlatformError::Unsupported {
             operation: "ocr_recognize",
         }
@@ -22,16 +33,26 @@ impl OcrEngine for UnsupportedOcr {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
+    use glintshot_core::geometry::PhysRect;
+
     use super::*;
 
     #[test]
     fn every_ocr_method_is_unsupported() {
-        let rgba = [0_u8; 4];
+        let pixels = Arc::new(vec![0_u8; 4]);
         let request = OcrRequest {
-            rgba: &rgba,
-            width: 1,
-            height: 1,
+            pixels: &pixels,
+            stride: 4,
+            tile: PhysRect {
+                x: 0,
+                y: 0,
+                width: 1,
+                height: 1,
+            },
             languages: &[],
+            word_seams: &[],
         };
         assert_eq!(
             UnsupportedOcr.supported_languages(),
@@ -39,11 +60,17 @@ mod tests {
                 operation: "ocr_languages"
             }))
         );
-        assert!(matches!(
-            UnsupportedOcr.recognize(&request),
+        assert_eq!(
+            UnsupportedOcr.max_side(),
+            Err(OcrError::Platform(PlatformError::Unsupported {
+                operation: "ocr_max_side"
+            }))
+        );
+        assert_eq!(
+            UnsupportedOcr.recognize(&request, &|| false),
             Err(OcrError::Platform(PlatformError::Unsupported {
                 operation: "ocr_recognize"
             }))
-        ));
+        );
     }
 }

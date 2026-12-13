@@ -1693,15 +1693,29 @@ fn each_prd_trait_exercised_through_its_mock() {
     let languages = vec!["en-US".to_owned()];
     let ocr = MockOcr::new(languages.clone(), Ok(OcrOutput::default()));
     let engine: &dyn OcrEngine = &ocr;
-    let pixels = shot.pixels().unwrap();
-    let request = OcrRequest {
-        rgba: &pixels,
+    let pixels = Arc::new(shot.pixels().unwrap().into_owned());
+    let tile = PhysRect {
+        x: 0,
+        y: 0,
         width: shot.width,
         height: shot.height,
-        languages: &languages,
     };
-    assert_eq!(engine.recognize(&request), Ok(OcrOutput::default()));
-    assert_eq!(ocr.requests(), [(2, 2)]);
+    let request = OcrRequest {
+        pixels: &pixels,
+        stride: shot.width * 4,
+        tile,
+        languages: &languages,
+        word_seams: &[],
+    };
+    assert_eq!(
+        engine.recognize(&request, &|| false),
+        Ok(OcrOutput::default())
+    );
+    let requests = ocr.requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!((tile.width, tile.height), (2, 2));
+    assert_eq!(requests[0].tile, tile);
+    assert!(Arc::ptr_eq(&requests[0].pixels, &pixels));
 
     let paste = MockPasteInjector::new(true);
     let injector: &dyn PasteInjector = &paste;

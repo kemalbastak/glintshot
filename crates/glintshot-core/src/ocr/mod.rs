@@ -1,4 +1,5 @@
 use std::fmt;
+use std::sync::Arc;
 
 use crate::errors::PlatformError;
 use crate::geometry::PhysRect;
@@ -7,33 +8,70 @@ use crate::redact::Redacted;
 #[cfg(any(test, feature = "mock"))]
 pub mod mock;
 
+pub const OCR_MAX_PIXELS: u64 = 100_000_000;
+pub const OCR_TILE_SIDE: u32 = 2_048;
+pub const OCR_OVERLAP: u32 = 256;
+pub const OCR_MIN_SIDE: u32 = 3;
+
 pub struct OcrRequest<'a> {
-    pub rgba: &'a [u8],
-    pub width: u32,
-    pub height: u32,
+    pub pixels: &'a Arc<Vec<u8>>,
+    pub stride: u32,
+    pub tile: PhysRect,
     pub languages: &'a [String],
+    pub word_seams: &'a [PhysRect],
 }
 
 impl fmt::Debug for OcrRequest<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("OcrRequest")
-            .field("rgba_len", &self.rgba.len())
-            .field("width", &self.width)
-            .field("height", &self.height)
-            .field("languages", &self.languages)
+            .field("pixel_bytes", &self.pixels.len())
+            .field("stride", &self.stride)
+            .field("width", &self.tile.width)
+            .field("height", &self.tile.height)
+            .field("languages", &self.languages.len())
+            .field("word_seams", &self.word_seams.len())
             .finish()
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct OcrLine {
+#[derive(Clone, PartialEq, Eq)]
+pub struct OcrWord {
     pub text: Redacted<String>,
     pub bounds: PhysRect,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+impl fmt::Debug for OcrWord {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("OcrWord").finish_non_exhaustive()
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct OcrLine {
+    pub text: Redacted<String>,
+    pub bounds: PhysRect,
+    pub words: Vec<OcrWord>,
+}
+
+impl fmt::Debug for OcrLine {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("OcrLine")
+            .field("words", &self.words.len())
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct OcrOutput {
     pub lines: Vec<OcrLine>,
+}
+
+impl fmt::Debug for OcrOutput {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("OcrOutput")
+            .field("lines", &self.lines.len())
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -44,11 +82,76 @@ pub enum OcrError {
     LanguageUnavailable,
     #[error("image is too large for OCR")]
     ImageTooLarge,
+    #[error("text recognition was cancelled")]
+    Cancelled,
+    #[error("the OCR engine panicked")]
+    Panicked,
     #[error(transparent)]
     Platform(#[from] PlatformError),
 }
 
 pub trait OcrEngine: Send + Sync {
     fn supported_languages(&self) -> Result<Vec<String>, OcrError>;
-    fn recognize(&self, req: &OcrRequest<'_>) -> Result<OcrOutput, OcrError>;
+    fn max_side(&self) -> Result<u32, OcrError>;
+    fn recognize(
+        &self,
+        req: &OcrRequest<'_>,
+        cancelled: &(dyn Fn() -> bool + Sync),
+    ) -> Result<OcrOutput, OcrError>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SENTINEL: &str = "SENTINEL-TEXT-7f3a";
+
+    fn rect(x: i32, y: i32, width: u32, height: u32) -> PhysRect {
+        PhysRect {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+
+    #[test]
+    fn debug_of_the_output_prints_counts_only() {
+        let bounds = rect(7_001, 7_002, 7_003, 7_004);
+        let word = OcrWord {
+            text: Redacted::new(SENTINEL.to_owned()),
+            bounds,
+        };
+        let line = OcrLine {
+            text: Redacted::new(SENTINEL.to_owned()),
+            bounds,
+            words: vec![word.clone(), word.clone()],
+        };
+        let output = OcrOutput {
+            lines: vec![line.clone()],
+        };
+
+        assert_eq!(format!("{word:?}"), "OcrWord { .. }");
+        assert_eq!(format!("{line:?}"), "OcrLine { words: 2, .. }");
+        assert_eq!(format!("{output:?}"), "OcrOutput { lines: 1 }");
+    }
+
+    #[test]
+    fn debug_of_the_request_prints_sizes_only() {
+        let pixels = Arc::new(SENTINEL.as_bytes().to_vec());
+        let languages = [SENTINEL.to_owned(), SENTINEL.to_owned()];
+        let request = OcrRequest {
+            pixels: &pixels,
+            stride: 24,
+            tile: rect(5, 6, 4, 3),
+            languages: &languages,
+            word_seams: &[rect(7_001, 0, 1, 3)],
+        };
+
+        assert_eq!(
+            format!("{request:?}"),
+            "OcrRequest { pixel_bytes: 18, stride: 24, width: 4, height: 3, languages: 2, \
+             word_seams: 1 }"
+        );
+    }
 }
