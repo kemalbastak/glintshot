@@ -96,8 +96,15 @@ Glintshot makes no network connections. There is no updater, no analytics and no
 and icons are bundled, and the page security policy allows no remote address. The log files in
 `~/Library/Application Support/app.glintshot.Glintshot/logs` record identifiers, kinds, sizes and
 timings only, never image bytes, file contents or capture paths. The data folder is readable by you
-only (on macOS; Windows has no such modes, see `L-WIN-MODES` in `docs/known-limitations.md`). Captures are saved only where you choose, by default to a `Glintshot` folder in your Pictures
+only (on macOS; Windows has no such modes, see `L-WIN-MODES` in `docs/known-limitations.md`). The captures you save go only where you choose, by default to a `Glintshot` folder in your Pictures
 folder.
+
+Glintshot also keeps the last 3 captures for Recent captures in the tray menu, as PNG files in
+`~/Library/Application Support/app.glintshot.Glintshot/recents`. Hiding something in the editor changes
+what you then save or copy from the editor. It does not change the recent capture, which stays as it was
+before the edit, or what was copied to the clipboard when you captured, which stays there until something
+replaces it. A fourth capture deletes the oldest recent one. To remove them all, quit Glintshot and delete
+the PNG files in that folder. See `L-EDIT-ORIGINAL` in `docs/known-limitations.md`.
 
 ## Menu bar and Dock
 

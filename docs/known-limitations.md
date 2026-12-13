@@ -106,6 +106,31 @@ to the front instead, and if all four have unsaved changes, the request is refus
 12 can be open." The limits keep the memory of open windows bounded. How much memory
 12 open pins use is not measured yet (Spike S13 in `docs/performance.md`).
 
+### L-EDIT-ORIGINAL — Hiding something in the editor does not change copies made before the edit
+
+Target: not scheduled
+
+When you cover something with a mosaic or crop it away in the editor, the image that you then save or copy
+from the editor no longer shows it. Copies that were made before the edit still do:
+
+- Recent captures. Glintshot keeps the last 3 captures as they were when you finished them, before any edit
+  in the editor. On macOS they are PNG files in
+  `~/Library/Application Support/app.glintshot.Glintshot/recents`. They stay there when you quit, and the
+  oldest one is deleted when a fourth capture is made. The app has no button that removes them. To remove
+  them yourself, quit Glintshot, delete the PNG files in that folder (in Finder, choose Go › Go to Folder and
+  paste the path) and start Glintshot again.
+- The clipboard. With "Copy to clipboard automatically" on, which is the default, or after Copy, the capture
+  from before the edit stays on the clipboard until something else is copied. Copy in the editor replaces it
+  with the edited image.
+- Pins and dragged files. A pin that is already open, and a file that you already dragged out of the card,
+  show the capture from before the edit. The editor itself has no Pin and no drag out.
+- Saved files. Save in the editor replaces the file that was saved from the same capture, unless that file
+  was changed in the meantime; then it writes a new file. Save as writes to the place you choose; an
+  earlier file somewhere else stays as it is.
+
+A mosaic that you draw in the capture overlay, before you finish the capture, is already part of all of
+these.
+
 ### L-LAYER-ORDER — Vector shapes are always above images and mosaics
 
 Target: not scheduled

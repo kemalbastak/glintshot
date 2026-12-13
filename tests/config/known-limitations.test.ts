@@ -26,6 +26,7 @@ const requiredIds = [
   'L-OCR-ROW',
   'L-EDITOR-V03',
   'L-CAPS',
+  'L-EDIT-ORIGINAL',
   'L-LAYER-ORDER',
   'L-HANDLE-AREA',
   'L-RESERVED-KEYS',
