@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Barrier, Mutex};
+use std::sync::{Arc, Barrier, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use glintshot_app::app_state::{AppState, StateParts, assemble_state};
@@ -66,7 +66,7 @@ use glintshot_platform::fs::StdFs;
 use glintshot_platform::{MainThreadRunner, PlatformServices, QueuedRunner};
 use serde_json::{Value, json};
 use tauri::http::{HeaderMap, HeaderName, HeaderValue, Method, Request, StatusCode};
-use tauri::ipc::{CallbackFn, InvokeBody, InvokeResponseBody};
+use tauri::ipc::{CallbackFn, InvokeBody, InvokeResponse, InvokeResponseBody};
 use tauri::menu::MenuId;
 use tauri::test::{
     INVOKE_KEY, MockRuntime, get_ipc_response, mock_app, mock_builder, mock_context, noop_assets,
@@ -527,18 +527,19 @@ fn send(
     body: InvokeBody,
     headers: HeaderMap,
 ) -> Result<InvokeResponseBody, Value> {
-    get_ipc_response(
-        window,
-        InvokeRequest {
-            cmd: cmd.into(),
-            callback: CallbackFn(0),
-            error: CallbackFn(1),
-            url: "tauri://localhost".parse().unwrap(),
-            body,
-            headers,
-            invoke_key: INVOKE_KEY.to_string(),
-        },
-    )
+    get_ipc_response(window, invoke_request(cmd, body, headers))
+}
+
+fn invoke_request(cmd: &str, body: InvokeBody, headers: HeaderMap) -> InvokeRequest {
+    InvokeRequest {
+        cmd: cmd.into(),
+        callback: CallbackFn(0),
+        error: CallbackFn(1),
+        url: "tauri://localhost".parse().unwrap(),
+        body,
+        headers,
+        invoke_key: INVOKE_KEY.to_string(),
+    }
 }
 
 fn pick_image(window: &WebviewWindow<MockRuntime>, args: Value) -> Result<Vec<u8>, Value> {
@@ -1937,6 +1938,13 @@ fn text_meta(capture: u64) -> Value {
     changed(meta(capture, 1, 8, 4), "", "action", json!("ocr"))
 }
 
+fn text_headers(capture: u64) -> HeaderMap {
+    HeaderMap::from_iter([(
+        HeaderName::from_static("x-glintshot-meta"),
+        HeaderValue::from_str(&text_meta(capture).to_string()).unwrap(),
+    )])
+}
+
 #[test]
 fn text_goes_to_the_clipboard_and_nowhere_else() {
     let h = harness(PermissionState::Granted);
@@ -2006,11 +2014,7 @@ fn esc_ends_a_read_whose_engine_still_works() {
     let before = h.files();
     let answer = std::thread::scope(|scope| {
         let window = h.windows["overlay-1"].clone();
-        let mut headers = HeaderMap::new();
-        headers.insert(
-            HeaderName::from_static("x-glintshot-meta"),
-            HeaderValue::from_str(&text_meta(capture).to_string()).unwrap(),
-        );
+        let headers = text_headers(capture);
         let finish = scope.spawn(move || {
             send(
                 &window,
@@ -2037,6 +2041,42 @@ fn esc_ends_a_read_whose_engine_still_works() {
     assert_eq!(h.ui.count(UiMethod::Toast), 0);
     assert_nothing_written(&h, &before, "esc");
     h.ocr.release();
+}
+
+#[test]
+fn the_thread_of_the_window_only_hands_a_read_over() {
+    const COMMAND_BUDGET: Duration = Duration::from_millis(16);
+    const ENGINE_WORKS: Duration = Duration::from_millis(100);
+    let h = harness(PermissionState::Granted);
+    let fastest = (0..3)
+        .map(|_| {
+            h.ocr.push_script(OcrScript::Block);
+            let headers = text_headers(h.start_capture());
+            let request =
+                invoke_request("overlay_finish", InvokeBody::Raw(vec![200; 128]), headers);
+            let window = h.windows["overlay-1"].clone();
+            let (answered, answer) = mpsc::channel();
+            std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    std::thread::sleep(ENGINE_WORKS);
+                    h.ocr.release();
+                });
+                let called = Instant::now();
+                window.on_message(
+                    request,
+                    Box::new(move |_, _, response, _, _| answered.send(response).unwrap()),
+                );
+                let held = called.elapsed();
+                let response = answer.recv_timeout(Duration::from_secs(10)).unwrap();
+                assert!(matches!(response, InvokeResponse::Ok(_)));
+                h.clock.advance(301);
+                held
+            })
+        })
+        .min()
+        .unwrap();
+    assert!(fastest <= COMMAND_BUDGET, "held for {fastest:?}");
+    assert_eq!(h.clipboard.writes().len(), 3);
 }
 
 #[test]
