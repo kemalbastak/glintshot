@@ -91,6 +91,9 @@ function parseYaml(text: string): Yaml {
 }
 
 interface Step {
+  id?: string;
+  if?: string;
+  'continue-on-error'?: boolean;
   name?: string;
   uses?: string;
   run?: string;
@@ -131,7 +134,7 @@ const macosOnly = new Set([
 ]);
 const windowsOnly = new Set(['cargo build --workspace --locked']);
 const m2List = [
-  'cargo test --workspace --all-features --locked',
+  'cargo test --workspace --all-features --locked --no-fail-fast',
   'pnpm test',
   'pnpm lint',
   'pnpm typecheck',
@@ -200,6 +203,42 @@ describe('the Windows job', () => {
       if (!windowsOnly.has(command)) expect(macos.has(command), command).toBe(true);
     }
     for (const command of macosOnly) expect(windows.has(command), command).toBe(false);
+  });
+});
+
+describe.each(['macos', 'windows'])('a failed check in the %s job', (name) => {
+  const steps = jobs[name]?.steps ?? [];
+  const setUp = steps.findIndex((step) => step.id === 'setup');
+  const checks = steps.slice(setUp + 1);
+  const after = (id: string): string => `\${{ !cancelled() && steps.${id}.outcome == 'success' }}`;
+
+  it('hides no later check that can still run', () => {
+    expect(steps[setUp]?.run).toBe('pnpm build');
+    expect(checks.length).toBeGreaterThan(10);
+    const needed: Record<string, string> = {
+      'cargo deny check': name === 'windows' ? 'tools' : 'setup',
+      'cargo audit': name === 'windows' ? 'tools' : 'setup',
+      'pnpm test:canvas': 'webkit',
+      'pnpm check:dist && pnpm check:size': 'bundle',
+    };
+    for (const step of checks) {
+      if (step.uses?.startsWith('actions/upload-artifact')) continue;
+      const shown = step.run ?? step.uses ?? '';
+      expect(step.if, shown).toBe(after(needed[shown] ?? 'setup'));
+    }
+    for (const id of new Set(Object.values(needed))) {
+      if (checks.some((step) => step.if === after(id))) {
+        expect(steps.filter((step) => step.id === id)).toHaveLength(1);
+      }
+    }
+  });
+
+  it('still fails the job and keeps the bundle of a red run back', () => {
+    for (const step of steps) expect(step['continue-on-error']).toBeUndefined();
+    for (const step of steps.slice(0, setUp + 1)) expect(step.if).toBeUndefined();
+    for (const step of checks) {
+      if (step.uses?.startsWith('actions/upload-artifact')) expect(step.if).toBeUndefined();
+    }
   });
 });
 

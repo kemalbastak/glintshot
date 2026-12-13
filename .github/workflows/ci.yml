@@ -39,24 +39,45 @@ jobs:
           tool: cargo-deny,cargo-audit,cargo-llvm-cov
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
+        id: setup
       - run: cargo fmt --all --check
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
       - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
-      - run: cargo test --workspace --all-features --locked
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+      - run: cargo test --workspace --all-features --locked --no-fail-fast
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
       - run: cargo bench -p glintshot-core --no-run --locked
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
       - run: cargo llvm-cov -p glintshot-core --all-features --locked --fail-under-lines 80
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
       - run: cargo deny check
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
       - run: cargo audit
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
       - run: pnpm lint
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
       - run: pnpm typecheck
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
       - run: pnpm test
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
       - run: pnpm test:coverage
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
       - run: pnpm exec playwright install webkit
+        id: webkit
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
       - run: pnpm test:canvas
+        if: ${{ !cancelled() && steps.webkit.outcome == 'success' }}
       - run: pnpm i18n:check
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
       - run: pnpm check:arch
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
       - run: pnpm check:docs
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
       - run: pnpm tauri build --target universal-apple-darwin --bundles app,dmg
+        id: bundle
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
       - run: pnpm check:dist && pnpm check:size
+        if: ${{ !cancelled() && steps.bundle.outcome == 'success' }}
       - uses: actions/upload-artifact@v4
         with:
           name: glintshot-macos-universal
@@ -76,22 +97,38 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
+        id: setup
       - run: cargo fmt --all --check
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
       - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
-      - run: cargo test --workspace --all-features --locked
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+      - run: cargo test --workspace --all-features --locked --no-fail-fast
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
       - run: cargo build --workspace --locked
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
       - run: cargo bench -p glintshot-core --no-run --locked
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
       - uses: taiki-e/install-action@v2
+        id: tools
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         with:
           tool: cargo-deny,cargo-audit
       - run: cargo deny check
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
       - run: cargo audit
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
       - run: pnpm lint
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
       - run: pnpm typecheck
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
       - run: pnpm test
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
       - run: pnpm i18n:check
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
       - run: pnpm check:arch
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
       - run: pnpm check:docs
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
   windows-smoke:
     needs: toolchain-check
     runs-on: windows-latest
