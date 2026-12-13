@@ -189,6 +189,7 @@ describe('quick card actions', () => {
 
   it.each<[string, ErrorCode]>([
     ['Copy', 'clipboard-failed'],
+    ['Copy', 'clipboard-busy'],
     ['Save', 'save-failed'],
     ['Edit', 'limit-reached'],
     ['Pin', 'limit-reached'],

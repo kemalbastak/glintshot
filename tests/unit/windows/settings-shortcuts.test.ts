@@ -356,6 +356,20 @@ describe('a shortcut that cannot be taken', () => {
     expect(page.alerts()).toEqual([]);
   });
 
+  it.each([
+    ['en', 'Change shortcut for Capture area', 'Add Win, Ctrl or Alt'],
+    ['tr', 'Alan yakala kısayolunu değiştir', 'Win, Ctrl veya Alt ekle'],
+  ] as const)('names the modifiers of Windows in %s', async (locale, name, message) => {
+    await open(undefined, { platform: 'windows', locale });
+    page.reject({
+      code: 'shortcut-needs-modifier',
+      messageKey: 'shortcuts.error.needsModifier',
+    });
+    await record(name);
+    await press('KeyX', { shiftKey: true });
+    expect(page.alerts()).toEqual([message]);
+  });
+
   it('Esc takes the explanation away', async () => {
     await open();
     page.reject({ code: 'shortcut-in-use', messageKey: 'shortcuts.error.inUse' });

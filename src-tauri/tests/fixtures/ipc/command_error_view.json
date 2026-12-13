@@ -40,6 +40,11 @@
     "params": {}
   },
   {
+    "code": "clipboard-busy",
+    "messageKey": "error.clipboard-busy",
+    "params": {}
+  },
+  {
     "code": "save-failed",
     "messageKey": "error.save-failed",
     "params": {}

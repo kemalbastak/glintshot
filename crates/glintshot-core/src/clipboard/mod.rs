@@ -51,6 +51,8 @@ impl fmt::Debug for ClipboardWrite<'_> {
 pub enum ClipboardError {
     #[error("clipboard is unavailable")]
     Unavailable,
+    #[error("another app holds the clipboard")]
+    Busy,
     #[error("clipboard rejected the write")]
     WriteRejected,
     #[error("clipboard item of {len} bytes is too large")]

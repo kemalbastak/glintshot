@@ -19,6 +19,7 @@ pub mod post_capture;
 pub mod quick_card;
 pub mod recents;
 pub mod redact;
+pub mod retry;
 pub mod save;
 pub mod sensitive;
 pub mod settings;

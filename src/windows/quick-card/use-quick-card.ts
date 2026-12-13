@@ -31,6 +31,7 @@ const TOAST_MS = 8_000;
 const ACTION_TOAST_MS = 15_000;
 const TOASTED_BY_RUST: ReadonlySet<ErrorCode> = new Set([
   'clipboard-failed',
+  'clipboard-busy',
   'save-failed',
   'limit-reached',
 ]);

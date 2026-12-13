@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use glintshot_core::capture::CaptureError;
 use glintshot_core::capture::driver::DriverError;
 use glintshot_core::capture::export::ExportError;
+use glintshot_core::clipboard::ClipboardError;
 use glintshot_core::drag_out::DragOutError;
 use glintshot_core::errors::PlatformError;
 use glintshot_core::fs_port::FsError;
@@ -29,6 +30,7 @@ pub enum ErrorCode {
     TooLarge,
     DisplayChanged,
     ClipboardFailed,
+    ClipboardBusy,
     SaveFailed,
     SaveFolderInvalid,
     SettingsInvalid,
@@ -49,7 +51,7 @@ pub enum ErrorCode {
 }
 
 impl ErrorCode {
-    pub const ALL: [ErrorCode; 25] = [
+    pub const ALL: [ErrorCode; 26] = [
         Self::InvalidInput,
         Self::NotFound,
         Self::CaptureInactive,
@@ -58,6 +60,7 @@ impl ErrorCode {
         Self::TooLarge,
         Self::DisplayChanged,
         Self::ClipboardFailed,
+        Self::ClipboardBusy,
         Self::SaveFailed,
         Self::SaveFolderInvalid,
         Self::SettingsInvalid,
@@ -87,6 +90,7 @@ impl ErrorCode {
             Self::TooLarge => "error.too-large",
             Self::DisplayChanged => "error.display-changed",
             Self::ClipboardFailed => "error.clipboard-failed",
+            Self::ClipboardBusy => "error.clipboard-busy",
             Self::SaveFailed => "error.save-failed",
             Self::SaveFolderInvalid => "error.save-folder-invalid",
             Self::SettingsInvalid => "error.settings-invalid",
@@ -214,6 +218,9 @@ impl From<PostCaptureError> for CommandError {
     fn from(error: PostCaptureError) -> Self {
         match error {
             PostCaptureError::UnknownShot { .. } => Self::new(ErrorCode::NotFound),
+            PostCaptureError::Clipboard(ClipboardError::Busy) => {
+                Self::new(ErrorCode::ClipboardBusy)
+            }
             PostCaptureError::Clipboard(_) => Self::new(ErrorCode::ClipboardFailed),
             PostCaptureError::Save(SaveError::TargetInvalid) => {
                 Self::new(ErrorCode::SaveTargetInvalid)
@@ -284,7 +291,6 @@ impl From<DriverError> for CommandError {
 
 #[cfg(test)]
 mod tests {
-    use glintshot_core::clipboard::ClipboardError;
     use glintshot_core::drag_out::DragError;
 
     use super::*;
@@ -357,6 +363,10 @@ mod tests {
         assert_eq!(
             CommandError::from(PostCaptureError::Clipboard(ClipboardError::Unavailable)).code,
             ErrorCode::ClipboardFailed
+        );
+        assert_eq!(
+            CommandError::from(PostCaptureError::Clipboard(ClipboardError::Busy)),
+            CommandError::with_key(ErrorCode::ClipboardBusy, "error.clipboard-busy")
         );
         assert_eq!(
             CommandError::from(PostCaptureError::Ui(UiError::Tauri { operation: "x" })).code,

@@ -124,6 +124,7 @@ export const isErrorCode = literal<ErrorCode>(
   'too-large',
   'display-changed',
   'clipboard-failed',
+  'clipboard-busy',
   'save-failed',
   'save-folder-invalid',
   'settings-invalid',

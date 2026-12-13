@@ -358,7 +358,7 @@ describe('settings window', () => {
       params: {},
     });
     wrapper = mount(SettingsApp, {
-      global: { plugins: [createPinia(), createAppI18n('en')] },
+      global: { plugins: [createPinia(), createAppI18n('en'), providePlatform('macos')] },
       attachTo: document.body,
     });
     await flushPromises();

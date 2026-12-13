@@ -4430,6 +4430,21 @@ fn pin_actions_copy_save_edit_and_close_the_pinned_image() {
 }
 
 #[test]
+fn a_busy_clipboard_has_its_own_code_in_the_editor_and_in_a_pin() {
+    let h = harness(PermissionState::Granted);
+    h.pin(5);
+    h.dirty_editor(6);
+    h.clipboard.set_fail(Some(ClipboardError::Busy));
+    let copy = Some(export_meta("copy", 1));
+    for refused in [h.export("editor-1", copy, vec![3; 8]), h.pin_action("copy")] {
+        let refused = refused.unwrap_err();
+        assert_eq!(refused["code"], json!("clipboard-busy"));
+        assert_eq!(refused["messageKey"], json!("error.clipboard-busy"));
+    }
+    assert_eq!(h.toasts(), [ToastKey::ClipboardFailed; 2]);
+}
+
+#[test]
 fn a_failed_pin_action_answers_its_code_and_shows_one_toast() {
     let h = harness(PermissionState::Granted);
     h.pin(5);

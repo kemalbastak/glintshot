@@ -1,5 +1,7 @@
 import { useI18n } from 'vue-i18n';
+import { heldLabel, type HeldKeys } from '../../i18n/shortcuts';
 import type { CommandErrorView, ShortcutName, ToolShortcutName } from '../../ipc/types';
+import { usePlatform } from '../platform';
 import type { RecorderState } from './recorder';
 
 const SHORTCUT_KEYS = {
@@ -34,6 +36,8 @@ const AVAILABLE_FROM: Partial<Record<ShortcutName, string>> = {
   pasteNextQueued: '0.4',
 };
 
+const META: HeldKeys = { meta: true, ctrl: false, alt: false, shift: false };
+
 export const SHORTCUT_ROWS = Object.keys(SHORTCUT_KEYS) as ShortcutName[];
 export const TOOL_ROWS = Object.keys(TOOL_LABELS) as ToolShortcutName[];
 
@@ -44,6 +48,7 @@ const isTool = (name: string | undefined): name is ToolShortcutName =>
 
 export function useShortcutText() {
   const { t } = useI18n();
+  const platform = usePlatform();
 
   const shortcutName = (id: ShortcutName): string => t(SHORTCUT_KEYS[id]);
   const toolName = (tool: ToolShortcutName): string => t(TOOL_LABELS[tool]);
@@ -58,6 +63,7 @@ export function useShortcutText() {
     const { id, tool } = params;
     const named = {
       ...params,
+      meta: heldLabel(META, platform),
       ...(isShortcut(id) && { name: shortcutName(id) }),
       ...(isTool(tool) && { name: toolName(tool) }),
     };

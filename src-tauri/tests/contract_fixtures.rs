@@ -36,7 +36,7 @@ use glintshot_core::ui_port::{ToastAction, ToastId, ToastSpec};
 use serde::Serialize;
 use serde_json::{Value, json};
 
-const TS_ERROR_CODES: [&str; 25] = [
+const TS_ERROR_CODES: [&str; 26] = [
     "invalid-input",
     "not-found",
     "capture-inactive",
@@ -45,6 +45,7 @@ const TS_ERROR_CODES: [&str; 25] = [
     "too-large",
     "display-changed",
     "clipboard-failed",
+    "clipboard-busy",
     "save-failed",
     "save-folder-invalid",
     "settings-invalid",

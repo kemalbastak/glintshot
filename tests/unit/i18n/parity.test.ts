@@ -12,6 +12,7 @@ const errorCodes = [
   'too-large',
   'display-changed',
   'clipboard-failed',
+  'clipboard-busy',
   'save-failed',
   'save-folder-invalid',
   'settings-invalid',
@@ -242,6 +243,7 @@ const sampleParams: Record<string, string> = {
   y: '34',
   name: 'Glintshot 2026-12-11 14.21.00.png',
   folder: 'Glintshot',
+  meta: 'Win',
 };
 
 describe('locale catalogs', () => {
@@ -258,6 +260,13 @@ describe('locale catalogs', () => {
       for (const [key, value] of Object.entries(catalog)) {
         expect(typeof value === 'string' && value.trim().length > 0, key).toBe(true);
       }
+    }
+  });
+
+  it('only the macOS name of the modifier is written with a Mac key symbol', () => {
+    for (const catalog of [en, tr]) {
+      const symbols = Object.entries(catalog).filter(([, text]) => /[⌘⌥⇧⌃]/.test(text));
+      expect(symbols).toEqual([['key.mod.macos', '⌘']]);
     }
   });
 
