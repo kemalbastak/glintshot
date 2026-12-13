@@ -5,13 +5,14 @@ use glintshot_core::system::{SessionState, SystemEvent, SystemEventSink};
 
 #[cfg(target_os = "macos")]
 mod macos;
-#[cfg(any(target_os = "windows", test))]
+pub mod win_messages;
+#[cfg(target_os = "windows")]
 mod windows;
 
 #[cfg(target_os = "macos")]
 pub use macos::MacSystemEvents;
-#[cfg(any(target_os = "windows", test))]
-pub use windows::UnsupportedSystemEvents;
+#[cfg(target_os = "windows")]
+pub use windows::WindowsSystemEvents;
 
 pub const SCREEN_LOCKED: &str = "com.apple.screenIsLocked";
 pub const SCREEN_UNLOCKED: &str = "com.apple.screenIsUnlocked";

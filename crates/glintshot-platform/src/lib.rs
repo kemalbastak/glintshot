@@ -12,13 +12,12 @@ pub mod permissions;
 pub mod services;
 pub mod sound;
 pub mod system_events;
+#[cfg(target_os = "windows")]
+mod win_error;
 pub mod window_native;
 
 pub use main_thread::{MAIN_THREAD_TIMEOUT_MS, MainThreadRunner, QueuedRunner, on_main};
 pub use services::{PlatformServices, current_platform, services};
-
-#[cfg(any(target_os = "windows", test))]
-pub use services::windows_stub_services;
 
 #[cfg(test)]
 pub(crate) mod trace_capture;

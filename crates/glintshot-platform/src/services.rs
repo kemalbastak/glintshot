@@ -39,25 +39,16 @@ pub fn services(runner: Arc<dyn MainThreadRunner>) -> Result<PlatformServices, P
 
 #[cfg(target_os = "windows")]
 pub fn services(_runner: Arc<dyn MainThreadRunner>) -> Result<PlatformServices, PlatformError> {
-    Ok(windows_stub_services(Arc::new(
-        crate::capture::WindowsCapturer::new(),
-    )))
-}
-
-#[cfg(any(target_os = "windows", test))]
-pub fn windows_stub_services(capturer: Arc<dyn Capturer>) -> PlatformServices {
-    PlatformServices {
-        capturer,
+    Ok(PlatformServices {
+        capturer: Arc::new(crate::capture::WindowsCapturer::new()),
         clipboard: Arc::new(crate::clipboard::UnsupportedClipboard),
         permissions: Arc::new(crate::permissions::UnsupportedPermissions),
         app_info: Arc::new(crate::app_info::UnsupportedAppInfo),
-        system_events: Arc::new(crate::system_events::UnsupportedSystemEvents),
+        system_events: Arc::new(crate::system_events::WindowsSystemEvents::new()),
         sound: Arc::new(crate::sound::UnsupportedSound),
-        clock: Arc::new(crate::clock::SystemClock::with_local(
-            crate::clock::windows::local_now,
-        )),
+        clock: Arc::new(crate::clock::SystemClock::new()),
         fs: Arc::new(crate::fs::StdFs),
-    }
+    })
 }
 
 #[cfg(target_os = "macos")]
@@ -72,10 +63,13 @@ pub fn current_platform() -> Platform {
 
 #[cfg(test)]
 mod tests {
-    use glintshot_core::capture::mock::{MockCapturer, layout_of, monitor};
-    use glintshot_core::system::{PermissionState, SessionState};
+    use glintshot_core::clipboard::PasteInjector;
+    use glintshot_core::ocr::OcrEngine;
 
     use super::*;
+    use crate::clipboard::UnsupportedClipboard;
+    use crate::ocr::UnsupportedOcr;
+    use crate::paste::UnsupportedPaste;
 
     #[test]
     fn current_platform_matches_target() {
@@ -89,17 +83,8 @@ mod tests {
 
     #[test]
     fn windows_stub_services_report_unsupported() {
-        let layout = layout_of(vec![monitor(1, 0.0, 4.0, 3.0, 1.0)]);
-        let services = windows_stub_services(Arc::new(MockCapturer::new(layout)));
-        assert!(services.clipboard.change_token().is_err());
-        assert_eq!(
-            services.permissions.screen_recording(),
-            PermissionState::NotGranted
-        );
-        assert!(services.app_info.frontmost_app().is_err());
-        assert_eq!(services.system_events.session_state(), SessionState::Active);
-        assert!(services.sound.play_shutter().is_err());
-        assert!(services.clock.local_now().is_err());
-        assert!(services.clock.unix_ms() > 0);
+        assert!(UnsupportedClipboard.change_token().is_err());
+        assert!(UnsupportedOcr.supported_languages().is_err());
+        assert!(UnsupportedPaste.is_available().is_err());
     }
 }
