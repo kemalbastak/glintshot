@@ -49,6 +49,18 @@ describe('editor toolbar', () => {
     ]);
   });
 
+  it('offers the arrow styles after the strokes, only for a selected arrow', async () => {
+    expect(toolbar({ selected: 4 }).find('[aria-label="Arrow style"]').exists()).toBe(false);
+    const wrapper = toolbar({ selected: 4, selectedArrow: 'double' });
+    expect(names(wrapper).slice(-6)).toEqual([
+      ...['Thick', 'Straight', 'Curved', 'Double-headed', 'Undo', 'Redo'],
+    ]);
+    const buttons = wrapper.get('[aria-label="Arrow style"]').findAll('button');
+    expect(buttons.map((b) => b.attributes('aria-pressed'))).toEqual(['false', 'false', 'true']);
+    for (const button of buttons) await button.trigger('click');
+    expect(wrapper.emitted('arrowStyle')).toEqual([['straight'], ['curved'], ['double']]);
+  });
+
   it('is a named toolbar without unnamed controls', () => {
     for (const [locale, name] of [
       ['en', 'Editor tools'],

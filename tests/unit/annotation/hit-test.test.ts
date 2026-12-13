@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { hitShape, shapeBounds } from '../../../src/annotation/hit-test';
+import { containsPt } from '../../../src/annotation/geometry';
+import { expand, hitShape, shapeBounds } from '../../../src/annotation/hit-test';
 import type { Pt, ShapeDraft } from '../../../src/annotation/types';
-import { boxOf, docOf, draft, measure, shapeOf } from '../../setup/shapes';
+import { alongCurve, arrowOf, boxOf, docOf, draft, measure, shapeOf } from '../../setup/shapes';
 
 const hitKind = (p: Pt, ...drafts: ShapeDraft[]): string | null =>
   hitShape(docOf(...drafts), p, 4, measure)?.kind ?? null;
@@ -27,6 +28,24 @@ describe('shapeBounds', () => {
     expect(x + width).toBeCloseTo(102);
     expect(y).toBeCloseTo(37);
     expect(height).toBeCloseTo(26);
+  });
+
+  it('covers the curve of an arrow and the stroke around it', () => {
+    for (const bend of [0.2, -0.35]) {
+      const curved = arrowOf({ x: 40, y: 200 }, { x: 260, y: 60 }, { style: 'curved', bend });
+      const centre = expand(bounds(curved), -curved.strokeWidth / 2 + 0.05);
+      for (let i = 0; i <= 480; i += 1) {
+        const { at } = alongCurve(curved, i / 480);
+        expect(containsPt(centre, at), `bend ${bend}, ${at.x} ${at.y}`).toBe(true);
+      }
+    }
+  });
+
+  it('covers both heads of a double arrow', () => {
+    const double = arrowOf({ x: 10, y: 50 }, { x: 24, y: 50 }, { style: 'double' });
+    const { x, width } = bounds(double);
+    expect(x).toBeCloseTo(0);
+    expect(x + width).toBeCloseTo(34);
   });
 
   it('is the box of filled shapes, the measured text and the badge', () => {
@@ -98,6 +117,34 @@ describe('hitShape', () => {
     const arrow = draft.arrow({ x: 10, y: 50 }, { x: 100, y: 50 });
     expect(hitKind({ x: 80, y: 60 }, arrow)).toBe('arrow');
     expect(hitKind({ x: 40, y: 60 }, arrow)).toBeNull();
+  });
+
+  it.each([
+    ['small', { x: 50, y: 150 }, { x: 350, y: 90 }],
+    ['across an 8K frame', { x: 0, y: 2000 }, { x: 7680, y: 2000 }],
+  ] as const)('hits a %s curved arrow on its curve and not 20 px beside it', (_name, a, b) => {
+    const curved = docOf(arrowOf(a, b, { style: 'curved', bend: 0.2 }));
+    const hits = (p: Pt, tolerance: number) => hitShape(curved, p, tolerance, measure) !== null;
+    for (let i = 0; i <= 480; i += 1) {
+      const t = i / 480;
+      const { at, normal } = alongCurve(arrowOf(a, b), t);
+      expect(hits(at, 0), `on the curve at ${t}`).toBe(true);
+      if (t > 0.85) continue;
+      for (const side of [-20, 20]) {
+        const beside = { x: at.x + side * normal.x, y: at.y + side * normal.y };
+        expect(hits(beside, 4), `${side} px beside ${t}`).toBe(false);
+      }
+    }
+  });
+
+  it('hits the head at the start of a double arrow only', () => {
+    const [a, b] = [
+      { x: 10, y: 50 },
+      { x: 100, y: 50 },
+    ] as const;
+    const besideStart = { x: 30, y: 60 };
+    expect(hitKind(besideStart, arrowOf(a, b, { style: 'double' }))).toBe('arrow');
+    expect(hitKind(besideStart, arrowOf(a, b))).toBeNull();
   });
 
   it('hits text in its measured box and a badge in its circle', () => {

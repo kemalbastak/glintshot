@@ -71,6 +71,8 @@ export interface ToolDefaultsView {
   stroke: StrokeLevel;
   fontSizePt: number;
   mosaicIntensity: number;
+  mosaicMode: MosaicMode;
+  arrowStyle: ArrowStyle;
   toolKeys: Record<ToolId, string>;
   rememberLastTool: boolean;
   saveRetina2x: boolean;

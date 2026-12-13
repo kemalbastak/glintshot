@@ -1,4 +1,5 @@
 export type {
+  ArrowStyle,
   AssetId,
   Box,
   DistributiveOmit,

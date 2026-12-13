@@ -1,5 +1,5 @@
 import Konva from 'konva';
-import type { AnnotationEngine, EngineSnapshot, ToolId } from '../annotation';
+import type { AnnotationEngine, ArrowStyle, EngineSnapshot, ToolId } from '../annotation';
 import type { LastToolId, ToolDefaultsView, ToolStateView } from '../ipc/types';
 
 export function sameSnapshot(a: EngineSnapshot, b: EngineSnapshot): boolean {
@@ -13,6 +13,7 @@ export function sameSnapshot(a: EngineSnapshot, b: EngineSnapshot): boolean {
     a.selected === b.selected &&
     a.canDelete === b.canDelete &&
     a.textPending === b.textPending &&
+    a.selectedArrow === b.selectedArrow &&
     a.editingText?.x === b.editingText?.x &&
     a.editingText?.y === b.editingText?.y
   );
@@ -31,12 +32,17 @@ export function applyToolDefaults(
   before: ToolDefaultsView,
   next: ToolDefaultsView,
 ): void {
-  const { fontSizePt, mosaicIntensity, color, stroke } = next;
-  engine.setDefaults({ fontSizePt, mosaicIntensity });
+  const { fontSizePt, mosaicIntensity, mosaicMode, arrowStyle, color, stroke } = next;
+  engine.setDefaults({ fontSizePt, mosaicIntensity, mosaicMode, arrowStyle });
   const { style, editingText } = engine.snapshot;
   if (next.rememberLastTool || editingText) return;
   if (color !== before.color && style.color === before.color) engine.setColor(color);
   if (stroke !== before.stroke && style.stroke === before.stroke) engine.setStroke(stroke);
+}
+
+export function restyleSelectedArrow(engine: AnnotationEngine, style: ArrowStyle): void {
+  const { selected } = engine.snapshot;
+  if (selected !== null) engine.setArrowStyle(selected, style);
 }
 
 export function twoAnimationFrames(): Promise<void> {

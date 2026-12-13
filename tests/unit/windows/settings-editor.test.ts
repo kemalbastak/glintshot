@@ -1,6 +1,6 @@
 import { flushPromises, type VueWrapper } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { SettingsPatchView, SettingsView } from '../../../src/ipc/types';
+import type { MosaicMode, SettingsPatchView, SettingsView } from '../../../src/ipc/types';
 import { missingAccessibleNames } from '../../setup/a11y';
 import { settingsView } from '../../setup/settings';
 import { settingsWindow } from '../../setup/settings-window';
@@ -72,17 +72,19 @@ describe('editor tab', () => {
     ).toEqual(['14 pt', '18 pt', '24 pt', '32 pt']);
     expect(group('Arrow style')).toEqual([
       ['Straight', 'false', null],
-      ['Curved', 'true', 'true'],
-      ['Double-headed', 'false', 'true'],
+      ['Curved', 'true', null],
+      ['Double-headed', 'false', null],
     ]);
     expect(group('Mosaic type')).toEqual([
       ['Pixelate', 'true', null],
-      ['Blur', 'false', 'true'],
-      ['Solid', 'false', 'true'],
+      ['Blur', 'false', null],
+      ['Solid', 'false', null],
     ]);
     expect(slider().attributes()).toMatchObject({ type: 'range', min: '1', max: '10', step: '1' });
     expect(slider().element.value).toBe('6');
+    expect(slider().element.disabled).toBe(false);
     expect(wrapper.get('output').text()).toBe('6');
+    expect(wrapper.text()).not.toContain('0.3');
     expect(
       ['Remember last tool and color', 'Close editor after saving', 'Save at 2× on Retina displays']
         .map(toggle)
@@ -118,6 +120,7 @@ describe('editor tab', () => {
     expect(option('Arrow style', 'Straight').attributes('aria-pressed')).toBe('true');
     expect(option('Mosaic type', 'Solid').attributes('aria-pressed')).toBe('true');
     expect(slider().element.value).toBe('9');
+    expect(slider().element.disabled).toBe(true);
     expect(toggle('Close editor after saving').element.checked).toBe(false);
   });
 
@@ -210,33 +213,47 @@ describe('editor tab', () => {
     expect(page.patches()).toEqual([]);
   });
 
-  it('pixelate can be chosen again', async () => {
-    await open(settingsView({ editor: { mosaic: { mode: 'blur', intensity: 4 } } }));
+  it.each([
+    ['Arrow style', 'Double-headed', { op: 'setArrowStyle', value: 'double' }],
+    ['Mosaic type', 'Blur', { op: 'setMosaicMode', value: 'blur' }],
+    ['Mosaic type', 'Solid', { op: 'setMosaicMode', value: 'solid' }],
+  ] as const)('%s: choosing %s sends one patch', async (label, name, patch) => {
+    await open();
     page.responses.settings_update = () => new Promise(() => undefined);
-    await option('Mosaic type', 'Pixelate').trigger('click');
+    await option(label, name).trigger('click');
     await flushPromises();
-    expect(option('Mosaic type', 'Pixelate').attributes('aria-pressed')).toBe('true');
-    expect(slider().element.value).toBe('4');
-    expect(page.patches()).toEqual([{ op: 'setMosaicMode', value: 'pixelate' }]);
+    expect(option(label, name).attributes('aria-pressed')).toBe('true');
+    expect(page.patches()).toEqual([patch]);
   });
 
-  it('options of a later version never change anything and say when they come', async () => {
-    await open();
-    for (const [label, name] of [
-      ['Arrow style', 'Curved'],
-      ['Arrow style', 'Double-headed'],
-      ['Mosaic type', 'Blur'],
-      ['Mosaic type', 'Solid'],
+  it('the intensity rests while Solid is chosen and comes back with its value', async () => {
+    const inMode = (mode: MosaicMode) =>
+      settingsView({ editor: { mosaic: { mode, intensity: 4 } } });
+    await open(inMode('blur'));
+    page.responses.settings_update = ({ patch }) => inMode((patch as { value: MosaicMode }).value);
+    for (const [name, resting] of [
+      ['Solid', true],
+      ['Pixelate', false],
     ] as const) {
-      const button = option(label, name);
-      const hint = document.getElementById(button.attributes('aria-describedby') ?? '');
-      expect(hint?.textContent).toBe('Available in version 0.3');
-      await button.trigger('click');
+      await option('Mosaic type', name).trigger('click');
+      await flushPromises();
+      expect(slider().element.disabled, name).toBe(resting);
+      expect(slider().element.value, name).toBe('4');
     }
-    await flushPromises();
-    expect(page.patches()).toEqual([]);
-    expect(option('Arrow style', 'Curved').attributes('aria-pressed')).toBe('true');
-    expect(option('Arrow style', 'Straight').attributes('aria-describedby')).toBeUndefined();
+    expect(page.patches()).toEqual([
+      { op: 'setMosaicMode', value: 'solid' },
+      { op: 'setMosaicMode', value: 'pixelate' },
+    ]);
+  });
+
+  it('always says what each mosaic hides', async () => {
+    await open();
+    const hint = document.getElementById(
+      labelled('Mosaic type').attributes('aria-describedby') ?? '',
+    );
+    expect(hint?.textContent).toBe(
+      'Pixelate and Blur show averaged blocks. Large text can stay readable, and short numbers in a known font can be worked out by trying. Solid hides fully. Use it for passwords, numbers and anything secret.',
+    );
   });
 
   it('choosing the current option again writes nothing', async () => {

@@ -93,6 +93,8 @@ pub struct ToolDefaultsView {
     pub stroke: &'static str,
     pub font_size_pt: u8,
     pub mosaic_intensity: u8,
+    pub mosaic_mode: &'static str,
+    pub arrow_style: &'static str,
     pub tool_keys: BTreeMap<&'static str, String>,
     pub remember_last_tool: bool,
     pub save_retina_2x: bool,
@@ -134,6 +136,8 @@ impl ToolDefaultsView {
                 .as_str(),
             font_size_pt: editor.font_size_pt,
             mosaic_intensity: editor.mosaic_intensity,
+            mosaic_mode: editor.mosaic_mode.as_str(),
+            arrow_style: editor.arrow_style.as_str(),
             tool_keys,
             remember_last_tool: editor.remember_last_tool,
             save_retina_2x: editor.save_retina_2x,
@@ -991,6 +995,31 @@ mod tests {
         assert_eq!(
             fresh["color"],
             json!(settings.editor.default_color.as_str())
+        );
+    }
+
+    #[test]
+    fn tool_defaults_take_the_arrow_style_and_the_mosaic_mode_from_the_settings() {
+        let mut settings = Settings::defaults(Platform::MacOs, Path::new("/p"));
+        let last = ToolState {
+            tool: Some(ToolId::Arrow),
+            color: HexColor::default(),
+            stroke: StrokeWidth::Thick,
+        };
+        let mut read = |style: ArrowStyle, mode: MosaicMode| {
+            settings.editor.arrow_style = style;
+            settings.editor.mosaic_mode = mode;
+            let view = ToolDefaultsView::new(&settings, Some(&last));
+            let json = serde_json::to_value(view).unwrap();
+            (json["arrowStyle"].clone(), json["mosaicMode"].clone())
+        };
+        assert_eq!(
+            read(ArrowStyle::Curved, MosaicMode::Pixelate),
+            (json!("curved"), json!("pixelate"))
+        );
+        assert_eq!(
+            read(ArrowStyle::Double, MosaicMode::Solid),
+            (json!("double"), json!("solid"))
         );
     }
 

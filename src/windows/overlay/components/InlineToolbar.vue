@@ -2,9 +2,10 @@
 import { useI18n } from 'vue-i18n';
 import Button from '../../../components/Button.vue';
 import IconButton from '../../../components/IconButton.vue';
+import ArrowStyleControl from '../../../annotation-ui/ArrowStyleControl.vue';
 import ColorStrokePopover from '../../../annotation-ui/ColorStrokePopover.vue';
 import { toolItems } from '../../../annotation-ui/toolbar-items';
-import type { Box, EngineSnapshot, StrokeLevel, ToolId } from '../../../annotation';
+import type { ArrowStyle, Box, EngineSnapshot, StrokeLevel, ToolId } from '../../../annotation';
 import type { FinishAction } from '../../../ipc/types';
 import { OVERLAY_TOOLS } from '../selection/keyboard';
 import FloatingPanel from './FloatingPanel.vue';
@@ -16,6 +17,7 @@ defineEmits<{
   tool: [tool: ToolId];
   color: [hex: string];
   stroke: [stroke: StrokeLevel];
+  arrowStyle: [style: ArrowStyle];
   undo: [];
   finish: [action: FinishAction];
 }>();
@@ -48,6 +50,13 @@ const { t } = useI18n();
       @color="$emit('color', $event)"
       @stroke="$emit('stroke', $event)"
     />
+    <template v-if="snapshot.selectedArrow">
+      <span class="separator" aria-hidden="true" />
+      <ArrowStyleControl
+        :arrow-style="snapshot.selectedArrow"
+        @arrow-style="$emit('arrowStyle', $event)"
+      />
+    </template>
     <span class="separator" aria-hidden="true" />
     <IconButton
       icon="undo"

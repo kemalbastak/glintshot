@@ -199,12 +199,16 @@ const isToolKeys = exact<Record<ToolId, string>>({
   image: isToolKey,
   crop: isToolKey,
 });
+const isArrowStyle = literal('straight', 'curved', 'double');
+const isMosaicMode = literal('pixelate', 'blur', 'solid');
 export const isToolDefaults = exact<ToolDefaultsView>({
   tool: nullable(isLastTool),
   color: isHexColor,
   stroke: isStroke,
   fontSizePt: intIn(8, 96),
   mosaicIntensity: intIn(1, 10),
+  mosaicMode: isMosaicMode,
+  arrowStyle: isArrowStyle,
   toolKeys: isToolKeys,
   rememberLastTool: isBool,
   saveRetina2x: isBool,
@@ -419,9 +423,9 @@ export const isSettingsJsonV1 = open<Settings>({
     defaultColor: isHexColor,
     strokeWidth: isStroke,
     fontSizePt: intIn(8, 96),
-    arrowStyle: literal('straight', 'curved', 'double'),
+    arrowStyle: isArrowStyle,
     mosaic: open<Settings['editor']['mosaic']>({
-      mode: literal('pixelate', 'blur', 'solid'),
+      mode: isMosaicMode,
       intensity: intIn(1, 10),
     }),
     rememberLastTool: isBool,

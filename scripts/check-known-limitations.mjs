@@ -23,7 +23,6 @@ const requiredIds = [
   'L-DRAG-OUT-WIN',
   'L-DRAG-OUT-MAC',
   'L-DRAG-FOLDER',
-  'L-EDITOR-V03',
   'L-CAPS',
   'L-EDIT-ORIGINAL',
   'L-LAYER-ORDER',

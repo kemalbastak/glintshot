@@ -1,9 +1,9 @@
+import { arrowHeads, arrowPolyline } from './arrow';
 import { isBaseShape, type AnnotationDoc } from './document';
 import { containsPt, normalizeBox } from './geometry';
 import type { Box, Pt, Shape } from './types';
 
 export type MeasureText = (text: string, fontPx: number) => { width: number; height: number };
-type ArrowShape = Extract<Shape, { kind: 'arrow' }>;
 
 export function expand(box: Box, by: number): Box {
   return {
@@ -30,18 +30,6 @@ function pointsBox(points: readonly number[]): Box {
   return { x: left, y: top, width: right - left, height: bottom - top };
 }
 
-function arrowHead({ a, b, headSize }: ArrowShape): readonly [Pt, Pt, Pt] {
-  const length = Math.hypot(b.x - a.x, b.y - a.y) || 1;
-  const along = { x: (b.x - a.x) / length, y: (b.y - a.y) / length };
-  const base = { x: b.x - along.x * headSize, y: b.y - along.y * headSize };
-  const half = headSize / 2;
-  return [
-    b,
-    { x: base.x - along.y * half, y: base.y + along.x * half },
-    { x: base.x + along.y * half, y: base.y - along.x * half },
-  ];
-}
-
 export function shapeFrame(s: Shape, m: MeasureText): Box {
   switch (s.kind) {
     case 'rect':
@@ -64,8 +52,10 @@ export function shapeFrame(s: Shape, m: MeasureText): Box {
 
 export function shapeBounds(s: Shape, m: MeasureText): Box {
   if (s.kind === 'arrow') {
-    const corners = [s.a, ...arrowHead(s)].flatMap(({ x, y }) => [x, y]);
-    return expand(pointsBox(corners), s.strokeWidth / 2);
+    const corners = arrowHeads(s)
+      .flat()
+      .flatMap(({ x, y }) => [x, y]);
+    return expand(pointsBox([...arrowPolyline(s), ...corners]), s.strokeWidth / 2);
   }
   return expand(shapeFrame(s, m), 'strokeWidth' in s ? s.strokeWidth / 2 : 0);
 }
@@ -126,8 +116,8 @@ function drawnAt(s: Shape, p: Pt, tolerance: number, m: MeasureText): boolean {
     case 'arrow': {
       const reach = s.strokeWidth / 2 + tolerance;
       return (
-        segmentDistance(p, s.a.x, s.a.y, s.b.x, s.b.y) <= reach ||
-        nearTriangle(p, arrowHead(s), reach)
+        nearPolyline(p, arrowPolyline(s), reach) ||
+        arrowHeads(s).some((head) => nearTriangle(p, head, reach))
       );
     }
     case 'pen':

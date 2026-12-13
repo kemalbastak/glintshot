@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n';
-import type { Box, EngineSnapshot, StrokeLevel, ToolId } from '../../../annotation';
+import type { ArrowStyle, Box, EngineSnapshot, StrokeLevel, ToolId } from '../../../annotation';
+import ArrowStyleControl from '../../../annotation-ui/ArrowStyleControl.vue';
 import ColorStrokePopover from '../../../annotation-ui/ColorStrokePopover.vue';
 import { toolItems } from '../../../annotation-ui/toolbar-items';
 import IconButton from '../../../components/IconButton.vue';
@@ -14,6 +15,7 @@ defineEmits<{
   tool: [tool: ToolId];
   color: [hex: string];
   stroke: [stroke: StrokeLevel];
+  arrowStyle: [style: ArrowStyle];
   undo: [];
   redo: [];
 }>();
@@ -23,7 +25,12 @@ const { t } = useI18n();
 
 <template>
   <div class="toolbar">
-    <div class="toolbar__row" role="toolbar" :aria-label="t('editor.toolbar')">
+    <div
+      class="toolbar__row"
+      :class="{ 'toolbar__row--arrow': snapshot.selectedArrow }"
+      role="toolbar"
+      :aria-label="t('editor.toolbar')"
+    >
       <IconButton
         v-for="{ tool, pressed } in toolItems(EDITOR_TOOLS, snapshot.tool)"
         :key="tool"
@@ -44,6 +51,13 @@ const { t } = useI18n();
       />
       <span class="separator" aria-hidden="true" />
       <StrokeButtons :stroke="snapshot.style.stroke" @stroke="$emit('stroke', $event)" />
+      <template v-if="snapshot.selectedArrow">
+        <span class="separator" aria-hidden="true" />
+        <ArrowStyleControl
+          :arrow-style="snapshot.selectedArrow"
+          @arrow-style="$emit('arrowStyle', $event)"
+        />
+      </template>
       <span class="spacer" aria-hidden="true" />
       <IconButton
         icon="undo"
@@ -79,6 +93,10 @@ const { t } = useI18n();
   padding-inline: 6px;
   overflow: auto hidden;
   scrollbar-width: thin;
+}
+
+.toolbar__row--arrow {
+  gap: clamp(0px, (100vw - 1012px) / 22, 4px);
 }
 
 .separator {

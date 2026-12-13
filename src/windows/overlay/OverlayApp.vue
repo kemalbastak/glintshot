@@ -127,6 +127,7 @@ onBeforeUnmount(() => {
         @tool="session.toggleTool($event)"
         @color="session.setColor($event)"
         @stroke="session.setStroke($event)"
+        @arrow-style="session.setArrowStyle($event)"
         @undo="session.undo()"
         @finish="session.finish($event)"
       />

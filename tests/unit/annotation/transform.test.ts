@@ -7,7 +7,7 @@ import {
   type ShapeHandle,
 } from '../../../src/annotation/transform';
 import type { Modifiers, Pt, Shape, ShapeDraft } from '../../../src/annotation/types';
-import { boxOf, draft, measure, noMods, shapeOf, shift } from '../../setup/shapes';
+import { arrowOf, boxOf, draft, measure, noMods, shapeOf, shift } from '../../setup/shapes';
 
 const start = boxOf(100, 100, 80, 40);
 const boxed = [draft.rect(start), draft.ellipse(start), draft.mosaic(start), draft.image(start)];
@@ -128,6 +128,26 @@ describe('resizeShape', () => {
       expect(snapped.b.x).toBeCloseTo(10 + Math.hypot(50, 3));
       expect(resize(shape, 'b', a)).toMatchObject({ a, b: { x: 11, y: 20 } });
     }
+  });
+
+  it('keeps the bend of a curved arrow whose end moves or which is moved', () => {
+    const a = { x: 10, y: 20 };
+    const b = { x: 50, y: 20 };
+    const curved = arrowOf(a, b, { style: 'curved', bend: 0.35 });
+    const whole = shapeOf(curved);
+    expect(handlesOf(whole, measure)).toEqual([
+      { handle: 'a', at: a },
+      { handle: 'b', at: b },
+    ]);
+    expect(resize(curved, 'b', { x: 70, y: 80 })).toEqual({ ...whole, b: { x: 70, y: 80 } });
+    const snapped = resize(curved, 'a', { x: 12, y: 22 }, shift);
+    const end = { x: expect.closeTo(50 - Math.hypot(38, 2)), y: expect.closeTo(20) };
+    expect(snapped).toEqual({ ...whole, a: end });
+    const [from, to] = [
+      { x: 17, y: 17 },
+      { x: 57, y: 17 },
+    ];
+    expect(moveShape(whole, 7, -3)).toEqual({ ...whole, a: from, b: to });
   });
 
   it('scales the points of a stroke and keeps its width', () => {

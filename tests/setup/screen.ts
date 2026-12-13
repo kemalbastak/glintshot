@@ -47,7 +47,7 @@ function canvasSize(source: CanvasImageSource): { width: number; height: number 
   throw new Error('a frame is drawn from a bitmap or a canvas');
 }
 
-function pixelsOf(source: CanvasImageSource): ImageData {
+export function pixelsOf(source: CanvasImageSource): ImageData {
   const { width, height } = canvasSize(source);
   const canvas = document.createElement('canvas');
   canvas.width = width;

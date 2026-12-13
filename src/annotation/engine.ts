@@ -1,3 +1,4 @@
+import { arrowStyleOf, withArrowStyle } from './arrow';
 import type { AssetStore, ImageAsset } from './assets';
 import { applyCrop, clampCrop } from './crop';
 import { addShape, emptyDoc, removeShape, replaceShape, type AnnotationDoc } from './document';
@@ -10,12 +11,14 @@ import {
   HIT_TOLERANCE_CSS_PX,
   MAX_TEXT_LENGTH,
   STROKE_PX,
+  isArrowStyle,
   isHexColor,
   isMosaicMode,
   textFontPx,
 } from './style';
 import { createTool, type ToolContext, type ToolController, type ToolOutcome } from './tools/tool';
 import type {
+  ArrowStyle,
   AssetId,
   Box,
   Modifiers,
@@ -39,6 +42,7 @@ export interface EngineSnapshot {
   selected: ShapeId | null;
   canDelete: boolean;
   textPending: boolean;
+  selectedArrow: ArrowStyle | null;
 }
 
 export type EngineListener = (
@@ -47,7 +51,10 @@ export type EngineListener = (
   preview: ShapePreview | null,
 ) => void;
 
-export type ToolDefaults = Pick<ToolStyle, 'fontSizePt' | 'mosaicIntensity' | 'mosaicMode'>;
+export type ToolDefaults = Pick<
+  ToolStyle,
+  'fontSizePt' | 'mosaicIntensity' | 'mosaicMode' | 'arrowStyle'
+>;
 
 export interface EngineOptions {
   scale: number;
@@ -90,7 +97,12 @@ function assertStroke(s: StrokeLevel): void {
   if (!Object.hasOwn(STROKE_PX, s)) throw new RangeError(`stroke ${s}`);
 }
 
-function assertDefaults({ fontSizePt, mosaicIntensity, mosaicMode }: ToolDefaults): void {
+function assertArrowStyle(s: ArrowStyle): void {
+  if (!isArrowStyle(s)) throw new RangeError(`arrow style ${s}`);
+}
+
+function assertDefaults(defaults: ToolDefaults): void {
+  const { fontSizePt, mosaicIntensity, mosaicMode, arrowStyle } = defaults;
   if (!(Number.isFinite(fontSizePt) && fontSizePt > 0)) {
     throw new RangeError(`font size ${fontSizePt}`);
   }
@@ -100,6 +112,7 @@ function assertDefaults({ fontSizePt, mosaicIntensity, mosaicMode }: ToolDefault
   if (mosaicMode !== undefined && !isMosaicMode(mosaicMode)) {
     throw new RangeError(`mosaic mode ${String(mosaicMode)}`);
   }
+  if (arrowStyle !== undefined) assertArrowStyle(arrowStyle);
 }
 
 interface TextEdit {
@@ -163,6 +176,7 @@ export class AnnotationEngine {
       selected: this.selected,
       canDelete: this.selected !== null,
       textPending: this.textEdit?.pending ?? false,
+      selectedArrow: this.selectedArrow,
     };
   }
 
@@ -208,13 +222,24 @@ export class AnnotationEngine {
   setDefaults(next: ToolDefaults): void {
     assertDefaults(next);
     if (this.disposed) return;
-    const { fontSizePt, mosaicIntensity, mosaicMode = this.style.mosaicMode } = next;
+    const { fontSizePt, mosaicIntensity, mosaicMode, arrowStyle } = next;
     this.style = {
       ...this.style,
       fontSizePt,
       mosaicIntensity,
       ...(mosaicMode && { mosaicMode }),
+      ...(arrowStyle && { arrowStyle }),
     };
+    this.emit();
+  }
+
+  setArrowStyle(id: ShapeId, style: ArrowStyle): void {
+    assertArrowStyle(style);
+    if (this.disposed) return;
+    const shape = this.doc.shapes.find((s) => s.id === id);
+    if (shape?.kind !== 'arrow' || arrowStyleOf(shape) === style) return;
+    this.cancelDrag();
+    this.commitTransform(withArrowStyle(shape, style));
     this.emit();
   }
 
@@ -324,6 +349,12 @@ export class AnnotationEngine {
     this.textEdit = null;
     this.selected = null;
     this.disposed = true;
+  }
+
+  private get selectedArrow(): ArrowStyle | null {
+    if (this.selected === null) return null;
+    const shape = this.doc.shapes.find((s) => s.id === this.selected);
+    return shape?.kind === 'arrow' ? arrowStyleOf(shape) : null;
   }
 
   private get frame(): Box {

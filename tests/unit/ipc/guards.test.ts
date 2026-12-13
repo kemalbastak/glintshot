@@ -51,6 +51,8 @@ const captureBegin = {
     stroke: 'medium',
     fontSizePt: 18,
     mosaicIntensity: 6,
+    mosaicMode: 'pixelate',
+    arrowStyle: 'curved',
     toolKeys,
     rememberLastTool: true,
     saveRetina2x: true,
@@ -281,6 +283,9 @@ describe('event guards', () => {
     );
     expect(guard({ ...captureBegin, tools: { ...captureBegin.tools, color: 'gold' } })).toBe(false);
     expect(guard({ ...captureBegin, tools: { ...captureBegin.tools, tool: 'crop' } })).toBe(false);
+    for (const wrong of [{ arrowStyle: 'wavy' }, { mosaicMode: 'frosted' }]) {
+      expect(guard({ ...captureBegin, tools: { ...captureBegin.tools, ...wrong } })).toBe(false);
+    }
     expect(
       guard({
         ...captureBegin,

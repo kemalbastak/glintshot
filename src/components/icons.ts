@@ -29,6 +29,9 @@ export const icons = {
   ellipse: [{ tag: 'ellipse', attrs: { cx: '12', cy: '12', rx: '9', ry: '6' } }],
   line: [path('M5 19L19 5')],
   arrow: [path('M5 19L19 5M9 5h10v10')],
+  arrowStraight: [path('M4 12h16M15 7l5 5-5 5')],
+  arrowCurved: [path('M4 18C6 9 12 6 20 9M17 4l3 5-5.5 2')],
+  arrowDouble: [path('M3 12h18M8 7l-5 5 5 5M16 7l5 5-5 5')],
   pen: [path('M4 20l4-1 11-11-3-3L5 16z')],
   highlighter: [path('M3 21h8M14 4l6 6-9 9H5v-6z')],
   mosaic: [

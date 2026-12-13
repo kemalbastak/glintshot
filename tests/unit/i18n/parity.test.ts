@@ -128,6 +128,7 @@ const inventory = [
   'popover.stroke',
   'popover.customHex',
   'popover.hexInvalid',
+  ...['label', 'straight', 'curved', 'double'].map((k) => `arrowStyle.${k}`),
   ...['gold', 'red', 'blue', 'green', 'black'].map((c) => `color.${c}`),
   ...['thin', 'medium', 'thick'].map((s) => `stroke.${s}`),
   ...[
@@ -195,7 +196,7 @@ const inventory = [
     'rememberTool',
     'closeAfterSave',
     'retina2x',
-    'availableV03',
+    'mosaic.explain',
   ].map((e) => `settings.editor.${e}`),
   ...[
     'global',

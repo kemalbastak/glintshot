@@ -108,6 +108,33 @@ describe('editor window', () => {
     expect(wrapper.text()).not.toContain('Saved: Shot.png');
   });
 
+  it('switches the style of the selected arrow and back', async () => {
+    const { wrapper, session, bridge, pointer } = await editor();
+    const click = (name: string) => wrapper.get(`[aria-label="${name}"]`).trigger('click');
+    const pressed = () =>
+      wrapper
+        .findAll('[aria-label="Arrow style"] [aria-pressed="true"]')
+        .map((button) => button.attributes('aria-label'));
+    await click('Arrow');
+    await pointer('pointerdown', ORIGIN.x + 10, ORIGIN.y + 60);
+    await pointer('pointermove', ORIGIN.x + 90, ORIGIN.y + 60);
+    await pointer('pointerup', ORIGIN.x + 90, ORIGIN.y + 60);
+    await click('Select');
+    expect(pressed()).toEqual([]);
+    await pointer('pointerdown', ORIGIN.x + 89, ORIGIN.y + 60);
+    await pointer('pointerup', ORIGIN.x + 89, ORIGIN.y + 60);
+    expect(pressed()).toEqual(['Curved']);
+    const reported = bridge.dirty.mock.calls.length;
+    for (const style of ['Straight', 'Double-headed', 'Curved']) {
+      await click(style);
+      expect(pressed()).toEqual([style]);
+    }
+    expect(session.view.snapshot.style.arrowStyle).toBe('curved');
+    await click('Undo');
+    expect(pressed()).toEqual(['Double-headed']);
+    await vi.waitFor(() => expect(bridge.dirty.mock.calls.length).toBeGreaterThan(reported));
+  });
+
   it('names every control and walks from the tools over the image to the actions', async () => {
     const { wrapper, session } = await editor();
     session.selectTool('crop');

@@ -19,7 +19,6 @@ const FONT_SIZES: readonly FontSizePt[] = [14, 18, 24, 32];
 const { t } = useI18n();
 const store = useSettingsStore();
 const hexErrorId = useId();
-const arrowHintId = useId();
 const mosaicHintId = useId();
 
 const editor = computed(() => props.view.settings.editor);
@@ -49,14 +48,14 @@ const fontSizes = computed(() =>
 
 const arrows = computed(() => [
   { value: 'straight' as const, label: t('settings.editor.arrow.straight') },
-  { value: 'curved' as const, label: t('settings.editor.arrow.curved'), disabled: true },
-  { value: 'double' as const, label: t('settings.editor.arrow.double'), disabled: true },
+  { value: 'curved' as const, label: t('settings.editor.arrow.curved') },
+  { value: 'double' as const, label: t('settings.editor.arrow.double') },
 ]);
 
 const mosaics = computed(() => [
   { value: 'pixelate' as const, label: t('settings.editor.mosaic.pixelate') },
-  { value: 'blur' as const, label: t('settings.editor.mosaic.blur'), disabled: true },
-  { value: 'solid' as const, label: t('settings.editor.mosaic.solid'), disabled: true },
+  { value: 'blur' as const, label: t('settings.editor.mosaic.blur') },
+  { value: 'solid' as const, label: t('settings.editor.mosaic.solid') },
 ]);
 
 const sameColor = (a: string, b: string): boolean =>
@@ -115,15 +114,10 @@ function setFontSize(value: string): void {
           @update:model-value="setFontSize"
         />
       </SettingsRow>
-      <SettingsRow
-        :label="t('settings.editor.arrow')"
-        :help="t('settings.editor.availableV03')"
-        :help-id="arrowHintId"
-      >
+      <SettingsRow :label="t('settings.editor.arrow')">
         <Segmented
           :label="t('settings.editor.arrow')"
           :options="arrows"
-          :hint-id="arrowHintId"
           :model-value="editor.arrowStyle"
           @update:model-value="store.apply({ op: 'setArrowStyle', value: $event })"
         />
@@ -133,13 +127,13 @@ function setFontSize(value: string): void {
     <SettingsSection :title="t('settings.editor.redaction')">
       <SettingsRow
         :label="t('settings.editor.mosaic')"
-        :help="t('settings.editor.availableV03')"
+        :help="t('settings.editor.mosaic.explain')"
         :help-id="mosaicHintId"
       >
         <Segmented
           :label="t('settings.editor.mosaic')"
           :options="mosaics"
-          :hint-id="mosaicHintId"
+          :aria-describedby="mosaicHintId"
           :model-value="editor.mosaic.mode"
           @update:model-value="store.apply({ op: 'setMosaicMode', value: $event })"
         />
@@ -150,6 +144,7 @@ function setFontSize(value: string): void {
           :min="1"
           :max="10"
           :value="editor.mosaic.intensity"
+          :disabled="editor.mosaic.mode === 'solid'"
           @change="store.apply({ op: 'setMosaicIntensity', value: $event })"
         />
       </SettingsRow>

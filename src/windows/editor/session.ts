@@ -1,6 +1,7 @@
 import { ANNOTATION_FONT_FAMILY, PALETTE, sameContent } from '../../annotation';
 import type {
   AnnotationDoc,
+  ArrowStyle,
   EngineSnapshot,
   Platform,
   Pt,
@@ -12,6 +13,7 @@ import { loadFrame } from '../../annotation-ui/frame-loader';
 import {
   applyToolDefaults,
   rememberable,
+  restyleSelectedArrow,
   sameSnapshot,
   sameToolState,
   twoAnimationFrames,
@@ -109,6 +111,7 @@ export const initialState: EditorState = {
     selected: null,
     canDelete: false,
     textPending: false,
+    selectedArrow: null,
   },
   size: { width: 0, height: 0 },
   zoom: 1,
@@ -301,6 +304,10 @@ export class EditorSession {
 
   setStroke(stroke: StrokeLevel): void {
     this.open?.workspace.engine.setStroke(stroke);
+  }
+
+  setArrowStyle(style: ArrowStyle): void {
+    if (this.open) restyleSelectedArrow(this.open.workspace.engine, style);
   }
 
   undo(): void {

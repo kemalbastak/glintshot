@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { addShape, emptyDoc, exportSelection } from '../../src/annotation';
+import curvedArrow from '../fixtures/arrows/curved.png?url';
+import doubleArrow from '../fixtures/arrows/double.png?url';
+import straightArrow from '../fixtures/arrows/straight.png?url';
 import { pixel, solidFrame, stageFactory } from '../setup/canvas';
-import { boxOf, docOf, draft } from '../setup/shapes';
+import { drawInSoftware, pixelsOf } from '../setup/screen';
+import { arrowOf, boxOf, docOf, draft } from '../setup/shapes';
 
 const gray = [200, 200, 200, 255];
 const red = [255, 90, 95, 255];
@@ -66,6 +70,27 @@ describe('export golden', () => {
       const got = row.map((_, x) => pixel(out, x, y));
       expect(got, `row ${y}`).toEqual(row.map((gray) => [gray, gray, gray, 255]));
     }
+  });
+
+  it.each([
+    ['straight, as an arrow without a style', straightArrow, {}],
+    ['straight', straightArrow, { style: 'straight', bend: 0.2 }],
+    ['curved', curvedArrow, { style: 'curved', bend: 0.2 }],
+    ['double', doubleArrow, { style: 'double', bend: 0.2 }],
+  ] as const)('an arrow drawn %s exports the committed picture', async (_name, url, style) => {
+    drawInSoftware();
+    const committed = await createImageBitmap(await (await fetch(url)).blob(), {
+      colorSpaceConversion: 'none',
+    });
+    const shape = arrowOf({ x: 24, y: 84 }, { x: 136, y: 40 }, style);
+    const selection = boxOf(0, 0, 160, 110);
+    const frame = solidFrame(160, 110, gray);
+    const input = { frame, selection, doc: docOf(shape), scale: 2, retina2x: true };
+    const out = await exportSelection(input, stageFactory);
+    const expected = pixelsOf(committed);
+    expect([out.width, out.height]).toEqual([expected.width, expected.height]);
+    const differing = out.data.reduce((n, v, i) => n + (v === expected.data[i] ? 0 : 1), 0);
+    expect(differing).toBe(0);
   });
 
   it('a 560x340-logical selection at 2x exports 1120x680, or 560x340 without retina', async () => {

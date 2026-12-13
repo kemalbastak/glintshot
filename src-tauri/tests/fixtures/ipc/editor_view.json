@@ -7,9 +7,11 @@
     "shotId": 7,
     "title": "Glintshot 2026-12-11 at 09.30.00.png",
     "tools": {
+      "arrowStyle": "curved",
       "color": "#F2B544",
       "fontSizePt": 18,
       "mosaicIntensity": 6,
+      "mosaicMode": "pixelate",
       "rememberLastTool": true,
       "saveRetina2x": true,
       "stroke": "medium",

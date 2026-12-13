@@ -2,8 +2,15 @@
 import { shallowRef, watch } from 'vue';
 
 const props = withDefaults(
-  defineProps<{ label: string; value: number; min: number; max: number; step?: number }>(),
-  { step: 1 },
+  defineProps<{
+    label: string;
+    value: number;
+    min: number;
+    max: number;
+    step?: number;
+    disabled?: boolean;
+  }>(),
+  { step: 1, disabled: false },
 );
 
 const emit = defineEmits<{ change: [value: number] }>();
@@ -36,6 +43,8 @@ function commit(event: Event): void {
       :max="max"
       :step="step"
       :value="draft"
+      :disabled="disabled"
+      :aria-disabled="disabled || undefined"
       @input="draft = valueOf($event)"
       @change="commit"
     />
@@ -59,6 +68,14 @@ function commit(event: Event): void {
   margin: 0;
   accent-color: var(--color-accent);
   cursor: pointer;
+}
+
+.range__input:disabled {
+  cursor: default;
+}
+
+.range__input:disabled + .range__value {
+  color: var(--text-disabled);
 }
 
 .range__value {

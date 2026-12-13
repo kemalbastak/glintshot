@@ -36,6 +36,7 @@ function keepFocus(event: MouseEvent): void {
       @tool="session.selectTool($event)"
       @color="session.setColor($event)"
       @stroke="session.setStroke($event)"
+      @arrow-style="session.setArrowStyle($event)"
       @undo="session.undo()"
       @redo="session.redo()"
     />

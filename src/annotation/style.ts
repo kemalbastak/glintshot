@@ -1,4 +1,4 @@
-import type { MosaicMode, StrokeLevel } from './types';
+import type { ArrowStyle, MosaicMode, StrokeLevel } from './types';
 
 export const PALETTE: Readonly<{
   gold: '#F2B544';
@@ -39,6 +39,11 @@ export const MOSAIC_INTENSITY_RANGE: Readonly<{ min: number; max: number }> = Ob
 const MOSAIC_CELLS = [10, 12, 13, 15, 16, 18, 21, 24, 27, 30] as const;
 
 const mosaicModes: Readonly<Record<MosaicMode, true>> = { pixelate: true, blur: true, solid: true };
+const arrowStyles: Readonly<Record<ArrowStyle, true>> = {
+  straight: true,
+  curved: true,
+  double: true,
+};
 
 export const HIT_TOLERANCE_CSS_PX = 4;
 export const SELECTION_CHROME = Object.freeze({
@@ -74,6 +79,10 @@ export function mosaicBlock(intensity: number, scale: number): number {
 
 export function isHexColor(v: string): boolean {
   return hexColor.test(v);
+}
+
+export function isArrowStyle(v: string): boolean {
+  return Object.hasOwn(arrowStyles, v);
 }
 
 export function isMosaicMode(v: string): boolean {

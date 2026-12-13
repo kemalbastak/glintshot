@@ -23,6 +23,8 @@ export function beginEvent(
       stroke: 'medium',
       fontSizePt: 18,
       mosaicIntensity: 6,
+      mosaicMode: 'pixelate',
+      arrowStyle: 'curved',
       toolKeys: {
         rect: 'R',
         ellipse: 'E',

@@ -1,8 +1,10 @@
 [
   {
+    "arrowStyle": "curved",
     "color": "#F2B544",
     "fontSizePt": 18,
     "mosaicIntensity": 6,
+    "mosaicMode": "pixelate",
     "rememberLastTool": true,
     "saveRetina2x": true,
     "stroke": "medium",

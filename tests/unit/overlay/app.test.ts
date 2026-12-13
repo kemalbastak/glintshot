@@ -131,6 +131,34 @@ describe('OverlayApp', () => {
     expect(bridge.cancel).toHaveBeenCalledExactlyOnceWith(4);
   });
 
+  it('switches the style of the selected arrow and back', async () => {
+    const { session, bridge, wrapper, pointer, select } = await overlay();
+    await select();
+    const click = (name: string) => wrapper.get(`[aria-label="${name}"]`).trigger('click');
+    const pressed = () =>
+      wrapper
+        .findAll('[aria-label="Arrow style"] [aria-pressed="true"]')
+        .map((button) => button.attributes('aria-label'));
+    await click('Arrow');
+    await pointer('pointerdown', 20, 20);
+    await pointer('pointermove', 50, 20);
+    await pointer('pointerup', 50, 20);
+    await click('Select');
+    expect(pressed()).toEqual([]);
+    await pointer('pointerdown', 49, 20);
+    await pointer('pointerup', 49, 20);
+    expect(pressed()).toEqual(['Curved']);
+    const remembered = bridge.rememberTool.mock.calls.length;
+    for (const style of ['Straight', 'Double-headed', 'Curved']) {
+      await click(style);
+      expect(pressed()).toEqual([style]);
+    }
+    await click('Undo');
+    expect(pressed()).toEqual(['Double-headed']);
+    expect(session.view.snapshot.style.arrowStyle).toBe('curved');
+    expect(bridge.rememberTool).toHaveBeenCalledTimes(remembered);
+  });
+
   it('keeps the selection when the system cancels the pointer', async () => {
     const { session, pointer, select } = await overlay();
     await select();

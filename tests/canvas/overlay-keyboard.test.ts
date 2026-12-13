@@ -103,6 +103,27 @@ describe('overlay keyboard path', () => {
     expect(session.view.selection.rect).not.toBeNull();
   });
 
+  it('changes the style of the selected arrow with the keyboard alone', async () => {
+    session.toggleTool('arrow');
+    session.pointerDown(at(30, 30));
+    session.pointerMove(at(40, 30));
+    session.pointerUp(at(40, 30));
+    session.toggleTool('select');
+    session.pointerDown(at(38, 30));
+    session.pointerUp(at(38, 30));
+    expect(session.view.snapshot.selectedArrow).toBe('curved');
+    for (const [name, key, style] of [
+      ['Straight', '{Enter}', 'straight'],
+      ['Double-headed', ' ', 'double'],
+    ] as const) {
+      await tabTo(name);
+      await userEvent.keyboard(key);
+      expect(session.view.snapshot.selectedArrow).toBe(style);
+      expect(focusedName()).toBe(name);
+    }
+    expect(bridge.finish).not.toHaveBeenCalled();
+  });
+
   it('keeps the overlay keys working while a toolbar button has the focus', async () => {
     const { rect } = session.view.selection;
     await tabTo('Arrow');

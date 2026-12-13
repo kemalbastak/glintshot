@@ -1,10 +1,12 @@
 import { clearMocks } from '@tauri-apps/api/mocks';
 import Konva from 'konva';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { KonvaRenderer } from '../../../src/annotation';
 import type { EditorView, ToolDefaultsView } from '../../../src/ipc/types';
 import { connectEditorEvents } from '../../../src/windows/editor/session';
 import { connectOverlayEvents } from '../../../src/windows/overlay/session';
 import {
+  dragOnImage,
   drawRect,
   editorView,
   makeEditor,
@@ -44,6 +46,7 @@ afterEach(() => {
   for (const stage of [...Konva.stages]) stage.destroy();
   document.body.replaceChildren();
   restoreKonva();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   clearMocks();
 });
@@ -105,7 +108,14 @@ describe('tool settings that change during a capture', () => {
     const before = session.view;
     const look = area.style.cssText;
     session.toolsChanged(
-      changed({ rememberLastTool: false, color: '#FF5A5F', stroke: 'thick', fontSizePt: 32 }),
+      changed({
+        rememberLastTool: false,
+        color: '#FF5A5F',
+        stroke: 'thick',
+        fontSizePt: 32,
+        arrowStyle: 'double',
+        mosaicMode: 'solid',
+      }),
     );
     expect(session.view).toEqual(before);
     expect(session.root.querySelector('textarea')).toBe(area);
@@ -122,6 +132,24 @@ describe('tool settings that change during a capture', () => {
     expect(session.root.querySelector('textarea')?.style.fontSize).toBe('32px');
     session.setColor('#4C9AFF');
     expect(session.view.snapshot.style).toMatchObject({ fontSizePt: 32, mosaicIntensity: 9 });
+  });
+
+  it('draws the arrow and the mosaic of the settings, also when they change', async () => {
+    const shapes = vi.spyOn(KonvaRenderer.prototype, 'render');
+    const { session } = await capturing({ arrowStyle: 'double', mosaicMode: 'solid' });
+    const draw = (tool: 'arrow' | 'mosaic') => {
+      session.toggleTool(tool);
+      session.pointerDown(at(20, 15));
+      session.pointerMove(at(50, 40));
+      session.pointerUp(at(50, 40));
+      session.toggleTool(tool);
+      return shapes.mock.lastCall?.[0].shapes.at(-1);
+    };
+    expect(draw('arrow')).toMatchObject({ style: 'double' });
+    expect(draw('mosaic')).toMatchObject({ mode: 'solid' });
+    session.toolsChanged(changed({ arrowStyle: 'curved', mosaicMode: 'blur' }));
+    expect(draw('arrow')).toMatchObject({ style: 'curved', bend: 0.2 });
+    expect(draw('mosaic')).toMatchObject({ mode: 'blur' });
   });
 
   it('the export follows the retina setting', async () => {
@@ -207,7 +235,13 @@ describe('tool settings that change while an editor is open', () => {
     const { session, bridge } = await openEditor(
       editorView({ tools: { rememberLastTool: false } }),
     );
-    const next = { rememberLastTool: false, fontSizePt: 32, mosaicIntensity: 9 };
+    const next = {
+      rememberLastTool: false,
+      fontSizePt: 32,
+      mosaicIntensity: 9,
+      arrowStyle: 'straight',
+      mosaicMode: 'blur',
+    } as const;
     session.toolsChanged(changed(next));
     expect(bridge.dirty).not.toHaveBeenCalled();
 
@@ -223,6 +257,23 @@ describe('tool settings that change while an editor is open', () => {
     expect(area.value).toBe('note');
     expect(area.style.cssText).toBe(look);
     expect(bridge.dirty).toHaveBeenCalledTimes(reported);
+  });
+
+  it('draw the arrow and the mosaic of the settings, also when they change', async () => {
+    const shapes = vi.spyOn(KonvaRenderer.prototype, 'render');
+    const { session } = await openEditor(
+      editorView({ tools: { arrowStyle: 'double', mosaicMode: 'solid' } }),
+    );
+    const draw = (tool: 'arrow' | 'mosaic') => {
+      session.selectTool(tool);
+      dragOnImage(session, [20, 20], [60, 50]);
+      return shapes.mock.lastCall?.[0].shapes.at(-1);
+    };
+    expect(draw('arrow')).toMatchObject({ style: 'double' });
+    expect(draw('mosaic')).toMatchObject({ mode: 'solid' });
+    session.toolsChanged(changed({ arrowStyle: 'curved', mosaicMode: 'blur' }));
+    expect(draw('arrow')).toMatchObject({ style: 'curved', bend: 0.2 });
+    expect(draw('mosaic')).toMatchObject({ mode: 'blur' });
   });
 
   it('the next text uses the new size', async () => {

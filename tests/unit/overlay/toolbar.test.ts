@@ -115,6 +115,26 @@ describe('inline toolbar', () => {
     });
   });
 
+  it.each([
+    ['en', 'Arrow style', ['Straight', 'Curved', 'Double-headed']],
+    ['tr', 'Ok stili', ['Düz', 'Eğri', 'Çift uçlu']],
+  ] as const)(
+    'offers the arrow styles only for a selected arrow: %s',
+    async (locale, label, styles) => {
+      expect(toolbar({ selected: 4 }, locale).find(`[aria-label="${label}"]`).exists()).toBe(false);
+      const wrapper = toolbar({ selected: 4, selectedArrow: 'curved' }, locale);
+      const names = wrapper.findAll('button').map((button) => accessibleName(button.element));
+      expect(names.slice(13, 16)).toEqual(styles);
+      expect(wrapper.findAll('.separator')).toHaveLength(5);
+      expect(missingAccessibleNames(wrapper.element as Element)).toEqual([]);
+      const group = wrapper.get(`[role="group"][aria-label="${label}"]`);
+      const buttons = group.findAll('button');
+      expect(buttons.map((b) => b.attributes('aria-pressed'))).toEqual(['false', 'true', 'false']);
+      for (const button of buttons) await button.trigger('click');
+      expect(wrapper.emitted('arrowStyle')).toEqual([['straight'], ['curved'], ['double']]);
+    },
+  );
+
   it('sits where the placement rule puts it', () => {
     const { style } = toolbar().element as HTMLElement;
     expect([style.left, style.top]).toEqual(['680px', '558px']);

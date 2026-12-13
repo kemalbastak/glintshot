@@ -9,6 +9,7 @@ import type { SettingsPatchView } from '../../../src/ipc/types';
 import en from '../../../src/locales/en.json';
 import { useSettingsStore } from '../../../src/stores/settings';
 import EditorApp from '../../../src/windows/editor/EditorApp.vue';
+import EditorToolbar from '../../../src/windows/editor/components/EditorToolbar.vue';
 import HintPill from '../../../src/windows/overlay/components/HintPill.vue';
 import InlineToolbar from '../../../src/windows/overlay/components/InlineToolbar.vue';
 import ReadingPill from '../../../src/windows/overlay/components/ReadingPill.vue';
@@ -27,6 +28,7 @@ import { routeTauriEvents } from '../../setup/tauri-events';
 
 const SETTINGS_WINDOW = { width: 720, height: 560 };
 const EDITOR_WINDOW = { width: 760, height: 480 };
+const SMALL_DISPLAY = { width: 1024, height: 640 };
 const PIN_WINDOW = { width: 240, height: 120 };
 const SETTINGS_NAV_WIDTH = 200;
 const CONTENT_PADDING = '24px 32px';
@@ -152,6 +154,7 @@ describe('pseudo-locale-40pct-no-clip', () => {
     const plugins = [createPinia(), pseudoI18n()];
     mountInBrowser(EditorTab, { view: settingsView() }, plugins, content);
     expect(content.textContent).toContain('Double-headedéé');
+    expect(content.textContent).toContain('secret.éé');
     expect(content.querySelectorAll('[data-test="row"]')).toHaveLength(9);
     expect(clipped(content)).toEqual([]);
     for (const label of content.querySelectorAll('.row__label')) {
@@ -185,6 +188,30 @@ describe('pseudo-locale-40pct-no-clip', () => {
     );
     expect(host.textContent).toContain('Doneéé');
     expect(clipped(host.firstElementChild as Element)).toEqual([]);
+  });
+
+  it.each([
+    ['overlay', InlineToolbar, SMALL_DISPLAY.width],
+    ['editor', EditorToolbar, 1012],
+    ['wider editor', EditorToolbar, 1060],
+  ])('%s toolbar with the arrow styles', async (_name, toolbar, width) => {
+    await page.viewport(width, SMALL_DISPLAY.height);
+    const monitor = { x: 0, y: 0, width, height: SMALL_DISPLAY.height };
+    const selection = { x: width - 80, y: 100, width: 60, height: 200 };
+    const snapshot = { ...idleView.snapshot, selectedArrow: 'curved' as const };
+    const props = { selection, monitor, windowBox: monitor, snapshot };
+    const host = mountInBrowser(toolbar, props, [pseudoI18n()]);
+    const bar = host.firstElementChild as Element;
+    await expect.poll(() => bar.getBoundingClientRect().right).toBeLessThan(width + 1);
+    expect(bar.getBoundingClientRect().left).toBeGreaterThanOrEqual(0);
+    expect(clipped(bar)).toEqual([]);
+    const styles = host.querySelectorAll('[aria-label^="Arrowéé"] button');
+    expect(styles).toHaveLength(3);
+    for (const button of styles) {
+      const { width: wide, height } = button.getBoundingClientRect();
+      expect(Math.min(wide, height)).toBeGreaterThanOrEqual(36);
+    }
+    await page.viewport(SETTINGS_WINDOW.width, SETTINGS_WINDOW.height);
   });
 
   it.each([

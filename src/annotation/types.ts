@@ -29,6 +29,7 @@ export interface Modifiers {
   ctrl: boolean;
 }
 export type MosaicMode = 'pixelate' | 'blur' | 'solid';
+export type ArrowStyle = 'straight' | 'curved' | 'double';
 export interface MosaicLayer {
   readonly box: Box;
   readonly block: number;
@@ -49,6 +50,8 @@ export type Shape =
       color: string;
       strokeWidth: number;
       headSize: number;
+      style?: ArrowStyle;
+      bend?: number;
     }
   | { id: ShapeId; kind: 'pen'; points: readonly number[]; color: string; strokeWidth: number }
   | {
@@ -71,6 +74,7 @@ export interface ToolStyle {
   fontSizePt: number;
   mosaicIntensity: number;
   mosaicMode?: MosaicMode;
+  arrowStyle?: ArrowStyle;
 }
 export interface FramePixels {
   data: Uint8ClampedArray;

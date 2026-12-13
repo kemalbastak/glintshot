@@ -12,6 +12,7 @@ import {
 } from '../../annotation';
 import type {
   AnnotationDoc,
+  ArrowStyle,
   Box,
   EngineSnapshot,
   ExportedBitmap,
@@ -27,6 +28,7 @@ import {
   fillLayer,
   offscreenStage,
   rememberable,
+  restyleSelectedArrow,
   sameSnapshot,
   sameToolState,
   twoAnimationFrames,
@@ -124,6 +126,7 @@ export const idleView: Readonly<OverlayView> = {
     selected: null,
     canDelete: false,
     textPending: false,
+    selectedArrow: null,
   },
   selection: initialSel,
   pointer: null,
@@ -525,6 +528,11 @@ export class OverlaySession {
     this.interactive()?.engine.setStroke(stroke);
   }
 
+  setArrowStyle(style: ArrowStyle): void {
+    const engine = this.interactive()?.engine;
+    if (engine) restyleSelectedArrow(engine, style);
+  }
+
   undo(): void {
     this.interactive()?.engine.undo();
   }
@@ -548,13 +556,13 @@ export class OverlaySession {
     const layer = addLayer(stage, geometry);
     const assets = new AssetStore();
     const bounds = { x: 0, y: 0, width: frame.width, height: frame.height };
-    const { tool, color, stroke, fontSizePt, mosaicIntensity } = tools;
+    const { tool, color, stroke, fontSizePt, mosaicIntensity, mosaicMode, arrowStyle } = tools;
     const { intent, mode } = event;
     const engine = new AnnotationEngine({
       scale: monitor.scale,
       bounds,
       tool: intent === 'text' ? null : tool,
-      style: { color, stroke, fontSizePt, mosaicIntensity },
+      style: { color, stroke, fontSizePt, mosaicIntensity, mosaicMode, arrowStyle },
       assets,
     });
     const text = new TextEditorOverlay(textHost);

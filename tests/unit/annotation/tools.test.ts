@@ -262,6 +262,22 @@ describe('tools', () => {
     });
   });
 
+  it.each(['straight', 'curved', 'double'] as const)(
+    'a %s arrow carries its style and the default bend',
+    (arrowStyle) => {
+      const context = { ...ctx, style: { ...ctx.style, arrowStyle } };
+      const drawn = committed(drag('arrow', { x: 0, y: 0 }, { x: 50, y: 0 }, noMods, context));
+      expect(drawn).toMatchObject({ kind: 'arrow', style: arrowStyle, bend: 0.2 });
+    },
+  );
+
+  it('draws no curved arrow shorter than 2 px', () => {
+    const context = { ...ctx, style: { ...ctx.style, arrowStyle: 'curved' as const } };
+    const curvedTo = (x: number) =>
+      drag('arrow', { x: 5, y: 5 }, { x, y: 5 }, noMods, context).kind;
+    expect([5, 6.9, 7].map(curvedTo)).toEqual(['none', 'none', 'commit']);
+  });
+
   it('stroke-2-4-7', () => {
     const widths = (['thin', 'medium', 'thick'] as const).map((stroke) => {
       const draft = committed(

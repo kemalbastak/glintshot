@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 const script = resolve(import.meta.dirname, '..', '..', 'scripts', 'check-known-limitations.mjs');
 const repoRoot = resolve(import.meta.dirname, '..', '..');
 
-const removedIds = ['E14.1-11', 'E14.1-12', 'E14.2-4', 'E14.2-6', 'L-MENU-EDIT'];
+const removedIds = ['E14.1-11', 'E14.1-12', 'E14.2-4', 'E14.2-6', 'L-MENU-EDIT', 'L-EDITOR-V03'];
 const requiredIds = [
   'E14.1-3',
   ...Array.from({ length: 21 }, (_, index) => `E14.3-${index + 1}`),
@@ -23,7 +23,6 @@ const requiredIds = [
   'L-DRAG-OUT-WIN',
   'L-DRAG-OUT-MAC',
   'L-DRAG-FOLDER',
-  'L-EDITOR-V03',
   'L-CAPS',
   'L-EDIT-ORIGINAL',
   'L-LAYER-ORDER',

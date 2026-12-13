@@ -1,10 +1,10 @@
 import Konva from 'konva';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { ChromeRenderer, KonvaRenderer } from '../../../src/annotation';
-import type { AnnotationDoc, Shape, ShapeDraft } from '../../../src/annotation';
+import type { AnnotationDoc, ArrowStyle, Shape, ShapeDraft } from '../../../src/annotation';
 import { moveShape } from '../../../src/annotation/transform';
 import { installKonvaStub, stubCanvas } from '../../setup/konva-stub';
-import { boxOf, docOf, draft, measure } from '../../setup/shapes';
+import { arrowOf, boxOf, docOf, draft, measure } from '../../setup/shapes';
 
 let restoreKonva: () => void;
 
@@ -66,6 +66,34 @@ describe('rendering a shape that is being transformed', () => {
       expect(JSON.stringify(nodes[i + 1]?.attrs), shape.kind).not.toBe(places[i + 1]);
       renderer.render(doc, null);
       expect(JSON.stringify(nodes[i + 1]?.attrs), shape.kind).toBe(places[i + 1]);
+    }
+  });
+
+  it('draws an arrow whose style changes like one that always had that style', () => {
+    const { layer, renderer } = rendererWithFrame();
+    const inStyle = (style: ArrowStyle) =>
+      docOf(arrowOf({ x: 50, y: 60 }, { x: 90, y: 90 }, { style, bend: 0.2 }));
+    const look = (on: Konva.Layer) => {
+      const node = on.findOne('Arrow') as Konva.Arrow;
+      return [node.points(), node.bezier(), node.pointerAtBeginning()];
+    };
+    const styles: ArrowStyle[] = ['straight', 'curved', 'double'];
+    const fresh = styles.map((style) => {
+      const other = rendererWithFrame();
+      other.renderer.render(inStyle(style), null);
+      return look(other.layer);
+    });
+    expect(fresh.map(([, ...flags]) => flags)).toEqual([
+      [false, false],
+      [true, false],
+      [false, true],
+    ]);
+    for (const from of styles) {
+      for (const [i, to] of styles.entries()) {
+        renderer.render(inStyle(from), null);
+        renderer.render(inStyle(to), null);
+        expect(look(layer), `${from} to ${to}`).toEqual(fresh[i]);
+      }
     }
   });
 

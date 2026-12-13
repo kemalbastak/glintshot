@@ -7,7 +7,7 @@ import { moveShape } from '../../../src/annotation/transform';
 import type { Box, ShapeDraft } from '../../../src/annotation/types';
 import { bounds, click, drag, drawn, engineWith, shapeById, written } from '../../setup/engine';
 import { bitmapOf } from '../../setup/images';
-import { boxOf, docOf, draft, measure, noMods } from '../../setup/shapes';
+import { arrowOf, boxOf, docOf, draft, measure, noMods } from '../../setup/shapes';
 
 const box = boxOf(60, 50, 40, 30);
 const everyDraft: ShapeDraft[] = [
@@ -103,6 +103,17 @@ describe('applyCrop', () => {
     const straight = draft.pen(95, 10, 95, 90);
     const doc = docOf(bulging, corner, straight);
     expect(applyCrop(doc, crop, measure).shapes.map((s) => s.id)).toEqual([1]);
+  });
+
+  it('keeps a curved arrow that only bulges into the crop, with its bend', () => {
+    const [a, b] = [
+      { x: 50, y: 150 },
+      { x: 250, y: 150 },
+    ];
+    const doc = docOf(arrowOf(a, b, { style: 'curved', bend: 0.4 }), arrowOf(a, b));
+    const cropped = applyCrop(doc, boxOf(100, 60, 90, 60), measure);
+    const moved = { a: { x: -50, y: 90 }, b: { x: 150, y: 90 } };
+    expect(cropped.shapes).toEqual([{ ...doc.shapes[0], ...moved }]);
   });
 
   it('keeps a mosaic outside the crop, so that a larger crop finds it again', () => {

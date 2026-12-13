@@ -83,14 +83,6 @@ paste, cut, select all and undo work in text fields. While the Dock icon is visi
 Settings or the welcome window is open, the macOS menu bar shows `Glintshot` and `Edit`. Pins alone show
 no Dock icon.
 
-### L-EDITOR-V03 — Some options of the Editor tab are disabled
-
-Target: v0.3
-
-The curved and double-headed arrow, and the Blur and Solid modes of the mosaic, are shown but disabled
-with a "v0.3" hint. A stored value for them is kept, and arrows are drawn straight and mosaics are
-pixelated.
-
 ### L-CAPS — At most 4 editors and 12 pins are open at once
 
 Target: not scheduled

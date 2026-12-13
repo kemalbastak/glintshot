@@ -28,7 +28,7 @@ import {
 import { editorExport } from '../setup/export';
 import { MODES } from '../setup/redaction';
 import { drawInSoftware } from '../setup/screen';
-import { boxOf, draft } from '../setup/shapes';
+import { arrowOf, boxOf, draft } from '../setup/shapes';
 
 const selection = boxOf(60, 40, 150, 100);
 const coral = '#FF5A5F';
@@ -91,6 +91,18 @@ describe('export parity', () => {
     expect(editor.data).toEqual(overlay.data);
     expect(pixel(editor, 31, 60)).toEqual([76, 154, 255, 255]);
   });
+
+  it.each(['straight', 'curved', 'double'] as const)(
+    'gives both paths the same bytes for a %s arrow that the crop cuts',
+    async (style) => {
+      const frame = noiseFrame(300, 200, 3);
+      const doc = docOf(arrowOf({ x: 30, y: 130 }, { x: 190, y: 90 }, { style, bend: 0.2 }));
+      const overlay = await overlayExport(frame, doc);
+      const editor = await editorExport(frame, cropped(doc), store);
+      expect(editor.data).toEqual(overlay.data);
+      expect(editor.data).not.toEqual((await overlayExport(frame, emptyDoc)).data);
+    },
+  );
 
   it('halves the output at scale 2 without retina output, on both paths alike', async () => {
     const frame = noiseFrame(300, 200, 3);

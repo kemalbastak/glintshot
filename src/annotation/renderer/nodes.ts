@@ -1,4 +1,5 @@
 import Konva from 'konva';
+import { arrowShaft, arrowStyleOf } from '../arrow';
 import {
   ANNOTATION_FONT_FAMILY,
   HIGHLIGHTER,
@@ -83,7 +84,9 @@ export function nodeSpec(
         config: {
           ...base,
           ...round,
-          points: [draft.a.x, draft.a.y, draft.b.x, draft.b.y],
+          points: arrowShaft(draft) as number[],
+          bezier: arrowStyleOf(draft) === 'curved',
+          pointerAtBeginning: arrowStyleOf(draft) === 'double',
           stroke: draft.color,
           fill: draft.color,
           strokeWidth: draft.strokeWidth,

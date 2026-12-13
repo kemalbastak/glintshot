@@ -29,6 +29,19 @@ describe('RangeSlider', () => {
     expect(wrapper.emitted('change')).toEqual([[7]]);
   });
 
+  it('can be switched off, out of reach of the keyboard, and keeps its value', async () => {
+    const wrapper = slider();
+    const input = wrapper.get('input');
+    expect(input.attributes('aria-disabled')).toBeUndefined();
+    await wrapper.setProps({ disabled: true });
+    expect(input.element.disabled).toBe(true);
+    expect(input.attributes('aria-disabled')).toBe('true');
+    expect(wrapper.get('output').text()).toBe('4');
+    await wrapper.setProps({ disabled: false });
+    expect(input.element.disabled).toBe(false);
+    expect(input.element.value).toBe('4');
+  });
+
   it('emits nothing when it returns to its value', async () => {
     const wrapper = slider();
     await wrapper.get('input').setValue('4');

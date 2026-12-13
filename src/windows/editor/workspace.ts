@@ -108,14 +108,14 @@ export class EditorWorkspace {
     this.textLabel = textLabel;
     this.onChange = onChange;
     const { scale } = view;
-    const { tool, color, stroke, fontSizePt, mosaicIntensity } = view.tools;
+    const { color, stroke, fontSizePt, mosaicIntensity, mosaicMode, arrowStyle } = view.tools;
     this.retina2x = view.tools.saveRetina2x;
-    this.toolBeforeCrop = tool ?? 'select';
+    this.toolBeforeCrop = view.tools.tool ?? 'select';
     this.engine = new AnnotationEngine({
       scale,
       bounds: { x: 0, y: 0, width: view.width, height: view.height },
       tool: this.toolBeforeCrop,
-      style: { color, stroke, fontSizePt, mosaicIntensity },
+      style: { color, stroke, fontSizePt, mosaicIntensity, mosaicMode, arrowStyle },
       assets: this.assets,
     });
     const container = fillLayer(root);
