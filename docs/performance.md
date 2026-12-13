@@ -666,6 +666,67 @@ The app check writes `src-tauri/gen/schemas/windows-schema.json`; it is not part
 The first four commands were run again with the Windows capturer (FR-M2-30, FR-M2-31) in place, and once
 more with the Windows clipboard and drag source (FR-M2-22, FR-M2-35), with the same exit codes.
 
+## Spike S16: text recognition with Vision, shared tiles and memory
+
+Status: **the memory limit is not met; everything else passes.** Both fallbacks (copied tiles, 1536 px
+tiles) were measured and miss it too, so the code stays with shared 2048 px tiles and the limit needs a
+decision.
+
+Machine: Apple M5 Pro, 48 GB, macOS 26.7.3 (25G342), 2026-12-13, release build of a small program around
+`VisionOcr`. Page: 5120 × 2880, 834 lines of 13 px text, 6 tiles of 2048 px. Memory was sampled every 3 ms.
+"Idle" is the same program before its first recognition: 7 MB resident, 2 MB footprint.
+
+| Question                                              | Pass rule       | Result                                                       |
+| ----------------------------------------------------- | --------------- | ------------------------------------------------------------ |
+| Does the engine read a shared, uncopied tile?         | fixtures read   | pass; after a read the engine holds no reference to the page |
+| Does the program end cleanly while a tile runs?       | exit code 0     | pass, 20 of 20, 120 ms to 2.4 s after the start of a tile    |
+| Peak during the dense page                            | at most +300 MB | **fail**: +395 MB resident, +353 MB footprint                |
+| The same with a second picture of this size in memory | at most +300 MB | **fail**: +465 MB resident, +409 MB footprint                |
+| 5 s after 10 runs                                     | at most +20 MB  | **fail**: +244 MB resident, +41 MB footprint                 |
+
+Megabytes over idle for the variants, resident / footprint:
+
+| Variant                    | Runs | Peak        | 5 s after the last run | Peak with a second picture (3 runs) | Seconds per page |
+| -------------------------- | ---- | ----------- | ---------------------- | ----------------------------------- | ---------------- |
+| 2048 px, shared (in use)   | 10   | +395 / +353 | +244 / +41             | +465 / +409                         | 13.2 to 13.9     |
+| 2048 px, every tile copied | 3    | +398 / +404 | +233 / +43             | not measured                        | 13.2 to 13.3     |
+| 1536 px, shared            | 10   | +409 / +340 | +247 / +77             | +443 / +391                         | 16.9 to 18.1     |
+
+What the numbers contain: 56 MB for the page itself, another 56 MB for the second picture, and what Vision
+loads for its first read and keeps. After one read of an empty page that is +98 MB footprint 5 s later.
+Over that level the peak of one dense page is +253 MB footprint. The memory does not grow from run to run:
+the footprint peak of 10 runs was reached in the first. With a fuller page (1 080 lines) the peak was
++480 MB footprint in 10 runs.
+
+1536 px tiles save 13 MB of footprint, take about a quarter longer, and a 100 MP picture would need more than
+the 40 tiles that a plan may have.
+
+Turkish is confirmed on macOS 26 only. The Turkish line of the fixture (`İstanbul ve ısparta güzel
+şehirler`) was read without a fault in 22 of 48 renderings from 24 to 64 px; the usual faults are `Istanbul`
+and `isparta`. The fixture is one of the good renderings.
+
+## Spike S23: merged lines with the real engine
+
+Status: **the merge passes: no line was lost, cut or doubled. The pass rule taken literally fails in 1 of
+1 788 lines, because Vision misread it.** Same machine as S16.
+
+Command: `GLINTSHOT_S23_FULL=1 cargo test -p glintshot-platform --test ocr_macos --locked s23 -- --nocapture`
+(about 95 s). Without the variable the test reads four pages, one per size.
+
+| Pages                                          | Lines | Exact | 1 to 3 wrong letters | More than 3 | Extra lines |
+| ---------------------------------------------- | ----- | ----- | -------------------- | ----------- | ----------- |
+| 48 English pages, 26 px, margin 0, 2, 5, 20 px | 1 788 | 1 784 | 3                    | **1**       | 1           |
+| 1 Turkish page, 2880 × 2600, 26 px, margin 0   | 59    | 57    | 2                    | 0           | 0           |
+
+- The line with 14 wrong letters is on 5120 × 700, margin 5 px, seed 13. Vision reads "yellow garden mirror
+  green yellow lamp" as "below are mr green tell am" in the middle tile, and no other tile contains that
+  part of the line. A plain Swift program gives the same result on the same pixels, with and without a copy
+  of the tile and with and without language detection. With the tile 6 px further left or 4 px further right
+  it reads the line correctly. The merge cannot repair this. The full run therefore ends with a failed test.
+- The extra line is on 2880 × 2600, margin 2 px, seed 11. Vision returned a box over two rows of text with
+  distorted words, in addition to the two correct lines. The merge keeps it, because it never drops text
+  that no other tile explains.
+
 ## NFR-M2-2: Windows capture and window list
 
 Status: **UNVERIFIED**. The code is written and type-checked (Spike S15) and was never run. Target: one
