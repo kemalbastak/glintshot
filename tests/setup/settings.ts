@@ -71,7 +71,7 @@ function settingsJson({ general, shortcuts, editor }: Changes): SettingsJsonV1 {
       skipPasswordManagers: true,
       excludedApps: [],
     },
-    updates: { autoDownload: true },
+    updates: { autoCheck: true, autoDownload: true },
   };
 }
 

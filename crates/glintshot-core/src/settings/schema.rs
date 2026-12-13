@@ -320,6 +320,7 @@ pub struct ClipboardSettings {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Updates {
+    pub auto_check: bool,
     pub auto_download: bool,
 }
 
@@ -383,6 +384,7 @@ impl Settings {
                 excluded_apps: Vec::new(),
             },
             updates: Updates {
+                auto_check: true,
                 auto_download: true,
             },
             extras: Extras::default(),

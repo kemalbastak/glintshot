@@ -229,7 +229,10 @@ pub(crate) fn to_value(s: &Settings) -> Result<Value, SettingsError> {
     let updates = object(
         x,
         "updates",
-        vec![("autoDownload", Value::from(s.updates.auto_download))],
+        vec![
+            ("autoCheck", Value::from(s.updates.auto_check)),
+            ("autoDownload", Value::from(s.updates.auto_download)),
+        ],
     );
 
     Ok(object(

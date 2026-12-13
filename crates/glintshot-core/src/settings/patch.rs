@@ -42,6 +42,8 @@ pub enum SettingsPatch {
     SetRememberLastTool(bool),
     SetCloseAfterSave(bool),
     SetSaveRetina2x(bool),
+    SetAutoCheck(bool),
+    SetAutoDownload(bool),
 }
 
 fn invalid(field: &'static str, reason: &'static str) -> SettingsError {
@@ -109,6 +111,7 @@ impl SettingsPatch {
     ) -> Result<(), SettingsError> {
         let general = &mut s.general;
         let editor = &mut s.editor;
+        let updates = &mut s.updates;
         match self {
             Self::SetCopyToClipboard(on) => general.after_capture.copy_to_clipboard = on,
             Self::SetShowQuickCard(on) => general.after_capture.show_quick_card = on,
@@ -166,6 +169,8 @@ impl SettingsPatch {
             Self::SetRememberLastTool(on) => editor.remember_last_tool = on,
             Self::SetCloseAfterSave(on) => editor.close_after_save = on,
             Self::SetSaveRetina2x(on) => editor.save_retina_2x = on,
+            Self::SetAutoCheck(on) => updates.auto_check = on,
+            Self::SetAutoDownload(on) => updates.auto_download = on,
         }
         Ok(())
     }
@@ -223,7 +228,7 @@ mod tests {
     }
 
     #[test]
-    fn every_shortcut_and_editor_patch_changes_its_own_key_only() {
+    fn every_shortcut_editor_and_update_patch_changes_its_own_key_only() {
         use Platform::{MacOs, Windows};
         use SettingsPatch::*;
         let table = [
@@ -334,6 +339,13 @@ mod tests {
                 SetSaveRetina2x(true),
                 MacOs,
                 "/editor/saveRetina2x",
+                json!(true),
+            ),
+            (SetAutoCheck(true), MacOs, "/updates/autoCheck", json!(true)),
+            (
+                SetAutoDownload(true),
+                MacOs,
+                "/updates/autoDownload",
                 json!(true),
             ),
         ];

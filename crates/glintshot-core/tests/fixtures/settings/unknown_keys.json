@@ -78,5 +78,5 @@
     "excludedApps": [{ "id": "com.example.vault", "name": "Vault", "x_app": "kept" }],
     "x_clipboard": "kept"
   },
-  "updates": { "autoDownload": false, "channel": "beta" }
+  "updates": { "autoCheck": false, "autoDownload": false, "channel": "beta" }
 }

@@ -114,6 +114,25 @@ describe('changing settings', () => {
     expect(store.view?.permission).toEqual(permission);
   });
 
+  it.each([
+    [
+      { op: 'setAutoCheck', value: false },
+      { autoCheck: false, autoDownload: true },
+    ],
+    [
+      { op: 'setAutoDownload', value: false },
+      { autoCheck: true, autoDownload: false },
+    ],
+  ] as const)('%o shows at once and goes back when refused', async (patch, shown) => {
+    const outcome = store.apply(patch);
+    await flush();
+    expect(waiting.map((sent) => sent.patch)).toEqual([patch]);
+    expect(store.view?.settings.updates).toEqual(shown);
+    waiting[0]?.refuse('internal');
+    await outcome;
+    expect(store.view?.settings.updates).toEqual({ autoCheck: true, autoDownload: true });
+  });
+
   it('a refused change keeps settings that arrived meanwhile', async () => {
     const outcome = store.apply({ op: 'setStrokeWidth', value: 'thick' });
     await flush();

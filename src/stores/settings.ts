@@ -32,7 +32,7 @@ function failure(e: unknown): CommandErrorView {
 }
 
 function patchedSettings(settings: SettingsJsonV1, patch: SettingsPatchView): SettingsJsonV1 {
-  const { general, editor } = settings;
+  const { general, editor, updates } = settings;
   const { afterCapture, save } = general;
   const withGeneral = (change: Partial<SettingsJsonV1['general']>): SettingsJsonV1 => ({
     ...settings,
@@ -73,6 +73,10 @@ function patchedSettings(settings: SettingsJsonV1, patch: SettingsPatchView): Se
       return withEditor({ closeAfterSave: patch.value });
     case 'setSaveRetina2x':
       return withEditor({ saveRetina2x: patch.value });
+    case 'setAutoCheck':
+      return { ...settings, updates: { ...updates, autoCheck: patch.value } };
+    case 'setAutoDownload':
+      return { ...settings, updates: { ...updates, autoDownload: patch.value } };
     case 'setFilenamePattern':
     case 'setShortcut':
     case 'setToolKey':

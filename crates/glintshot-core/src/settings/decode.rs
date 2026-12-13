@@ -452,9 +452,13 @@ fn clipboard(r: &mut Reader, root: &mut Obj, d: ClipboardSettings) -> ClipboardS
 
 fn updates(r: &mut Reader, root: &mut Obj, d: Updates) -> Updates {
     let mut obj = r.child(root, "updates", "updates");
+    let auto_check = r.field(&mut obj, "autoCheck", d.auto_check, boolean);
     let auto_download = r.field(&mut obj, "autoDownload", d.auto_download, boolean);
     r.finish(obj);
-    Updates { auto_download }
+    Updates {
+        auto_check,
+        auto_download,
+    }
 }
 
 pub fn decode(

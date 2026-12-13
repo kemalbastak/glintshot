@@ -421,7 +421,9 @@ fn fixtures() -> BTreeMap<&'static str, Value> {
                 {"op": "setMosaicIntensity", "value": 9},
                 {"op": "setRememberLastTool", "value": false},
                 {"op": "setCloseAfterSave", "value": false},
-                {"op": "setSaveRetina2x", "value": false}
+                {"op": "setSaveRetina2x", "value": false},
+                {"op": "setAutoCheck", "value": false},
+                {"op": "setAutoDownload", "value": true}
             ]),
         ),
         (
@@ -638,6 +640,8 @@ fn settings_patch_fixture_parses_into_core_patches() {
         SetRememberLastTool(false),
         SetCloseAfterSave(false),
         SetSaveRetina2x(false),
+        SetAutoCheck(false),
+        SetAutoDownload(true),
     ];
     let patches = fixtures().remove("settings_patch_view").unwrap();
     let parsed: Vec<SettingsPatch> = patches

@@ -54,5 +54,5 @@
     "skipPasswordManagers": true,
     "excludedApps": []
   },
-  "updates": { "autoDownload": true }
+  "updates": { "autoCheck": true, "autoDownload": true }
 }

@@ -1,0 +1,36 @@
+{
+  "version": 3,
+  "saveCounter": 14,
+  "nextShotId": 31,
+  "lastTool": { "tool": "arrow", "color": "#F2B544", "stroke": "medium" },
+  "lastArea": {
+    "monitorId": 1,
+    "monitorName": "Built-in Retina Display",
+    "monitorSize": { "width": 3456, "height": 2234 },
+    "rect": { "x": 400, "y": 210, "width": 1120, "height": 680 },
+    "scale": 2.0
+  },
+  "recents": [
+    {
+      "id": 30,
+      "createdUnixMs": 1765500000000,
+      "width": 1120,
+      "height": 680,
+      "scale": 2.0,
+      "saved": {
+        "path": "/Users/test/Pictures/Glintshot/Glintshot 14.png",
+        "len": 48211,
+        "modifiedUnixMs": 1765500001000
+      }
+    },
+    {
+      "id": 28,
+      "createdUnixMs": 1765400000000,
+      "width": 640,
+      "height": 480,
+      "scale": 1.0,
+      "saved": null
+    }
+  ],
+  "lastUpdateCheck": 1765500002000
+}

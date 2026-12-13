@@ -452,7 +452,7 @@ export const isSettingsJsonV1 = open<Settings>({
     skipPasswordManagers: isBool,
     excludedApps: arrayOf(isExcludedApp, 500),
   }),
-  updates: open<Settings['updates']>({ autoDownload: isBool }),
+  updates: open<Settings['updates']>({ autoCheck: isBool, autoDownload: isBool }),
 });
 
 export const isSettingsView = exact<SettingsView>({

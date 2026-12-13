@@ -9,3 +9,4 @@ PRD.md
 src-tauri/gen/
 src-tauri/icons/
 crates/glintshot-core/tests/fixtures/settings/truncated.json
+crates/glintshot-core/tests/fixtures/state/truncated.json

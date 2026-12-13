@@ -105,6 +105,7 @@
         }
       },
       "updates": {
+        "autoCheck": true,
         "autoDownload": true
       },
       "version": 1
@@ -221,6 +222,7 @@
         }
       },
       "updates": {
+        "autoCheck": true,
         "autoDownload": true
       },
       "version": 1

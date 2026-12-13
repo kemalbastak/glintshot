@@ -19,7 +19,7 @@ mod migrate;
 
 pub use migrate::STATE_MIGRATIONS;
 
-pub const STATE_VERSION: u32 = 2;
+pub const STATE_VERSION: u32 = 3;
 const MAX_STATE_BYTES: u64 = 64 << 10;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -108,6 +108,7 @@ pub struct AppStateFile {
     pub last_tool: Option<ToolState>,
     pub last_area: Option<LastArea>,
     pub recents: Vec<RecentEntry>,
+    pub last_update_check: Option<u64>,
 }
 
 impl Default for AppStateFile {
@@ -119,6 +120,7 @@ impl Default for AppStateFile {
             last_tool: None,
             last_area: None,
             recents: Vec::new(),
+            last_update_check: None,
         }
     }
 }
@@ -135,6 +137,13 @@ fn last_area(v: Value) -> Result<Option<LastArea>, WarningReason> {
         Some(area) if !area.is_valid() => Err(WarningReason::OutOfRange),
         area => Ok(area),
     }
+}
+
+fn last_update_check(v: Value) -> Result<Option<u64>, WarningReason> {
+    if v.is_null() {
+        return Ok(None);
+    }
+    number(0, u64::MAX)(v).map(Some)
 }
 
 fn image_scale(v: &Value) -> Result<f64, WarningReason> {
@@ -273,6 +282,7 @@ fn decode_state(raw: &str) -> Result<(AppStateFile, LoadReport), SettingsError> 
     let last_tool = read_last_tool(&mut r, &mut root);
     let last_area = r.field(&mut root, "lastArea", None, last_area);
     let recents = read_recents(&mut r, &mut root);
+    let last_update_check = r.field(&mut root, "lastUpdateCheck", None, last_update_check);
     let file = AppStateFile {
         version,
         save_counter,
@@ -280,6 +290,7 @@ fn decode_state(raw: &str) -> Result<(AppStateFile, LoadReport), SettingsError> 
         last_tool,
         last_area,
         recents,
+        last_update_check,
     };
     let report = LoadReport {
         warnings: r.warnings,
@@ -318,6 +329,7 @@ fn encode_state(s: &AppStateFile) -> Result<Vec<u8>, SettingsError> {
         "lastTool": last_tool,
         "lastArea": s.last_area,
         "recents": recents,
+        "lastUpdateCheck": s.last_update_check,
     });
     let mut bytes = serde_json::to_vec_pretty(&value).map_err(|_| SettingsError::Invalid {
         field: "state",
@@ -412,10 +424,15 @@ mod tests {
     const USERS: &str = if cfg!(windows) { "C:/Users" } else { "/Users" };
     const V2_WITHOUT_NEW_KEYS: &str =
         include_str!("../tests/fixtures/state/v2_without_new_keys.json");
+    const TRUNCATED: &str = include_str!("../tests/fixtures/state/truncated.json");
     const LAST_AREA_INVALID: &str = include_str!("../tests/fixtures/state/last_area_invalid.json");
 
     fn v2() -> String {
         include_str!("../tests/fixtures/state/v2.json").replace("/Users", USERS)
+    }
+
+    fn v3() -> String {
+        include_str!("../tests/fixtures/state/v3.json").replace("/Users", USERS)
     }
 
     fn path() -> PathBuf {
@@ -494,7 +511,7 @@ mod tests {
             saved: None,
         };
         AppStateFile {
-            version: 2,
+            version: 3,
             save_counter: 14,
             next_shot_id: 31,
             last_tool: Some(ToolState {
@@ -507,7 +524,18 @@ mod tests {
                 recent(30, 1_765_500_000_000, 1120, 680),
                 recent(28, 1_765_400_000_000, 640, 480),
             ],
+            last_update_check: None,
         }
+    }
+
+    fn full_state() -> AppStateFile {
+        let mut state = fixture_state();
+        state.last_area = Some(built_in_area());
+        state.recents[0].scale = 2.0;
+        state.recents[0].saved = Some(saved(&format!(
+            "{USERS}/test/Pictures/Glintshot/Glintshot 14.png"
+        )));
+        state
     }
 
     fn json_on_disk(fs: &MockFs) -> Value {
@@ -515,22 +543,28 @@ mod tests {
     }
 
     #[test]
-    fn version_1_files_migrate_without_data_loss() {
-        for raw in [V1, V1_UNKNOWN_KEYS] {
+    fn older_files_migrate_without_data_loss() {
+        for (raw, from, expected) in [
+            (V1, 1, fixture_state()),
+            (V1_UNKNOWN_KEYS, 1, fixture_state()),
+            (V2_WITHOUT_NEW_KEYS, 2, fixture_state()),
+            (v2().as_str(), 2, full_state()),
+        ] {
             let fs = with_file(raw);
             let (store, report) = open(&fs);
-            assert_eq!(store.snapshot(), fixture_state());
+            assert_eq!(store.snapshot(), expected, "{raw}");
             assert_eq!(
                 report,
                 LoadReport {
-                    migrated_from: Some(1),
+                    migrated_from: Some(from),
                     ..LoadReport::default()
                 }
             );
             assert_eq!(fs.count(FsOp::WriteAtomic), 0);
 
             store.update(|s| s.save_counter += 1).unwrap();
-            assert_eq!(json_on_disk(&fs)["version"], json!(2));
+            assert_eq!(json_on_disk(&fs)["version"], json!(3));
+            assert_eq!(json_on_disk(&fs).get("lastUpdateCheck"), Some(&Value::Null));
             assert_eq!(open(&fs).1, LoadReport::default());
         }
     }
@@ -539,7 +573,7 @@ mod tests {
     fn a_file_without_version_migrates_from_0() {
         let (store, report) = open(&with_file(r#"{"saveCounter":7}"#));
         assert_eq!(report.migrated_from, Some(0));
-        assert_eq!(store.snapshot().version, 2);
+        assert_eq!(store.snapshot().version, 3);
         assert_eq!(store.snapshot().save_counter, 7);
     }
 
@@ -553,30 +587,58 @@ mod tests {
     }
 
     #[test]
-    fn version_2_file_round_trips_the_last_area_and_saved_files() {
-        let fs = with_file(&v2());
+    fn version_3_file_round_trips_every_key() {
+        let fs = with_file(&v3());
         let (store, report) = open(&fs);
         assert_eq!(report, LoadReport::default());
-        let mut expected = fixture_state();
-        expected.last_area = Some(built_in_area());
-        expected.recents[0].scale = 2.0;
-        expected.recents[0].saved = Some(saved(&format!(
-            "{USERS}/test/Pictures/Glintshot/Glintshot 14.png"
-        )));
-        assert_eq!(store.snapshot(), expected);
+        assert_eq!(
+            store.snapshot(),
+            AppStateFile {
+                last_update_check: Some(1_765_500_002_000),
+                ..full_state()
+            }
+        );
 
         store.update(|_| ()).unwrap();
         assert_eq!(
             json_on_disk(&fs),
-            serde_json::from_str::<Value>(&v2()).unwrap()
+            serde_json::from_str::<Value>(&v3()).unwrap()
         );
     }
 
     #[test]
-    fn version_2_file_of_an_older_build_uses_the_defaults() {
-        let (store, report) = open(&with_file(V2_WITHOUT_NEW_KEYS));
-        assert_eq!(store.snapshot(), fixture_state());
-        assert_eq!(report, LoadReport::default());
+    fn an_unusable_last_update_check_reads_as_never_and_keeps_the_rest() {
+        use WarningReason::{OutOfRange, WrongType};
+        for (stored, warned) in [
+            (None, None),
+            (Some(Value::Null), None),
+            (Some(json!("2026-12-13")), Some(WrongType)),
+            (Some(json!(-1)), Some(OutOfRange)),
+            (Some(json!(1.5)), Some(OutOfRange)),
+        ] {
+            let mut file: Value = serde_json::from_str(&v3()).unwrap();
+            let root = file.as_object_mut().unwrap();
+            root.remove("lastUpdateCheck");
+            root.extend(
+                stored
+                    .clone()
+                    .map(|value| ("lastUpdateCheck".to_owned(), value)),
+            );
+            let (store, report) = open(&with_file(&file.to_string()));
+            assert_eq!(store.snapshot(), full_state(), "{stored:?}");
+            let warnings = warned.map(|reason| SettingsWarning {
+                path: "lastUpdateCheck".to_owned(),
+                reason,
+            });
+            assert_eq!(
+                report,
+                LoadReport {
+                    warnings: warnings.into_iter().collect(),
+                    ..LoadReport::default()
+                },
+                "{stored:?}"
+            );
+        }
     }
 
     #[test]
@@ -722,7 +784,7 @@ mod tests {
             fs.file(Path::new("/data/state.json.corrupt-1800000000000")),
             Some(V1.as_bytes().to_vec())
         );
-        assert_eq!(json_on_disk(&fs)["version"], json!(2));
+        assert_eq!(json_on_disk(&fs)["version"], json!(3));
         store.update(|s| s.save_counter = 5).unwrap();
         assert_eq!(store.snapshot().save_counter, 5);
     }
@@ -792,6 +854,7 @@ mod tests {
                 });
                 s.last_area = Some(built_in_area());
                 s.recents = vec![entry(8), entry(7)];
+                s.last_update_check = Some(NOW_MS);
                 "done"
             })
             .unwrap();
@@ -861,15 +924,17 @@ mod tests {
 
     #[test]
     fn corrupt_state_is_backed_up_and_reset() {
-        let fs = with_file("{\"version\":1,");
-        let (store, report) = open(&fs);
-        assert!(report.recovered_corrupt);
-        assert_eq!(store.snapshot(), AppStateFile::default());
-        assert_eq!(
-            fs.file(Path::new("/data/state.json.corrupt-1800000000000")),
-            Some(b"{\"version\":1,".to_vec())
-        );
-        assert!(open(&fs).1 == LoadReport::default());
+        for raw in ["{\"version\":1,", TRUNCATED] {
+            let fs = with_file(raw);
+            let (store, report) = open(&fs);
+            assert!(report.recovered_corrupt);
+            assert_eq!(store.snapshot(), AppStateFile::default());
+            assert_eq!(
+                fs.file(Path::new("/data/state.json.corrupt-1800000000000")),
+                Some(raw.as_bytes().to_vec())
+            );
+            assert_eq!(open(&fs).1, LoadReport::default());
+        }
     }
 
     #[test]

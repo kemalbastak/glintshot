@@ -127,6 +127,29 @@ fn invalid_values_fall_back_per_field() {
 }
 
 #[test]
+fn auto_check_is_on_unless_the_file_turns_it_off() {
+    let updates = |stored: Value| {
+        let file = json!({"version": 1, "updates": stored});
+        let (settings, report) = load(&file.to_string());
+        (encoded(&settings)["updates"].clone(), report.warnings)
+    };
+    assert_eq!(
+        updates(json!({"autoDownload": false, "channel": "beta"})),
+        (
+            json!({"autoCheck": true, "autoDownload": false, "channel": "beta"}),
+            vec![]
+        )
+    );
+    assert_eq!(
+        updates(json!({"autoCheck": "no"})),
+        (
+            json!({"autoCheck": true, "autoDownload": true}),
+            vec![warning("updates.autoCheck", WarningReason::WrongType)]
+        )
+    );
+}
+
+#[test]
 fn migrate_v0_to_v1() {
     let (migrated, from) = migrate(value(V0)).unwrap();
     assert_eq!(from, Some(0));
@@ -265,6 +288,7 @@ const KEYS: &[&str] = &[
     "id",
     "name",
     "updates",
+    "autoCheck",
     "autoDownload",
 ];
 

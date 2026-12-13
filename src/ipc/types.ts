@@ -259,7 +259,9 @@ export type SettingsPatchView =
   | { op: 'setMosaicIntensity'; value: number }
   | { op: 'setRememberLastTool'; value: boolean }
   | { op: 'setCloseAfterSave'; value: boolean }
-  | { op: 'setSaveRetina2x'; value: boolean };
+  | { op: 'setSaveRetina2x'; value: boolean }
+  | { op: 'setAutoCheck'; value: boolean }
+  | { op: 'setAutoDownload'; value: boolean };
 export type FontSizePt = 14 | 18 | 24 | 32;
 export type SettingsTab = 'general' | 'shortcuts' | 'editor';
 export interface SettingsShowTabEvent {
@@ -345,7 +347,7 @@ export interface SettingsJsonV1 {
     skipPasswordManagers: boolean;
     excludedApps: ExcludedAppJson[];
   };
-  updates: { autoDownload: boolean };
+  updates: { autoCheck: boolean; autoDownload: boolean };
 }
 
 type NoArgs = Record<string, never>;

@@ -588,6 +588,8 @@ pub enum SettingsPatchView {
     SetRememberLastTool(bool),
     SetCloseAfterSave(bool),
     SetSaveRetina2x(bool),
+    SetAutoCheck(bool),
+    SetAutoDownload(bool),
 }
 
 pub trait FromName: Sized {
@@ -766,6 +768,8 @@ impl SettingsPatchView {
             Self::SetRememberLastTool(on) => SettingsPatch::SetRememberLastTool(on),
             Self::SetCloseAfterSave(on) => SettingsPatch::SetCloseAfterSave(on),
             Self::SetSaveRetina2x(on) => SettingsPatch::SetSaveRetina2x(on),
+            Self::SetAutoCheck(on) => SettingsPatch::SetAutoCheck(on),
+            Self::SetAutoDownload(on) => SettingsPatch::SetAutoDownload(on),
         })
     }
 }

@@ -1310,6 +1310,18 @@ fn invalid_inputs_table_per_command() {
             json!({"patch": {"op": "setMosaicIntensity", "value": 2.5}}),
             "invalid-input",
         ),
+        (
+            "settings",
+            "settings_update",
+            json!({"patch": {"op": "setAutoCheck", "value": "false"}}),
+            "invalid-input",
+        ),
+        (
+            "settings",
+            "settings_update",
+            json!({"patch": {"op": "setAutoDownload", "value": 0}}),
+            "invalid-input",
+        ),
         ("settings", "shortcut_recording", json!({}), "invalid-input"),
         (
             "settings",

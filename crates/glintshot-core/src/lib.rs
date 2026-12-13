@@ -31,3 +31,4 @@ pub mod system;
 pub mod toasts;
 pub mod tray_model;
 pub mod ui_port;
+pub mod updater;

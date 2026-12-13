@@ -139,5 +139,13 @@
   {
     "op": "setSaveRetina2x",
     "value": false
+  },
+  {
+    "op": "setAutoCheck",
+    "value": false
+  },
+  {
+    "op": "setAutoDownload",
+    "value": true
   }
 ]

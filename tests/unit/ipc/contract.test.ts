@@ -56,6 +56,8 @@ const PATCH_OPS = [
   'setRememberLastTool',
   'setCloseAfterSave',
   'setSaveRetina2x',
+  'setAutoCheck',
+  'setAutoDownload',
 ] as const satisfies ReadonlyArray<SettingsPatchView['op']>;
 
 const isSettingsPatchView: Guard<SettingsPatchView> = (value): value is SettingsPatchView => {

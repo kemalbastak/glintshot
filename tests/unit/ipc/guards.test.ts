@@ -120,7 +120,7 @@ const settingsJson = {
     skipPasswordManagers: true,
     excludedApps: [{ id: 'com.example', name: 'Example' }],
   },
-  updates: { autoDownload: true },
+  updates: { autoCheck: true, autoDownload: true },
 };
 const permission = { screenRecording: 'granted', requestedThisSession: false };
 const settingsView = {
@@ -512,6 +512,14 @@ describe('dto guards', () => {
       }),
     ).toBe(false);
     expect(isSettingsJsonV1(without(settingsJson, 'editor'))).toBe(false);
+  });
+
+  it('SettingsJsonV1 takes both update switches as booleans and keeps unknown keys', () => {
+    const accepts = (updates: unknown): boolean => isSettingsJsonV1({ ...settingsJson, updates });
+    expect(accepts({ autoCheck: false, autoDownload: false, channel: 'beta' })).toBe(true);
+    expect(accepts({ autoCheck: 'false', autoDownload: true })).toBe(false);
+    expect(accepts({ autoCheck: true, autoDownload: 1 })).toBe(false);
+    expect(accepts({ autoDownload: true })).toBe(false);
   });
 
   it('SettingsView, PermissionView, AppInfoView and FinishOutcomeView are exact', () => {
