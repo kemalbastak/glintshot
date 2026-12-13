@@ -75,7 +75,7 @@ describe('highlighter', () => {
     renderer.render(doc, null);
     expect(stage.getLayers()).toHaveLength(1);
     const kinds = layer.getChildren().map((n) => n.getClassName());
-    expect(kinds).toEqual(['Image', 'Image', 'Rect', 'Line', 'Group']);
+    expect(kinds).toEqual(['Image', 'Rect', 'Line', 'Group']);
     const live = layer.toCanvas({ x: 0, y: 0, width: 100, height: 60, pixelRatio: 1 });
     const liveData = live.getContext('2d')?.getImageData(0, 0, 100, 60);
     const out = await exportOf(frame, doc);
@@ -116,8 +116,8 @@ describe('highlighter', () => {
     });
     renderer.render(doc2, { kind: 'mosaic', box: { x: 1, y: 1, width: 5, height: 5 }, block: 4 });
     const children = layer.getChildren();
-    expect(children.map((n) => n.getClassName())).toEqual(['Image', 'Image', 'Line', 'Rect']);
-    expect(children[2]).toBe(lineNode);
+    expect(children.map((n) => n.getClassName())).toEqual(['Image', 'Line', 'Rect']);
+    expect(children[1]).toBe(lineNode);
     renderer.render(doc1, null);
     expect(layer.getChildren().map((n) => n.getClassName())).toEqual(['Image', 'Line']);
     renderer.render(

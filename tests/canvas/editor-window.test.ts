@@ -1,4 +1,5 @@
 import { clearMocks } from '@tauri-apps/api/mocks';
+import Konva from 'konva';
 import { page } from 'vitest/browser';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import '../../src/styles/base.css';
@@ -13,6 +14,15 @@ import { mountInBrowser } from '../setup/browser-mount';
 import { frameCanvas, noiseFrame, samePixels } from '../setup/canvas';
 import { CANVAS, IMAGE, makeEditor, openEditor, onImage, serveShot } from '../setup/editor';
 import { beginEvent, makeSession } from '../setup/overlay';
+import {
+  differing,
+  drawInSoftware,
+  drawnSources,
+  reportScreens,
+  screenDifference,
+  sourceDifference,
+  type Comparison,
+} from '../setup/screen';
 import { boxOf } from '../setup/shapes';
 
 const frame = noiseFrame(IMAGE.width, IMAGE.height, 17);
@@ -76,12 +86,11 @@ function content(session: EditorSession): ImageData {
   return image;
 }
 
-function maxDelta(a: ImageData, b: ImageData): number {
-  let delta = a.data.length === b.data.length ? 0 : 255;
-  for (let i = 0; i < a.data.length; i += 1) {
-    delta = Math.max(delta, Math.abs((a.data[i] as number) - (b.data[i] as number)));
-  }
-  return delta;
+function contentLayer(session: EditorSession): Konva.Layer {
+  const stage = Konva.stages.find((made) => session.root.contains(made.container()));
+  const layer = stage?.getLayers()[0];
+  if (!layer) throw new Error('the session has no content layer');
+  return layer;
 }
 
 function drawOn(session: EditorSession, [tool, from, to]: Drag, zoom = 1): void {
@@ -182,17 +191,30 @@ describe('the editor screen', () => {
     }
   });
 
-  it('never differs for two images that differ only under a mosaic', async () => {
-    const sessions = [await opened(frame), await opened(reversedCells(frame, hidden))] as const;
-    const deltas = (): number => maxDelta(content(sessions[0]), content(sessions[1]));
-    expect(deltas()).toBeGreaterThan(0);
-    const each = (run: (session: EditorSession) => void): void => sessions.forEach(run);
-    each((session) =>
-      drawOn(session, ['mosaic', { x: 0, y: 0 }, { x: hidden.width, y: hidden.height }]),
-    );
-    await frames(2);
-    expect(deltas()).toBe(0);
+  async function compareSteps(
+    check?: (first: EditorSession, other: EditorSession) => void,
+  ): Promise<Comparison[]> {
+    const first = await opened(frame);
+    const other = await opened(reversedCells(frame, hidden));
+    const again = await opened(frame);
+    const each = (run: (session: EditorSession) => void): void =>
+      [first, other, again].forEach(run);
+    const compare = (at: string): Comparison => {
+      const reference = content(first);
+      const place = { layer: contentLayer(first), mosaic: hidden, image: boxOf(0, 0, 160, 120) };
+      return {
+        at,
+        sameFrame: screenDifference(reference, content(again), place),
+        hiddenPixels: screenDifference(reference, content(other), place),
+      };
+    };
+    expect(compare('without a mosaic').hiddenPixels).not.toBe('');
     const steps: Array<[string, (session: EditorSession) => void]> = [
+      [
+        'mosaic',
+        (session) =>
+          drawOn(session, ['mosaic', { x: 0, y: 0 }, { x: hidden.width, y: hidden.height }]),
+      ],
       ['zoom in', (session) => session.zoomIn()],
       ['pinch', (session) => session.pinch(1.37, { x: 91, y: 73 })],
       [
@@ -208,14 +230,32 @@ describe('the editor screen', () => {
       ['undo', (session) => session.undo()],
       ['redo', (session) => session.redo()],
     ];
+    const seen: Comparison[] = [];
     for (const [name, step] of steps) {
       each(step);
-      expect(deltas(), `${name}, at once`).toBe(0);
+      if (name === 'mosaic') await frames(1);
+      else seen.push(compare(`${name}, at once`));
       await frames(1);
-      expect(deltas(), `${name}, next frame`).toBe(0);
+      seen.push(compare(`${name}, next frame`));
       await frames(1);
-      expect(deltas(), `${name}, settled`).toBe(0);
+      seen.push(compare(`${name}, settled`));
+      check?.(first, other);
     }
+    expect(seen).toHaveLength(3 * steps.length - 1);
+    return seen;
+  }
+
+  it('never differs for two images that differ only under a mosaic', async () => {
+    drawInSoftware();
+    const seen = await compareSteps((first, other) => {
+      const sources = [first, other].map((session) => drawnSources(contentLayer(session)));
+      expect(sourceDifference(sources[0] ?? [], sources[1] ?? [])).toBe('');
+    });
+    expect(differing(seen)).toEqual([]);
+  });
+
+  it('never differs for them on the canvas of the browser either', async () => {
+    expect(reportScreens('editor', await compareSteps())).toEqual([]);
   });
 });
 

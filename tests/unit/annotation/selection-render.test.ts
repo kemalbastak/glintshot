@@ -1,5 +1,5 @@
 import Konva from 'konva';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { ChromeRenderer, KonvaRenderer } from '../../../src/annotation';
 import type { AnnotationDoc, Shape, ShapeDraft } from '../../../src/annotation';
 import { moveShape } from '../../../src/annotation/transform';
@@ -72,7 +72,7 @@ describe('rendering a shape that is being transformed', () => {
   it('builds a new node when an id comes back as another kind of shape', () => {
     const { layer, renderer } = rendererWithFrame();
     for (const [shape, kind] of [
-      [draft.mosaic(box), 'Image'],
+      [draft.text({ x: 50, y: 60 }, 'ab'), 'Text'],
       [draft.ellipse(box), 'Ellipse'],
       [draft.rect(box), 'Rect'],
     ] as const) {
@@ -96,16 +96,20 @@ describe('rendering a shape that is being transformed', () => {
     const { layer, renderer } = rendererWithFrame();
     const doc = docOf(draft.mosaic(box), draft.rect(box));
     renderer.render(doc, null);
-    const patch = layer.getChildren()[1];
+    const paint = vi.fn();
+    const covered = (layer.getChildren()[0] as Konva.Image).image() as HTMLCanvasElement;
+    (covered.getContext('2d') as CanvasRenderingContext2D).putImageData = paint;
     for (const dx of [5, 10, 15]) renderer.render(doc, moveShape(nth(doc, 0), dx, 0));
-    expect(classes(layer)).toEqual(['Image', 'Image', 'Rect', 'Rect']);
-    expect(layer.getChildren()[1]).toBe(patch);
-    expect(patch?.position()).toEqual({ x: 50, y: 60 });
-    expect(layer.getChildren()[3]?.position()).toEqual({ x: 65, y: 60 });
+    expect(classes(layer)).toEqual(['Image', 'Rect', 'Rect']);
+    expect(paint).not.toHaveBeenCalled();
+    expect(layer.getChildren()[2]?.position()).toEqual({ x: 65, y: 60 });
     const moved = { ...doc, shapes: [moveShape(nth(doc, 0), 15, 0), nth(doc, 1)] };
     renderer.render(moved, null);
-    expect(classes(layer)).toEqual(['Image', 'Image', 'Rect']);
-    expect(layer.getChildren()[1]?.position()).toEqual({ x: 65, y: 60 });
+    expect(classes(layer)).toEqual(['Image', 'Rect']);
+    expect(paint.mock.calls.map(([, x, y]: number[]) => [x, y])).toEqual([
+      [50, 60],
+      [65, 60],
+    ]);
   });
 });
 

@@ -17,7 +17,16 @@ import {
   samePixels,
   stageFactory,
 } from '../setup/canvas';
-import { editing, editorExport, place, wholeOf } from '../setup/export';
+import { drag, editing, editorExport, place, wholeOf } from '../setup/export';
+import {
+  differing,
+  drawInSoftware,
+  drawnSources,
+  reportScreens,
+  screenDifference,
+  sourceDifference,
+  type Comparison,
+} from '../setup/screen';
 import { boxOf, noMods } from '../setup/shapes';
 
 const frame = noiseFrame(300, 200, 29);
@@ -54,8 +63,10 @@ function screenOf(pixels: FramePixels, pixelRatio = 1) {
     if (!ctx) throw new Error('2d canvas context unavailable');
     return ctx.getImageData(0, 0, 300 * pixelRatio, 200 * pixelRatio);
   };
-  return { renderer, shown };
+  return { layer, renderer, shown };
 }
+
+type Screen = ReturnType<typeof screenOf>;
 
 function onScreen(view: Viewport, box: Box): Box {
   const left = Math.max(0, Math.ceil(box.x * view.zoom + view.x));
@@ -173,38 +184,118 @@ describe('zoom', () => {
     expect(maxDelta(shown().data, before.data)).toBe(0);
   });
 
-  it.each([1, 2])(
-    'shows the same screen for two frames that differ only under a mosaic at the frame edge and at the crop edge at pixel ratio %i',
-    (ratio) => {
-      const hidden = boxOf(0, 0, 48, 48);
+  describe('two frames that differ only under a mosaic at the frame edge and at the crop edge', () => {
+    const hidden = boxOf(0, 0, 48, 48);
+    const others = [frame, reversedCells(frame, hidden, 12), frame];
+    const between: Viewport[] = [
+      { zoom: 1, x: 0.5, y: 0.5 },
+      { zoom: 1, x: 10.3, y: 20.7 },
+      { zoom: 8, x: 4.5, y: 4.5 },
+      { zoom: 8, x: 4.2, y: 4.9 },
+      { zoom: 0.37, x: 11.4, y: 6.2 },
+    ];
+
+    function covering(): AnnotationEngine {
       const engine = editing(frame);
       place(engine, 'mosaic', { x: 0, y: 0 }, { x: 48, y: 48 });
       expect(engine.doc.shapes[0]).toMatchObject({ box: hidden, block: 12 });
-      const screens = [
-        screenOf(frame, ratio),
-        screenOf(reversedCells(frame, hidden, 12), ratio),
-      ] as const;
-      const between: Viewport[] = [
-        { zoom: 1, x: 0.5, y: 0.5 },
-        { zoom: 1, x: 10.3, y: 20.7 },
-        { zoom: 8, x: 4.5, y: 4.5 },
-        { zoom: 8, x: 4.2, y: 4.9 },
-        { zoom: 0.37, x: 11.4, y: 6.2 },
-      ];
-      const deltas = (): number[] => {
-        for (const { renderer } of screens) renderer.render(engine.doc, null);
-        return between.map((view) => {
-          for (const { renderer } of screens) renderer.setViewport(view);
-          return maxDelta(screens[0].shown().data, screens[1].shown().data);
-        });
+      return engine;
+    }
+
+    function compare(screens: readonly Screen[], area: Box, name: string): Comparison[] {
+      const [first, other, again] = screens as [Screen, Screen, Screen];
+      const at = {
+        layer: first.layer,
+        mosaic: { ...hidden, x: -area.x, y: -area.y },
+        image: wholeOf(area),
       };
-      expect(deltas()).toEqual([0, 0, 0, 0, 0]);
-      engine.crop(boxOf(24, 24, 150, 100));
-      expect(deltas()).toEqual([0, 0, 0, 0, 0]);
-      engine.crop(boxOf(0, 0, 11, 11));
-      expect(deltas()).toEqual([0, 0, 0, 0, 0]);
-    },
-  );
+      return between.map((view) => {
+        for (const { renderer } of screens) renderer.setViewport(view);
+        const reference = first.shown();
+        return {
+          at: `${name}, zoom ${view.zoom} at ${view.x},${view.y}`,
+          sameFrame: screenDifference(reference, again.shown(), at),
+          hiddenPixels: screenDifference(reference, other.shown(), at),
+        };
+      });
+    }
+
+    function compareCrops(
+      ratio: number,
+      check?: (first: Screen, other: Screen) => void,
+    ): Comparison[] {
+      const engine = covering();
+      const screens = others.map((pixels) => screenOf(pixels, ratio));
+      const crops = [null, boxOf(24, 24, 150, 100), boxOf(0, 0, 11, 11)];
+      return crops.flatMap((crop) => {
+        if (crop) expect(engine.crop(crop)).toBe(true);
+        for (const { renderer } of screens) renderer.render(engine.doc, null);
+        const area = engine.doc.region ?? wholeOf(frame);
+        const seen = compare(screens, area, crop ? `crop ${crop.width}x${crop.height}` : 'whole');
+        check?.(screens[0] as Screen, screens[1] as Screen);
+        return seen;
+      });
+    }
+
+    it.each([1, 2])('show the same screen at pixel ratio %i', (ratio) => {
+      drawInSoftware();
+      const seen = compareCrops(ratio, (first, other) => {
+        expect(sourceDifference(drawnSources(first.layer), drawnSources(other.layer))).toBe('');
+      });
+      expect(seen).toHaveLength(15);
+      expect(differing(seen)).toEqual([]);
+    });
+
+    it.each([1, 2])('show it on the canvas of the browser too, at pixel ratio %i', (ratio) => {
+      const seen = compareCrops(ratio);
+      expect(reportScreens(`covered frame at ratio ${ratio}`, seen)).toEqual([]);
+    });
+
+    it.each([1, 2])('are told apart from an unstable canvas at pixel ratio %i', (ratio) => {
+      const { doc } = covering();
+      const size = boxOf(0, 0, 112, 112);
+      const patch = { ...size, data: composeBase(frame, doc, undefined, size) };
+      const screens = others.map((pixels) => {
+        const screen = screenOf(pixels, ratio);
+        screen.renderer.render({ ...doc, shapes: [] }, null);
+        screen.layer.add(new Konva.Image({ image: frameCanvas(patch), perfectDrawEnabled: false }));
+        return screen;
+      });
+      const seen = compare(screens, wholeOf(frame), 'whole');
+      reportScreens(`patch over an uncovered frame at ratio ${ratio}`, seen);
+      expect(seen).toHaveLength(between.length);
+    });
+  });
+
+  it('draws only pixels that the mosaics have already covered, after every change', async () => {
+    const engine = await redacted();
+    place(engine, 'mosaic', { x: 210, y: 90 }, { x: 260, y: 150 });
+    const { layer, renderer } = screenOf(frame);
+    const steps: [string, () => unknown][] = [
+      ['drawn', () => undefined],
+      ['mosaic moved', () => drag(engine, { x: 235, y: 120 }, { x: 251, y: 111 })],
+      ['undone', () => engine.undo()],
+      ['redone', () => engine.redo()],
+      ['mosaic deleted', () => engine.deleteSelected()],
+      ['deletion undone', () => engine.undo()],
+      ['image moved', () => drag(engine, { x: 95, y: 60 }, { x: 83, y: 49 })],
+      ['cropped', () => engine.crop(boxOf(140, 80, 100, 60))],
+      ['crop undone', () => engine.undo()],
+    ];
+    for (const [name, step] of steps) {
+      const before = engine.doc;
+      step();
+      expect(engine.doc === before, name).toBe(name === 'drawn');
+      renderer.render(engine.doc, null);
+      const area = engine.doc.region ?? wholeOf(frame);
+      const covered = new ImageData(
+        composeBase(frame, engine.doc, store, area),
+        area.width,
+        area.height,
+      );
+      expect(sourceDifference(drawnSources(layer), [covered]), name).toBe('');
+    }
+  });
 
   it('keeps every whole screen pixel of the frame and draws nothing on a cut one', () => {
     const { renderer, shown } = screenOf(frame);

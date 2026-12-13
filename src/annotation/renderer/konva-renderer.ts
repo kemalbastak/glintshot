@@ -1,22 +1,18 @@
 import Konva from 'konva';
 import type { AssetStore } from '../assets';
-import { composeBase, documentArea, regionOrigin } from '../base-layer';
-import { isBaseShape, stepNumbers, type AnnotationDoc } from '../document';
-import { intersect, roundBox } from '../geometry';
-import { expand } from '../hit-test';
+import { documentArea } from '../base-layer';
+import { emptyDoc, isBaseShape, stepNumbers, type AnnotationDoc } from '../document';
 import { assertFrame } from '../mosaic';
-import type { Box, FramePixels, Shape, ShapeDraft, ShapeId, ShapePreview } from '../types';
+import type { FramePixels, Shape, ShapeDraft, ShapeId, ShapePreview } from '../types';
 import type { Viewport } from '../viewport';
+import { CoveredFrame } from './covered-frame';
 import { LayerPlacement } from './layer-placement';
 import { createNode, imageConfig, nodeSpec, updateNode } from './nodes';
 import { wholePixelClip } from './whole-pixel-clip';
 
 export type { FramePixels } from '../types';
 
-const BASE_PATCH_MARGIN = 64;
-
 type ContentNode = Konva.Group | Konva.Shape;
-type MosaicShape = Extract<Shape, { kind: 'mosaic' }>;
 type ImageShape = Extract<Shape, { kind: 'image' }>;
 
 interface Entry {
@@ -32,16 +28,22 @@ function lastMosaicIndex(shapes: readonly Shape[]): number {
   return -1;
 }
 
+function sameShapes(a: readonly Shape[], b: readonly Shape[]): boolean {
+  return a.length === b.length && a.every((shape, i) => shape === b[i]);
+}
+
 export class KonvaRenderer {
   private readonly layer: Konva.Layer;
   private readonly placement: LayerPlacement;
   private readonly scale: number;
   private readonly assets: AssetStore | undefined;
   private readonly entries = new Map<ShapeId, Entry>();
+  private readonly coveredFrame = new CoveredFrame();
   private frameNode: Konva.Image | null = null;
   private frame: FramePixels | null = null;
-  private region: Box | null = null;
-  private base: readonly Shape[] = [];
+  private source: CanvasImageSource | null = null;
+  private covered: AnnotationDoc = emptyDoc;
+  private coveredIsStale = false;
   private previewDraft: ShapeDraft | null = null;
   private previewNode: ContentNode | null = null;
 
@@ -63,21 +65,14 @@ export class KonvaRenderer {
   setFrame(source: CanvasImageSource, pixels: FramePixels): void {
     assertFrame(pixels);
     this.frame = pixels;
+    this.source = source;
     this.frameNode?.destroy();
     this.frameNode = new Konva.Image({
-      image: source,
-      width: pixels.width,
-      height: pixels.height,
+      image: undefined,
       listening: false,
       perfectDrawEnabled: false,
     });
-    this.showRegion();
-    for (const [id, entry] of this.entries) {
-      if (entry.shape.kind === 'mosaic') {
-        entry.node.destroy();
-        this.entries.delete(id);
-      }
-    }
+    this.showFrame();
     this.layer.add(this.frameNode);
     this.frameNode.moveToBottom();
     this.layer.batchDraw();
@@ -95,19 +90,16 @@ export class KonvaRenderer {
     const shapes = movedInPlace
       ? doc.shapes.map((s) => (s.id === movedInPlace.id ? movedInPlace : s))
       : doc.shapes;
-    const base = shapes.filter(isBaseShape);
-    const staleFrom = this.staleFrom(doc, base);
+    this.cover(doc, shapes.slice(0, lastMosaic + 1).filter(isBaseShape));
     let reorder = false;
-    let baseCount = 0;
     const live = new Set<ShapeId>();
-    for (const shape of shapes) {
+    for (const [index, shape] of shapes.entries()) {
+      if (index <= lastMosaic && isBaseShape(shape)) continue;
       live.add(shape.id);
-      if (isBaseShape(shape)) baseCount += 1;
       const step = numbers.get(shape.id);
       const entry = this.entries.get(shape.id);
-      const isStale = shape.kind === 'mosaic' && baseCount > staleFrom;
-      if (entry && entry.shape === shape && entry.step === step && !isStale) continue;
-      if (entry?.shape.kind === shape.kind && entry.step === step && shape.kind !== 'mosaic') {
+      if (entry && entry.shape === shape && entry.step === step) continue;
+      if (entry?.shape.kind === shape.kind && entry.step === step) {
         if (shape.kind === 'image')
           entry.node.setAttrs(imageConfig(shape.box, this.sourceOf(shape)));
         else updateNode(entry.node, nodeSpec(shape, step, this.scale));
@@ -116,11 +108,9 @@ export class KonvaRenderer {
       }
       entry?.node.destroy();
       this.entries.delete(shape.id);
-      const node = this.build(doc, shape, step, base.slice(0, baseCount));
-      if (node) this.entries.set(shape.id, { shape, step, node });
+      this.entries.set(shape.id, { shape, step, node: this.build(shape, step) });
       reorder = true;
     }
-    this.base = base;
     for (const [id, entry] of this.entries) {
       if (live.has(id)) continue;
       entry.node.destroy();
@@ -140,30 +130,38 @@ export class KonvaRenderer {
     this.frameNode?.destroy();
     this.frameNode = null;
     this.frame = null;
+    this.source = null;
     this.layer.setAttr('clipFunc', undefined);
-    this.region = null;
-    this.base = [];
+    this.covered = emptyDoc;
+    this.coveredIsStale = false;
+    this.coveredFrame.clear();
   }
 
-  private staleFrom(doc: AnnotationDoc, base: readonly Shape[]): number {
-    if (doc.region !== this.region) {
-      this.region = doc.region;
-      this.showRegion();
-      return 0;
+  private cover(doc: AnnotationDoc, shapes: readonly Shape[]): void {
+    if (doc.region !== this.covered.region || !sameShapes(shapes, this.covered.shapes)) {
+      this.covered = { ...doc, shapes };
+      this.coveredIsStale = true;
     }
-    let same = 0;
-    while (same < base.length && base[same] === this.base[same]) same += 1;
-    return same;
+    if (this.coveredIsStale) this.showFrame();
   }
 
-  private showRegion(): void {
-    if (!this.frameNode || !this.frame) return;
-    const shown = documentArea(this.frame, { region: this.region });
-    this.frameNode.visible(shown !== null);
+  private showFrame(): void {
+    const { covered, frame, frameNode, source } = this;
+    if (!frameNode || !frame || !source) return;
+    const shown = documentArea(frame, covered);
+    const hasMosaic = shown !== null && covered.shapes.length > 0;
+    frameNode.visible(shown !== null);
     this.layer.clipFunc(wholePixelClip(shown?.width ?? 0, shown?.height ?? 0));
-    if (!shown) return;
-    this.frameNode.size({ width: shown.width, height: shown.height });
-    this.frameNode.crop(this.region ? shown : { x: 0, y: 0, width: 0, height: 0 });
+    if (shown) {
+      const image = hasMosaic
+        ? this.coveredFrame.paint(frame, covered, this.assets, shown)
+        : source;
+      frameNode.image(image);
+      frameNode.size({ width: shown.width, height: shown.height });
+      frameNode.crop(covered.region && !hasMosaic ? shown : { x: 0, y: 0, width: 0, height: 0 });
+    }
+    if (!hasMosaic) this.coveredFrame.clear();
+    this.coveredIsStale = false;
   }
 
   private updatePreview(preview: ShapeDraft | null): boolean {
@@ -185,49 +183,10 @@ export class KonvaRenderer {
     return asset.source;
   }
 
-  private build(
-    doc: AnnotationDoc,
-    shape: Shape,
-    step: number | undefined,
-    below: readonly Shape[],
-  ): ContentNode | null {
+  private build(shape: Shape, step: number | undefined): ContentNode {
     if (shape.kind === 'image')
       return new Konva.Image(imageConfig(shape.box, this.sourceOf(shape)));
-    if (shape.kind === 'mosaic') return this.patch(doc, shape, below);
     return createNode(nodeSpec(shape, step, this.scale));
-  }
-
-  private patch(
-    doc: AnnotationDoc,
-    shape: MosaicShape,
-    below: readonly Shape[],
-  ): Konva.Image | null {
-    const { frame } = this;
-    const shown = frame && documentArea(frame, doc);
-    if (!frame || !shown) return null;
-    const at = regionOrigin(doc);
-    const box = roundBox(shape.box);
-    const rect = intersect({ ...box, x: box.x + at.x, y: box.y + at.y }, shown);
-    const area = rect && intersect(expand(rect, BASE_PATCH_MARGIN), shown);
-    if (!rect || !area) return null;
-    const pixels = composeBase(frame, { ...doc, shapes: below }, this.assets, area);
-    const canvas = Konva.Util.createCanvasElement();
-    canvas.width = area.width;
-    canvas.height = area.height;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) throw new Error('2d canvas context unavailable');
-    ctx.putImageData(new ImageData(pixels, area.width, area.height), 0, 0);
-    return new Konva.Image({
-      x: rect.x - at.x,
-      y: rect.y - at.y,
-      offsetX: rect.x - area.x,
-      offsetY: rect.y - area.y,
-      width: area.width,
-      height: area.height,
-      image: canvas,
-      listening: false,
-      perfectDrawEnabled: false,
-    });
   }
 
   private restack(shapes: readonly Shape[]): void {

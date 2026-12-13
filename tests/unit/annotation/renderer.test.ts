@@ -76,13 +76,12 @@ const mosaic: ShapeDraft = { kind: 'mosaic', box: { x: 2, y: 2, width: 10, heigh
 const step: ShapeDraft = { kind: 'step', center: { x: 9, y: 9 }, color: '#4C9AFF', radius: 6 };
 
 describe('KonvaRenderer', () => {
-  it('keeps frame, mosaic patches, annotations and preview in one layer in that order', () => {
+  it('keeps the covered frame, annotations and preview in one layer in that order', () => {
     const { layer, renderer } = setup();
     renderer.setFrame(stubCanvas(), frame());
     const doc = addShape(addShape(addShape(emptyDoc, rect), mosaic), step);
     renderer.render(doc, { ...rect, box: { x: 0, y: 0, width: 3, height: 3 } });
-    expect(classes(layer)).toEqual(['Image', 'Image', 'Rect', 'Group', 'Rect']);
-    expect(layer.getChildren()[1]?.position()).toEqual({ x: 2, y: 2 });
+    expect(classes(layer)).toEqual(['Image', 'Rect', 'Group', 'Rect']);
     expect((layer.getChildren()[0] as Konva.Image).listening()).toBe(false);
     expect((layer.getChildren()[0] as Konva.Image).perfectDrawEnabled()).toBe(false);
   });
@@ -130,19 +129,23 @@ describe('KonvaRenderer', () => {
     expect(classes(layer)).toEqual(['Group']);
   });
 
-  it('builds mosaic patches only once a frame is set and rebuilds them for a new frame', () => {
+  it('covers the frame once it is set and covers a new frame again', () => {
     const { layer, renderer } = setup();
     const doc = addShape(addShape(emptyDoc, mosaic), rect);
+    const shown = () => (layer.getChildren()[0] as Konva.Image).image();
     renderer.render(doc, null);
     expect(classes(layer)).toEqual(['Rect']);
-    renderer.setFrame(stubCanvas(), frame());
+    const source = stubCanvas();
+    renderer.setFrame(source, frame());
     renderer.render(doc, null);
-    expect(classes(layer)).toEqual(['Image', 'Image', 'Rect']);
-    const patch = layer.getChildren()[1];
-    renderer.setFrame(stubCanvas(), frame());
+    expect(classes(layer)).toEqual(['Image', 'Rect']);
+    const covered = shown();
+    expect(covered).not.toBe(source);
+    renderer.setFrame(source, frame());
     renderer.render(doc, null);
-    expect(classes(layer)).toEqual(['Image', 'Image', 'Rect']);
-    expect(layer.getChildren()[1]).not.toBe(patch);
+    expect(classes(layer)).toEqual(['Image', 'Rect']);
+    expect(shown()).not.toBe(source);
+    expect(shown()).not.toBe(covered);
   });
 
   it('skips a mosaic outside the frame and clears everything on destroy', () => {
