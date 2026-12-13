@@ -562,6 +562,50 @@ describe('reset to defaults', () => {
     expect(cap(AREA)).toBe('⌘X');
   });
 
+  it.each([
+    [
+      'tool',
+      'tool-key-duplicate',
+      'shortcuts.error.toolDuplicate',
+      { tool: 'highlight' },
+      'Already used by Highlighter',
+    ],
+    [
+      'shortcut',
+      'shortcut-duplicate',
+      'shortcuts.error.duplicate',
+      { id: 'recaptureLast' },
+      'Already used by Recapture last area',
+    ],
+  ] as const)(
+    'names the %s that stands in the way of the undo on the General tab too',
+    async (_name, code, messageKey, params, message) => {
+      await openChanged();
+      await reset();
+      let refuse: (error: unknown) => void = () => undefined;
+      page.responses.settings_update = () => new Promise((_done, fail) => (refuse = fail));
+      await page.button('Undo').trigger('click');
+      await page.button('General').trigger('click');
+      refuse({ code, messageKey, params });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(page.alerts()).toEqual([message]);
+    },
+  );
+
+  it('keeps the offer when the undo fails and names what is in the way', async () => {
+    await openChanged();
+    await reset();
+    page.reject({
+      code: 'tool-key-duplicate',
+      messageKey: 'shortcuts.error.toolDuplicate',
+      params: { tool: 'highlight' },
+    });
+    await page.button('Undo').trigger('click');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(page.has('Undo')).toBe(true);
+    expect(page.alerts()).toEqual(['Already used by Highlighter']);
+  });
+
   it('keeps the offer when the undo fails', async () => {
     await openChanged();
     await reset();

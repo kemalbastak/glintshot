@@ -6,6 +6,7 @@ import Select from '../../../components/Select.vue';
 import Toggle from '../../../components/Toggle.vue';
 import type { CommandErrorView, ErrorCode, SaveFormat, SettingsView } from '../../../ipc/types';
 import { useSettingsStore } from '../../../stores/settings';
+import { useShortcutText } from '../shortcut-text';
 import FilenamePatternField from './FilenamePatternField.vue';
 import LanguageSelect from './LanguageSelect.vue';
 import PermissionStatus from './PermissionStatus.vue';
@@ -17,6 +18,7 @@ const props = defineProps<{ view: SettingsView }>();
 const INLINE_ERRORS: ReadonlySet<ErrorCode> = new Set(['autostart-failed', 'save-folder-invalid']);
 
 const { t } = useI18n();
+const { commandErrorText } = useShortcutText();
 const store = useSettingsStore();
 
 const general = computed(() => props.view.settings.general);
@@ -28,7 +30,7 @@ const formats = computed(() => [
 ]);
 
 const message = (error: CommandErrorView | null | undefined): string | undefined =>
-  error ? t(error.messageKey, error.params) : undefined;
+  error ? commandErrorText(error) : undefined;
 
 const errorWith = (code: ErrorCode): CommandErrorView | null =>
   store.error?.code === code ? store.error : null;

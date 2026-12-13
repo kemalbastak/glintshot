@@ -8,10 +8,12 @@ import EditorTab from './components/EditorTab.vue';
 import GeneralTab from './components/GeneralTab.vue';
 import SettingsNav, { SETTINGS_TABS } from './components/SettingsNav.vue';
 import ShortcutsTab from './components/ShortcutsTab.vue';
+import { useShortcutText } from './shortcut-text';
 
 const views = { general: GeneralTab, shortcuts: ShortcutsTab, editor: EditorTab };
 
 const { t } = useI18n();
+const { commandErrorText } = useShortcutText();
 const store = useSettingsStore();
 
 const tab = shallowRef<SettingsTab>(
@@ -52,7 +54,7 @@ onBeforeUnmount(() => window.removeEventListener('focus', refreshPermission));
         class="settings__error"
         role="alert"
       >
-        {{ t(store.error.messageKey, store.error.params) }}
+        {{ commandErrorText(store.error) }}
       </p>
       <component :is="views[tab]" v-if="store.view" :view="store.view" />
     </main>

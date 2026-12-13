@@ -1,9 +1,11 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
 use super::schema::is_valid_folder;
-use super::{LoadReport, Platform, Settings, SettingsError, SettingsPatch, decode, encode};
+use super::{
+    LoadReport, Platform, Settings, SettingsError, SettingsPatch, Shortcuts, decode, encode,
+};
 use crate::clock::Clock;
 use crate::fs_port::{FsError, FsPort};
 
@@ -71,6 +73,7 @@ pub struct SettingsStore {
     fs: Arc<dyn FsPort>,
     platform: Platform,
     current: RwLock<Settings>,
+    replaced: Mutex<Option<Shortcuts>>,
     persist_error: Option<FsError>,
 }
 
@@ -116,6 +119,7 @@ impl SettingsStore {
             fs,
             platform,
             current: RwLock::new(settings),
+            replaced: Mutex::new(None),
             persist_error,
         };
         Ok((store, report))
@@ -129,7 +133,20 @@ impl SettingsStore {
     }
 
     pub fn apply(&self, patch: SettingsPatch) -> Result<Settings, SettingsError> {
-        self.update(|s| patch.apply_to(s, self.platform))
+        let mut replaced = self.replaced.lock().unwrap_or_else(PoisonError::into_inner);
+        let before_reset =
+            matches!(patch, SettingsPatch::ResetShortcuts).then(|| self.get().shortcuts);
+        let next = self.update(|s| match patch {
+            SettingsPatch::RestoreShortcuts(undone) if replaced.as_ref() == Some(&*undone) => {
+                s.shortcuts = *undone;
+                Ok(())
+            }
+            patch => patch.apply_to(s, self.platform),
+        })?;
+        if let Some(before) = before_reset.filter(|set| *set != Shortcuts::defaults()) {
+            *replaced = Some(before);
+        }
+        Ok(next)
     }
 
     pub fn preview(&self, patch: SettingsPatch) -> Result<Settings, SettingsError> {
@@ -446,6 +463,60 @@ mod tests {
         );
         assert_eq!(store.get(), defaults());
         assert_eq!(fs.count(FsOp::WriteAtomic), writes);
+    }
+
+    fn with_duplicates() -> Shortcuts {
+        let mut shortcuts = Shortcuts::defaults();
+        shortcuts.capture_window.mac = shortcuts.capture_area.mac.clone();
+        shortcuts.open_recent.win = Some("Shift+D".to_owned());
+        shortcuts.tools.rect = shortcuts.tools.arrow;
+        shortcuts
+    }
+
+    fn open_with(shortcuts: &Shortcuts) -> (Arc<MockFs>, SettingsStore) {
+        let fs = Arc::new(MockFs::new());
+        let mut settings = defaults();
+        settings.shortcuts = shortcuts.clone();
+        fs.add_file(&path(), &encode(&settings).unwrap());
+        let (store, report) = open(&fs).unwrap();
+        assert_eq!(report.warnings, []);
+        assert_eq!(&store.get().shortcuts, shortcuts);
+        (fs, store)
+    }
+
+    fn restore(shortcuts: &Shortcuts) -> SettingsPatch {
+        SettingsPatch::RestoreShortcuts(Box::new(shortcuts.clone()))
+    }
+
+    #[test]
+    fn a_reset_can_be_undone_for_a_set_that_would_be_refused_as_new_input() {
+        let before = with_duplicates();
+        let (fs, store) = open_with(&before);
+        for _ in 0..2 {
+            store.apply(SettingsPatch::ResetShortcuts).unwrap();
+            store.apply(SettingsPatch::ResetShortcuts).unwrap();
+            assert_eq!(store.get().shortcuts, Shortcuts::defaults());
+            store.apply(restore(&before)).unwrap();
+            assert_eq!(store.get().shortcuts, before);
+            assert_eq!(on_disk(&fs).shortcuts, before);
+        }
+    }
+
+    #[test]
+    fn duplicates_that_no_reset_took_away_are_refused() {
+        let before = with_duplicates();
+        let (fs, store) = open_with(&before);
+        assert!(store.apply(restore(&before)).is_err());
+        fs.fail(FsOp::WriteAtomic, &path(), FsError::NoSpace);
+        assert!(store.apply(SettingsPatch::ResetShortcuts).is_err());
+        fs.clear_faults();
+        assert!(store.apply(restore(&before)).is_err());
+
+        store.apply(SettingsPatch::ResetShortcuts).unwrap();
+        let mut other = before.clone();
+        other.tools.line = other.tools.arrow;
+        assert!(store.apply(restore(&other)).is_err());
+        assert_eq!(store.get().shortcuts, Shortcuts::defaults());
     }
 
     #[test]

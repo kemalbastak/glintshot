@@ -2727,6 +2727,46 @@ fn reset_and_undo_register_the_shortcuts_again() {
 }
 
 #[test]
+fn undo_after_a_reset_brings_back_duplicates_of_an_edited_file() {
+    let h = harness_seeded(
+        PermissionState::Granted,
+        mock_context(noop_assets()),
+        |paths| {
+            std::fs::create_dir_all(&paths.data).unwrap();
+            let same = json!({"mac": "Cmd+Shift+D", "win": null});
+            let shortcuts = json!({
+                "captureArea": same,
+                "captureWindow": same,
+                "tools": {"rect": "A"},
+            });
+            let settings = json!({"version": 1, "shortcuts": shortcuts});
+            std::fs::write(&paths.settings, settings.to_string()).unwrap();
+        },
+    );
+    let failed = || {
+        let flags = &h.state().flags.hotkey_failed;
+        [ShortcutId::CaptureArea, ShortcutId::CaptureWindow].map(|id| flags.contains(id))
+    };
+    let view = h.invoke("settings", "settings_get", json!({})).unwrap();
+    let previous = view["settings"]["shortcuts"].clone();
+    let registered = h.registrar.registered();
+    assert_eq!(previous["tools"]["rect"], previous["tools"]["arrow"]);
+    assert_eq!((registered.len(), failed()), (3, [false, true]));
+
+    h.patch(json!({"op": "resetShortcuts"})).unwrap();
+    assert_eq!(h.registrar.registered().len(), 4);
+    assert_eq!(failed(), [false, false]);
+
+    let view = h
+        .patch(json!({"op": "restoreShortcuts", "value": previous}))
+        .unwrap();
+    assert_eq!(view["settings"]["shortcuts"], previous);
+    assert_eq!(h.stored_settings()["shortcuts"], previous);
+    assert_eq!(h.registrar.registered(), registered);
+    assert_eq!(failed(), [false, true]);
+}
+
+#[test]
 fn settings_change_reaches_two_windows() {
     let h = harness(PermissionState::Granted);
     let seen = ["settings", "editor-1"].map(|label| h.window_events(label, "settings:changed"));

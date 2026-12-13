@@ -1,5 +1,5 @@
 import { useI18n } from 'vue-i18n';
-import type { ShortcutName, ToolShortcutName } from '../../ipc/types';
+import type { CommandErrorView, ShortcutName, ToolShortcutName } from '../../ipc/types';
 import type { RecorderState } from './recorder';
 
 const SHORTCUT_KEYS = {
@@ -54,16 +54,18 @@ export function useShortcutText() {
     return id === 'openRecent' ? t('shortcuts.notActive') : undefined;
   }
 
-  function errorText(state: RecorderState): string | undefined {
-    if (state.kind !== 'error') return undefined;
-    const { id, tool } = state.params;
+  function commandErrorText({ messageKey, params }: CommandErrorView): string {
+    const { id, tool } = params;
     const named = {
-      ...state.params,
+      ...params,
       ...(isShortcut(id) && { name: shortcutName(id) }),
       ...(isTool(tool) && { name: toolName(tool) }),
     };
-    return t(state.messageKey, named);
+    return t(messageKey, named);
   }
 
-  return { shortcutName, toolName, note, errorText };
+  const errorText = (state: RecorderState): string | undefined =>
+    state.kind === 'error' ? commandErrorText(state) : undefined;
+
+  return { shortcutName, toolName, note, commandErrorText, errorText };
 }
