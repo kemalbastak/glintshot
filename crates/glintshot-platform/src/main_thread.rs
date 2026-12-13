@@ -13,6 +13,7 @@ pub trait MainThreadRunner: Send + Sync {
 }
 
 pub type MainJob = Box<dyn FnOnce() + Send>;
+pub type LoopJob = Box<dyn FnOnce()>;
 pub type PostToMain = Arc<dyn Fn(MainJob) -> Result<(), PlatformError> + Send + Sync>;
 pub type IsMainThread = Arc<dyn Fn() -> bool + Send + Sync>;
 

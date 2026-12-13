@@ -1,10 +1,10 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use crate::main_thread::MainJob;
+use crate::main_thread::LoopJob;
 
 #[derive(Default)]
 pub struct TimerJobs {
-    waiting: Vec<(usize, MainJob)>,
+    waiting: Vec<(usize, LoopJob)>,
 }
 
 impl TimerJobs {
@@ -14,17 +14,17 @@ impl TimerJobs {
         }
     }
 
-    pub fn add(&mut self, timer: usize, job: MainJob) {
+    pub fn add(&mut self, timer: usize, job: LoopJob) {
         self.waiting.push((timer, job));
     }
 
-    pub fn take(&mut self, timer: usize) -> Option<MainJob> {
+    pub fn take(&mut self, timer: usize) -> Option<LoopJob> {
         let index = self.waiting.iter().position(|(id, _)| *id == timer)?;
         Some(self.waiting.remove(index).1)
     }
 }
 
-pub fn run_contained(job: MainJob) {
+pub fn run_contained(job: LoopJob) {
     if catch_unwind(AssertUnwindSafe(job)).is_err() {
         tracing::error!(code = "main_loop_job_failed");
     }

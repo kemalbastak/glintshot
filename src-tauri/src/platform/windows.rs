@@ -6,15 +6,17 @@ use glintshot_core::drag_out::DragSource;
 use glintshot_core::errors::PlatformError;
 use glintshot_core::geometry::{LogicalRect, MonitorInfo};
 use glintshot_core::ui_port::UiError;
-use glintshot_platform::drag::UnsupportedDragSource;
+use glintshot_platform::QueuedRunner;
+use glintshot_platform::drag::ShellDragSource;
 use glintshot_platform::main_loop::perform_on_this_loop;
+use glintshot_platform::main_thread::MainJob;
 use glintshot_platform::window_native::win_policy::{
     EX_APP_WINDOW, EX_NO_ACTIVATE, EX_TOOL_WINDOW, FRAME_CHANGED, NO_ACTIVATE, NO_MOVE, NO_SIZE,
     NO_Z_ORDER, PLACE, RESTYLE, SHOW_ON_TOP, SHOW_WINDOW, WinWindowKind, WindowPx, ex_style,
     focus_after_menu, is_cloaked, settle, skips_transitions,
 };
 use tauri::menu::Menu;
-use tauri::{App, AppHandle, Runtime, WebviewWindow};
+use tauri::{App, AppHandle, Manager, Runtime, WebviewWindow};
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Dwm::{
     DWMWA_CLOAK, DWMWA_TRANSITIONS_FORCEDISABLED, DWMWINDOWATTRIBUTE, DwmSetWindowAttribute,
@@ -29,7 +31,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{BOOL, Error};
 
 use super::menu_slot::schedule_menu;
-use crate::window_manager::tauri_failed;
+use super::thread_name::is_main_thread;
+use crate::window_manager::{QUICK_CARD_LABEL, tauri_failed};
 
 const _: () = assert!(EX_TOOL_WINDOW == WS_EX_TOOLWINDOW.0);
 const _: () = assert!(EX_APP_WINDOW == WS_EX_APPWINDOW.0);
@@ -45,8 +48,31 @@ pub fn set_accessory<R: Runtime>(_app: &mut App<R>) {}
 
 pub fn set_dock_visible<R: Runtime>(_app: &AppHandle<R>, _on: bool) {}
 
-pub fn drag_source<R: Runtime>(_app: &AppHandle<R>) -> Arc<dyn DragSource> {
-    Arc::new(UnsupportedDragSource)
+fn post_outside_events<R: Runtime>(
+    app: &AppHandle<R>,
+    operation: &'static str,
+    job: MainJob,
+) -> Result<(), PlatformError> {
+    app.run_on_main_thread(move || {
+        if let Err(error) = perform_on_this_loop(job) {
+            tracing::warn!(code = "loop_job_not_posted", operation, error = %error);
+        }
+    })
+    .map_err(|_| PlatformError::Unavailable { operation })
+}
+
+pub fn drag_source<R: Runtime>(app: &AppHandle<R>) -> Arc<dyn DragSource> {
+    let poster = app.clone();
+    let runner = QueuedRunner::new(
+        Arc::new(move |job| post_outside_events(&poster, "begin_drag", job)),
+        Arc::new(is_main_thread),
+    );
+    let app = app.clone();
+    let card = move || {
+        let window = app.get_webview_window(QUICK_CARD_LABEL)?;
+        native(&window).ok().map(|handle| handle.0 as isize)
+    };
+    Arc::new(ShellDragSource::new(Arc::new(runner), Arc::new(card)))
 }
 
 pub fn activate_app<R: Runtime>(_app: &AppHandle<R>) -> Result<(), UiError> {
@@ -243,16 +269,7 @@ pub fn popup_menu<R: Runtime>(w: &WebviewWindow<R>, menu: Menu<R>) -> Result<(),
         }
     };
     let window = w.clone();
-    let schedule = |job| {
-        w.run_on_main_thread(move || {
-            if let Err(error) = perform_on_this_loop(job) {
-                tracing::warn!(code = "popup_menu_failed", error = %error);
-            }
-        })
-        .map_err(|_| PlatformError::Unavailable {
-            operation: "popup_menu",
-        })
-    };
+    let schedule = |job| post_outside_events(w.app_handle(), "popup_menu", job);
     schedule_menu(&MENU_OPEN, schedule, move || {
         if let Err(error) = track_menu(&window, &menu) {
             tracing::warn!(code = "popup_menu_failed", error = %error);
