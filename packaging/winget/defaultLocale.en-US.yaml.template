@@ -1,0 +1,12 @@
+PackageIdentifier: Glintshot.Glintshot
+PackageVersion: @VERSION@
+PackageLocale: en-US
+Publisher: Glintshot
+PublisherUrl: https://github.com/@OWNER@
+PackageName: Glintshot
+PackageUrl: https://github.com/@OWNER@/@REPO@
+License: @LICENSE@
+ShortDescription: Screenshot tool with annotation, redaction and text recognition
+Moniker: glintshot
+ManifestType: defaultLocale
+ManifestVersion: 1.12.0

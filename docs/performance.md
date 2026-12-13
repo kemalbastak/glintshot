@@ -866,6 +866,39 @@ Steps for a person. Work on a copy, never on the installed app:
 5. Write down every question of macOS. A question for an administrator password fails the spike.
 6. Delete the folder with the key pair.
 
+## Spike S21: bundle in a clean checkout
+
+Status: **pass for `aarch64-apple-darwin`; the universal part is PENDING (manual)**. Run on 2026-12-14, macOS 26,
+arm64, with `node scripts/release-check.mjs --build --target aarch64-apple-darwin`. The target
+`x86_64-apple-darwin` is not installed here (`rustup target list --installed`: `aarch64-apple-darwin`,
+`x86_64-pc-windows-msvc`) and was not installed, so the comparison ran for the one target that exists.
+
+Question: does `tauri bundle` in a clean checkout that got only the compiled program give the same app as one
+step, ad-hoc signed, with the release overlay and after an install with `--ignore-scripts`?
+
+| Check                                                           | Pass rule                   | Result                                                    |
+| --------------------------------------------------------------- | --------------------------- | --------------------------------------------------------- |
+| `tauri build --no-bundle` in the working copy                   | exit 0                      | exit 0, 40 s from an empty `target/`                      |
+| `pnpm install --frozen-lockfile --ignore-scripts --offline`     | exit 0, no network          | exit 0 from the local store                               |
+| `tauri bundle --bundles app dmg` in the clean checkout          | exit 0                      | exit 0, `CI=true` (no Finder script for the dmg window)   |
+| `lipo -archs` on the program                                    | `arm64`                     | `arm64`                                                   |
+| `codesign -dvv`                                                 | `runtime` flag, ad hoc      | `flags=0x10002(adhoc,runtime)`, `Signature=adhoc`         |
+| `codesign -d --entitlements :-`                                 | equals `entitlements.plist` | an empty dictionary, equal                                |
+| `pnpm check:dist`, `pnpm check:size` (25 MB)                    | exit 0                      | exit 0, dmg 7.81 MB                                       |
+| One step: `tauri build --bundles app dmg` with the same overlay | same dmg size, same flags   | dmg 7,807,516 bytes = 7.81 MB, same flags, app 25,608 KiB |
+
+The clean checkout needs the program at `target/<target>/release/glintshot-app`, the tracked files and the
+packages of `pnpm-lock.yaml`; it needs no `dist/` and runs no package script. The two dmg
+files agree to the second decimal. The bytes of the two apps were not compared.
+
+PENDING (manual), row `M3-UNIVERSAL`: the universal build. On the dev Mac, once, with a network:
+
+1. `rustup target add x86_64-apple-darwin`
+2. `env -u CARGO_TARGET_DIR pnpm release:check --build`
+3. Write the dmg size and `lipo -archs` (`arm64 x86_64`) into the table of NFR-M1-7.
+
+Until then the size of the universal dmg is a lower bound: the arm64 dmg is 7.81 MB, the limit is 25 MB.
+
 ## Spike S22: licence texts of the crates without a licence file
 
 Status: **passed for 3 repositories out of 4; 23 of 26 crates also needed the SPDX standard text.** Read once
@@ -1041,11 +1074,12 @@ Status: **pending (manual)**. The app logs `tray_ready_ms` on the `tray_ready` l
 Target: 15 MB, and 25 MB for the universal macOS build. The universal build runs in CI only; the local
 Apple Silicon file is a lower bound.
 
-| Build                                | Target | Measured              | Date       | Method                                                               |
-| ------------------------------------ | ------ | --------------------- | ---------- | -------------------------------------------------------------------- |
-| `Glintshot_0.2.0_aarch64.dmg`, local | 15 MB  | 6.66 MB (6.35 MiB)    | 2026-12-13 | `CI=true pnpm tauri build --bundles app,dmg`, then `pnpm check:size` |
-| `Glintshot_0.1.0_aarch64.dmg`, local | 15 MB  | 6.10 MB (5.82 MiB)    | 2026-12-12 | `pnpm tauri build --bundles app,dmg`, then `pnpm check:size`         |
-| Universal dmg                        | 25 MB  | pending (CI artifact) |            | `pnpm check:size` in the CI macOS job                                |
+| Build                                | Target | Measured           | Date       | Method                                                               |
+| ------------------------------------ | ------ | ------------------ | ---------- | -------------------------------------------------------------------- |
+| `Glintshot_0.2.0_aarch64.dmg`, local | 15 MB  | 6.66 MB (6.35 MiB) | 2026-12-13 | `CI=true pnpm tauri build --bundles app,dmg`, then `pnpm check:size` |
+| `Glintshot_0.1.0_aarch64.dmg`, local | 15 MB  | 6.10 MB (5.82 MiB) | 2026-12-12 | `pnpm tauri build --bundles app,dmg`, then `pnpm check:size`         |
+| Universal dmg                        | 25 MB  | pending (manual)   |            | `pnpm release:check --build`, see spike S21                          |
+| `Glintshot_0.2.0_aarch64.dmg`, clean | 15 MB  | 7.81 MB            | 2026-12-14 | `pnpm release:check --build --target aarch64-apple-darwin`           |
 
 The app bundle itself is 21.66 MiB in 0.2.0 (19.84 MiB in 0.1.0).
 
