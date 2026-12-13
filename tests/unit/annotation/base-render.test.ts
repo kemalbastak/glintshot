@@ -176,6 +176,15 @@ describe('the covered frame', () => {
     expect(covered.width).toBe(0);
   });
 
+  it('is released with the renderer', () => {
+    renderer.render(docOf(mosaic), null);
+    const covered = frameNode().image() as HTMLCanvasElement;
+    expect(covered.width).toBe(400);
+    renderer.destroy();
+    expect(covered.width).toBe(0);
+    expect(renderer.shownFrame).toBeNull();
+  });
+
   it('is there from the first moment of a new frame', () => {
     renderer.render(docOf(mosaic), null);
     const covered = frameNode().image();
