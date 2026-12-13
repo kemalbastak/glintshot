@@ -2111,6 +2111,39 @@ mod tests {
     }
 
     #[test]
+    fn a_word_in_a_hole_between_two_lines_of_the_other_tile_is_not_lost() {
+        let upper = vec![
+            whole("zero one", rect(0, 1_288, 200, 26)),
+            whole("three four", rect(400, 1_288, 300, 26)),
+        ];
+        let lower = vec![whole("one two three", rect(100, 1_289, 400, 26))];
+        let lines = merged(2_880, 2_600, vec![upper, vec![], lower, vec![]]);
+        for word in ["zero", "one", "two", "three", "four"] {
+            assert!(lines.iter().any(|line| line.contains(word)), "{word}");
+        }
+    }
+
+    #[test]
+    fn two_tiles_that_read_the_words_in_opposite_order_lose_none() {
+        let words = [("one", 1_400, 60), ("two", 1_470, 60)];
+        let left = spelled("one two", 100, &words);
+        let right = spelled("two one", 100, &[words[1], words[0]]);
+        assert_eq!(
+            merged(2_880, 700, vec![vec![left], vec![right]]),
+            ["one two"]
+        );
+    }
+
+    #[test]
+    fn characters_around_the_words_of_a_line_are_kept() {
+        let line = || {
+            let words = [("one", 1_400, 60), ("two", 1_480, 60)];
+            vec![spelled("(one, two).", 100, &words)]
+        };
+        assert_eq!(merged(2_880, 700, vec![line(), line()]), ["(one, two)."]);
+    }
+
+    #[test]
     fn a_copy_of_a_whole_line_with_more_text_wins() {
         let short = || vec![whole("one three", rect(100, 1_287, 400, 26))];
         let long = || vec![whole("one two three", rect(101, 1_288, 400, 26))];
