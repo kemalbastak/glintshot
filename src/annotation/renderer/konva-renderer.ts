@@ -57,6 +57,10 @@ export class KonvaRenderer {
     this.assets = opts.assets;
   }
 
+  get shownFrame(): CanvasImageSource | null {
+    return this.frameNode?.image() ?? null;
+  }
+
   setViewport(v: Viewport | null): void {
     this.placement.apply(v);
     this.layer.batchDraw();

@@ -553,11 +553,19 @@ export class OverlaySession {
     preview: ShapePreview | null,
   ): void {
     run.renderer.render(doc, preview);
+    this.showFrameOf(run);
     this.renderChrome(run, preview);
     this.syncTextEditor(run, snapshot);
     if (sameSnapshot(snapshot, this.current.snapshot)) return;
     this.update({ snapshot });
     this.rememberTool(run, snapshot);
+  }
+
+  private showFrameOf(run: Run): void {
+    const { capture } = this.current;
+    const source = run.renderer.shownFrame;
+    if (!capture || !source || source === capture.source) return;
+    this.update({ capture: { ...capture, source } });
   }
 
   private renderChrome(run: Run, preview: ShapePreview | null): void {

@@ -1,10 +1,14 @@
 import { clearMocks, mockConvertFileSrc } from '@tauri-apps/api/mocks';
 import Konva from 'konva';
+import { nextTick } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Box, FramePixels } from '../../src/annotation';
 import { copyRows } from '../../src/annotation/mosaic';
+import { createAppI18n } from '../../src/i18n';
 import type { FinishAction } from '../../src/ipc/types';
+import OverlayApp from '../../src/windows/overlay/OverlayApp.vue';
 import type { OverlaySession } from '../../src/windows/overlay/session';
+import { mountInBrowser } from '../setup/browser-mount';
 import { frameCanvas, noiseFrame, pixel, samePixels } from '../setup/canvas';
 import { beginEvent, makeSession } from '../setup/overlay';
 
@@ -109,5 +113,59 @@ describe('an image in the overlay', () => {
       const cut = { data: copyRows(hidden, selection), width: selection.width };
       expect(samePixels(image, cut, mosaicBox, selection)).toEqual([]);
     }
+  });
+
+  describe('in the loupe', () => {
+    const corner = { x: selection.x + selection.width, y: selection.y + selection.height };
+    const inMosaic = { x: 100, y: 60 };
+    const sample: Box = { x: inMosaic.x - 7, y: inMosaic.y - 7, width: 15, height: 15 };
+
+    async function magnified(host: HTMLElement): Promise<Exported> {
+      await nextTick();
+      const canvas = host.querySelector<HTMLCanvasElement>('.loupe__canvas');
+      const image = canvas?.getContext('2d')?.getImageData(0, 0, canvas.width, canvas.height);
+      if (!image) throw new Error('the loupe is closed');
+      const data = new Uint8Array(sample.width * sample.height * 4);
+      for (let i = 0; i < sample.width * sample.height; i += 1) {
+        const x = (i % sample.width) * 8 + 4;
+        const y = Math.floor(i / sample.width) * 8 + 4;
+        data.set(pixel(image, x, y), i * 4);
+      }
+      return { data, width: sample.width };
+    }
+
+    const gestures: [string, () => void][] = [
+      ['a handle is dragged', () => session.pointerDown(at(corner.x, corner.y))],
+      [
+        'a new selection is drawn',
+        () => {
+          session.selectionClaimed({ captureId: 4, monitorId: 2 });
+          session.pointerDown(at(5, 5));
+        },
+      ],
+    ];
+    it.each(gestures)('keeps no pixel under a mosaic while %s', async (_name, start) => {
+      const host = mountInBrowser(OverlayApp, { session }, [createAppI18n('en')]);
+      session.toggleTool('mosaic');
+      drag(mosaicBox);
+      start();
+      session.pointerMove(at(inMosaic.x, inMosaic.y));
+      const seen = await magnified(host);
+      const cut = { data: copyRows(frame, sample), width: sample.width };
+      expect(samePixels(seen, cut, sample, sample)).toEqual([]);
+      const screen = new Uint8ClampedArray(contentOnScreen().data);
+      expect(seen.data).toEqual(new Uint8Array(copyRows({ ...frame, data: screen }, sample)));
+    });
+
+    it('shows the original again once the mosaic is undone', async () => {
+      const host = mountInBrowser(OverlayApp, { session }, [createAppI18n('en')]);
+      session.toggleTool('mosaic');
+      drag(mosaicBox);
+      session.undo();
+      session.pointerDown(at(corner.x, corner.y));
+      session.pointerMove(at(inMosaic.x, inMosaic.y));
+      const seen = await magnified(host);
+      expect(seen.data).toEqual(new Uint8Array(copyRows(frame, sample)));
+    });
   });
 });
