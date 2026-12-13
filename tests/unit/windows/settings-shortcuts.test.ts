@@ -303,6 +303,20 @@ describe('recording a shortcut', () => {
       { code: 'internal', where: 'settings' },
     ]);
   });
+
+  it('records at the next click after a start was refused', async () => {
+    await open();
+    page.responses.shortcut_recording = ({ active }) => {
+      if (active) throw { code: 'invalid-input', messageKey: 'error.internal', params: {} };
+      return null;
+    };
+    await record(AREA);
+    expect(cap(AREA)).toBe('⌘⇧D');
+    page.responses.shortcut_recording = () => null;
+    await record(AREA);
+    expect(cap(AREA)).not.toBe('⌘⇧D');
+    expect(page.recordingCalls()).toEqual([true, false, true]);
+  });
 });
 
 describe('a shortcut that cannot be taken', () => {
