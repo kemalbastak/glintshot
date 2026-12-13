@@ -1,6 +1,5 @@
 use std::path::{Path, PathBuf};
 use std::sync::PoisonError;
-use std::sync::atomic::Ordering;
 
 use glintshot_core::fs_port::{FsError, FsPort};
 use glintshot_core::i18n::resolve;
@@ -165,10 +164,7 @@ pub async fn settings_get<R: Runtime>(window: WebviewWindow<R>) -> CommandResult
     require(&window, &[WindowKind::Settings])?;
     let app = window.app_handle();
     let state = app_state(app)?;
-    state
-        .flags
-        .shortcut_recording
-        .store(false, Ordering::SeqCst);
+    state.flags.shortcut_recording.page_loaded();
     settings_view(app, &state)
 }
 
@@ -179,10 +175,13 @@ pub async fn shortcut_recording<R: Runtime>(
 ) -> CommandResult<()> {
     require(&window, &[WindowKind::Settings])?;
     let active = active.get()?;
-    app_state(window.app_handle())?
-        .flags
-        .shortcut_recording
-        .store(active, Ordering::SeqCst);
+    let state = app_state(window.app_handle())?;
+    let recording = &state.flags.shortcut_recording;
+    if !active {
+        recording.stop();
+    } else if !recording.start() {
+        return Err(CommandError::invalid_input());
+    }
     Ok(())
 }
 

@@ -1,6 +1,5 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
 use std::sync::mpsc::channel;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -754,13 +753,14 @@ fn settings_url(tab: SettingsTab) -> String {
 }
 
 pub fn on_settings_window_event<R: Runtime>(app: &AppHandle<R>, event: &WindowEvent) {
-    if let WindowEvent::Focused(false) | WindowEvent::Destroyed = event
-        && let Some(state) = managed_state(app)
-    {
-        state
-            .flags
-            .shortcut_recording
-            .store(false, Ordering::SeqCst);
+    let Some(state) = managed_state(app) else {
+        return;
+    };
+    let recording = &state.flags.shortcut_recording;
+    match event {
+        WindowEvent::Focused(false) | WindowEvent::Destroyed => recording.window_left(),
+        WindowEvent::Focused(true) => recording.window_focused(),
+        _ => {}
     }
 }
 
@@ -1169,7 +1169,7 @@ impl<R: Runtime> WindowShell for WindowManager<R> {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::AtomicBool;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     use glintshot_core::capture::mock::{layout_of, monitor};
     use glintshot_platform::QueuedRunner;

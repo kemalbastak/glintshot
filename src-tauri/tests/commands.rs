@@ -2829,7 +2829,7 @@ fn a_shortcut_pressed_while_recording_goes_to_the_settings_page() {
             Ok(Value::Null)
         );
     };
-    let recording = || h.state().flags.shortcut_recording.load(Ordering::SeqCst);
+    let recording = || h.state().flags.shortcut_recording.is_active();
     record(true);
     for id in [ShortcutId::CaptureArea, ShortcutId::CaptureWindow] {
         shortcut_pressed(h.app.handle(), id);
@@ -2885,9 +2885,44 @@ fn the_shortcuts_work_again_once_the_settings_window_is_left() {
         (WindowEvent::Focused(false), true),
         (WindowEvent::Destroyed, true),
     ] {
-        recording.store(true, Ordering::SeqCst);
+        recording.page_loaded();
+        assert!(recording.start());
         on_settings_window_event(h.app.handle(), &event);
-        assert_eq!(recording.load(Ordering::SeqCst), !left, "{event:?}");
+        assert_eq!(recording.is_active(), !left, "{event:?}");
+    }
+}
+
+#[test]
+fn a_recording_that_starts_after_the_settings_window_was_left_mutes_nothing() {
+    for left in [WindowEvent::Focused(false), WindowEvent::Destroyed] {
+        let h = harness(PermissionState::Granted);
+        let pressed = h.window_events("settings", "shortcut:pressed");
+        let record = || h.invoke("settings", "shortcut_recording", json!({"active": true}));
+        h.invoke("settings", "settings_get", json!({})).unwrap();
+        on_settings_window_event(h.app.handle(), &WindowEvent::Focused(true));
+        assert_eq!(record(), Ok(Value::Null), "{left:?}");
+        shortcut_pressed(h.app.handle(), ShortcutId::CaptureArea);
+        assert_eq!(pressed.lock().unwrap().len(), 1, "{left:?}");
+
+        on_settings_window_event(h.app.handle(), &left);
+        assert_eq!(code(record()), "invalid-input", "{left:?}");
+        shortcut_pressed(h.app.handle(), ShortcutId::CaptureArea);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while h.ui.count(UiMethod::PresentOverlays) == 0 && Instant::now() < deadline {
+            std::thread::yield_now();
+        }
+        assert_eq!(h.ui.count(UiMethod::PresentOverlays), 1, "{left:?}");
+        assert_eq!(pressed.lock().unwrap().len(), 1, "{left:?}");
+
+        match left {
+            WindowEvent::Destroyed => {
+                h.invoke("settings", "settings_get", json!({})).unwrap();
+            }
+            _ => on_settings_window_event(h.app.handle(), &WindowEvent::Focused(true)),
+        }
+        assert_eq!(record(), Ok(Value::Null), "{left:?}");
+        shortcut_pressed(h.app.handle(), ShortcutId::CaptureArea);
+        assert_eq!(pressed.lock().unwrap().len(), 2, "{left:?}");
     }
 }
 

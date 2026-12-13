@@ -88,10 +88,62 @@ impl FailedShortcuts {
     }
 }
 
+#[derive(Debug, Default, PartialEq, Eq)]
+enum RecordingPhase {
+    #[default]
+    Ready,
+    Recording,
+    Away,
+}
+
+#[derive(Debug, Default)]
+pub struct ShortcutRecording(Mutex<RecordingPhase>);
+
+impl ShortcutRecording {
+    fn phase(&self) -> MutexGuard<'_, RecordingPhase> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn is_active(&self) -> bool {
+        *self.phase() == RecordingPhase::Recording
+    }
+
+    pub fn start(&self) -> bool {
+        let mut phase = self.phase();
+        if *phase == RecordingPhase::Away {
+            return false;
+        }
+        *phase = RecordingPhase::Recording;
+        true
+    }
+
+    pub fn stop(&self) {
+        let mut phase = self.phase();
+        if *phase == RecordingPhase::Recording {
+            *phase = RecordingPhase::Ready;
+        }
+    }
+
+    pub fn window_left(&self) {
+        *self.phase() = RecordingPhase::Away;
+    }
+
+    pub fn window_focused(&self) {
+        let mut phase = self.phase();
+        if *phase == RecordingPhase::Away {
+            *phase = RecordingPhase::Ready;
+        }
+    }
+
+    pub fn page_loaded(&self) {
+        *self.phase() = RecordingPhase::Ready;
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct AppFlags {
     pub hotkey_failed: FailedShortcuts,
-    pub shortcut_recording: AtomicBool,
+    pub shortcut_recording: ShortcutRecording,
     pub settings_reset_pending: AtomicBool,
     pub image_dialog_open: AtomicBool,
     pub launch_error: Mutex<Option<AutostartError>>,

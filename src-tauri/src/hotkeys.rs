@@ -1,4 +1,3 @@
-use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use glintshot_core::capture::controller::{CaptureMode, ControllerEvent};
@@ -74,7 +73,7 @@ pub fn shortcut_pressed<R: Runtime>(app: &AppHandle<R>, id: ShortcutId) {
     let Some(state) = managed_state(app) else {
         return;
     };
-    if state.flags.shortcut_recording.load(Ordering::SeqCst) {
+    if state.flags.shortcut_recording.is_active() {
         let event = ShortcutPressedEvent { id: id.as_str() };
         if let Err(error) = emit_to(app, SETTINGS_LABEL, EventName::ShortcutPressed, &event) {
             tracing::warn!(code = "shortcut_pressed_lost", error = %error);
@@ -335,6 +334,7 @@ impl HotkeyService for HotkeyServiceImpl {
 #[cfg(test)]
 mod tests {
     use std::path::Path;
+    use std::sync::Barrier;
     use std::sync::mpsc::{Receiver, channel};
     use std::time::Duration;
 
@@ -348,6 +348,7 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
+    use crate::app_state::ShortcutRecording;
 
     const SETTINGS_PATH: &str = "/data/settings.json";
     const ENOUGH: Duration = Duration::from_secs(10);
@@ -1017,6 +1018,30 @@ mod tests {
         );
         assert!(live.probe.inner.calls().is_empty());
         assert_eq!(live.active().len(), 4);
+    }
+
+    #[test]
+    fn no_recording_is_left_when_its_start_meets_the_end_of_the_window() {
+        for _ in 0..200 {
+            let recording = ShortcutRecording::default();
+            let together = Barrier::new(2);
+            std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    together.wait();
+                    recording.start();
+                });
+                scope.spawn(|| {
+                    together.wait();
+                    recording.window_left();
+                });
+            });
+            assert!(!recording.is_active());
+            assert!(!recording.start());
+            recording.stop();
+            assert!(!recording.start(), "the end of a recording opens nothing");
+            recording.window_focused();
+            assert!(recording.start());
+        }
     }
 
     #[test]
