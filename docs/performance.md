@@ -866,6 +866,33 @@ Steps for a person. Work on a copy, never on the installed app:
 5. Write down every question of macOS. A question for an administrator password fails the spike.
 6. Delete the folder with the key pair.
 
+## Spike S22: licence texts of the crates without a licence file
+
+Status: **passed for 3 repositories out of 4; 23 of 26 crates also needed the SPDX standard text.** Read once
+on 2026-12-14 with `curl`, 13 requests to `raw.githubusercontent.com`. The scripts never use the network.
+
+Question: can the licence texts of the crates that ship no licence file be taken from their repositories at the
+released state? The address holds the commit that `cargo publish` recorded in `.cargo_vcs_info.json`. A commit
+cannot be moved later, a tag can.
+
+| Crates                                    | Repository                     | File at that commit      | Text in `license-clarifications.json`   |
+| ----------------------------------------- | ------------------------------ | ------------------------ | --------------------------------------- |
+| 22 of the `objc2` family, at 5 commits    | `madsmtm/objc2`                | `LICENSE.md`, 5 × equal  | SPDX standard text of MIT, and the file |
+| `alloc-stdlib` 0.3.0                      | `dropbox/rust-alloc-no-stdlib` | `LICENSE` (BSD-3-Clause) | the file                                |
+| `webview2-com`, `webview2-com-sys` 0.39.1 | `wravery/webview2-rs`          | `LICENSE` (MIT)          | the file                                |
+| `selectors` 0.41.0                        | `servo/stylo`                  | none, 6 names tried      | SPDX standard text of MPL-2.0           |
+
+- The design counted 25 crates. `objc2-vision` came with the text recognition, so there are 26. It is in the
+  same repository and commit as the other framework crates and needed no request of its own.
+- `LICENSE.md` of `objc2` explains which licence applies and links to the texts, but holds none of them.
+  Those crates therefore carry the fallback, marked `"source": "spdx-standard"`.
+- The copyright line of a standard text names the authors of `Cargo.toml`. The framework crates of `objc2`
+  name no author there; they carry the author of `objc2` itself.
+
+Result of `node scripts/gen-licenses.mjs`: 282 crates on each macOS target, 263 on Windows, 309 together, with
+11 npm packages and 2 fonts 322 entries, 200 different texts. `src/assets/third-party-licenses.json` has
+718 370 bytes; the limit is 2 MB (NFR-M3-8). `pnpm check:licenses` takes about 1 s on this machine.
+
 ## Spike S23: merged lines with the real engine
 
 Status: **the merge passes: no line was lost, cut or doubled. The pass rule taken literally fails in 1 of

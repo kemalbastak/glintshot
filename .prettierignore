@@ -10,3 +10,5 @@ src-tauri/gen/
 src-tauri/icons/
 crates/glintshot-core/tests/fixtures/settings/truncated.json
 crates/glintshot-core/tests/fixtures/state/truncated.json
+src/assets/third-party-licenses.json
+THIRD-PARTY-LICENSES.md

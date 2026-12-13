@@ -73,6 +73,12 @@ jobs:
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
       - run: pnpm check:docs
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+      - run: cargo fetch --locked
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+      - run: pnpm check:licenses
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+      - run: pnpm check:secrets
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
       - run: pnpm tauri build --target universal-apple-darwin --bundles app,dmg
         id: bundle
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
@@ -128,6 +134,12 @@ jobs:
       - run: pnpm check:arch
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
       - run: pnpm check:docs
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+      - run: cargo fetch --locked
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+      - run: pnpm check:licenses
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+      - run: pnpm check:secrets
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
   windows-smoke:
     needs: toolchain-check

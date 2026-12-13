@@ -159,7 +159,7 @@ describe('the workflow file', () => {
   it('keeps least privilege: read-only contents, no job-level permissions, no secrets', () => {
     expect(workflow.permissions).toEqual({ contents: 'read' });
     for (const job of Object.values(jobs)) expect(job.permissions).toBeUndefined();
-    expect(source).not.toMatch(/secrets\b/i);
+    expect(source.replaceAll('run: pnpm check:secrets\n', '')).not.toMatch(/secrets\b/i);
     expect(source).not.toMatch(/\bGITHUB_TOKEN\b|\btoken:/);
   });
 
@@ -203,6 +203,28 @@ describe('the Windows job', () => {
       if (!windowsOnly.has(command)) expect(macos.has(command), command).toBe(true);
     }
     for (const command of macosOnly) expect(windows.has(command), command).toBe(false);
+  });
+});
+
+describe.each(['macos', 'windows'])('the licence and secret checks in the %s job', (name) => {
+  it('run, and the licence check finds the crates of every target', () => {
+    const commands = runs(jobs[name]);
+    expect(commands).toContain('pnpm check:secrets');
+    const licences = commands.indexOf('pnpm check:licenses');
+    expect(licences).toBeGreaterThan(0);
+    expect(commands[licences - 1]).toBe('cargo fetch --locked');
+  });
+});
+
+describe('the checks of the release scripts', () => {
+  it('are scripts of package.json, with the network scope in check:arch', () => {
+    const path = resolve(import.meta.dirname, '..', '..', 'package.json');
+    const { scripts } = JSON.parse(readFileSync(path, 'utf8')) as {
+      scripts: Record<string, string>;
+    };
+    expect(scripts['check:licenses']).toBe('node scripts/gen-licenses.mjs --check');
+    expect(scripts['check:secrets']).toBe('node scripts/check-secrets.mjs');
+    expect(scripts['check:arch']).toContain('node scripts/check-network-scope.mjs');
   });
 });
 
