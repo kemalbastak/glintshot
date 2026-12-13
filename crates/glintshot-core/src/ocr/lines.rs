@@ -390,6 +390,7 @@ impl Frame {
     }
 
     fn piece(&self, text: Redacted<String>, area: Area, seat: Option<Seat>) -> Piece {
+        let letter_and_space = area.y.len() * 3 / 2 + COPY_DRIFT;
         Piece {
             letters: letters_in(text.expose()),
             text,
@@ -399,8 +400,8 @@ impl Frame {
             is_owned: self.columns.owns(area.x, BORDER_SLACK)
                 && self.rows.owns(area.y, BORDER_SLACK),
             room: self.columns.room(area.x).min(self.rows.room(area.y)),
-            cut_before: self.columns.room_before(area.x) < area.y.len(),
-            cut_after: self.columns.room_after(area.x) < area.y.len(),
+            cut_before: self.columns.room_before(area.x) < letter_and_space,
+            cut_after: self.columns.room_after(area.x) < letter_and_space,
             is_cut_through: self.cuts_through(area),
         }
     }
@@ -2093,6 +2094,19 @@ mod tests {
             );
             let lines = merged(2_880, 2_600, vec![upper, vec![], lower, vec![]]);
             assert_eq!(lines.join(" "), "10 1 1 30", "{top}");
+        }
+    }
+
+    #[test]
+    fn a_line_without_words_that_ends_one_letter_before_the_edge_of_a_tile_goes_on() {
+        for room in 0..=42 {
+            let left = whole("one two three four five", rect(400, 100, 1_648 - room, 26));
+            let right = whole("two three four five six", rect(860, 100, 1_440, 26));
+            assert_eq!(
+                merged(2_880, 700, vec![vec![left], vec![right]]),
+                ["one two three four five six"],
+                "{room}"
+            );
         }
     }
 
