@@ -1,5 +1,6 @@
 use std::ffi::c_void;
 use std::ops::Range;
+use std::panic::AssertUnwindSafe;
 use std::ptr::{self, NonNull};
 use std::sync::{Arc, OnceLock};
 
@@ -36,7 +37,7 @@ impl OcrEngine for VisionOcr {
         if let Some(languages) = LANGUAGES.get() {
             return Ok(languages.clone());
         }
-        let languages = autoreleasepool(|_| {
+        let languages = guarded("ocr_languages", || {
             let request = text_request(&[]);
             unsafe { request.supportedRecognitionLanguagesAndReturnError() }
                 .map(|tags| tags.to_vec().iter().map(|tag| tag.to_string()).collect())
@@ -55,7 +56,7 @@ impl OcrEngine for VisionOcr {
         _cancelled: &(dyn Fn() -> bool + Sync),
     ) -> Result<OcrOutput, OcrError> {
         let (width, height) = picture_size(req, OCR_TILE_SIDE)?;
-        autoreleasepool(|_| {
+        guarded("ocr_perform", || {
             let image = tile_image(req, width, height).ok_or(OcrError::Platform(UNUSABLE_IMAGE))?;
             let request = text_request(req.languages);
             let lines = perform(&request, &image, req)?;
@@ -67,6 +68,16 @@ impl OcrEngine for VisionOcr {
 const UNUSABLE_IMAGE: PlatformError = PlatformError::Unavailable {
     operation: "ocr_image",
 };
+
+fn guarded<R>(
+    operation: &'static str,
+    work: impl FnOnce() -> Result<R, OcrError>,
+) -> Result<R, OcrError> {
+    autoreleasepool(|_| {
+        objc2::exception::catch(AssertUnwindSafe(work))
+            .unwrap_or_else(|_| Err(PlatformError::Unavailable { operation }.into()))
+    })
+}
 
 fn vision_error(operation: &'static str, error: &NSError) -> OcrError {
     OcrError::Platform(PlatformError::Os {
@@ -267,6 +278,9 @@ fn is_mark(letter: char) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use objc2::exception::Exception;
+    use objc2_foundation::NSObject;
+
     use super::*;
 
     fn rect(x: i32, y: i32, width: u32, height: u32) -> PhysRect {
@@ -383,6 +397,20 @@ mod tests {
         for (case, text, expected) in cases {
             assert_eq!(word_ranges(text), expected, "{case}");
         }
+    }
+
+    #[test]
+    fn an_exception_of_vision_becomes_an_error() {
+        let thrown: Retained<Exception> = unsafe { Retained::cast_unchecked(NSObject::new()) };
+        let refused: Result<(), OcrError> =
+            guarded("ocr_perform", || objc2::exception::throw(thrown));
+        assert_eq!(
+            refused,
+            Err(OcrError::Platform(PlatformError::Unavailable {
+                operation: "ocr_perform",
+            }))
+        );
+        assert_eq!(guarded("ocr_perform", || Ok(7)), Ok(7));
     }
 
     #[test]
