@@ -405,8 +405,13 @@ impl Frame {
         }
     }
 
-    fn keeps_whole(&self, area: Area) -> bool {
-        self.rows.owns(area.y, BORDER_SLACK)
+    fn keeps_whole(&self, area: Area, has_words: bool) -> bool {
+        let slack = if has_words {
+            -BORDER_SLACK
+        } else {
+            BORDER_SLACK
+        };
+        self.rows.owns(area.y, slack)
             && !self.columns.is_near_border(area.x)
             && self.columns.owns(area.x, 0)
     }
@@ -428,7 +433,7 @@ fn pieces_of(parts: Vec<(Tile, OcrOutput)>, limits: &Limits) -> (Vec<Piece>, Vec
         let frame = Frame::new(index, &tile);
         for line in output.lines {
             let area = Area::from(line.bounds);
-            if frame.keeps_whole(area) {
+            if frame.keeps_whole(area, !line.words.is_empty()) {
                 if !is_blank(&line.text) {
                     pieces.push(frame.piece(line.text, area, None));
                 }
@@ -2062,6 +2067,32 @@ mod tests {
                     "{missing} {drift}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn cells_that_two_tiles_group_into_different_lines_come_out_once() {
+        let row = |y: i32, cells: &[&[(&str, i32, u32)]]| -> Vec<OcrLine> {
+            cells.iter().map(|cells| worded(y, 26, cells)).collect()
+        };
+        for top in 1_276..=1_298 {
+            let upper = row(
+                top,
+                &[
+                    &[("10", 100, 30), ("1", 200, 2)],
+                    &[("1", 300, 4), ("30", 400, 30)],
+                ],
+            );
+            let lower = row(
+                top + 1,
+                &[
+                    &[("10", 101, 30)],
+                    &[("1", 203, 2), ("1", 301, 4)],
+                    &[("30", 401, 30)],
+                ],
+            );
+            let lines = merged(2_880, 2_600, vec![upper, vec![], lower, vec![]]);
+            assert_eq!(lines.join(" "), "10 1 1 30", "{top}");
         }
     }
 
