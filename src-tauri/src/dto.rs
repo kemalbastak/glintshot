@@ -9,7 +9,7 @@ use glintshot_core::capture::frame_cache::{FrameEncoding, FrameMeta};
 use glintshot_core::capture::window_list::WindowTarget;
 use glintshot_core::clipboard::ClipboardKind;
 use glintshot_core::filename::validate_pattern;
-use glintshot_core::geometry::{LogicalRect, MonitorId, MonitorInfo, SizeRange, shelf_range};
+use glintshot_core::geometry::{LogicalRect, MonitorId, MonitorInfo, shelf_range};
 use glintshot_core::history::{HistoryState, ItemId, decode_files, shown};
 use glintshot_core::i18n::{Locale, native_name, resolve};
 use glintshot_core::image_ops::ImageFormat;
@@ -444,12 +444,6 @@ pub struct RangeView {
     pub max: f64,
 }
 
-impl From<SizeRange> for RangeView {
-    fn from(SizeRange { min, max }: SizeRange) -> Self {
-        Self { min, max }
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct ClipboardOverview {
     #[serde(flatten)]
@@ -460,14 +454,15 @@ pub struct ClipboardOverview {
 
 impl ClipboardOverview {
     pub fn new(history: &HistoryState, monitor: Option<&MonitorInfo>) -> Self {
-        let range = |position, unlimited: RangeInclusive<u32>| {
-            monitor.map_or_else(
-                || RangeView {
-                    min: f64::from(*unlimited.start()),
-                    max: f64::from(*unlimited.end()),
-                },
-                |monitor| RangeView::from(shelf_range(position, monitor)),
-            )
+        let range = |position, stored: RangeInclusive<u32>| {
+            let (min, max) = (f64::from(*stored.start()), f64::from(*stored.end()));
+            monitor.map_or(RangeView { min, max }, |monitor| {
+                let fitting = shelf_range(position, monitor);
+                RangeView {
+                    min: fitting.min,
+                    max: fitting.max.min(max),
+                }
+            })
         };
         Self {
             history: HistoryStateView::from(history),
@@ -1385,10 +1380,12 @@ pub enum FrontendContext {
 #[cfg(test)]
 mod tests {
     use glintshot_core::capture::controller::ToastKey;
+    use glintshot_core::capture::mock::monitor;
     use glintshot_core::geometry::PhysRect;
     use glintshot_core::settings::HexColor;
     use glintshot_core::settings::StrokeWidth;
     use glintshot_core::shots::ShotId;
+    use glintshot_core::store::Counts;
     use glintshot_core::ui_port::ToastId;
     use serde_json::json;
 
@@ -1415,6 +1412,24 @@ mod tests {
         assert_eq!(
             serde_json::to_value(&plain).unwrap()["status"],
             json!({"kind": "plain"})
+        );
+    }
+
+    #[test]
+    fn the_offered_panel_sizes_end_where_the_settings_do() {
+        let wide = monitor(1, 0.0, 5120.0, 1440.0, 1.0);
+        let state = HistoryState {
+            counts: Counts {
+                total: 0,
+                pinned: 0,
+                old_copy: false,
+            },
+            read_denied: false,
+        };
+        let overview = ClipboardOverview::new(&state, Some(&wide));
+        assert_eq!(
+            [overview.horizontal, overview.vertical].map(|range| (range.min, range.max)),
+            [(220.0, 864.0), (300.0, 2000.0)]
         );
     }
 
