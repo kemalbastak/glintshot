@@ -33,6 +33,13 @@ import type {
   SettingsJsonV1,
   SettingsShowTabEvent,
   SettingsView,
+  ShelfCursor,
+  ShelfFrameView,
+  ShelfHideEvent,
+  ShelfItem,
+  ShelfPage,
+  ShelfPosition,
+  ShelfShowEvent,
   ShortcutPairJson,
   ShortcutPressedEvent,
   TextStatus,
@@ -53,6 +60,7 @@ type Shape<T> = { [K in keyof T]-?: Guard<T[K]> };
 
 const MAX_EXPORT_DIM = 16_384;
 const MAX_WINDOWS = 256;
+const MAX_SHELF_PAGE = 100;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -389,6 +397,7 @@ export const isPermissionView = exact<PermissionView>({
   requestedThisSession: isBool,
 });
 
+const isShelfPosition = literal<ShelfPosition>('bottom', 'top', 'left', 'right');
 const isShortcutPair = open<ShortcutPairJson>({
   mac: nullable(isString),
   win: nullable(isString),
@@ -453,7 +462,7 @@ export const isSettingsJsonV1 = open<Settings>({
     enabled: isBool,
     retentionDays: nullable(intIn(1, 3650)),
     shelf: open<Settings['clipboard']['shelf']>({
-      position: literal('bottom', 'top', 'left', 'right'),
+      position: isShelfPosition,
       horizontalHeight: intIn(120, 2000),
       verticalWidth: intIn(240, 2000),
     }),
@@ -533,6 +542,49 @@ export const isHistoryStateView = exact<HistoryStateView>({
   readDenied: isBool,
 });
 
+const shelfFrameShape: Shape<ShelfFrameView> = {
+  position: isShelfPosition,
+  size: isPositive,
+  min: isPositive,
+  max: isPositive,
+};
+const isShelfItem = exact<ShelfItem>({
+  id: isUint,
+  kind: literal('text', 'richText', 'link', 'image', 'screenshot', 'file', 'color', 'code'),
+  sensitive: nullable(literal('card', 'iban', 'accessKey', 'token', 'privateKey', 'secret')),
+  masked: isBool,
+  tail: nullable(isString),
+  preview: nullable(isString),
+  title: nullable(isString),
+  app: nullable(isString),
+  usedAt: isUint,
+  pinned: isBool,
+  truncated: isBool,
+  reduced: isBool,
+  width: nullable(isUint),
+  height: nullable(isUint),
+  chars: nullable(isUint),
+  bytes: isUint,
+  fileCount: nullable(isUint),
+  plain: isBool,
+});
+const isShelfPage = exact<ShelfPage>({
+  items: arrayOf(isShelfItem, MAX_SHELF_PAGE),
+  total: isUint,
+  next: nullable(exact<ShelfCursor>({ usedAt: isUint, id: isUint })),
+});
+export const isShelfFrameView = exact<ShelfFrameView>(shelfFrameShape);
+export const isShelfShowEvent = exact<ShelfShowEvent>({
+  ...shelfFrameShape,
+  generation: isUint,
+  saving: isBool,
+  savingAny: isBool,
+  savingImages: isBool,
+  maskSensitive: isBool,
+  page: nullable(isShelfPage),
+});
+export const isShelfHideEvent = exact<ShelfHideEvent>({ generation: isUint, animate: isBool });
+
 export const eventGuards: { [E in EventName]: Guard<EventPayload[E]> } = {
   'capture:begin': isCaptureBeginEvent,
   'capture:reading': isCaptureReadingEvent,
@@ -551,6 +603,9 @@ export const eventGuards: { [E in EventName]: Guard<EventPayload[E]> } = {
   'shortcut:pressed': isShortcutPressedEvent,
   'updater:changed': isUpdaterView,
   'history:changed': isHistoryStateView,
+  'shelf:show': isShelfShowEvent,
+  'shelf:hide': isShelfHideEvent,
+  'shelf:moved': isShelfFrameView,
 };
 
 export const commandResultGuards: { [K in CommandName]: Guard<CommandResult[K]> } = {

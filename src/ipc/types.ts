@@ -393,6 +393,57 @@ export interface HistoryStateView {
   readDenied: boolean;
 }
 
+export type ShelfItemKind =
+  'text' | 'richText' | 'link' | 'image' | 'screenshot' | 'file' | 'color' | 'code';
+export type SensitiveName = 'card' | 'iban' | 'accessKey' | 'token' | 'privateKey' | 'secret';
+export interface ShelfItem {
+  id: number;
+  kind: ShelfItemKind;
+  sensitive: SensitiveName | null;
+  masked: boolean;
+  tail: string | null;
+  preview: string | null;
+  title: string | null;
+  app: string | null;
+  usedAt: number;
+  pinned: boolean;
+  truncated: boolean;
+  reduced: boolean;
+  width: number | null;
+  height: number | null;
+  chars: number | null;
+  bytes: number;
+  fileCount: number | null;
+  plain: boolean;
+}
+export interface ShelfCursor {
+  usedAt: number;
+  id: number;
+}
+export interface ShelfPage {
+  items: ShelfItem[];
+  total: number;
+  next: ShelfCursor | null;
+}
+export interface ShelfFrameView {
+  position: ShelfPosition;
+  size: number;
+  min: number;
+  max: number;
+}
+export interface ShelfShowEvent extends ShelfFrameView {
+  generation: number;
+  saving: boolean;
+  savingAny: boolean;
+  savingImages: boolean;
+  maskSensitive: boolean;
+  page: ShelfPage | null;
+}
+export interface ShelfHideEvent {
+  generation: number;
+  animate: boolean;
+}
+
 type NoArgs = Record<string, never>;
 
 export interface CommandSpec {
@@ -463,6 +514,9 @@ export interface EventSpec {
   'shortcut:pressed': ShortcutPressedEvent;
   'updater:changed': UpdaterView;
   'history:changed': HistoryStateView;
+  'shelf:show': ShelfShowEvent;
+  'shelf:hide': ShelfHideEvent;
+  'shelf:moved': ShelfFrameView;
 }
 export type EventName = keyof EventSpec;
 export type EventPayload = EventSpec;

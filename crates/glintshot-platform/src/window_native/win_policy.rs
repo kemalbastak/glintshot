@@ -20,20 +20,21 @@ pub enum WinWindowKind {
     Overlay,
     QuickCard,
     Pin,
+    Shelf,
     Other,
 }
 
 pub fn ex_style(kind: WinWindowKind, current: u32) -> u32 {
     let hidden_from_switcher = (current & !EX_APP_WINDOW) | EX_TOOL_WINDOW;
     match kind {
-        WinWindowKind::Overlay => hidden_from_switcher,
+        WinWindowKind::Overlay | WinWindowKind::Shelf => hidden_from_switcher,
         WinWindowKind::QuickCard | WinWindowKind::Pin => hidden_from_switcher | EX_NO_ACTIVATE,
         WinWindowKind::Other => current,
     }
 }
 
 pub fn skips_transitions(kind: WinWindowKind) -> bool {
-    kind == WinWindowKind::Overlay
+    matches!(kind, WinWindowKind::Overlay | WinWindowKind::Shelf)
 }
 
 pub fn is_cloaked(alpha: f64) -> bool {
@@ -95,8 +96,8 @@ mod tests {
     const LAYERED: u32 = 0x0008_0000;
 
     #[test]
-    fn floating_windows_stay_out_of_alt_tab_and_only_the_overlay_may_take_focus() {
-        use WinWindowKind::{Other, Overlay, Pin, QuickCard};
+    fn floating_windows_stay_out_of_alt_tab_and_only_overlay_and_shelf_may_take_focus() {
+        use WinWindowKind::{Other, Overlay, Pin, QuickCard, Shelf};
 
         let kept = TOPMOST | LAYERED;
         for (kind, current, expected) in [
@@ -106,6 +107,8 @@ mod tests {
             (QuickCard, EX_APP_WINDOW, EX_TOOL_WINDOW | EX_NO_ACTIVATE),
             (Pin, kept, kept | EX_TOOL_WINDOW | EX_NO_ACTIVATE),
             (Pin, EX_APP_WINDOW, EX_TOOL_WINDOW | EX_NO_ACTIVATE),
+            (Shelf, kept, kept | EX_TOOL_WINDOW),
+            (Shelf, EX_APP_WINDOW, EX_TOOL_WINDOW),
             (Other, EX_APP_WINDOW | kept, EX_APP_WINDOW | kept),
             (Other, 0, 0),
         ] {
@@ -116,8 +119,10 @@ mod tests {
     }
 
     #[test]
-    fn only_overlays_skip_the_window_transitions() {
-        assert!(skips_transitions(WinWindowKind::Overlay));
+    fn only_overlays_and_the_shelf_skip_the_window_transitions() {
+        for kind in [WinWindowKind::Overlay, WinWindowKind::Shelf] {
+            assert!(skips_transitions(kind), "{kind:?}");
+        }
         for kind in [
             WinWindowKind::QuickCard,
             WinWindowKind::Pin,

@@ -22,10 +22,13 @@ pub enum EventName {
     ShortcutPressed,
     UpdaterChanged,
     HistoryChanged,
+    ShelfShow,
+    ShelfHide,
+    ShelfMoved,
 }
 
 impl EventName {
-    pub const ALL: [EventName; 17] = [
+    pub const ALL: [EventName; 20] = [
         EventName::CaptureBegin,
         EventName::CaptureReading,
         EventName::CaptureEnd,
@@ -43,6 +46,9 @@ impl EventName {
         EventName::ShortcutPressed,
         EventName::UpdaterChanged,
         EventName::HistoryChanged,
+        EventName::ShelfShow,
+        EventName::ShelfHide,
+        EventName::ShelfMoved,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -64,6 +70,9 @@ impl EventName {
             Self::ShortcutPressed => "shortcut:pressed",
             Self::UpdaterChanged => "updater:changed",
             Self::HistoryChanged => "history:changed",
+            Self::ShelfShow => "shelf:show",
+            Self::ShelfHide => "shelf:hide",
+            Self::ShelfMoved => "shelf:moved",
         }
     }
 }
@@ -99,7 +108,7 @@ pub fn broadcast<R: Runtime, T: Serialize>(
 mod tests {
     use super::*;
 
-    const TS_EVENTS: [&str; 17] = [
+    const TS_EVENTS: [&str; 20] = [
         "capture:begin",
         "capture:reading",
         "capture:end",
@@ -117,6 +126,9 @@ mod tests {
         "shortcut:pressed",
         "updater:changed",
         "history:changed",
+        "shelf:show",
+        "shelf:hide",
+        "shelf:moved",
     ];
 
     #[test]

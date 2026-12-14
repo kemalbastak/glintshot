@@ -1,6 +1,7 @@
 mod desktop;
 mod monitor;
 mod placement;
+mod shelf;
 mod topology;
 
 use serde::{Deserialize, Serialize};
@@ -11,6 +12,7 @@ pub use desktop::{
 };
 pub use monitor::{MAX_MONITORS, MonitorInfo, MonitorLayout, apply_work_areas, expected_physical};
 pub use placement::{overlay_window_frame, place_quick_card};
+pub use shelf::{SizeRange, shelf_frame, shelf_range};
 pub use topology::{TopologyDiff, topology_diff};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]

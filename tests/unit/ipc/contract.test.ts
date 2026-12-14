@@ -24,6 +24,9 @@ import {
   isSelectionClaimedEvent,
   isSettingsShowTabEvent,
   isSettingsView,
+  isShelfFrameView,
+  isShelfHideEvent,
+  isShelfShowEvent,
   isShortcutPressedEvent,
   isToastHideEvent,
   isToastResultView,
@@ -33,7 +36,15 @@ import {
   isUpdaterView,
   type Guard,
 } from '../../../src/ipc/guards';
-import type { ErrorCode, SettingsPatchView, ToastKey } from '../../../src/ipc/types';
+import type {
+  ErrorCode,
+  SensitiveName,
+  SettingsPatchView,
+  ShelfItem,
+  ShelfItemKind,
+  ShelfShowEvent,
+  ToastKey,
+} from '../../../src/ipc/types';
 
 const fixtureDir = resolve(import.meta.dirname, '..', '..', '..', 'src-tauri/tests/fixtures/ipc');
 
@@ -89,6 +100,25 @@ const TOAST_KEYS: Record<ToastKey, true> = {
   'error.generic': true,
 };
 
+const SHELF_KINDS: Record<ShelfItemKind, true> = {
+  text: true,
+  richText: true,
+  link: true,
+  image: true,
+  screenshot: true,
+  file: true,
+  color: true,
+  code: true,
+};
+const SENSITIVE_NAMES: Record<SensitiveName, true> = {
+  card: true,
+  iban: true,
+  accessKey: true,
+  token: true,
+  privateKey: true,
+  secret: true,
+};
+
 const isSettingsPatchView: Guard<SettingsPatchView> = (value): value is SettingsPatchView => {
   if (typeof value !== 'object' || value === null) return false;
   const record = value as Record<string, unknown>;
@@ -122,6 +152,9 @@ const guards: Record<string, Guard<unknown>> = {
   settings_patch_view: isSettingsPatchView,
   settings_show_tab_event: isSettingsShowTabEvent,
   settings_view: isSettingsView,
+  shelf_frame: isShelfFrameView,
+  shelf_hide: isShelfHideEvent,
+  shelf_show: isShelfShowEvent,
   shortcut_pressed_event: isShortcutPressedEvent,
   toast_hide_event: isToastHideEvent,
   toast_result_view: isToastResultView,
@@ -179,6 +212,16 @@ describe('Rust DTO contract fixtures', () => {
   it('covers every toast key of the TS type', () => {
     const keys = fixture('toast_view').map((sample) => (sample as { key: string }).key);
     expect([...new Set(keys)].sort()).toEqual(Object.keys(TOAST_KEYS).sort());
+  });
+
+  it('covers every item kind and every sensitive name of a shelf item', () => {
+    const items = fixture('shelf_show').flatMap(
+      (sample): ShelfItem[] => (sample as ShelfShowEvent).page?.items ?? [],
+    );
+    const kinds = new Set(items.map((item) => item.kind));
+    expect([...kinds].sort()).toEqual(Object.keys(SHELF_KINDS).sort());
+    const names = new Set(items.flatMap((item) => item.sensitive ?? []));
+    expect([...names].sort()).toEqual(Object.keys(SENSITIVE_NAMES).sort());
   });
 
   it('covers every settings patch op', () => {

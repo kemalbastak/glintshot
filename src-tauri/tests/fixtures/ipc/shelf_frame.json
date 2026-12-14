@@ -1,0 +1,26 @@
+[
+  {
+    "max": 540.0,
+    "min": 220.0,
+    "position": "bottom",
+    "size": 220.0
+  },
+  {
+    "max": 540.0,
+    "min": 220.0,
+    "position": "top",
+    "size": 540.0
+  },
+  {
+    "max": 720.0,
+    "min": 300.0,
+    "position": "left",
+    "size": 380.5
+  },
+  {
+    "max": 720.0,
+    "min": 300.0,
+    "position": "right",
+    "size": 300.0
+  }
+]

@@ -1,7 +1,9 @@
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use super::{ScheduledEvent, Scheduler, ToastId, ToastSpec, UiError, UiPort};
+use super::{
+    ScheduledEvent, Scheduler, ShelfFrame, ShelfOpen, ToastId, ToastSpec, UiError, UiPort,
+};
 use crate::capture::CaptureId;
 use crate::capture::controller::{CaptureIntent, CloseReason, OverlayMode};
 use crate::capture::frame_cache::FrameMeta;
@@ -36,6 +38,10 @@ pub enum UiMethod {
     CloseEditor,
     OpenPin,
     ClosePin,
+    ShowShelf,
+    RevealShelf,
+    FrameShelf,
+    HideShelf,
 }
 
 impl UiMethod {
@@ -58,6 +64,10 @@ impl UiMethod {
             Self::CloseEditor => "close_editor",
             Self::OpenPin => "open_pin",
             Self::ClosePin => "close_pin",
+            Self::ShowShelf => "show_shelf",
+            Self::RevealShelf => "reveal_shelf",
+            Self::FrameShelf => "frame_shelf",
+            Self::HideShelf => "hide_shelf",
         }
     }
 }
@@ -118,6 +128,19 @@ pub enum UiCall {
     ClosePin {
         id: PinId,
     },
+    ShowShelf {
+        open: ShelfOpen,
+        monitor: MonitorId,
+    },
+    RevealShelf,
+    FrameShelf {
+        frame: ShelfFrame,
+        monitor: MonitorId,
+    },
+    HideShelf {
+        generation: u64,
+        animate: bool,
+    },
 }
 
 impl UiCall {
@@ -140,6 +163,10 @@ impl UiCall {
             Self::CloseEditor { .. } => UiMethod::CloseEditor,
             Self::OpenPin { .. } => UiMethod::OpenPin,
             Self::ClosePin { .. } => UiMethod::ClosePin,
+            Self::ShowShelf { .. } => UiMethod::ShowShelf,
+            Self::RevealShelf => UiMethod::RevealShelf,
+            Self::FrameShelf { .. } => UiMethod::FrameShelf,
+            Self::HideShelf { .. } => UiMethod::HideShelf,
         }
     }
 }
@@ -348,6 +375,31 @@ impl UiPort for MockUi {
     fn close_pin(&self, id: PinId) -> Result<(), UiError> {
         self.record(UiCall::ClosePin { id })
     }
+
+    fn show_shelf(&self, open: &ShelfOpen, monitor: &MonitorInfo) -> Result<(), UiError> {
+        self.record(UiCall::ShowShelf {
+            open: open.clone(),
+            monitor: monitor.id,
+        })
+    }
+
+    fn reveal_shelf(&self) -> Result<(), UiError> {
+        self.record(UiCall::RevealShelf)
+    }
+
+    fn frame_shelf(&self, frame: &ShelfFrame, monitor: &MonitorInfo) -> Result<(), UiError> {
+        self.record(UiCall::FrameShelf {
+            frame: *frame,
+            monitor: monitor.id,
+        })
+    }
+
+    fn hide_shelf(&self, generation: u64, animate: bool) -> Result<(), UiError> {
+        self.record(UiCall::HideShelf {
+            generation,
+            animate,
+        })
+    }
 }
 
 #[derive(Debug, Default)]
@@ -382,7 +434,9 @@ mod tests {
     use super::*;
     use crate::capture::controller::ToastKey;
     use crate::capture::mock::{layout_of, monitor};
+    use crate::geometry::{shelf_frame, shelf_range};
     use crate::quick_card::CardStatus;
+    use crate::settings::ShelfPosition;
     use crate::shots::ShotId;
     use crate::spans::trace_capture::capture_trace;
     use crate::ui_port::ToastId;
@@ -469,6 +523,63 @@ mod tests {
         ui.set_quick_card_visible(true);
         ui.hide_quick_card_view().unwrap();
         assert!(!ui.quick_card_visible());
+    }
+
+    #[test]
+    fn each_shelf_call_is_logged_once_and_can_fail() {
+        let ui = MockUi::new();
+        let port: &dyn UiPort = &ui;
+        let info = monitor(2, 0.0, 1440.0, 900.0, 2.0);
+        let frame = ShelfFrame {
+            position: ShelfPosition::Left,
+            size: 380.0,
+            range: shelf_range(ShelfPosition::Left, &info),
+            rect: shelf_frame(ShelfPosition::Left, 380.0, &info),
+        };
+        let open = ShelfOpen {
+            generation: 7,
+            frame,
+            saving: true,
+            saving_any: true,
+            saving_images: false,
+            mask_sensitive: true,
+            page: None,
+        };
+        let call_all = || {
+            [
+                port.show_shelf(&open, &info),
+                port.reveal_shelf(),
+                port.frame_shelf(&frame, &info),
+                port.hide_shelf(7, true),
+            ]
+        };
+        assert_eq!(call_all(), [const { Ok(()) }; 4]);
+        assert_eq!(
+            ui.calls(),
+            [
+                UiCall::ShowShelf {
+                    open: open.clone(),
+                    monitor: MonitorId(2)
+                },
+                UiCall::RevealShelf,
+                UiCall::FrameShelf {
+                    frame,
+                    monitor: MonitorId(2)
+                },
+                UiCall::HideShelf {
+                    generation: 7,
+                    animate: true
+                },
+            ]
+        );
+        for method in ui.methods() {
+            ui.set_fail(method, true);
+        }
+        let failed = |operation| Err(UiError::Tauri { operation });
+        assert_eq!(
+            call_all(),
+            ["show_shelf", "reveal_shelf", "frame_shelf", "hide_shelf"].map(failed)
+        );
     }
 
     #[test]

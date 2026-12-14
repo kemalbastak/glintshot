@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::Url;
 
 use crate::protocol::allowed_origins;
+use crate::shelf_window::SHELF_URL;
 
 fn same_origin(url: &Url, origin: &Url) -> bool {
     url.scheme() == origin.scheme()
@@ -35,6 +36,11 @@ pub fn editor_guard(page_opened: Arc<AtomicBool>) -> impl Fn(&Url) -> bool + Sen
 
 pub fn pin_guard(url: &Url) -> bool {
     reported(is_app_origin(url))
+}
+
+pub fn shelf_guard(url: &Url) -> bool {
+    let is_shelf_page = url.path().strip_prefix('/') == Some(SHELF_URL);
+    reported(is_shelf_page && is_app_origin(url))
 }
 
 #[cfg(test)]
@@ -80,6 +86,30 @@ mod tests {
             assert!(!is_app_origin(&url(other)), "{other}");
             assert!(!allows(&url(other), false), "{other}");
             assert!(!pin_guard(&url(other)), "{other}");
+        }
+    }
+
+    #[test]
+    fn the_shelf_window_loads_its_own_page_only() {
+        for origin in allowed_origins() {
+            let on_origin = |path: &str| url(&format!("{origin}{path}"));
+            assert!(shelf_guard(&on_origin("/windows/shelf/index.html")));
+            for path in [
+                "/",
+                "/windows/settings/index.html",
+                "/windows/shelf/other.html",
+                "/windows/shelf/index.html/x",
+            ] {
+                assert!(!shelf_guard(&on_origin(path)), "{origin}{path}");
+            }
+        }
+        for other in [
+            "https://example.com/windows/shelf/index.html",
+            "file:///windows/shelf/index.html",
+            "data:text/html,x",
+            "about:blank",
+        ] {
+            assert!(!shelf_guard(&url(other)), "{other}");
         }
     }
 

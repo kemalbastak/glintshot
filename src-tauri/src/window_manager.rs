@@ -19,7 +19,7 @@ use glintshot_core::quick_card::{CARD_MARGIN, CARD_SIZE, QuickCardView};
 use glintshot_core::settings::{Platform, Settings};
 use glintshot_core::shots::{EditorId, Shot, ShotId};
 use glintshot_core::tray_model::SettingsTab;
-use glintshot_core::ui_port::{ToastId, ToastSpec, UiError, UiPort};
+use glintshot_core::ui_port::{ShelfFrame, ShelfOpen, ToastId, ToastSpec, UiError, UiPort};
 use glintshot_platform::{MainThreadRunner, current_platform, on_main};
 use tauri::window::Color;
 use tauri::{
@@ -44,6 +44,7 @@ use crate::pin_windows::{
     NativePins, PIN_TITLE_KEY, PinSurface, pin_id, pin_label, pin_window_config,
 };
 use crate::scheduler::run_blocking;
+use crate::shelf_window::ShelfWindow;
 use crate::{app_menu, managed_state, pin_windows, platform, tray};
 
 pub const QUICK_CARD_LABEL: &str = "quick-card";
@@ -51,7 +52,7 @@ pub const SETTINGS_LABEL: &str = "settings";
 pub const ONBOARDING_LABEL: &str = "onboarding";
 const OVERLAY_PREFIX: &str = "overlay-";
 const DOCK_WINDOWS: [&str; 2] = [SETTINGS_LABEL, ONBOARDING_LABEL];
-const WINDOW_TITLE: &str = "Glintshot";
+pub(crate) const WINDOW_TITLE: &str = "Glintshot";
 pub(crate) const IMAGE_FILTER: &str = "PNG, JPEG, WebP";
 pub(crate) const IMAGE_EXTENSIONS: [&str; 4] = ["png", "jpg", "jpeg", "webp"];
 const EDITOR_URL: &str = "windows/editor/index.html";
@@ -256,6 +257,7 @@ pub struct WindowManager<R: Runtime> {
     renewal: OverlayRenewal,
     dismiss: DismissWindow<R>,
     pins: Arc<dyn PinSurface<R>>,
+    pub(crate) shelf: ShelfWindow<R>,
 }
 
 type DismissWindow<R> = Arc<dyn Fn(&WebviewWindow<R>) -> Result<(), UiError> + Send + Sync>;
@@ -267,14 +269,14 @@ pub(crate) fn tauri_failed(operation: &'static str) -> impl FnOnce(tauri::Error)
     }
 }
 
-fn main_failed(operation: &'static str) -> impl FnOnce(PlatformError) -> UiError {
+pub(crate) fn main_failed(operation: &'static str) -> impl FnOnce(PlatformError) -> UiError {
     move |error| {
         tracing::warn!(code = "main_thread_failed", operation, error = %error);
         UiError::Tauri { operation }
     }
 }
 
-fn missing(label: String) -> UiError {
+pub(crate) fn missing(label: String) -> UiError {
     UiError::WindowMissing { label }
 }
 
@@ -351,6 +353,7 @@ impl<R: Runtime> WindowManager<R> {
     pub fn new(app: AppHandle<R>) -> Self {
         let runner = TauriMainThread::new(app.clone());
         Self {
+            shelf: ShelfWindow::new(app.clone()),
             app,
             runner,
             card: Mutex::new(CardPlacement::default()),
@@ -625,6 +628,14 @@ impl<R: Runtime> WindowManager<R> {
         let target = window.clone();
         self.on_main("card_policy", move || platform::apply_card_policy(&target))?;
         Ok(window)
+    }
+
+    pub fn ensure_shelf(&self) -> Result<(), UiError> {
+        self.shelf.ensure()
+    }
+
+    pub fn shelf_visible(&self) -> bool {
+        self.shelf.is_visible()
     }
 
     pub fn ensure_quick_card(&self) -> Result<(), UiError> {
@@ -1128,6 +1139,22 @@ impl<R: Runtime> UiPort for WindowManager<R> {
                 Ok(())
             }
         }
+    }
+
+    fn show_shelf(&self, open: &ShelfOpen, monitor: &MonitorInfo) -> Result<(), UiError> {
+        self.shelf.show(open, monitor)
+    }
+
+    fn reveal_shelf(&self) -> Result<(), UiError> {
+        self.shelf.reveal()
+    }
+
+    fn frame_shelf(&self, frame: &ShelfFrame, monitor: &MonitorInfo) -> Result<(), UiError> {
+        self.shelf.frame(frame, monitor)
+    }
+
+    fn hide_shelf(&self, generation: u64, animate: bool) -> Result<(), UiError> {
+        self.shelf.hide(generation, animate)
     }
 }
 

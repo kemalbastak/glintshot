@@ -25,6 +25,7 @@ pub mod quit;
 pub mod reopen;
 pub mod scheduler;
 pub mod setup;
+pub mod shelf_window;
 pub mod tray;
 pub mod updater;
 pub mod updater_cache;

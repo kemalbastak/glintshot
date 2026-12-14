@@ -7,9 +7,10 @@ use glintshot_app::dto::{
     EditorSavedEvent, EditorView, FinishActionView, FinishMetaView, FinishOutcomeView,
     FinishSourceView, FrameMetaView, HistoryStateView, MonitorView, PermissionView, PinView,
     PinZoomView, PixelRectView, QuickCardHideEvent, QuickCardView, SelectionClaimedEvent,
-    SettingsPatchView, SettingsView, ShortcutPressedEvent, ShowTabEvent, ToastHideEvent,
-    ToastResultView, ToastView, ToolDefaultsView, ToolStateView, UpdaterView, capture_intent_name,
-    close_reason_name, overlay_mode_name, windows_on,
+    SettingsPatchView, SettingsView, ShelfFrameView, ShelfHideEvent, ShelfShowEvent,
+    ShortcutPressedEvent, ShowTabEvent, ToastHideEvent, ToastResultView, ToastView,
+    ToolDefaultsView, ToolStateView, UpdaterView, capture_intent_name, close_reason_name,
+    overlay_mode_name, windows_on,
 };
 use glintshot_app::error::{CommandError, ErrorCode};
 use glintshot_core::capture::CaptureId;
@@ -22,23 +23,25 @@ use glintshot_core::capture::export::{
 use glintshot_core::capture::frame_cache::{FrameEncoding, FrameMeta};
 use glintshot_core::capture::mock::monitor;
 use glintshot_core::capture::window_list::WindowTarget;
+use glintshot_core::clipboard::ClipboardKind;
 use glintshot_core::editor::{EditorExportAction, EditorExportMeta, parse_editor_export};
-use glintshot_core::geometry::{MonitorId, PhysRect};
-use glintshot_core::history::HistoryState;
+use glintshot_core::geometry::{MonitorId, PhysRect, shelf_frame, shelf_range};
+use glintshot_core::history::{HistoryState, ItemId};
 use glintshot_core::i18n::Locale;
 use glintshot_core::image_ops::ImageFormat;
 use glintshot_core::ocr::ReadOutcome;
+use glintshot_core::sensitive::SensitiveKind;
 use glintshot_core::settings::{
-    ArrowStyle, LanguagePref, MosaicMode, Platform, Settings, SettingsPatch, Shortcuts,
-    StrokeWidth, Updates, encode,
+    ArrowStyle, LanguagePref, MosaicMode, Platform, Settings, SettingsPatch, ShelfPosition,
+    Shortcuts, StrokeWidth, Updates, encode,
 };
 use glintshot_core::shortcut::rules::{ALL_TOOL_KEYS, ToolKey};
 use glintshot_core::shortcut::{ALL_SHORTCUTS, ShortcutId};
 use glintshot_core::shots::ShotId;
-use glintshot_core::store::Counts;
+use glintshot_core::store::{Counts, ItemPage, ItemRow};
 use glintshot_core::system::{AutostartError, PermissionState};
 use glintshot_core::tray_model::SettingsTab;
-use glintshot_core::ui_port::{ToastAction, ToastId, ToastSpec};
+use glintshot_core::ui_port::{ShelfFrame, ShelfOpen, ToastAction, ToastId, ToastSpec};
 use glintshot_core::updater::{
     AfterInstall, CheckFailure, Offer, Origin, ReadyActivity, ReadyProblem, UpdaterState,
 };
@@ -92,6 +95,133 @@ fn editor_export_metas() -> Vec<EditorExportMetaView> {
         then_close,
     })
     .collect()
+}
+
+fn shelf_at(position: ShelfPosition, size: f64) -> ShelfFrame {
+    let display = monitor(1, 0.0, 1440.0, 900.0, 2.0);
+    ShelfFrame {
+        position,
+        size,
+        range: shelf_range(position, &display),
+        rect: shelf_frame(position, size, &display),
+    }
+}
+
+fn item(id: i64, kind: ClipboardKind, preview: &str) -> ItemRow {
+    ItemRow {
+        id: ItemId(id),
+        kind,
+        sensitive: None,
+        tail: None,
+        preview: Some(preview.to_owned()),
+        title: None,
+        app: Some("Notes".to_owned()),
+        used_at: 1_765_500_002_000,
+        pinned: false,
+        truncated: false,
+        reduced: false,
+        width: None,
+        height: None,
+        chars: u32::try_from(preview.chars().count()).ok(),
+        bytes: preview.len() as u64,
+        file_count: None,
+        plain: true,
+    }
+}
+
+fn picture(id: i64, kind: ClipboardKind) -> ItemRow {
+    ItemRow {
+        preview: None,
+        width: Some(1120),
+        height: Some(680),
+        chars: None,
+        bytes: 48_213,
+        plain: false,
+        ..item(id, kind, "")
+    }
+}
+
+fn secret(id: i64, kind: SensitiveKind, tail: &str) -> ItemRow {
+    ItemRow {
+        sensitive: Some(kind),
+        tail: Some(tail.to_owned()),
+        ..item(id, ClipboardKind::Text, "hidden text")
+    }
+}
+
+fn shelf_rows() -> Vec<ItemRow> {
+    let files = "/Users/me/reports/report.pdf\n/Users/me/notes.txt";
+    vec![
+        ItemRow {
+            pinned: true,
+            truncated: true,
+            ..item(21, ClipboardKind::Text, "A copied line")
+        },
+        item(20, ClipboardKind::RichText, "A bold line"),
+        ItemRow {
+            title: Some("Example".to_owned()),
+            ..item(19, ClipboardKind::Link, "https://example.com/")
+        },
+        ItemRow {
+            reduced: true,
+            ..picture(18, ClipboardKind::Image)
+        },
+        ItemRow {
+            app: None,
+            ..picture(17, ClipboardKind::Screenshot)
+        },
+        ItemRow {
+            file_count: Some(2),
+            ..item(16, ClipboardKind::File, files)
+        },
+        item(15, ClipboardKind::Color, "#F2B544"),
+        item(14, ClipboardKind::Code, "let x = 1;"),
+        secret(13, SensitiveKind::Card, "1111"),
+        secret(12, SensitiveKind::Iban, "3000"),
+        secret(11, SensitiveKind::ApiKey, "x9Qz"),
+        secret(10, SensitiveKind::Jwt, "w5cQ"),
+        secret(9, SensitiveKind::PrivateKey, "----"),
+        secret(8, SensitiveKind::Secret, "7f"),
+    ]
+}
+
+fn shelf_shows() -> Vec<ShelfShowEvent> {
+    let first = ShelfOpen {
+        generation: 3,
+        frame: shelf_at(ShelfPosition::Bottom, 300.0),
+        saving: true,
+        saving_any: true,
+        saving_images: true,
+        mask_sensitive: true,
+        page: Some(ItemPage {
+            rows: shelf_rows(),
+            total: 1_240,
+            next: Some((1_765_500_002_000, ItemId(8))),
+        }),
+    };
+    let unmasked = ShelfOpen {
+        generation: 4,
+        mask_sensitive: false,
+        page: Some(ItemPage {
+            rows: vec![secret(13, SensitiveKind::Card, "1111")],
+            total: 1,
+            next: None,
+        }),
+        ..first.clone()
+    };
+    let failed = ShelfOpen {
+        generation: 5,
+        frame: shelf_at(ShelfPosition::Right, 380.0),
+        saving: false,
+        saving_any: false,
+        saving_images: false,
+        page: None,
+        ..first.clone()
+    };
+    [first, unmasked, failed]
+        .iter()
+        .map(ShelfShowEvent::from)
+        .collect()
 }
 
 fn fixture_dir() -> PathBuf {
@@ -684,6 +814,26 @@ fn fixtures() -> BTreeMap<&'static str, Value> {
                 },
                 read_denied: false,
             })]),
+        ),
+        ("shelf_show", samples(&shelf_shows())),
+        (
+            "shelf_hide",
+            samples(&[true, false].map(|animate| ShelfHideEvent {
+                generation: 3,
+                animate,
+            })),
+        ),
+        (
+            "shelf_frame",
+            samples(
+                &[
+                    (ShelfPosition::Bottom, 220.0),
+                    (ShelfPosition::Top, 540.0),
+                    (ShelfPosition::Left, 380.5),
+                    (ShelfPosition::Right, 300.0),
+                ]
+                .map(|(position, size)| ShelfFrameView::from(&shelf_at(position, size))),
+            ),
         ),
         (
             "updater_view",

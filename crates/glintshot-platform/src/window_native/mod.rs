@@ -55,6 +55,14 @@ pub fn pin_policy() -> WindowPolicy {
     }
 }
 
+pub fn shelf_policy() -> WindowPolicy {
+    WindowPolicy {
+        order_animation: false,
+        alpha_on_show: 0.0,
+        ..quick_card_policy()
+    }
+}
+
 pub trait NativeWindow {
     fn set_level(&self, level: isize);
     fn set_collection_behavior(&self, bits: u64);
@@ -195,6 +203,19 @@ mod tests {
         );
         assert_eq!(pin_policy().collection_behavior & STATIONARY, 0);
         assert!(pin_policy().level < quick_card_policy().level);
+    }
+
+    #[test]
+    fn shelf_policy_floats_like_the_card_but_appears_transparent_and_without_animation() {
+        assert_eq!(
+            shelf_policy(),
+            WindowPolicy {
+                level: 101,
+                collection_behavior: 1 | 16 | 64 | 256,
+                order_animation: false,
+                alpha_on_show: 0.0,
+            }
+        );
     }
 
     #[test]

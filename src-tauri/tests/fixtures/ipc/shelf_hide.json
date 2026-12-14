@@ -1,0 +1,10 @@
+[
+  {
+    "animate": true,
+    "generation": 3
+  },
+  {
+    "animate": false,
+    "generation": 3
+  }
+]

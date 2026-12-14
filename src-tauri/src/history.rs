@@ -11,7 +11,8 @@ use crate::app_state::AppState;
 use crate::dto::HistoryStateView;
 use crate::events::{EventName, emit_to};
 use crate::scheduler::run_blocking;
-use crate::window_manager::SETTINGS_LABEL;
+use crate::shelf_window::SHELF_LABEL;
+use crate::window_manager::{SETTINGS_LABEL, WindowManager};
 
 const CLEANUP_EVERY_MS: u64 = 3_600_000;
 const EVENT_GAP: Duration = Duration::from_millis(100);
@@ -73,18 +74,21 @@ async fn send_pending<R: Runtime>(app: AppHandle<R>, pending: Arc<Mutex<Pending>
             .take()
     };
     while let Some(state) = next() {
-        tell_settings(&app, &state);
+        tell_windows(&app, &state);
         tokio::time::sleep(EVENT_GAP).await;
     }
 }
 
-fn tell_settings<R: Runtime>(app: &AppHandle<R>, state: &HistoryState) {
-    if app.get_webview_window(SETTINGS_LABEL).is_none() {
-        return;
-    }
+fn tell_windows<R: Runtime>(app: &AppHandle<R>, state: &HistoryState) {
+    let has_settings = app.get_webview_window(SETTINGS_LABEL).is_some();
+    let has_shelf = app
+        .try_state::<Arc<WindowManager<R>>>()
+        .is_some_and(|windows| windows.shelf_visible());
     let view = HistoryStateView::from(state);
-    if let Err(error) = emit_to(app, SETTINGS_LABEL, EventName::HistoryChanged, &view) {
-        tracing::warn!(code = "history_state_lost", error = %error);
+    for (label, is_open) in [(SETTINGS_LABEL, has_settings), (SHELF_LABEL, has_shelf)] {
+        if is_open && let Err(error) = emit_to(app, label, EventName::HistoryChanged, &view) {
+            tracing::warn!(code = "history_state_lost", label, error = %error);
+        }
     }
 }
 

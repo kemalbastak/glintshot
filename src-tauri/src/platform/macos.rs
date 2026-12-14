@@ -5,7 +5,7 @@ use glintshot_platform::drag::AppKitDragSource;
 use glintshot_platform::main_loop::perform_on_main_loop;
 use glintshot_platform::window_native::{
     NativeWindow, NsWindowHandle, apply_policy, dismiss, overlay_policy, pin_policy,
-    quick_card_policy,
+    quick_card_policy, shelf_policy,
 };
 use glintshot_platform::{QueuedRunner, on_main};
 use std::ffi::CStr;
@@ -91,6 +91,11 @@ pub fn apply_card_policy<R: Runtime>(w: &WebviewWindow<R>) -> Result<(), UiError
 
 pub fn apply_pin_policy<R: Runtime>(w: &WebviewWindow<R>) -> Result<(), UiError> {
     apply_policy(&native(w)?, &pin_policy());
+    Ok(())
+}
+
+pub fn apply_shelf_policy<R: Runtime>(w: &WebviewWindow<R>) -> Result<(), UiError> {
+    apply_policy(&native(w)?, &shelf_policy());
     Ok(())
 }
 

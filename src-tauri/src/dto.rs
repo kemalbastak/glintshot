@@ -1,26 +1,30 @@
 use std::collections::BTreeMap;
+use std::fmt;
 use std::path::{Path, PathBuf};
 
 use glintshot_core::app_state::{ToolId, ToolState};
 use glintshot_core::capture::controller::{CaptureIntent, CloseReason, OverlayMode};
 use glintshot_core::capture::frame_cache::{FrameEncoding, FrameMeta};
 use glintshot_core::capture::window_list::WindowTarget;
+use glintshot_core::clipboard::ClipboardKind;
 use glintshot_core::filename::validate_pattern;
 use glintshot_core::geometry::{LogicalRect, MonitorId, MonitorInfo};
-use glintshot_core::history::HistoryState;
+use glintshot_core::history::{HistoryState, ItemId, decode_files, shown};
 use glintshot_core::i18n::{Locale, native_name, resolve};
 use glintshot_core::image_ops::ImageFormat;
 use glintshot_core::ocr::ReadOutcome;
 use glintshot_core::pin::PinAction;
 use glintshot_core::post_capture::{CardAction, EditorSaved};
+use glintshot_core::sensitive::SensitiveKind;
 use glintshot_core::settings::{
     ArrowStyle, HexColor, LanguagePref, MosaicMode, Platform, Settings, SettingsPatch,
     ShortcutPair, Shortcuts, StrokeWidth, ToolKeys, Updates, encode,
 };
 use glintshot_core::shortcut::ShortcutId;
 use glintshot_core::shortcut::rules::ToolKey;
+use glintshot_core::store::{ItemPage, ItemRow};
 use glintshot_core::system::{AutostartError, PermissionState};
-use glintshot_core::ui_port::{ToastAction, ToastSpec};
+use glintshot_core::ui_port::{ShelfFrame, ShelfOpen, ToastAction, ToastSpec};
 use glintshot_core::updater::{CheckFailure, ReadyActivity, ReadyProblem, UpdaterState};
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -430,6 +434,201 @@ impl From<&HistoryState> for HistoryStateView {
             read_denied: state.read_denied,
         }
     }
+}
+
+fn item_kind_name(kind: ClipboardKind) -> &'static str {
+    match kind {
+        ClipboardKind::RichText => "richText",
+        ClipboardKind::Text
+        | ClipboardKind::Link
+        | ClipboardKind::Image
+        | ClipboardKind::Screenshot
+        | ClipboardKind::File
+        | ClipboardKind::Color
+        | ClipboardKind::Code => kind.as_str(),
+    }
+}
+
+fn sensitive_kind_name(kind: SensitiveKind) -> &'static str {
+    match kind {
+        SensitiveKind::Card => "card",
+        SensitiveKind::Iban => "iban",
+        SensitiveKind::ApiKey => "accessKey",
+        SensitiveKind::Jwt => "token",
+        SensitiveKind::PrivateKey => "privateKey",
+        SensitiveKind::Secret => "secret",
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShelfItem {
+    pub id: i64,
+    pub kind: &'static str,
+    pub sensitive: Option<&'static str>,
+    pub masked: bool,
+    pub tail: Option<String>,
+    pub preview: Option<String>,
+    pub title: Option<String>,
+    pub app: Option<String>,
+    pub used_at: u64,
+    pub pinned: bool,
+    pub truncated: bool,
+    pub reduced: bool,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub chars: Option<u32>,
+    pub bytes: u64,
+    pub file_count: Option<u32>,
+    pub plain: bool,
+}
+
+impl fmt::Debug for ShelfItem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ShelfItem")
+            .field("id", &self.id)
+            .field("kind", &self.kind)
+            .field("sensitive", &self.sensitive)
+            .field("masked", &self.masked)
+            .field("preview_len", &self.preview.as_ref().map(String::len))
+            .field("title_len", &self.title.as_ref().map(String::len))
+            .field("bytes", &self.bytes)
+            .finish_non_exhaustive()
+    }
+}
+
+fn first_file_name(list: &str, stored_chars: Option<u32>) -> Option<String> {
+    let is_whole = stored_chars.is_some_and(|stored| list.chars().count() >= stored as usize);
+    if !is_whole && !list.contains('\n') {
+        return None;
+    }
+    let first = decode_files(list).into_iter().next()?;
+    Some(first.file_name()?.to_string_lossy().into_owned())
+}
+
+fn row_preview(row: &ItemRow) -> Option<String> {
+    let preview = row.preview.as_deref()?;
+    match row.kind {
+        ClipboardKind::File => first_file_name(preview, row.chars),
+        _ => Some(preview.to_owned()),
+    }
+}
+
+impl From<(&ItemRow, bool)> for ShelfItem {
+    fn from((row, mask_sensitive): (&ItemRow, bool)) -> Self {
+        let view = shown(
+            row.sensitive,
+            row.tail.clone(),
+            row_preview(row),
+            row.title.clone(),
+            mask_sensitive,
+        );
+        Self {
+            id: row.id.0,
+            kind: item_kind_name(row.kind),
+            sensitive: row.sensitive.map(sensitive_kind_name),
+            masked: view.masked,
+            tail: view.tail,
+            preview: view.preview,
+            title: view.title,
+            app: row.app.clone(),
+            used_at: row.used_at,
+            pinned: row.pinned,
+            truncated: row.truncated,
+            reduced: row.reduced,
+            width: row.width,
+            height: row.height,
+            chars: row.chars,
+            bytes: row.bytes,
+            file_count: row.file_count,
+            plain: row.plain,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShelfCursor {
+    pub used_at: u64,
+    pub id: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ShelfPage {
+    pub items: Vec<ShelfItem>,
+    pub total: u64,
+    pub next: Option<ShelfCursor>,
+}
+
+impl From<(&ItemPage, bool)> for ShelfPage {
+    fn from((page, mask_sensitive): (&ItemPage, bool)) -> Self {
+        Self {
+            items: page
+                .rows
+                .iter()
+                .map(|row| ShelfItem::from((row, mask_sensitive)))
+                .collect(),
+            total: page.total,
+            next: page
+                .next
+                .map(|(used_at, ItemId(id))| ShelfCursor { used_at, id }),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct ShelfFrameView {
+    pub position: &'static str,
+    pub size: f64,
+    pub min: f64,
+    pub max: f64,
+}
+
+impl From<&ShelfFrame> for ShelfFrameView {
+    fn from(frame: &ShelfFrame) -> Self {
+        Self {
+            position: frame.position.as_str(),
+            size: frame.size,
+            min: frame.range.min,
+            max: frame.range.max,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShelfShowEvent {
+    pub generation: u64,
+    #[serde(flatten)]
+    pub frame: ShelfFrameView,
+    pub saving: bool,
+    pub saving_any: bool,
+    pub saving_images: bool,
+    pub mask_sensitive: bool,
+    pub page: Option<ShelfPage>,
+}
+
+impl From<&ShelfOpen> for ShelfShowEvent {
+    fn from(open: &ShelfOpen) -> Self {
+        Self {
+            generation: open.generation,
+            frame: ShelfFrameView::from(&open.frame),
+            saving: open.saving,
+            saving_any: open.saving_any,
+            saving_images: open.saving_images,
+            mask_sensitive: open.mask_sensitive,
+            page: open
+                .page
+                .as_ref()
+                .map(|page| ShelfPage::from((page, open.mask_sensitive))),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct ShelfHideEvent {
+    pub generation: u64,
+    pub animate: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -1265,6 +1464,98 @@ mod tests {
         ] {
             let sent = windows_on(MonitorId(monitor), &windows);
             assert_eq!(serde_json::to_value(sent).unwrap(), expected, "{monitor}");
+        }
+    }
+
+    const SENTINEL: &str = "SENTINEL-7f3a";
+
+    fn row(kind: ClipboardKind, sensitive: Option<SensitiveKind>, preview: &str) -> ItemRow {
+        ItemRow {
+            id: ItemId(5),
+            kind,
+            sensitive,
+            tail: sensitive.map(|_| "1111".to_owned()),
+            preview: Some(preview.to_owned()),
+            title: None,
+            app: Some("Notes".to_owned()),
+            used_at: 9,
+            pinned: false,
+            truncated: false,
+            reduced: false,
+            width: None,
+            height: None,
+            chars: u32::try_from(preview.chars().count()).ok(),
+            bytes: preview.len() as u64,
+            file_count: None,
+            plain: true,
+        }
+    }
+
+    fn page_of(row: ItemRow) -> ItemPage {
+        ItemPage {
+            rows: vec![row],
+            total: 1,
+            next: None,
+        }
+    }
+
+    #[test]
+    fn a_masked_row_sends_its_tail_and_none_of_its_text() {
+        let secret = ItemRow {
+            title: Some(format!("title {SENTINEL}")),
+            ..row(ClipboardKind::Link, Some(SensitiveKind::Card), SENTINEL)
+        };
+        let page = page_of(secret);
+
+        let masked = serde_json::to_value(ShelfPage::from((&page, true))).unwrap();
+        assert!(!masked.to_string().contains(SENTINEL), "{masked}");
+        let item = &masked["items"][0];
+        assert_eq!(item["masked"], json!(true));
+        assert_eq!(item["tail"], json!("1111"));
+        assert_eq!(item["preview"], json!(null));
+        assert_eq!(item["title"], json!(null));
+
+        let open = serde_json::to_value(ShelfPage::from((&page, false))).unwrap();
+        let item = &open["items"][0];
+        assert_eq!(item["masked"], json!(false));
+        assert_eq!(item["tail"], json!(null));
+        assert_eq!(item["preview"], json!(SENTINEL));
+        assert_eq!(item["sensitive"], json!("card"));
+    }
+
+    #[test]
+    fn debug_output_of_a_shelf_page_holds_no_text() {
+        let text = ItemRow {
+            title: Some(SENTINEL.to_owned()),
+            app: Some(SENTINEL.to_owned()),
+            ..row(ClipboardKind::Text, None, SENTINEL)
+        };
+        let shown = format!("{:?}", ShelfPage::from((&page_of(text), true)));
+        assert!(!shown.contains(SENTINEL), "{shown}");
+    }
+
+    #[test]
+    fn a_file_row_shows_the_name_of_its_first_file_and_no_folder() {
+        let cut: String = format!("/{SENTINEL}/{}/a.txt", "x".repeat(1_000))
+            .chars()
+            .take(1_000)
+            .collect();
+        let first_kept = format!("/{SENTINEL}/a.txt\n/{SENTINEL}/b");
+        for (list, chars, preview) in [
+            (format!("/{SENTINEL}/a b.txt"), None, json!("a b.txt")),
+            (
+                format!("/{SENTINEL}/one.txt\n/{SENTINEL}/two.txt"),
+                None,
+                json!("one.txt"),
+            ),
+            (first_kept, Some(5_000), json!("a.txt")),
+            (cut, Some(1_020), json!(null)),
+        ] {
+            let mut files = row(ClipboardKind::File, None, &list);
+            files.chars = chars.or(files.chars);
+            let sent = serde_json::to_value(ShelfPage::from((&page_of(files), true))).unwrap();
+            assert!(!sent.to_string().contains(SENTINEL), "{sent}");
+            assert_eq!(sent["items"][0]["preview"], preview);
         }
     }
 

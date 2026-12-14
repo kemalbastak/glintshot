@@ -5,10 +5,14 @@ use crate::capture::controller::{CaptureIntent, CloseReason, OverlayMode, ToastK
 use crate::capture::frame_cache::FrameMeta;
 use crate::capture::window_list::WindowTarget;
 use crate::editor::EditorEntry;
-use crate::geometry::{MonitorId, MonitorInfo, MonitorLayout, TopologyDiff};
+use crate::geometry::{
+    LogicalRect, MonitorId, MonitorInfo, MonitorLayout, SizeRange, TopologyDiff,
+};
 use crate::pin::{PinEntry, PinId};
 use crate::quick_card::QuickCardView;
+use crate::settings::ShelfPosition;
 use crate::shots::{EditorId, Shot, ShotId};
+use crate::store::ItemPage;
 
 #[cfg(any(test, feature = "mock"))]
 pub mod mock;
@@ -36,6 +40,25 @@ pub struct ToastSpec {
     pub key: ToastKey,
     pub params: BTreeMap<&'static str, String>,
     pub action: Option<ToastAction>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ShelfFrame {
+    pub position: ShelfPosition,
+    pub size: f64,
+    pub range: SizeRange,
+    pub rect: LogicalRect,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ShelfOpen {
+    pub generation: u64,
+    pub frame: ShelfFrame,
+    pub saving: bool,
+    pub saving_any: bool,
+    pub saving_images: bool,
+    pub mask_sensitive: bool,
+    pub page: Option<ItemPage>,
 }
 
 pub trait UiPort: Send + Sync {
@@ -66,6 +89,10 @@ pub trait UiPort: Send + Sync {
     fn close_editor(&self, id: EditorId) -> Result<(), UiError>;
     fn open_pin(&self, entry: &PinEntry) -> Result<(), UiError>;
     fn close_pin(&self, id: PinId) -> Result<(), UiError>;
+    fn show_shelf(&self, open: &ShelfOpen, monitor: &MonitorInfo) -> Result<(), UiError>;
+    fn reveal_shelf(&self) -> Result<(), UiError>;
+    fn frame_shelf(&self, frame: &ShelfFrame, monitor: &MonitorInfo) -> Result<(), UiError>;
+    fn hide_shelf(&self, generation: u64, animate: bool) -> Result<(), UiError>;
 }
 
 pub fn close_toast_window(ui: &dyn UiPort, id: ToastId) {

@@ -159,6 +159,10 @@ pub fn apply_pin_policy<R: Runtime>(w: &WebviewWindow<R>) -> Result<(), UiError>
     apply_policy(w, WinWindowKind::Pin)
 }
 
+pub fn apply_shelf_policy<R: Runtime>(w: &WebviewWindow<R>) -> Result<(), UiError> {
+    apply_policy(w, WinWindowKind::Shelf)
+}
+
 pub fn set_alpha<R: Runtime>(w: &WebviewWindow<R>, a: f64) -> Result<(), UiError> {
     let window = native(w)?;
     if !is_cloaked(a) {

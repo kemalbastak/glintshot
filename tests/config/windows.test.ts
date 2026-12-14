@@ -6,19 +6,25 @@ const sources = resolve(import.meta.dirname, '..', '..', 'src-tauri', 'src');
 const read = (file: string): string => readFileSync(resolve(sources, file), 'utf8');
 
 const [shell = ''] = read('window_manager.rs').split('#[cfg(test)]\nmod tests');
-const builders = shell
-  .split('WebviewWindowBuilder::new(')
-  .slice(1)
-  .map((rest) => rest.slice(0, rest.indexOf('.build()')));
-const pinFlags = [
-  ...(/pub struct PinWindowConfig \{([^}]*)\}/.exec(read('pin_windows.rs'))?.[1] ?? '').matchAll(
-    /pub (\w+): bool/g,
-  ),
-].map((match) => match[1] ?? '');
+const [shelfShell = ''] = read('shelf_window.rs').split('#[cfg(test)]');
+const buildersIn = (source: string): string[] =>
+  source
+    .split('WebviewWindowBuilder::new(')
+    .slice(1)
+    .map((rest) => rest.slice(0, rest.indexOf('.build()')));
+const builders = [...buildersIn(shell), ...buildersIn(shelfShell)];
+const flagsOf = (config: string, file: string): string[] =>
+  [
+    ...(new RegExp(`pub struct ${config} \\{([^}]*)\\}`).exec(read(file))?.[1] ?? '').matchAll(
+      /pub (\w+): bool/g,
+    ),
+  ].map((match) => match[1] ?? '');
+const pinFlags = flagsOf('PinWindowConfig', 'pin_windows.rs');
+const shelfFlags = flagsOf('ShelfWindowConfig', 'shelf_window.rs');
 
 describe('window builders', () => {
   it('keep every window out of captures', () => {
-    expect(builders).toHaveLength(5);
+    expect(builders).toHaveLength(6);
     for (const builder of builders) expect(builder).toContain('.content_protected(');
   });
 
@@ -40,8 +46,10 @@ describe('window builders', () => {
     ]);
   });
 
-  it('show, hide and focus overlays, cards and pins only through the platform module', () => {
-    expect(shell).not.toContain('window.hide()');
+  it('show, hide and focus overlays, cards, pins and the shelf only through the platform module', () => {
+    expect(shell + shelfShell).not.toContain('window.hide()');
+    expect(shelfShell).toContain('platform::hide_window(window, "hide_shelf")');
+    expect(shelfShell).toContain('platform::focus_window(window, "focus_shelf")');
     expect(shell).toContain('platform::hide_window(window, "hide_overlay")');
     expect(shell).toContain('platform::hide_window(&window, "hide_quick_card")');
     expect(shell).toContain('platform::focus_window(&window, "focus_overlay")');
@@ -55,6 +63,13 @@ describe('window builders', () => {
     expect(pin).toContain('.on_navigation(pin_guard)');
     expect(shell).toContain('pin_windows::on_window_event(&app, id, event)');
     expect(read('lib.rs')).toContain('pin_windows::on_menu(app, event.id())');
+  });
+
+  it('give the shelf all of its flags and its navigation guard', () => {
+    const shelf = builders.find((builder) => builder.includes('SHELF_URL')) ?? '';
+    expect(shelfFlags).toHaveLength(11);
+    for (const flag of shelfFlags) expect(shelf).toContain(`.${flag}(config.${flag})`);
+    expect(shelf).toContain('.on_navigation(shelf_guard)');
   });
 
   it('set the app menu only on the system that shows it outside of the windows', () => {
