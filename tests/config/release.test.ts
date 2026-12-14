@@ -509,6 +509,8 @@ describe('release.yml', () => {
       'the hash is compared before the first key',
       add('preflight', { if: dryRunOff, run: 'true', env: { A: '${{ secrets.A }}' } }),
     ],
+    ['the hash is compared before the first key', changeHashStep({ if: '${{ inputs.dry_run }}' })],
+    ['the hash is compared before the first key', changeHashStep({ 'continue-on-error': true })],
     [
       'no step with a key runs after a failure',
       add('sign-macos', { if: 'always()', run: 'true', env: { A: '${{ secrets.A }}' } }),
@@ -715,6 +717,16 @@ function jobIn(workflow: Workflow, name: string): Workflow['jobs'][string] {
 
 function add(job: string, step: Step): (workflow: Workflow) => void {
   return (workflow) => void jobIn(workflow, job).steps.push(step);
+}
+
+function changeHashStep(change: Partial<Step>): (workflow: Workflow) => void {
+  return (workflow) => {
+    const { steps } = jobIn(workflow, 'sign-windows');
+    const compare = steps.find((step) => step.env?.EXPECTED !== undefined);
+    if (compare === undefined) throw new Error('no step compares the hash');
+    Object.assign(compare, change);
+    steps.splice(steps.findIndex(hasKey) + 1, steps.length);
+  };
 }
 
 function runIn(job: string, run: string): (workflow: Workflow) => void {

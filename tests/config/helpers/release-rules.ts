@@ -35,6 +35,8 @@ export const hasKey = (step: Step): boolean =>
   strings(step).some(({ text }) => secret.test(text) && !presenceOnly.test(text));
 
 const comparesHash = (step: Step): boolean =>
+  step.if === undefined &&
+  step['continue-on-error'] !== true &&
   compileHash.test(step.env?.EXPECTED ?? '') &&
   /\$EXPECTED\b[^\n]*\| (?:shasum -a 256|sha256sum) --check --strict\b/.test(step.run ?? '');
 
