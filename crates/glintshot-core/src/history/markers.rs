@@ -30,6 +30,12 @@ pub(super) fn is_private(formats: &[ClipboardFormat], can_include: Option<&[u8]>
     }
 }
 
+pub(super) fn can_include_format(formats: &[ClipboardFormat]) -> Option<&ClipboardFormat> {
+    formats.iter().find(
+        |format| matches!(format, ClipboardFormat::Custom(name) if CAN_INCLUDE.eq_ignore_ascii_case(name)),
+    )
+}
+
 fn allows_history(value: &[u8]) -> bool {
     value
         .first_chunk::<4>()

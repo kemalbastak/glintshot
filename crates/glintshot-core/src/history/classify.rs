@@ -49,7 +49,7 @@ pub fn classify(snapshot: Snapshot, source: Option<&AppIdentity>) -> Option<Clas
         .filter(|text| !text.text.trim().is_empty())
         .map(|text| ClipText::limited(text.text, text.full_len));
     match (text, image) {
-        (text, Some(image)) if text.as_ref().is_none_or(|text| link::is_link(&text.text)) => {
+        (text, Some(image)) if image_wins(text.as_ref().map(|text| text.text.as_str())) => {
             Some(without_alternates(ClipboardKind::Image, Body::Image(image)))
         }
         (Some(text), _) => Some(classify_text(
@@ -60,6 +60,10 @@ pub fn classify(snapshot: Snapshot, source: Option<&AppIdentity>) -> Option<Clas
         )),
         (None, _) => None,
     }
+}
+
+pub(super) fn image_wins(text: Option<&str>) -> bool {
+    text.is_none_or(|text| text.trim().is_empty() || link::is_link(text))
 }
 
 fn without_alternates(kind: ClipboardKind, body: Body) -> Classified {

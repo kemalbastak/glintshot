@@ -7,6 +7,7 @@ pub const SPAN_OCR: &str = "ocr";
 pub const SPAN_CLIPBOARD_WRITE: &str = "clipboard_write";
 pub const SPAN_SAVE: &str = "save";
 pub const SPAN_EDITOR_OPEN: &str = "editor_open";
+pub const SPAN_CLIP_RECORD: &str = "clip_record";
 pub const SPAN_MAIN_THREAD: &str = "main_thread";
 pub const MAIN_THREAD_BUDGET_MS: u64 = 16;
 
@@ -34,6 +35,11 @@ pub fn record_export(export_ms: u32) {
 
 pub fn record_editor_open(editor_open_ms: u64) {
     let span = tracing::info_span!(SPAN_EDITOR_OPEN, editor_open_ms);
+    let _entered = span.enter();
+}
+
+pub fn record_clip(record_ms: u64) {
+    let span = tracing::info_span!(SPAN_CLIP_RECORD, record_ms);
     let _entered = span.enter();
 }
 

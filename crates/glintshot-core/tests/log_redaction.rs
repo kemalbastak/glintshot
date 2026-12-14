@@ -1,4 +1,7 @@
 mod common;
+#[cfg(all(unix, feature = "mock"))]
+#[path = "history_recorder/bed.rs"]
+mod history_bed;
 
 use glintshot_core::redact::Redacted;
 
@@ -771,4 +774,180 @@ fn sentinel_never_logged_by_drags() {
         "the sentinel leaked into the log:\n{}",
         trace.text
     );
+}
+
+#[cfg(all(unix, feature = "mock"))]
+#[test]
+fn sentinel_never_logged_by_history() {
+    use glintshot_core::clipboard::{
+        ClipboardBackend, ClipboardError, ClipboardFormat, ClipboardWrite, PrivacyMarkers,
+    };
+    use glintshot_core::errors::PlatformError;
+    use glintshot_core::image_ops::{PngSpeed, encode_png};
+    use glintshot_core::settings::ExcludedApp;
+    use glintshot_core::shots::{Shot, ShotId, ShotInit, ShotSource};
+    use glintshot_core::system::AppIdentity;
+
+    use history_bed::{Bed, EDITOR, NOW, Step, app};
+
+    const SENTINEL: &str = "SENTINEL-7f3a";
+    const VAULT: &str = "com.secret.vault";
+
+    let named = |id: &str| AppIdentity {
+        name: format!("{SENTINEL} app"),
+        ..app(id)
+    };
+    let source = named(EDITOR);
+    let words = |n: usize| {
+        (
+            ClipboardFormat::PlainText,
+            format!("{SENTINEL} words {n}").into_bytes(),
+        )
+    };
+    let link = format!("https://example.com/{SENTINEL}");
+    let html = format!("<a href=\"{link}\">{SENTINEL} title</a>").into_bytes();
+    let rtf = format!("{{\\rtf1 {SENTINEL}}}").into_bytes();
+    let files = format!("/Users/{SENTINEL}/{SENTINEL}.txt\n/tmp/{SENTINEL}").into_bytes();
+    let pixels = [83, 78, 84, 255].repeat(6);
+    let png = encode_png(&pixels, 3, 2, PngSpeed::Fast).unwrap();
+    let copies = vec![
+        vec![words(1)],
+        vec![
+            words(2),
+            (ClipboardFormat::Html, html.clone()),
+            (ClipboardFormat::Rtf, rtf),
+        ],
+        vec![
+            (ClipboardFormat::PlainText, link.into_bytes()),
+            (ClipboardFormat::Html, html),
+        ],
+        vec![(ClipboardFormat::FileUrls, files)],
+        vec![(ClipboardFormat::Png, png.clone())],
+    ];
+
+    let bed = Bed::watching();
+    let (printed, trace) = common::capture_trace(|| {
+        for entries in &copies {
+            bed.record_from(entries.clone(), &source);
+            bed.record_from(vec![words(0)], &source);
+            bed.record_from(entries.clone(), &source);
+        }
+        assert_eq!(bed.total(), copies.len() as u64 + 1);
+
+        let platform = ClipboardError::Platform(PlatformError::Os {
+            operation: "clipboard_read",
+            code: 5,
+        });
+        let failures = [
+            ClipboardError::Unavailable,
+            ClipboardError::Busy,
+            ClipboardError::Denied,
+            ClipboardError::TooLarge { len: 9 },
+            platform,
+        ];
+        for step in [Step::Formats, Step::Read, Step::Token] {
+            for error in &failures {
+                bed.probe.fail_at(Some((step, error.clone())));
+                bed.record_from(vec![words(3)], &source);
+            }
+        }
+        bed.probe.fail_at(None);
+        bed.events.fail_next(1);
+        bed.events.tick();
+        bed.copy(vec![words(4)], &source);
+        bed.events.tick();
+        bed.events.fail_next(2);
+        bed.drain();
+        bed.probe.panic_on_read(Some(SENTINEL));
+        bed.record_from(vec![words(5)], &source);
+        bed.probe.panic_on_read(None);
+
+        bed.set_clipboard(|clipboard| {
+            let listed = ExcludedApp::new(VAULT.to_owned(), format!("{SENTINEL} vault"));
+            clipboard.excluded_apps = vec![listed];
+        });
+        bed.record_from(vec![words(6)], &named(VAULT));
+        bed.set_front(&source);
+        let unknown = AppIdentity {
+            app_id: None,
+            ..source.clone()
+        };
+        bed.record_from(vec![words(7)], &unknown);
+        bed.set_front(&source);
+        bed.events.tick();
+        let own = format!("{SENTINEL} own");
+        bed.tracked
+            .write(&ClipboardWrite {
+                entries: vec![(ClipboardFormat::PlainText, own.as_bytes())],
+                markers: PrivacyMarkers::default(),
+            })
+            .unwrap();
+        bed.set_front(&source);
+        bed.events.tick();
+        bed.drain();
+        bed.set_clipboard(|clipboard| clipboard.types.text = false);
+        bed.record_from(vec![words(8)], &source);
+
+        bed.service.record_shot(&Shot::new(ShotInit {
+            id: ShotId(1),
+            width: 3,
+            height: 2,
+            monitor: None,
+            created_unix_ms: NOW,
+            source_app: Some(source.clone()),
+            source: ShotSource::Area,
+            scale: 1.0,
+            place: None,
+            rgba: [84, 78, 83, 255].repeat(6),
+            png,
+        }));
+        bed.db()
+            .execute_batch(&format!(
+                "CREATE TRIGGER refuse BEFORE INSERT ON items
+                 BEGIN SELECT RAISE(ABORT, '{SENTINEL}'); END;"
+            ))
+            .unwrap();
+        bed.set_clipboard(|clipboard| clipboard.types.text = true);
+        bed.record_from(vec![words(9)], &source);
+
+        let id = bed.rows()[0].id;
+        bed.store.delete(id).unwrap();
+        bed.service.removed();
+        bed.drain();
+        bed.service.cleanup();
+        bed.drain();
+        let cleared = bed.store.clear(false);
+        bed.service.stop();
+        format!(
+            "{cleared:?} {:?} {:?} {:?}",
+            bed.sink.states(),
+            bed.ui.calls(),
+            bed.service
+        )
+    });
+
+    for code in [
+        "history_recorded",
+        "history_copy_skipped",
+        "history_read_failed",
+        "history_tick_failed",
+        "history_sample_failed",
+        "history_pass_panicked",
+        "history_record_failed",
+        "history_cleaned",
+        "history_scrubbed",
+    ] {
+        assert!(trace.text.contains(code), "{code}: {}", trace.text);
+    }
+    let spans: Vec<String> = trace.spans.iter().map(|span| format!("{span:?}")).collect();
+    for (place, text) in [
+        ("log", &trace.text),
+        ("spans", &spans.concat()),
+        ("errors", &printed),
+    ] {
+        assert!(
+            !text.contains(SENTINEL),
+            "the sentinel leaked into the {place}:\n{text}"
+        );
+    }
 }

@@ -6,6 +6,10 @@ pub mod limits;
 mod managers;
 mod markers;
 mod mask;
+mod own_writes;
+mod recorder;
+mod service;
+mod watch;
 
 pub use classify::{Classified, allowed, classify};
 pub use content::{
@@ -15,6 +19,9 @@ pub use filter::{FilterInput, Skip, Sources, filter};
 pub use fold::{fold, match_query};
 pub use limits::plan_image_room;
 pub use mask::{Shown, shown};
+pub use own_writes::TrackedClipboard;
+pub use service::{HistoryDeps, HistoryService, HistorySink, HistoryState, ShotHistory, Wake};
+pub use watch::{CAP_MS, QUIET_MS, Settle, SettleStep, SourceTrail};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ItemId(pub i64);

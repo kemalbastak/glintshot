@@ -172,6 +172,14 @@ impl SettingsStore {
         })
     }
 
+    #[cfg(any(test, feature = "mock"))]
+    pub fn set_clipboard(&self, clipboard: super::ClipboardSettings) {
+        self.current
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clipboard = clipboard;
+    }
+
     fn update(
         &self,
         change: impl FnOnce(&mut Settings) -> Result<(), SettingsError>,
