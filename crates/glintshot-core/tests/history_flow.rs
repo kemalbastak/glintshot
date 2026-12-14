@@ -131,6 +131,29 @@ fn no_key_is_pressed_unless_the_remembered_app_is_in_front() {
 }
 
 #[test]
+fn no_key_is_pressed_when_the_permission_or_the_app_in_front_is_unknown() {
+    let unknown = PlatformError::Unavailable { operation: "probe" };
+    let no_permission: fn(&Flow, PlatformError) =
+        |flow, error| flow.permissions.set_accessibility(Err(error));
+    let no_app_in_front: fn(&Flow, PlatformError) =
+        |flow, error| flow.comes_to_the_front(Err(error));
+    for (case, arrange) in [
+        ("permission", no_permission),
+        ("app in front", no_app_in_front),
+    ] {
+        let flow = Flow::new();
+        let id = flow.record(text("alpha"));
+        arrange(&flow, unknown);
+        let failed = Ok(PasteOutcome::CopiedOnly(CopyOnlyCause::Failed));
+        assert_eq!(flow.open_and_paste(id), failed, "{case}");
+        assert_eq!(flow.injector.pastes(), [], "{case}");
+        assert_eq!(flow.plain_text().as_deref(), Some(&b"alpha"[..]), "{case}");
+        assert_eq!(flow.told(), [(CopiedPressPaste, mac_key(), None)], "{case}");
+        assert_eq!(flow.front.reactivated(), [TARGET], "{case}");
+    }
+}
+
+#[test]
 fn every_failure_leaves_the_item_on_the_clipboard_or_the_shelf_open() {
     for twin in error_twins() {
         let flow = Flow::new();
