@@ -147,5 +147,97 @@
   {
     "op": "setAutoDownload",
     "value": true
+  },
+  {
+    "op": "setClipboardEnabled",
+    "value": false
+  },
+  {
+    "op": "setRetentionDays",
+    "value": 7
+  },
+  {
+    "op": "setRetentionDays",
+    "value": null
+  },
+  {
+    "op": "setShelfPosition",
+    "value": "bottom"
+  },
+  {
+    "op": "setShelfPosition",
+    "value": "top"
+  },
+  {
+    "op": "setShelfPosition",
+    "value": "left"
+  },
+  {
+    "op": "setShelfPosition",
+    "value": "right"
+  },
+  {
+    "op": "setShelfHeight",
+    "value": 300
+  },
+  {
+    "op": "setShelfWidth",
+    "value": 380
+  },
+  {
+    "op": "setClipboardType",
+    "value": {
+      "kind": "text",
+      "on": false
+    }
+  },
+  {
+    "op": "setClipboardType",
+    "value": {
+      "kind": "image",
+      "on": false
+    }
+  },
+  {
+    "op": "setClipboardType",
+    "value": {
+      "kind": "link",
+      "on": true
+    }
+  },
+  {
+    "op": "setClipboardType",
+    "value": {
+      "kind": "file",
+      "on": true
+    }
+  },
+  {
+    "op": "setClipboardType",
+    "value": {
+      "kind": "color",
+      "on": false
+    }
+  },
+  {
+    "op": "setMaskSensitive",
+    "value": false
+  },
+  {
+    "op": "setSkipPasswordManagers",
+    "value": false
+  },
+  {
+    "op": "addExcludedApp",
+    "value": {
+      "id": "com.example.notes",
+      "name": "Notes"
+    }
+  },
+  {
+    "op": "removeExcludedApp",
+    "value": {
+      "id": "com.example.notes"
+    }
   }
 ]

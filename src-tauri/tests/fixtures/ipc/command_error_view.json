@@ -135,6 +135,11 @@
     "params": {}
   },
   {
+    "code": "history-failed",
+    "messageKey": "error.history-failed",
+    "params": {}
+  },
+  {
     "code": "internal",
     "messageKey": "error.internal",
     "params": {}

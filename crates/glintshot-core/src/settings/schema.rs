@@ -287,6 +287,27 @@ pub struct ClipboardTypes {
     pub color: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClipboardTypeKey {
+    Text,
+    Image,
+    Link,
+    File,
+    Color,
+}
+
+impl ClipboardTypes {
+    pub(super) fn set(&mut self, kind: ClipboardTypeKey, on: bool) {
+        *match kind {
+            ClipboardTypeKey::Text => &mut self.text,
+            ClipboardTypeKey::Image => &mut self.image,
+            ClipboardTypeKey::Link => &mut self.link,
+            ClipboardTypeKey::File => &mut self.file,
+            ClipboardTypeKey::Color => &mut self.color,
+        } = on;
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct ExcludedApp {
     pub id: String,
@@ -420,6 +441,7 @@ named_enum!(StrokeWidth { Thin => "thin", Medium => "medium", Thick => "thick" }
 named_enum!(ArrowStyle { Straight => "straight", Curved => "curved", Double => "double" });
 named_enum!(MosaicMode { Pixelate => "pixelate", Blur => "blur", Solid => "solid" });
 named_enum!(ShelfPosition { Bottom => "bottom", Top => "top", Left => "left", Right => "right" });
+named_enum!(ClipboardTypeKey { Text => "text", Image => "image", Link => "link", File => "file", Color => "color" });
 
 pub(crate) fn format_from_name(name: &str) -> Option<ImageFormat> {
     [ImageFormat::Png, ImageFormat::Jpg, ImageFormat::Webp]

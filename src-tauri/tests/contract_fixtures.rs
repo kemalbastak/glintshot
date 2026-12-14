@@ -2,13 +2,13 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use glintshot_app::dto::{
-    AppInfoView, CaptureBeginEvent, CaptureEndEvent, CaptureReadingEvent, CardStatus,
-    EditorExportActionView, EditorExportMetaView, EditorExportView, EditorSaveRequestedEvent,
-    EditorSavedEvent, EditorView, FinishActionView, FinishMetaView, FinishOutcomeView,
-    FinishSourceView, FrameMetaView, HistoryStateView, MonitorView, PermissionView, PinView,
-    PinZoomView, PixelRectView, QuickCardHideEvent, QuickCardView, SelectionClaimedEvent,
-    SettingsPatchView, SettingsView, ShelfFrameView, ShelfHideEvent, ShelfShowEvent,
-    ShortcutPressedEvent, ShowTabEvent, ToastHideEvent, ToastResultView, ToastView,
+    AppInfoView, AppRefView, CaptureBeginEvent, CaptureEndEvent, CaptureReadingEvent, CardStatus,
+    ClipboardOverview, EditorExportActionView, EditorExportMetaView, EditorExportView,
+    EditorSaveRequestedEvent, EditorSavedEvent, EditorView, FinishActionView, FinishMetaView,
+    FinishOutcomeView, FinishSourceView, FrameMetaView, HistoryStateView, MonitorView,
+    PermissionView, PinView, PinZoomView, PixelRectView, QuickCardHideEvent, QuickCardView,
+    SelectionClaimedEvent, SettingsPatchView, SettingsView, ShelfFrameView, ShelfHideEvent,
+    ShelfShowEvent, ShortcutPressedEvent, ShowTabEvent, ToastHideEvent, ToastResultView, ToastView,
     ToolDefaultsView, ToolStateView, UpdaterView, capture_intent_name, close_reason_name,
     overlay_mode_name, windows_on,
 };
@@ -32,14 +32,14 @@ use glintshot_core::image_ops::ImageFormat;
 use glintshot_core::ocr::ReadOutcome;
 use glintshot_core::sensitive::SensitiveKind;
 use glintshot_core::settings::{
-    ArrowStyle, LanguagePref, MosaicMode, Platform, Settings, SettingsPatch, ShelfPosition,
-    Shortcuts, StrokeWidth, Updates, encode,
+    ArrowStyle, ClipboardTypeKey, LanguagePref, MosaicMode, Platform, Settings, SettingsPatch,
+    ShelfPosition, Shortcuts, StrokeWidth, Updates, encode,
 };
 use glintshot_core::shortcut::rules::{ALL_TOOL_KEYS, ToolKey};
 use glintshot_core::shortcut::{ALL_SHORTCUTS, ShortcutId};
 use glintshot_core::shots::ShotId;
 use glintshot_core::store::{Counts, ItemPage, ItemRow};
-use glintshot_core::system::{AutostartError, PermissionState};
+use glintshot_core::system::{AppRef, AutostartError, PermissionState};
 use glintshot_core::tray_model::SettingsTab;
 use glintshot_core::ui_port::{ShelfFrame, ShelfOpen, ToastAction, ToastId, ToastSpec};
 use glintshot_core::updater::{
@@ -48,7 +48,7 @@ use glintshot_core::updater::{
 use serde::Serialize;
 use serde_json::{Value, json};
 
-const TS_ERROR_CODES: [&str; 28] = [
+const TS_ERROR_CODES: [&str; 29] = [
     "invalid-input",
     "not-found",
     "capture-inactive",
@@ -76,6 +76,7 @@ const TS_ERROR_CODES: [&str; 28] = [
     "tool-key-duplicate",
     "updater-busy",
     "updater-unconfigured",
+    "history-failed",
     "internal",
 ];
 
@@ -781,7 +782,25 @@ fn fixtures() -> BTreeMap<&'static str, Value> {
                 {"op": "setCloseAfterSave", "value": false},
                 {"op": "setSaveRetina2x", "value": false},
                 {"op": "setAutoCheck", "value": false},
-                {"op": "setAutoDownload", "value": true}
+                {"op": "setAutoDownload", "value": true},
+                {"op": "setClipboardEnabled", "value": false},
+                {"op": "setRetentionDays", "value": 7},
+                {"op": "setRetentionDays", "value": null},
+                {"op": "setShelfPosition", "value": "bottom"},
+                {"op": "setShelfPosition", "value": "top"},
+                {"op": "setShelfPosition", "value": "left"},
+                {"op": "setShelfPosition", "value": "right"},
+                {"op": "setShelfHeight", "value": 300},
+                {"op": "setShelfWidth", "value": 380},
+                {"op": "setClipboardType", "value": {"kind": "text", "on": false}},
+                {"op": "setClipboardType", "value": {"kind": "image", "on": false}},
+                {"op": "setClipboardType", "value": {"kind": "link", "on": true}},
+                {"op": "setClipboardType", "value": {"kind": "file", "on": true}},
+                {"op": "setClipboardType", "value": {"kind": "color", "on": false}},
+                {"op": "setMaskSensitive", "value": false},
+                {"op": "setSkipPasswordManagers", "value": false},
+                {"op": "addExcludedApp", "value": {"id": "com.example.notes", "name": "Notes"}},
+                {"op": "removeExcludedApp", "value": {"id": "com.example.notes"}}
             ]),
         ),
         (
@@ -814,6 +833,30 @@ fn fixtures() -> BTreeMap<&'static str, Value> {
                 },
                 read_denied: false,
             })]),
+        ),
+        (
+            "clipboard_overview",
+            samples(&[ClipboardOverview::new(
+                &HistoryState {
+                    counts: Counts {
+                        total: 1_240,
+                        pinned: 12,
+                        old_copy: true,
+                    },
+                    read_denied: true,
+                },
+                Some(&monitor(1, 0.0, 1440.0, 900.0, 2.0)),
+            )]),
+        ),
+        (
+            "running_apps",
+            samples(&[
+                vec![AppRefView::from(AppRef {
+                    id: "com.example.notes".to_owned(),
+                    name: "Notes".to_owned(),
+                })],
+                Vec::new(),
+            ]),
         ),
         ("shelf_show", samples(&shelf_shows())),
         (
@@ -1004,6 +1047,10 @@ fn editor_export_meta_view_is_the_core_export_header() {
     }
 }
 
+fn clipboard_type(kind: ClipboardTypeKey, on: bool) -> SettingsPatch {
+    SettingsPatch::SetClipboardType { kind, on }
+}
+
 #[test]
 fn settings_patch_fixture_parses_into_core_patches() {
     use SettingsPatch::*;
@@ -1042,6 +1089,29 @@ fn settings_patch_fixture_parses_into_core_patches() {
         SetSaveRetina2x(false),
         SetAutoCheck(false),
         SetAutoDownload(true),
+        SetClipboardEnabled(false),
+        SetRetentionDays(Some(7)),
+        SetRetentionDays(None),
+        SetShelfPosition(ShelfPosition::Bottom),
+        SetShelfPosition(ShelfPosition::Top),
+        SetShelfPosition(ShelfPosition::Left),
+        SetShelfPosition(ShelfPosition::Right),
+        SetShelfHeight(300),
+        SetShelfWidth(380),
+        clipboard_type(ClipboardTypeKey::Text, false),
+        clipboard_type(ClipboardTypeKey::Image, false),
+        clipboard_type(ClipboardTypeKey::Link, true),
+        clipboard_type(ClipboardTypeKey::File, true),
+        clipboard_type(ClipboardTypeKey::Color, false),
+        SetMaskSensitive(false),
+        SetSkipPasswordManagers(false),
+        AddExcludedApp {
+            id: "com.example.notes".to_owned(),
+            name: "Notes".to_owned(),
+        },
+        RemoveExcludedApp {
+            id: "com.example.notes".to_owned(),
+        },
     ];
     let patches = fixtures().remove("settings_patch_view").unwrap();
     let parsed: Vec<SettingsPatch> = patches

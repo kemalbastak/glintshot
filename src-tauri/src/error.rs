@@ -10,6 +10,7 @@ use glintshot_core::fs_port::FsError;
 use glintshot_core::post_capture::PostCaptureError;
 use glintshot_core::save::SaveError;
 use glintshot_core::settings::SettingsError;
+use glintshot_core::store::HistoryError;
 use glintshot_core::system::AutostartError;
 use glintshot_core::ui_port::UiError;
 use glintshot_core::updater::RequestRefused;
@@ -19,6 +20,7 @@ use crate::hotkeys::ShortcutPatchError;
 
 pub const LAUNCH_ERROR_KEY: &str = "settings.general.launchError";
 pub const FOLDER_INVALID_KEY: &str = "settings.general.folderInvalid";
+pub const NOT_AN_APP_KEY: &str = "settings.clipboard.notAnApp";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -50,11 +52,12 @@ pub enum ErrorCode {
     ToolKeyDuplicate,
     UpdaterBusy,
     UpdaterUnconfigured,
+    HistoryFailed,
     Internal,
 }
 
 impl ErrorCode {
-    pub const ALL: [ErrorCode; 28] = [
+    pub const ALL: [ErrorCode; 29] = [
         Self::InvalidInput,
         Self::NotFound,
         Self::CaptureInactive,
@@ -82,6 +85,7 @@ impl ErrorCode {
         Self::ToolKeyDuplicate,
         Self::UpdaterBusy,
         Self::UpdaterUnconfigured,
+        Self::HistoryFailed,
         Self::Internal,
     ];
 
@@ -114,6 +118,7 @@ impl ErrorCode {
             Self::ToolKeyDuplicate => "error.tool-key-duplicate",
             Self::UpdaterBusy => "error.updater-busy",
             Self::UpdaterUnconfigured => "error.updater-unconfigured",
+            Self::HistoryFailed => "error.history-failed",
             Self::Internal => "error.internal",
         }
     }
@@ -197,6 +202,7 @@ impl From<SettingsError> for CommandError {
             SettingsError::ShortcutReserved => {
                 Self::with_key(ErrorCode::ShortcutReserved, "shortcuts.warning.reserved")
             }
+            SettingsError::ExcludedAppsFull => Self::new(ErrorCode::LimitReached),
             SettingsError::ToolKeyInvalid => {
                 Self::with_key(ErrorCode::ToolKeyInvalid, "shortcuts.error.toolKey")
             }
@@ -259,6 +265,16 @@ impl From<FsError> for CommandError {
     fn from(error: FsError) -> Self {
         tracing::warn!(code = "save_folder_invalid", error = %error);
         Self::with_key(ErrorCode::SaveFolderInvalid, FOLDER_INVALID_KEY)
+    }
+}
+
+impl From<HistoryError> for CommandError {
+    fn from(error: HistoryError) -> Self {
+        if error == HistoryError::NotFound {
+            return Self::not_found();
+        }
+        tracing::warn!(code = "history_failed", error = %error);
+        Self::new(ErrorCode::HistoryFailed)
     }
 }
 
@@ -387,6 +403,27 @@ mod tests {
             CommandError::from(PostCaptureError::Ui(UiError::Tauri { operation: "x" })).code,
             ErrorCode::Internal
         );
+    }
+
+    #[test]
+    fn only_a_missing_item_is_told_apart_from_a_failed_history() {
+        assert_eq!(
+            CommandError::from(HistoryError::NotFound),
+            CommandError::new(ErrorCode::NotFound)
+        );
+        for error in [
+            HistoryError::Open,
+            HistoryError::Newer,
+            HistoryError::Corrupt,
+            HistoryError::Full,
+            HistoryError::Fs(FsError::PermissionDenied),
+            HistoryError::Db { code: 5 },
+        ] {
+            assert_eq!(
+                CommandError::from(error),
+                CommandError::with_key(ErrorCode::HistoryFailed, "error.history-failed")
+            );
+        }
     }
 
     #[test]

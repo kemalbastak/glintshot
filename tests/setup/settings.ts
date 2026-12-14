@@ -3,17 +3,19 @@ import type { SettingsJsonV1, SettingsView } from '../../src/ipc/types';
 type General = SettingsJsonV1['general'];
 type Shortcuts = SettingsJsonV1['shortcuts'];
 type Editor = SettingsJsonV1['editor'];
+type Clipboard = SettingsJsonV1['clipboard'];
 type Updates = SettingsJsonV1['updates'];
 interface Changes {
   general?: Partial<General>;
   shortcuts?: Partial<Shortcuts>;
   editor?: Partial<Editor>;
+  clipboard?: Partial<Clipboard>;
   updates?: Partial<Updates>;
 }
 
 const unbound = { mac: null, win: null };
 
-function settingsJson({ general, shortcuts, editor, updates }: Changes): SettingsJsonV1 {
+function settingsJson({ general, shortcuts, editor, clipboard, updates }: Changes): SettingsJsonV1 {
   return {
     version: 1,
     general: {
@@ -72,6 +74,7 @@ function settingsJson({ general, shortcuts, editor, updates }: Changes): Setting
       maskSensitive: true,
       skipPasswordManagers: true,
       excludedApps: [],
+      ...clipboard,
     },
     updates: { autoCheck: true, autoDownload: true, ...updates },
   };
@@ -80,9 +83,9 @@ function settingsJson({ general, shortcuts, editor, updates }: Changes): Setting
 export function settingsView(
   over: Partial<Omit<SettingsView, 'settings'>> & Changes = {},
 ): SettingsView {
-  const { general, shortcuts, editor, updates, ...view } = over;
+  const { general, shortcuts, editor, clipboard, updates, ...view } = over;
   return {
-    settings: settingsJson({ general, shortcuts, editor, updates }),
+    settings: settingsJson({ general, shortcuts, editor, clipboard, updates }),
     resolvedLocale: 'en',
     systemLanguageName: 'English',
     saveFolderParent: '~/Pictures/',

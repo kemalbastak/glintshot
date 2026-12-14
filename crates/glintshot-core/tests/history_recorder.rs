@@ -24,6 +24,7 @@ use glintshot_core::image_ops::{PngSpeed, encode_png, encode_tiff};
 use glintshot_core::settings::ExcludedApp;
 use glintshot_core::shots::{Shot, ShotId, ShotInit, ShotSource};
 use glintshot_core::spans::SPAN_CLIP_RECORD;
+use glintshot_core::store::HistoryError;
 use glintshot_core::system::AppIdentity;
 use rusqlite::params;
 
@@ -875,6 +876,49 @@ fn rows_removed_without_a_notice_are_scrubbed_by_cleanup_and_stop() {
     assert!(bed.wal_len() > 0);
     bed.service.stop();
     assert_eq!(bed.wal_len(), 0);
+}
+
+#[test]
+fn clearing_tells_the_counts_that_are_left() {
+    let bed = Bed::watching();
+    bed.record(text("pinned"));
+    bed.store.set_pinned(bed.rows()[0].id, true).unwrap();
+    bed.record(text("not pinned"));
+    bed.record(picture(10));
+    assert_eq!(bed.files(), (1, 1));
+
+    for (keep_pinned, left) in [(true, 1), (false, 0)] {
+        let told = bed.sink.states().len();
+        let state = bed.service.clear(keep_pinned).unwrap();
+        assert_eq!((state.counts.total, state.counts.pinned), (left, left));
+        assert_eq!(bed.sink.states()[told..], [state], "{keep_pinned}");
+        assert_eq!((bed.total(), bed.files()), (left, (0, 0)));
+    }
+}
+
+#[test]
+fn a_file_that_stays_fails_the_clear_and_the_rows_that_are_gone_are_told() {
+    let is_locked = Arc::new(AtomicBool::new(true));
+    let locked = Arc::clone(&is_locked);
+    let bed = Bed::with(Setup {
+        fs: TestFs::gated(move |op, path| {
+            let is_image = path.extension().is_some_and(|end| end == "png");
+            if op == "remove_file" && is_image && locked.load(Ordering::SeqCst) {
+                return Err(FsError::PermissionDenied);
+            }
+            Ok(())
+        }),
+        ..Setup::default()
+    });
+    bed.watch();
+    bed.record(picture(10));
+    let refused = Err(HistoryError::Fs(FsError::PermissionDenied));
+    assert_eq!(bed.service.clear(false), refused);
+    let told = bed.sink.states().last().copied().unwrap();
+    assert_eq!(told.counts.total, 0);
+    is_locked.store(false, Ordering::SeqCst);
+    assert_eq!(bed.service.clear(false), Ok(told));
+    assert_eq!(bed.files(), (0, 0));
 }
 
 #[test]

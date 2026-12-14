@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-clipboard-overview"
+description = "Enables the clipboard_overview command without any pre-configured scope."
+commands.allow = ["clipboard_overview"]
+
+[[permission]]
+identifier = "deny-clipboard-overview"
+description = "Denies the clipboard_overview command without any pre-configured scope."
+commands.deny = ["clipboard_overview"]

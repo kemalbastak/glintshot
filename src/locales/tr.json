@@ -201,6 +201,7 @@
   "settings.editor.rememberTool": "Son kullanılan aracı ve rengi hatırla",
   "settings.editor.closeAfterSave": "Kaydettikten sonra düzenleyiciyi kapat",
   "settings.editor.retina2x": "Retina ekranlarda 2x çözünürlükle kaydet",
+  "settings.clipboard.notAnApp": "Bu dosya bir uygulama değil.",
 
   "about.logo": "Glintshot logosu",
   "about.version": "Sürüm {version}",
@@ -325,6 +326,7 @@
   "error.tool-key-duplicate": "Bu tuşu başka bir araç kullanıyor.",
   "error.updater-busy": "Glintshot, bir yakalama veya güncelleme sürerken bunu yapamaz.",
   "error.updater-unconfigured": "Bu sürümde güncelleme kullanılamıyor.",
+  "error.history-failed": "Pano geçmişi yüklenemedi.",
   "error.internal": "Bir şeyler ters gitti.",
   "error.generic": "Bir şeyler ters gitti. Lütfen tekrar deneyin."
 }

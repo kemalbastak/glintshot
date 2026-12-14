@@ -1,34 +1,16 @@
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 
 use glintshot_core::fs_port::FsPort;
 use glintshot_core::image_probe::{MAX_IMAGE_FILE_BYTES, probe_image};
 use tauri::ipc::Response;
 use tauri::{Manager, Runtime, WebviewWindow};
 
+use super::dialog::OpenDialog;
 use super::{CommandResult, WindowKind, app_state, blocking, caller, shell};
-use crate::app_state::AppFlags;
 use crate::error::{CommandError, ErrorCode};
 
 type Wanted = Arc<dyn Fn() -> bool + Send + Sync>;
-
-struct ImageDialog(Arc<AppFlags>);
-
-impl ImageDialog {
-    fn open(flags: &Arc<AppFlags>) -> CommandResult<Self> {
-        if flags.image_dialog_open.swap(true, Ordering::SeqCst) {
-            return Err(CommandError::invalid_input());
-        }
-        Ok(Self(Arc::clone(flags)))
-    }
-}
-
-impl Drop for ImageDialog {
-    fn drop(&mut self) {
-        self.0.image_dialog_open.store(false, Ordering::SeqCst);
-    }
-}
 
 fn refused(error: &dyn std::fmt::Display) -> CommandError {
     tracing::warn!(code = "image_refused", error = %error);
@@ -71,7 +53,7 @@ pub async fn insert_image_pick<R: Runtime>(window: WebviewWindow<R>) -> CommandR
         }
         _ => return Err(CommandError::invalid_input()),
     };
-    let dialog = ImageDialog::open(&state.flags)?;
+    let dialog = OpenDialog::claim(&state.flags, |flags| &flags.image_dialog_open)?;
     let shell = shell(app)?;
     let fs = Arc::clone(&state.platform.fs);
     let owner = window.label().to_owned();

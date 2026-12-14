@@ -189,17 +189,20 @@ fn window_rect(
     }
 }
 
+pub(crate) fn window_frame<R: Runtime>(
+    window: &WebviewWindow<R>,
+    space: DesktopSpace,
+) -> tauri::Result<DesktopRect> {
+    let (at, size) = (window.outer_position()?, window.outer_size()?);
+    Ok(window_rect(at, size, window.scale_factor()?, space))
+}
+
 fn on_moved<R: Runtime>(app: &AppHandle<R>, id: PinId) {
     let (Some(state), Some(window)) = (managed_state(app), app.get_webview_window(&pin_label(id)))
     else {
         return;
     };
-    let space = state.pins.space();
-    let frame = || -> tauri::Result<DesktopRect> {
-        let (at, size) = (window.outer_position()?, window.outer_size()?);
-        Ok(window_rect(at, size, window.scale_factor()?, space))
-    };
-    match frame() {
+    match window_frame(&window, state.pins.space()) {
         Ok(frame) => state.pins.moved(id, frame, &state.driver.layout()),
         Err(error) => {
             tracing::warn!(code = "pin_position_failed", pin = id.0, error = %error);

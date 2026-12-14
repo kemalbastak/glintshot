@@ -43,6 +43,7 @@ export type ErrorCode =
   | 'tool-key-duplicate'
   | 'updater-busy'
   | 'updater-unconfigured'
+  | 'history-failed'
   | 'internal';
 export interface CommandErrorView {
   code: ErrorCode;
@@ -270,7 +271,22 @@ export type SettingsPatchView =
   | { op: 'setCloseAfterSave'; value: boolean }
   | { op: 'setSaveRetina2x'; value: boolean }
   | { op: 'setAutoCheck'; value: boolean }
-  | { op: 'setAutoDownload'; value: boolean };
+  | { op: 'setAutoDownload'; value: boolean }
+  | { op: 'setClipboardEnabled'; value: boolean }
+  | { op: 'setRetentionDays'; value: number | null }
+  | { op: 'setShelfPosition'; value: ShelfPosition }
+  | { op: 'setShelfHeight'; value: number }
+  | { op: 'setShelfWidth'; value: number }
+  | { op: 'setClipboardType'; value: { kind: ClipboardTypeKey; on: boolean } }
+  | { op: 'setMaskSensitive'; value: boolean }
+  | { op: 'setSkipPasswordManagers'; value: boolean }
+  | { op: 'addExcludedApp'; value: AppRefView }
+  | { op: 'removeExcludedApp'; value: { id: string } };
+export type ClipboardTypeKey = 'text' | 'image' | 'link' | 'file' | 'color';
+export interface AppRefView {
+  id: string;
+  name: string;
+}
 export type FontSizePt = 14 | 18 | 24 | 32;
 export type SettingsTab = 'general' | 'shortcuts' | 'editor' | 'about';
 export interface SettingsShowTabEvent {
@@ -350,10 +366,6 @@ export type ToolShortcutName =
 export type ArrowStyle = 'straight' | 'curved' | 'double';
 export type MosaicMode = 'pixelate' | 'blur' | 'solid';
 export type ShelfPosition = 'bottom' | 'top' | 'left' | 'right';
-export interface ExcludedAppJson {
-  id: string;
-  name: string;
-}
 export interface SettingsJsonV1 {
   version: number;
   general: {
@@ -377,11 +389,11 @@ export interface SettingsJsonV1 {
     enabled: boolean;
     retentionDays: number | null;
     shelf: { position: ShelfPosition; horizontalHeight: number; verticalWidth: number };
-    types: { text: boolean; image: boolean; link: boolean; file: boolean; color: boolean };
+    types: Record<ClipboardTypeKey, boolean>;
     ocrImages: boolean;
     maskSensitive: boolean;
     skipPasswordManagers: boolean;
-    excludedApps: ExcludedAppJson[];
+    excludedApps: AppRefView[];
   };
   updates: { autoCheck: boolean; autoDownload: boolean };
 }
@@ -391,6 +403,14 @@ export interface HistoryStateView {
   pinned: number;
   oldCopy: boolean;
   readDenied: boolean;
+}
+export interface RangeView {
+  min: number;
+  max: number;
+}
+export interface ClipboardOverview extends HistoryStateView {
+  horizontal: RangeView;
+  vertical: RangeView;
 }
 
 export type ShelfItemKind =
@@ -491,6 +511,11 @@ export interface CommandSpec {
   updater_check: { args: NoArgs; result: UpdaterView };
   updater_download: { args: NoArgs; result: UpdaterView };
   updater_install: { args: NoArgs; result: null };
+  clipboard_overview: { args: NoArgs; result: ClipboardOverview };
+  clipboard_clear: { args: { keepPinned: boolean }; result: ClipboardOverview };
+  running_apps: { args: NoArgs; result: AppRefView[] };
+  pick_excluded_app: { args: NoArgs; result: SettingsView };
+  open_pasteboard_settings: { args: NoArgs; result: null };
 }
 export type CommandName = keyof CommandSpec;
 export type CommandArgs = { [K in CommandName]: CommandSpec[K]['args'] };

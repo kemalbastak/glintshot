@@ -14,12 +14,12 @@ pub(crate) use decode::{Obj, Reader, color, named, number};
 pub use encode::encode;
 pub use migrate::migrate;
 pub(crate) use migrate::migrate_with;
-pub use patch::{FONT_SIZES_PT, SHELF_HEIGHT, SHELF_WIDTH, SettingsPatch};
+pub use patch::{FONT_SIZES_PT, SHELF_HEIGHT, SHELF_WIDTH, SettingsPatch, offered_app};
 pub(crate) use schema::named_enum;
 pub use schema::{
-    AfterCapture, ArrowStyle, ClipboardSettings, ClipboardTypes, Editor, ExcludedApp, Extras,
-    General, HexColor, LanguagePref, MosaicMode, SaveSettings, Settings, ShelfPosition,
-    ShortcutPair, Shortcuts, StrokeWidth, ToolKeys, Updates,
+    AfterCapture, ArrowStyle, ClipboardSettings, ClipboardTypeKey, ClipboardTypes, Editor,
+    ExcludedApp, Extras, General, HexColor, LanguagePref, MosaicMode, SaveSettings, Settings,
+    ShelfPosition, ShortcutPair, Shortcuts, StrokeWidth, ToolKeys, Updates,
 };
 pub use store::SettingsStore;
 pub(crate) use store::{DefaultsCause, RawFile, read_raw, write_defaults};
@@ -55,6 +55,8 @@ pub enum SettingsError {
     ToolKeyInvalid,
     #[error("tool key is already used by {}", .0.as_str())]
     ToolKeyDuplicate(ToolKey),
+    #[error("the list of excluded apps is full")]
+    ExcludedAppsFull,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

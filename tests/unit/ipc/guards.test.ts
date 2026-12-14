@@ -245,6 +245,15 @@ const pinView = {
   title: 'Pinned screenshot',
 };
 
+const clipboardOverview = {
+  total: 3,
+  pinned: 1,
+  oldCopy: false,
+  readDenied: false,
+  horizontal: { min: 220, max: 540 },
+  vertical: { min: 300, max: 720 },
+};
+
 const validResults: Record<CommandName, unknown> = {
   overlay_ready: null,
   overlay_painted: null,
@@ -294,6 +303,11 @@ const validResults: Record<CommandName, unknown> = {
   updater_check: updaterView,
   updater_download: updaterView,
   updater_install: null,
+  clipboard_overview: clipboardOverview,
+  clipboard_clear: clipboardOverview,
+  running_apps: [{ id: 'com.example', name: 'Example' }],
+  pick_excluded_app: settingsView,
+  open_pasteboard_settings: null,
 };
 
 function without(value: Record<string, unknown>, key: string): Record<string, unknown> {
@@ -455,6 +469,19 @@ describe('dto guards', () => {
     expect(isQuickCardView(without(quickCard, 'shotId'))).toBe(false);
     expect(isQuickCardView({ ...quickCard, shotId: '3' })).toBe(false);
     expect(isQuickCardView({ ...quickCard, width: 1.5 })).toBe(false);
+  });
+
+  it('an excluded app may hold keys of a newer version but needs its id and name', () => {
+    const withApp = (app: object) => ({
+      ...settingsView,
+      settings: {
+        ...settingsView.settings,
+        clipboard: { ...settingsView.settings.clipboard, excludedApps: [app] },
+      },
+    });
+    const app = { id: 'com.example', name: 'Example' };
+    expect(isSettingsView(withApp({ ...app, since: 2027 }))).toBe(true);
+    expect(isSettingsView(withApp({ id: 'com.example' }))).toBe(false);
   });
 
   it('FinishMetaView matches the strict Rust header shape', () => {

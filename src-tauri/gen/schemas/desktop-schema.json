@@ -183,6 +183,18 @@
           "markdownDescription": "Enables the app_info command without any pre-configured scope."
         },
         {
+          "description": "Enables the clipboard_clear command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-clipboard-clear",
+          "markdownDescription": "Enables the clipboard_clear command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the clipboard_overview command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-clipboard-overview",
+          "markdownDescription": "Enables the clipboard_overview command without any pre-configured scope."
+        },
+        {
           "description": "Enables the editor_close command without any pre-configured scope.",
           "type": "string",
           "const": "allow-editor-close",
@@ -237,6 +249,12 @@
           "markdownDescription": "Enables the open_link command without any pre-configured scope."
         },
         {
+          "description": "Enables the open_pasteboard_settings command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-open-pasteboard-settings",
+          "markdownDescription": "Enables the open_pasteboard_settings command without any pre-configured scope."
+        },
+        {
           "description": "Enables the open_screen_recording_settings command without any pre-configured scope.",
           "type": "string",
           "const": "allow-open-screen-recording-settings",
@@ -277,6 +295,12 @@
           "type": "string",
           "const": "allow-permission-status",
           "markdownDescription": "Enables the permission_status command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the pick_excluded_app command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-pick-excluded-app",
+          "markdownDescription": "Enables the pick_excluded_app command without any pre-configured scope."
         },
         {
           "description": "Enables the pick_save_folder command without any pre-configured scope.",
@@ -369,6 +393,12 @@
           "markdownDescription": "Enables the request_screen_recording command without any pre-configured scope."
         },
         {
+          "description": "Enables the running_apps command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-running-apps",
+          "markdownDescription": "Enables the running_apps command without any pre-configured scope."
+        },
+        {
           "description": "Enables the settings_get command without any pre-configured scope.",
           "type": "string",
           "const": "allow-settings-get",
@@ -429,6 +459,18 @@
           "markdownDescription": "Denies the app_info command without any pre-configured scope."
         },
         {
+          "description": "Denies the clipboard_clear command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-clipboard-clear",
+          "markdownDescription": "Denies the clipboard_clear command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the clipboard_overview command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-clipboard-overview",
+          "markdownDescription": "Denies the clipboard_overview command without any pre-configured scope."
+        },
+        {
           "description": "Denies the editor_close command without any pre-configured scope.",
           "type": "string",
           "const": "deny-editor-close",
@@ -483,6 +525,12 @@
           "markdownDescription": "Denies the open_link command without any pre-configured scope."
         },
         {
+          "description": "Denies the open_pasteboard_settings command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-open-pasteboard-settings",
+          "markdownDescription": "Denies the open_pasteboard_settings command without any pre-configured scope."
+        },
+        {
           "description": "Denies the open_screen_recording_settings command without any pre-configured scope.",
           "type": "string",
           "const": "deny-open-screen-recording-settings",
@@ -523,6 +571,12 @@
           "type": "string",
           "const": "deny-permission-status",
           "markdownDescription": "Denies the permission_status command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the pick_excluded_app command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-pick-excluded-app",
+          "markdownDescription": "Denies the pick_excluded_app command without any pre-configured scope."
         },
         {
           "description": "Denies the pick_save_folder command without any pre-configured scope.",
@@ -613,6 +667,12 @@
           "type": "string",
           "const": "deny-request-screen-recording",
           "markdownDescription": "Denies the request_screen_recording command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the running_apps command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-running-apps",
+          "markdownDescription": "Denies the running_apps command without any pre-configured scope."
         },
         {
           "description": "Denies the settings_get command without any pre-configured scope.",

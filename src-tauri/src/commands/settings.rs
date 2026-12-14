@@ -1,9 +1,9 @@
 use std::path::{Path, PathBuf};
-use std::sync::PoisonError;
+use std::sync::{Arc, PoisonError};
 
 use glintshot_core::fs_port::{FsError, FsPort};
 use glintshot_core::i18n::resolve;
-use glintshot_core::settings::SettingsPatch;
+use glintshot_core::settings::{ClipboardSettings, SettingsPatch};
 use glintshot_platform::current_platform;
 use tauri::{AppHandle, Manager, Runtime, WebviewWindow};
 
@@ -15,6 +15,7 @@ use crate::error::{CommandError, ErrorCode};
 use crate::events::{EventName, broadcast, emit_to};
 use crate::hotkeys::ShortcutPatchError;
 use crate::i18n;
+use crate::scheduler::run_blocking;
 
 pub fn writable_folder(fs: &dyn FsPort, folder: &Path) -> CommandResult<PathBuf> {
     let canonical = fs.canonical_dir(folder)?;
@@ -135,12 +136,32 @@ fn switch_language<R: Runtime>(app: &AppHandle<R>, state: &AppState) -> CommandR
     Ok(())
 }
 
-fn apply_patch<R: Runtime>(
+fn is_shorter(before: Option<u32>, after: Option<u32>) -> bool {
+    after.is_some_and(|after| before.is_none_or(|before| after < before))
+}
+
+fn tell_clipboard_change(state: &AppState, before: &ClipboardSettings) {
+    let now = state.settings.get().clipboard;
+    if now == *before {
+        return;
+    }
+    if now.enabled != before.enabled {
+        state.history.settings_changed();
+    }
+    state.shelf.follow_settings();
+    if is_shorter(before.retention_days, now.retention_days) {
+        let history = Arc::clone(&state.history);
+        run_blocking("history_cleanup", move || history.cleanup());
+    }
+}
+
+pub(super) fn apply_patch<R: Runtime>(
     app: &AppHandle<R>,
     patch: SettingsPatch,
 ) -> CommandResult<SettingsView> {
     let state = app_state(app)?;
     let tools = state.tool_defaults();
+    let clipboard = state.settings.get().clipboard;
     match patch {
         SettingsPatch::SetLaunchAtLogin(on) => set_launch_at_login(&state, on)?,
         SettingsPatch::SetLanguage(_) => {
@@ -158,6 +179,7 @@ fn apply_patch<R: Runtime>(
             state.settings.apply(patch)?;
         }
     }
+    tell_clipboard_change(&state, &clipboard);
     let view = publish_settings(app, &state)?;
     let changed = state.tool_defaults();
     if changed != tools {
@@ -218,4 +240,24 @@ pub async fn pick_save_folder<R: Runtime>(window: WebviewWindow<R>) -> CommandRe
     require(&window, &[WindowKind::Settings])?;
     let app = window.app_handle().clone();
     blocking("pick_save_folder", move || pick_and_store(&app)).await?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_shorter_retention_asks_for_a_cleanup() {
+        let table = [
+            (Some(30), Some(7), true),
+            (None, Some(3_650), true),
+            (Some(7), Some(7), false),
+            (Some(7), Some(30), false),
+            (Some(7), None, false),
+            (None, None, false),
+        ];
+        for (before, after, expected) in table {
+            assert_eq!(is_shorter(before, after), expected, "{before:?} {after:?}");
+        }
+    }
 }

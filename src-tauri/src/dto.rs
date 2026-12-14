@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::fmt;
+use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 
 use glintshot_core::app_state::{ToolId, ToolState};
@@ -8,7 +9,7 @@ use glintshot_core::capture::frame_cache::{FrameEncoding, FrameMeta};
 use glintshot_core::capture::window_list::WindowTarget;
 use glintshot_core::clipboard::ClipboardKind;
 use glintshot_core::filename::validate_pattern;
-use glintshot_core::geometry::{LogicalRect, MonitorId, MonitorInfo};
+use glintshot_core::geometry::{LogicalRect, MonitorId, MonitorInfo, SizeRange, shelf_range};
 use glintshot_core::history::{HistoryState, ItemId, decode_files, shown};
 use glintshot_core::i18n::{Locale, native_name, resolve};
 use glintshot_core::image_ops::ImageFormat;
@@ -17,13 +18,14 @@ use glintshot_core::pin::PinAction;
 use glintshot_core::post_capture::{CardAction, EditorSaved};
 use glintshot_core::sensitive::SensitiveKind;
 use glintshot_core::settings::{
-    ArrowStyle, HexColor, LanguagePref, MosaicMode, Platform, Settings, SettingsPatch,
-    ShortcutPair, Shortcuts, StrokeWidth, ToolKeys, Updates, encode,
+    ArrowStyle, ClipboardTypeKey, HexColor, LanguagePref, MosaicMode, Platform, SHELF_HEIGHT,
+    SHELF_WIDTH, Settings, SettingsPatch, ShelfPosition, ShortcutPair, Shortcuts, StrokeWidth,
+    ToolKeys, Updates, encode,
 };
 use glintshot_core::shortcut::ShortcutId;
 use glintshot_core::shortcut::rules::ToolKey;
 use glintshot_core::store::{ItemPage, ItemRow};
-use glintshot_core::system::{AutostartError, PermissionState};
+use glintshot_core::system::{AppRef, AutostartError, PermissionState};
 use glintshot_core::ui_port::{ShelfFrame, ShelfOpen, ToastAction, ToastSpec};
 use glintshot_core::updater::{CheckFailure, ReadyActivity, ReadyProblem, UpdaterState};
 use serde::de::Error as _;
@@ -433,6 +435,67 @@ impl From<&HistoryState> for HistoryStateView {
             old_copy: state.counts.old_copy,
             read_denied: state.read_denied,
         }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct RangeView {
+    pub min: f64,
+    pub max: f64,
+}
+
+impl From<SizeRange> for RangeView {
+    fn from(SizeRange { min, max }: SizeRange) -> Self {
+        Self { min, max }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct ClipboardOverview {
+    #[serde(flatten)]
+    pub history: HistoryStateView,
+    pub horizontal: RangeView,
+    pub vertical: RangeView,
+}
+
+impl ClipboardOverview {
+    pub fn new(history: &HistoryState, monitor: Option<&MonitorInfo>) -> Self {
+        let range = |position, unlimited: RangeInclusive<u32>| {
+            monitor.map_or_else(
+                || RangeView {
+                    min: f64::from(*unlimited.start()),
+                    max: f64::from(*unlimited.end()),
+                },
+                |monitor| RangeView::from(shelf_range(position, monitor)),
+            )
+        };
+        Self {
+            history: HistoryStateView::from(history),
+            horizontal: range(ShelfPosition::Bottom, SHELF_HEIGHT),
+            vertical: range(ShelfPosition::Left, SHELF_WIDTH),
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AppRefView {
+    pub id: String,
+    pub name: String,
+}
+
+impl fmt::Debug for AppRefView {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AppRefView")
+            .field("id_len", &self.id.len())
+            .field("name_len", &self.name.len())
+            .finish()
+    }
+}
+
+impl From<AppRef> for AppRefView {
+    fn from(AppRef { id, name }: AppRef) -> Self {
+        Self { id, name }
     }
 }
 
@@ -986,6 +1049,17 @@ pub enum SettingsPatchView {
     SetSaveRetina2x(bool),
     SetAutoCheck(bool),
     SetAutoDownload(bool),
+    SetClipboardEnabled(bool),
+    #[serde(deserialize_with = "Option::deserialize")]
+    SetRetentionDays(Option<u32>),
+    SetShelfPosition(Named<ShelfPosition>),
+    SetShelfHeight(u32),
+    SetShelfWidth(u32),
+    SetClipboardType(ClipboardTypePatchView),
+    SetMaskSensitive(bool),
+    SetSkipPasswordManagers(bool),
+    AddExcludedApp(AppRefView),
+    RemoveExcludedApp(RemoveAppPatchView),
 }
 
 pub trait FromName: Sized {
@@ -1002,7 +1076,15 @@ macro_rules! from_name {
     };
 }
 
-from_name!(ShortcutId, ToolKey, StrokeWidth, ArrowStyle, MosaicMode);
+from_name!(
+    ShortcutId,
+    ToolKey,
+    StrokeWidth,
+    ArrowStyle,
+    MosaicMode,
+    ShelfPosition,
+    ClipboardTypeKey
+);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Named<T>(pub T);
@@ -1030,6 +1112,19 @@ pub struct ShortcutPatchView {
 pub struct ToolKeyPatchView {
     tool: Named<ToolKey>,
     key: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ClipboardTypePatchView {
+    kind: Named<ClipboardTypeKey>,
+    on: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RemoveAppPatchView {
+    id: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -1166,6 +1261,21 @@ impl SettingsPatchView {
             Self::SetSaveRetina2x(on) => SettingsPatch::SetSaveRetina2x(on),
             Self::SetAutoCheck(on) => SettingsPatch::SetAutoCheck(on),
             Self::SetAutoDownload(on) => SettingsPatch::SetAutoDownload(on),
+            Self::SetClipboardEnabled(on) => SettingsPatch::SetClipboardEnabled(on),
+            Self::SetRetentionDays(days) => SettingsPatch::SetRetentionDays(days),
+            Self::SetShelfPosition(position) => SettingsPatch::SetShelfPosition(position.0),
+            Self::SetShelfHeight(height) => SettingsPatch::SetShelfHeight(height),
+            Self::SetShelfWidth(width) => SettingsPatch::SetShelfWidth(width),
+            Self::SetClipboardType(change) => SettingsPatch::SetClipboardType {
+                kind: change.kind.0,
+                on: change.on,
+            },
+            Self::SetMaskSensitive(on) => SettingsPatch::SetMaskSensitive(on),
+            Self::SetSkipPasswordManagers(on) => SettingsPatch::SetSkipPasswordManagers(on),
+            Self::AddExcludedApp(AppRefView { id, name }) => {
+                SettingsPatch::AddExcludedApp { id, name }
+            }
+            Self::RemoveExcludedApp(app) => SettingsPatch::RemoveExcludedApp { id: app.id },
         })
     }
 }

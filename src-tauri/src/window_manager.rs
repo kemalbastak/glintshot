@@ -11,8 +11,8 @@ use glintshot_core::capture::window_list::WindowTarget;
 use glintshot_core::editor::EditorEntry;
 use glintshot_core::errors::PlatformError;
 use glintshot_core::geometry::{
-    DesktopSpace, LogicalRect, LogicalSize, MonitorId, MonitorInfo, MonitorLayout, TopologyDiff,
-    monitor_at_desktop, overlay_window_frame, place_quick_card,
+    DesktopRect, DesktopSpace, LogicalRect, LogicalSize, MonitorId, MonitorInfo, MonitorLayout,
+    TopologyDiff, monitor_at_desktop, overlay_window_frame, place_quick_card,
 };
 use glintshot_core::pin::{PinEntry, PinId, PinMenuItem};
 use glintshot_core::quick_card::{CARD_MARGIN, CARD_SIZE, QuickCardView};
@@ -55,6 +55,7 @@ const DOCK_WINDOWS: [&str; 2] = [SETTINGS_LABEL, ONBOARDING_LABEL];
 pub(crate) const WINDOW_TITLE: &str = "Glintshot";
 pub(crate) const IMAGE_FILTER: &str = "PNG, JPEG, WebP";
 pub(crate) const IMAGE_EXTENSIONS: [&str; 4] = ["png", "jpg", "jpeg", "webp"];
+type FileFilter = (&'static str, &'static [&'static str]);
 const EDITOR_URL: &str = "windows/editor/index.html";
 const PIN_URL: &str = "windows/pin/index.html";
 const SURFACE_CANVAS: Color = Color(0x14, 0x15, 0x19, 0xff);
@@ -81,6 +82,8 @@ pub trait WindowShell: Send + Sync {
     fn rebuild_app_menu(&self) -> Result<(), UiError>;
     fn pick_folder(&self) -> Result<Option<PathBuf>, UiError>;
     fn pick_image(&self, owner: &str, wanted: StillWanted) -> Result<Option<PathBuf>, UiError>;
+    fn pick_app(&self, owner: &str) -> Result<Option<PathBuf>, UiError>;
+    fn window_frame(&self, label: &str, space: DesktopSpace) -> Result<DesktopRect, UiError>;
     fn drag_pin(&self, id: PinId) -> Result<(), UiError>;
     fn zoom_pin(&self, id: PinId, rescale: RescalePin) -> Result<Option<PinEntry>, UiError>;
     fn show_pin_menu(&self, id: PinId, items: &[PinMenuItem]) -> Result<(), UiError>;
@@ -280,6 +283,13 @@ pub(crate) fn missing(label: String) -> UiError {
     UiError::WindowMissing { label }
 }
 
+fn app_filter(platform: Platform) -> FileFilter {
+    match platform {
+        Platform::MacOs => ("*.app", &["app"]),
+        Platform::Windows => ("*.exe", &["exe"]),
+    }
+}
+
 pub(crate) fn chosen_path(
     operation: &'static str,
     chosen: Option<FilePath>,
@@ -341,7 +351,7 @@ fn destroy_and_wait<R: Runtime>(window: &WebviewWindow<R>) -> Result<(), UiError
     })
 }
 
-fn primary_monitor(layout: &MonitorLayout) -> Option<&MonitorInfo> {
+pub(crate) fn primary_monitor(layout: &MonitorLayout) -> Option<&MonitorInfo> {
     let monitors = layout.monitors();
     monitors
         .iter()
@@ -628,6 +638,29 @@ impl<R: Runtime> WindowManager<R> {
         let target = window.clone();
         self.on_main("card_policy", move || platform::apply_card_policy(&target))?;
         Ok(window)
+    }
+
+    fn pick_file(
+        &self,
+        operation: &'static str,
+        owner: &str,
+        wanted: StillWanted,
+        (name, extensions): FileFilter,
+    ) -> Result<Option<PathBuf>, UiError> {
+        let app = self.app.clone();
+        let label = owner.to_owned();
+        let chosen = ask_on_main(&self.runner, operation, wanted, move |answer| {
+            let parent = app
+                .get_webview_window(&label)
+                .ok_or_else(|| missing(label))?;
+            app.dialog()
+                .file()
+                .set_parent(&parent)
+                .add_filter(name, extensions)
+                .pick_file(answer);
+            Ok(())
+        })?;
+        chosen_path(operation, chosen.flatten())
     }
 
     pub fn ensure_shelf(&self) -> Result<(), UiError> {
@@ -1239,20 +1272,20 @@ impl<R: Runtime> WindowShell for WindowManager<R> {
     }
 
     fn pick_image(&self, owner: &str, wanted: StillWanted) -> Result<Option<PathBuf>, UiError> {
-        let app = self.app.clone();
-        let label = owner.to_owned();
-        let chosen = ask_on_main(&self.runner, "pick_image", wanted, move |answer| {
-            let parent = app
-                .get_webview_window(&label)
-                .ok_or_else(|| missing(label))?;
-            app.dialog()
-                .file()
-                .set_parent(&parent)
-                .add_filter(IMAGE_FILTER, &IMAGE_EXTENSIONS)
-                .pick_file(answer);
-            Ok(())
-        })?;
-        chosen_path("pick_image", chosen.flatten())
+        let filter = (IMAGE_FILTER, &IMAGE_EXTENSIONS[..]);
+        self.pick_file("pick_image", owner, wanted, filter)
+    }
+
+    fn pick_app(&self, owner: &str) -> Result<Option<PathBuf>, UiError> {
+        let filter = app_filter(current_platform());
+        self.pick_file("pick_app", owner, Box::new(|| true), filter)
+    }
+
+    fn window_frame(&self, label: &str, space: DesktopSpace) -> Result<DesktopRect, UiError> {
+        let window = self
+            .window(label)
+            .ok_or_else(|| missing(label.to_owned()))?;
+        pin_windows::window_frame(&window, space).map_err(tauri_failed("window_frame"))
     }
 
     fn drag_pin(&self, id: PinId) -> Result<(), UiError> {

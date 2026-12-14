@@ -1,9 +1,11 @@
 import type {
   AppInfoView,
+  AppRefView,
   CaptureBeginEvent,
   CaptureEndEvent,
   CaptureReadingEvent,
   CardStatusView,
+  ClipboardOverview,
   CommandErrorView,
   CommandName,
   CommandResult,
@@ -15,7 +17,6 @@ import type {
   ErrorCode,
   EventName,
   EventPayload,
-  ExcludedAppJson,
   FinishMetaView,
   FinishOutcomeView,
   FrameMetaView,
@@ -29,6 +30,7 @@ import type {
   PixelRectView,
   QuickCardHideEvent,
   QuickCardView,
+  RangeView,
   SelectionClaimedEvent,
   SettingsJsonV1,
   SettingsShowTabEvent,
@@ -61,6 +63,7 @@ type Shape<T> = { [K in keyof T]-?: Guard<T[K]> };
 const MAX_EXPORT_DIM = 16_384;
 const MAX_WINDOWS = 256;
 const MAX_SHELF_PAGE = 100;
+const MAX_RUNNING_APPS = 10_000;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -155,6 +158,7 @@ export const isErrorCode = literal<ErrorCode>(
   'tool-key-duplicate',
   'updater-busy',
   'updater-unconfigured',
+  'history-failed',
   'internal',
 );
 const isLastTool = literal<LastToolId>(
@@ -402,7 +406,8 @@ const isShortcutPair = open<ShortcutPairJson>({
   mac: nullable(isString),
   win: nullable(isString),
 });
-const isExcludedApp = exact<ExcludedAppJson>({ id: isString, name: isString });
+const appRefShape: Shape<AppRefView> = { id: isString, name: isString };
+export const isRunningApps = arrayOf(exact<AppRefView>(appRefShape), MAX_RUNNING_APPS);
 type Settings = SettingsJsonV1;
 
 export const isSettingsJsonV1 = open<Settings>({
@@ -476,7 +481,7 @@ export const isSettingsJsonV1 = open<Settings>({
     ocrImages: isBool,
     maskSensitive: isBool,
     skipPasswordManagers: isBool,
-    excludedApps: arrayOf(isExcludedApp, 500),
+    excludedApps: arrayOf(open<AppRefView>(appRefShape), 500),
   }),
   updates: open<Settings['updates']>({ autoCheck: isBool, autoDownload: isBool }),
 });
@@ -535,11 +540,18 @@ export const isUpdaterView = exact<UpdaterView>({
   problemVersion: nullable(isString),
   lastCheck: nullable(isUint),
 });
-export const isHistoryStateView = exact<HistoryStateView>({
+const historyStateShape: Shape<HistoryStateView> = {
   total: isUint,
   pinned: isUint,
   oldCopy: isBool,
   readDenied: isBool,
+};
+export const isHistoryStateView = exact<HistoryStateView>(historyStateShape);
+const isRange = exact<RangeView>({ min: isPositive, max: isPositive });
+export const isClipboardOverview = exact<ClipboardOverview>({
+  ...historyStateShape,
+  horizontal: isRange,
+  vertical: isRange,
 });
 
 const shelfFrameShape: Shape<ShelfFrameView> = {
@@ -650,4 +662,9 @@ export const commandResultGuards: { [K in CommandName]: Guard<CommandResult[K]> 
   updater_check: isUpdaterView,
   updater_download: isUpdaterView,
   updater_install: isNull,
+  clipboard_overview: isClipboardOverview,
+  clipboard_clear: isClipboardOverview,
+  running_apps: isRunningApps,
+  pick_excluded_app: isSettingsView,
+  open_pasteboard_settings: isNull,
 };

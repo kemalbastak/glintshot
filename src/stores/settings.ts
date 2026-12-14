@@ -13,6 +13,7 @@ import type {
 const USER_OUTCOMES: ReadonlySet<ErrorCode> = new Set([
   'dialog-cancelled',
   'settings-invalid',
+  'limit-reached',
   'shortcut-needs-modifier',
   'shortcut-duplicate',
   'shortcut-reserved',
@@ -28,7 +29,7 @@ const EXPLAINED_IN_PLACE: ReadonlySet<SettingsPatchView['op']> = new Set([
 const failure = (e: unknown): CommandErrorView => shownError('settings', e, USER_OUTCOMES);
 
 function patchedSettings(settings: SettingsJsonV1, patch: SettingsPatchView): SettingsJsonV1 {
-  const { general, editor, updates } = settings;
+  const { general, editor, clipboard, updates } = settings;
   const { afterCapture, save } = general;
   const withGeneral = (change: Partial<SettingsJsonV1['general']>): SettingsJsonV1 => ({
     ...settings,
@@ -37,6 +38,10 @@ function patchedSettings(settings: SettingsJsonV1, patch: SettingsPatchView): Se
   const withEditor = (change: Partial<SettingsJsonV1['editor']>): SettingsJsonV1 => ({
     ...settings,
     editor: { ...editor, ...change },
+  });
+  const withClipboard = (change: Partial<SettingsJsonV1['clipboard']>): SettingsJsonV1 => ({
+    ...settings,
+    clipboard: { ...clipboard, ...change },
   });
   switch (patch.op) {
     case 'setCopyToClipboard':
@@ -73,6 +78,33 @@ function patchedSettings(settings: SettingsJsonV1, patch: SettingsPatchView): Se
       return { ...settings, updates: { ...updates, autoCheck: patch.value } };
     case 'setAutoDownload':
       return { ...settings, updates: { ...updates, autoDownload: patch.value } };
+    case 'setClipboardEnabled':
+      return withClipboard({ enabled: patch.value });
+    case 'setRetentionDays':
+      return withClipboard({ retentionDays: patch.value });
+    case 'setShelfPosition':
+      return withClipboard({ shelf: { ...clipboard.shelf, position: patch.value } });
+    case 'setShelfHeight':
+      return withClipboard({ shelf: { ...clipboard.shelf, horizontalHeight: patch.value } });
+    case 'setShelfWidth':
+      return withClipboard({ shelf: { ...clipboard.shelf, verticalWidth: patch.value } });
+    case 'setClipboardType':
+      return withClipboard({ types: { ...clipboard.types, [patch.value.kind]: patch.value.on } });
+    case 'setMaskSensitive':
+      return withClipboard({ maskSensitive: patch.value });
+    case 'setSkipPasswordManagers':
+      return withClipboard({ skipPasswordManagers: patch.value });
+    case 'addExcludedApp': {
+      const { excludedApps } = clipboard;
+      const isListed = excludedApps.some(({ id }) => id === patch.value.id);
+      return withClipboard({
+        excludedApps: isListed ? excludedApps : [...excludedApps, patch.value],
+      });
+    }
+    case 'removeExcludedApp':
+      return withClipboard({
+        excludedApps: clipboard.excludedApps.filter(({ id }) => id !== patch.value.id),
+      });
     case 'setFilenamePattern':
     case 'setShortcut':
     case 'setToolKey':

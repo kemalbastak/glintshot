@@ -6,6 +6,7 @@ import {
   isCaptureBeginEvent,
   isCaptureEndEvent,
   isCaptureReadingEvent,
+  isClipboardOverview,
   isCommandErrorView,
   isEditorExportMetaView,
   isEditorExportView,
@@ -21,6 +22,7 @@ import {
   isPinZoomView,
   isQuickCardHideEvent,
   isQuickCardView,
+  isRunningApps,
   isSelectionClaimedEvent,
   isSettingsShowTabEvent,
   isSettingsView,
@@ -71,6 +73,16 @@ const PATCH_OPS = [
   'setSaveRetina2x',
   'setAutoCheck',
   'setAutoDownload',
+  'setClipboardEnabled',
+  'setRetentionDays',
+  'setShelfPosition',
+  'setShelfHeight',
+  'setShelfWidth',
+  'setClipboardType',
+  'setMaskSensitive',
+  'setSkipPasswordManagers',
+  'addExcludedApp',
+  'removeExcludedApp',
 ] as const satisfies ReadonlyArray<SettingsPatchView['op']>;
 
 const TOAST_KEYS: Record<ToastKey, true> = {
@@ -134,6 +146,7 @@ const guards: Record<string, Guard<unknown>> = {
   capture_begin_event: isCaptureBeginEvent,
   capture_end_event: isCaptureEndEvent,
   capture_reading_event: isCaptureReadingEvent,
+  clipboard_overview: isClipboardOverview,
   command_error_view: isCommandErrorView,
   editor_export_meta_view: isEditorExportMetaView,
   editor_export_view: isEditorExportView,
@@ -148,6 +161,7 @@ const guards: Record<string, Guard<unknown>> = {
   pin_zoom_view: isPinZoomView,
   quick_card_hide_event: isQuickCardHideEvent,
   quick_card_view: isQuickCardView,
+  running_apps: isRunningApps,
   selection_claimed_event: isSelectionClaimedEvent,
   settings_patch_view: isSettingsPatchView,
   settings_show_tab_event: isSettingsShowTabEvent,
@@ -185,12 +199,12 @@ describe('Rust DTO contract fixtures', () => {
     for (const sample of samples) expect(guard(sample), JSON.stringify(sample)).toBe(true);
   });
 
-  it('covers all 28 error codes in TS order', () => {
+  it('covers all 29 error codes in TS order', () => {
     const codes = fixture('command_error_view')
-      .slice(0, 28)
+      .slice(0, 29)
       .map((sample) => (sample as { code: ErrorCode }).code);
     expect(codes.every(isErrorCode)).toBe(true);
-    expect(new Set(codes).size).toBe(28);
+    expect(new Set(codes).size).toBe(29);
     expect(codes.slice(7, 9)).toEqual(['clipboard-failed', 'clipboard-busy']);
     expect(codes.slice(15)).toEqual([
       'image-invalid',
@@ -205,6 +219,7 @@ describe('Rust DTO contract fixtures', () => {
       'tool-key-duplicate',
       'updater-busy',
       'updater-unconfigured',
+      'history-failed',
       'internal',
     ]);
   });

@@ -1,4 +1,6 @@
 pub mod app;
+pub mod clipboard;
+mod dialog;
 pub mod editor;
 pub mod images;
 pub mod overlay;
@@ -25,7 +27,7 @@ use crate::window_manager::{
     ONBOARDING_LABEL, QUICK_CARD_LABEL, SETTINGS_LABEL, WindowShell, overlay_label,
 };
 
-pub const COMMANDS: [&str; 41] = [
+pub const COMMANDS: [&str; 46] = [
     "overlay_ready",
     "overlay_painted",
     "overlay_cancel",
@@ -67,6 +69,11 @@ pub const COMMANDS: [&str; 41] = [
     "updater_check",
     "updater_download",
     "updater_install",
+    "clipboard_overview",
+    "clipboard_clear",
+    "running_apps",
+    "pick_excluded_app",
+    "open_pasteboard_settings",
 ];
 
 pub type CommandResult<T> = Result<T, CommandError>;
@@ -228,6 +235,11 @@ pub fn handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + 
         pin::pin_zoom,
         pin::pin_menu,
         pin::pin_action,
+        clipboard::clipboard_overview,
+        clipboard::clipboard_clear,
+        clipboard::running_apps,
+        clipboard::pick_excluded_app,
+        clipboard::open_pasteboard_settings,
     ]
 }
 

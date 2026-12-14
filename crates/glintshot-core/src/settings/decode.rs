@@ -1,3 +1,4 @@
+use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
@@ -13,8 +14,9 @@ use crate::filename::validate_pattern;
 use crate::shortcut;
 
 pub(crate) const MAX_EXCLUDED_APPS: usize = 500;
-const MAX_APP_ID_CHARS: usize = 512;
-const MAX_APP_NAME_CHARS: usize = 256;
+pub(crate) const MAX_APP_ID_CHARS: usize = 512;
+pub(crate) const MAX_APP_NAME_CHARS: usize = 256;
+pub(crate) const RETENTION_DAYS: RangeInclusive<u32> = 1..=3650;
 
 type Parsed<T> = Result<T, WarningReason>;
 
@@ -199,13 +201,17 @@ fn language(v: Value) -> Parsed<LanguagePref> {
 fn retention(v: Value) -> Parsed<Option<u32>> {
     match v {
         Value::Null => Ok(None),
-        other => number(1, 3650)(other).map(Some),
+        other => number(*RETENTION_DAYS.start(), *RETENTION_DAYS.end())(other).map(Some),
     }
+}
+
+pub(super) fn fits(text: &str, max_chars: usize) -> bool {
+    (1..=max_chars).contains(&text.chars().count())
 }
 
 fn string_chars(map: &mut Map<String, Value>, key: &str, max: usize) -> Option<String> {
     match map.remove(key) {
-        Some(Value::String(s)) if (1..=max).contains(&s.chars().count()) => Some(s),
+        Some(Value::String(s)) if fits(&s, max) => Some(s),
         _ => None,
     }
 }

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-pick-excluded-app"
+description = "Enables the pick_excluded_app command without any pre-configured scope."
+commands.allow = ["pick_excluded_app"]
+
+[[permission]]
+identifier = "deny-pick-excluded-app"
+description = "Denies the pick_excluded_app command without any pre-configured scope."
+commands.deny = ["pick_excluded_app"]

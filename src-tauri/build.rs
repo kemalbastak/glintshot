@@ -42,6 +42,11 @@ const COMMANDS: &[&str] = &[
     "updater_check",
     "updater_download",
     "updater_install",
+    "clipboard_overview",
+    "clipboard_clear",
+    "running_apps",
+    "pick_excluded_app",
+    "open_pasteboard_settings",
 ];
 
 fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {

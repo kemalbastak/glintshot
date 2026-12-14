@@ -201,6 +201,7 @@
   "settings.editor.rememberTool": "Remember last tool and color",
   "settings.editor.closeAfterSave": "Close editor after saving",
   "settings.editor.retina2x": "Save at 2× on Retina displays",
+  "settings.clipboard.notAnApp": "That file isn't an app.",
 
   "about.logo": "Glintshot logo",
   "about.version": "Version {version}",
@@ -325,6 +326,7 @@
   "error.tool-key-duplicate": "Another tool already uses this key.",
   "error.updater-busy": "Glintshot can't do this while a capture or an update is running.",
   "error.updater-unconfigured": "Updates are not available in this build.",
+  "error.history-failed": "Couldn't load your clipboard history.",
   "error.internal": "Something went wrong.",
   "error.generic": "Something went wrong. Please try again."
 }

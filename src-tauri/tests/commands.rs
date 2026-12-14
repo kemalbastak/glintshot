@@ -1,6 +1,9 @@
 #![cfg(all(feature = "test-harness", unix))]
 #![allow(clippy::unwrap_used, clippy::panic)]
 
+#[path = "commands/clipboard.rs"]
+mod clipboard;
+
 use std::collections::BTreeMap;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -42,7 +45,8 @@ use glintshot_core::editor::{CloseChoice, CloseDecision, QuitDecision};
 use glintshot_core::errors::PlatformError;
 use glintshot_core::fs_port::{FileStamp, FsError, FsPort};
 use glintshot_core::geometry::{
-    LogicalRect, LogicalSize, MonitorId, MonitorLayout, PhysRect, PhysSize,
+    DesktopRect, DesktopSpace, LogicalRect, LogicalSize, MonitorId, MonitorLayout, PhysRect,
+    PhysSize,
 };
 use glintshot_core::history::mock::MockHistorySink;
 use glintshot_core::i18n::Locale;
@@ -189,6 +193,8 @@ struct MockShell {
     calls: Mutex<Vec<String>>,
     folder: Mutex<Option<PathBuf>>,
     image: Mutex<Option<PathBuf>>,
+    chosen_app: Mutex<Option<PathBuf>>,
+    frame: Mutex<Option<DesktopRect>>,
     before_dialog: Hook,
     while_picking: Hook,
     before_zoom: Hook,
@@ -210,6 +216,19 @@ impl MockShell {
 
     fn set_image(&self, image: Option<PathBuf>) {
         *self.image.lock().unwrap() = image;
+    }
+
+    fn set_chosen_app(&self, app: Option<&str>) {
+        *self.chosen_app.lock().unwrap() = app.map(PathBuf::from);
+    }
+
+    fn move_window_to(&self, x: f64) {
+        *self.frame.lock().unwrap() = Some(DesktopRect {
+            x,
+            y: 10.0,
+            width: 50.0,
+            height: 50.0,
+        });
     }
 
     fn while_picking(&self, event: impl FnOnce() + Send + 'static) {
@@ -291,6 +310,18 @@ impl WindowShell for MockShell {
         Ok(self.image.lock().unwrap().clone())
     }
 
+    fn pick_app(&self, owner: &str) -> Result<Option<PathBuf>, UiError> {
+        self.record(format!("pick_app:{owner}"));
+        self.run_picking_event();
+        Ok(self.chosen_app.lock().unwrap().clone())
+    }
+
+    fn window_frame(&self, label: &str, _space: DesktopSpace) -> Result<DesktopRect, UiError> {
+        let label = label.to_owned();
+        let frame = *self.frame.lock().unwrap();
+        frame.ok_or(UiError::WindowMissing { label })
+    }
+
     fn drag_pin(&self, id: PinId) -> Result<(), UiError> {
         self.record(format!("drag_pin:{}", id.0));
         Ok(())
@@ -312,6 +343,8 @@ impl WindowShell for MockShell {
 #[derive(Default)]
 struct HookedFs {
     while_reading: Hook,
+    while_removing: Hook,
+    keeps_files: AtomicBool,
     disk_full: AtomicBool,
 }
 
@@ -359,6 +392,10 @@ impl FsPort for HookedFs {
     }
 
     fn remove_file(&self, path: &Path) -> Result<(), FsError> {
+        run_once(&self.while_removing);
+        if self.keeps_files.load(Ordering::SeqCst) {
+            return Err(FsError::PermissionDenied);
+        }
         StdFs.remove_file(path)
     }
 
@@ -410,6 +447,9 @@ struct Harness {
     autostart: Arc<MockAutostart>,
     registrar: Arc<MockRegistrar>,
     clipboard: Arc<MockClipboard>,
+    clipboard_events: Arc<MockClipboardEvents>,
+    history: Arc<MockHistorySink>,
+    app_info: Arc<MockAppInfo>,
     ocr: Arc<MockOcr>,
     opener: Arc<MockOpener>,
     scheduler: Arc<MockScheduler>,
@@ -461,6 +501,9 @@ fn harness_with_windows(
     let permissions = Arc::new(MockPermissions::new(permission));
     let autostart = Arc::new(MockAutostart::default());
     let clipboard = Arc::new(MockClipboard::default());
+    let clipboard_events = Arc::new(MockClipboardEvents::new(Some(1_000)));
+    let history = Arc::new(MockHistorySink::default());
+    let app_info = Arc::new(MockAppInfo::new(1));
     let ocr = Arc::new(MockOcr::new(Vec::new(), Ok(read_text(FOUND_TEXT))));
     let opener = Arc::new(MockOpener::default());
     let scheduler = Arc::new(MockScheduler::new());
@@ -471,10 +514,10 @@ fn harness_with_windows(
         services: PlatformServices {
             capturer: Arc::new(MockCapturer::new(layout)),
             clipboard: clipboard.clone(),
-            clipboard_events: Arc::new(MockClipboardEvents::new(Some(1_000))),
+            clipboard_events: clipboard_events.clone(),
             paste: Arc::new(MockPasteInjector::new(true)),
             permissions: permissions.clone(),
-            app_info: Arc::new(MockAppInfo::new(1)),
+            app_info: app_info.clone(),
             system_events: Arc::new(MockSystemEvents::default()),
             sound: Arc::new(MockSound::default()),
             clock: clock.clone(),
@@ -485,7 +528,7 @@ fn harness_with_windows(
         runner: inline_runner(),
         ui: ui.clone(),
         saved: saved.clone(),
-        history: Arc::new(MockHistorySink::default()),
+        history: history.clone(),
         drag: drag.clone(),
         scheduler: scheduler.clone(),
         registrar: registrar.clone(),
@@ -528,6 +571,9 @@ fn harness_with_windows(
         autostart,
         registrar,
         clipboard,
+        clipboard_events,
+        history,
+        app_info,
         ocr,
         opener,
         scheduler,
@@ -848,6 +894,11 @@ fn capability_acl_scopes_commands_per_window_label() {
                 "updater_download",
                 "updater_install",
                 "open_link",
+                "clipboard_overview",
+                "clipboard_clear",
+                "running_apps",
+                "pick_excluded_app",
+                "open_pasteboard_settings",
             ],
         ),
         (
@@ -900,7 +951,7 @@ fn capability_acl_scopes_commands_per_window_label() {
 #[test]
 fn every_design_command_is_registered() {
     let h = harness(PermissionState::Granted);
-    assert_eq!(COMMANDS.len(), 41);
+    assert_eq!(COMMANDS.len(), 46);
     for cmd in COMMANDS {
         let error = h.invoke("rogue", cmd, json!({})).unwrap_err();
         assert_eq!(error["code"], json!("invalid-input"), "{cmd}: {error}");

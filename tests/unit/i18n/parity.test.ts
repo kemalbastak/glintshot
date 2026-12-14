@@ -31,6 +31,7 @@ const errorCodes = [
   'tool-key-duplicate',
   'updater-busy',
   'updater-unconfigured',
+  'history-failed',
   'internal',
 ];
 
@@ -92,6 +93,7 @@ const settingsGeneral = [
 
 const inventory = [
   ...rustKeys,
+  'settings.clipboard.notAnApp',
   'overlay.toolbar',
   'overlay.cancel',
   'overlay.colorStroke',

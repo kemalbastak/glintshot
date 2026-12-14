@@ -179,6 +179,25 @@ impl HistoryService {
         self.tell_store_notices();
     }
 
+    pub fn state(&self) -> Result<HistoryState, HistoryError> {
+        Ok(HistoryState {
+            counts: self.deps.store.counts()?,
+            read_denied: self.read_denied(),
+        })
+    }
+
+    pub fn clear(&self, keep_pinned: bool) -> Result<HistoryState, HistoryError> {
+        let cleared = self.deps.store.clear(keep_pinned);
+        self.tell_store_notices();
+        let state = self.state();
+        if let Ok(state) = &state {
+            self.deps.sink.changed(state);
+        }
+        cleared
+            .and(state)
+            .inspect(|_| tracing::info!(code = "history_cleared", keep_pinned))
+    }
+
     pub fn removed(&self) {
         let now_ms = self.deps.clock.monotonic_ms();
         let quiet_at = now_ms.saturating_add(SCRUB_QUIET_MS);

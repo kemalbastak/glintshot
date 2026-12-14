@@ -1,9 +1,12 @@
 use std::ops::RangeInclusive;
 
+use super::decode::{
+    MAX_APP_ID_CHARS, MAX_APP_NAME_CHARS, MAX_EXCLUDED_APPS, RETENTION_DAYS, fits,
+};
 use super::schema::is_language_tag;
 use super::{
-    ArrowStyle, HexColor, LanguagePref, MosaicMode, Platform, Settings, SettingsError,
-    ShelfPosition, Shortcuts, StrokeWidth,
+    ArrowStyle, ClipboardTypeKey, ExcludedApp, HexColor, LanguagePref, MosaicMode, Platform,
+    Settings, SettingsError, ShelfPosition, Shortcuts, StrokeWidth,
 };
 use crate::filename::validate_pattern;
 use crate::image_ops::ImageFormat;
@@ -11,6 +14,7 @@ use crate::shortcut::rules::{
     ALL_TOOL_KEYS, ShortcutVerdict, ToolKey, ToolKeyVerdict, check_shortcut, check_tool_key,
 };
 use crate::shortcut::{ALL_SHORTCUTS, Accelerator, ShortcutError, ShortcutId, parse, storage_text};
+use crate::system::AppRef;
 
 pub const FONT_SIZES_PT: [u8; 4] = [14, 18, 24, 32];
 pub const SHELF_HEIGHT: RangeInclusive<u32> = 220..=2000;
@@ -51,6 +55,28 @@ pub enum SettingsPatch {
     SetShelfPosition(ShelfPosition),
     SetShelfHeight(u32),
     SetShelfWidth(u32),
+    SetClipboardEnabled(bool),
+    SetRetentionDays(Option<u32>),
+    SetClipboardType {
+        kind: ClipboardTypeKey,
+        on: bool,
+    },
+    SetMaskSensitive(bool),
+    SetSkipPasswordManagers(bool),
+    AddExcludedApp {
+        id: String,
+        name: String,
+    },
+    RemoveExcludedApp {
+        id: String,
+    },
+}
+
+pub fn offered_app(app: AppRef) -> Option<AppRef> {
+    fits(&app.id, MAX_APP_ID_CHARS).then(|| AppRef {
+        name: app.name.chars().take(MAX_APP_NAME_CHARS).collect(),
+        ..app
+    })
 }
 
 fn invalid(field: &'static str, reason: &'static str) -> SettingsError {
@@ -192,6 +218,30 @@ impl SettingsPatch {
                 }
                 clipboard.vertical_width = width;
             }
+            Self::SetClipboardEnabled(on) => clipboard.enabled = on,
+            Self::SetRetentionDays(days) => {
+                if days.is_some_and(|days| !RETENTION_DAYS.contains(&days)) {
+                    return Err(invalid("clipboard.retentionDays", "out of range"));
+                }
+                clipboard.retention_days = days;
+            }
+            Self::SetClipboardType { kind, on } => clipboard.types.set(kind, on),
+            Self::SetMaskSensitive(on) => clipboard.mask_sensitive = on,
+            Self::SetSkipPasswordManagers(on) => clipboard.skip_password_managers = on,
+            Self::AddExcludedApp { id, name } => {
+                if !(fits(&id, MAX_APP_ID_CHARS) && fits(&name, MAX_APP_NAME_CHARS)) {
+                    return Err(invalid("clipboard.excludedApps", "not an app"));
+                }
+                let apps = &mut clipboard.excluded_apps;
+                if apps.iter().any(|app| app.id == id) {
+                    return Ok(());
+                }
+                if apps.len() >= MAX_EXCLUDED_APPS {
+                    return Err(SettingsError::ExcludedAppsFull);
+                }
+                apps.push(ExcludedApp::new(id, name));
+            }
+            Self::RemoveExcludedApp { id } => clipboard.excluded_apps.retain(|app| app.id != id),
         }
         Ok(())
     }
@@ -248,8 +298,23 @@ mod tests {
         }
     }
 
+    fn clipboard_type(kind: ClipboardTypeKey, on: bool) -> SettingsPatch {
+        SettingsPatch::SetClipboardType { kind, on }
+    }
+
+    fn add_app(id: &str, name: &str) -> SettingsPatch {
+        SettingsPatch::AddExcludedApp {
+            id: id.to_owned(),
+            name: name.to_owned(),
+        }
+    }
+
+    fn remove_app(id: &str) -> SettingsPatch {
+        SettingsPatch::RemoveExcludedApp { id: id.to_owned() }
+    }
+
     #[test]
-    fn every_shortcut_editor_update_and_shelf_patch_changes_its_own_key_only() {
+    fn every_patch_but_the_general_ones_changes_its_own_key_only() {
         use Platform::{MacOs, Windows};
         use SettingsPatch::*;
         let table = [
@@ -387,6 +452,81 @@ mod tests {
                 "/clipboard/shelf/verticalWidth",
                 json!(2000),
             ),
+            (
+                SetClipboardEnabled(false),
+                MacOs,
+                "/clipboard/enabled",
+                json!(false),
+            ),
+            (
+                SetRetentionDays(Some(1)),
+                MacOs,
+                "/clipboard/retentionDays",
+                json!(1),
+            ),
+            (
+                SetRetentionDays(Some(3650)),
+                MacOs,
+                "/clipboard/retentionDays",
+                json!(3650),
+            ),
+            (
+                clipboard_type(ClipboardTypeKey::Text, false),
+                MacOs,
+                "/clipboard/types/text",
+                json!(false),
+            ),
+            (
+                clipboard_type(ClipboardTypeKey::Image, true),
+                MacOs,
+                "/clipboard/types/image",
+                json!(true),
+            ),
+            (
+                clipboard_type(ClipboardTypeKey::Link, false),
+                MacOs,
+                "/clipboard/types/link",
+                json!(false),
+            ),
+            (
+                clipboard_type(ClipboardTypeKey::File, false),
+                MacOs,
+                "/clipboard/types/file",
+                json!(false),
+            ),
+            (
+                clipboard_type(ClipboardTypeKey::Color, false),
+                MacOs,
+                "/clipboard/types/color",
+                json!(false),
+            ),
+            (
+                SetMaskSensitive(false),
+                MacOs,
+                "/clipboard/maskSensitive",
+                json!(false),
+            ),
+            (
+                SetSkipPasswordManagers(false),
+                MacOs,
+                "/clipboard/skipPasswordManagers",
+                json!(false),
+            ),
+            (
+                add_app("org.notes", "Notes"),
+                MacOs,
+                "/clipboard/excludedApps",
+                json!([
+                    {"id": "com.example.vault", "name": "Vault", "x_app": "kept"},
+                    {"id": "org.notes", "name": "Notes"},
+                ]),
+            ),
+            (
+                remove_app("com.example.vault"),
+                MacOs,
+                "/clipboard/excludedApps",
+                json!([]),
+            ),
         ];
         for (patch, platform, path, value) in table {
             let expected = with(path, value);
@@ -464,6 +604,30 @@ mod tests {
                 SettingsPatch::SetShelfWidth(2001),
                 invalid("clipboard.shelf.verticalWidth", "out of range"),
             ),
+            (
+                SettingsPatch::SetRetentionDays(Some(0)),
+                invalid("clipboard.retentionDays", "out of range"),
+            ),
+            (
+                SettingsPatch::SetRetentionDays(Some(3651)),
+                invalid("clipboard.retentionDays", "out of range"),
+            ),
+            (
+                add_app("", "Notes"),
+                invalid("clipboard.excludedApps", "not an app"),
+            ),
+            (
+                add_app(&"i".repeat(513), "Notes"),
+                invalid("clipboard.excludedApps", "not an app"),
+            ),
+            (
+                add_app("org.notes", ""),
+                invalid("clipboard.excludedApps", "not an app"),
+            ),
+            (
+                add_app("org.notes", &"n".repeat(257)),
+                invalid("clipboard.excludedApps", "not an app"),
+            ),
         ];
         for (patch, expected) in table {
             let mut settings = stored(UNKNOWN);
@@ -475,6 +639,54 @@ mod tests {
             );
             assert_eq!(settings, stored(UNKNOWN), "{name}");
         }
+    }
+
+    #[test]
+    fn a_retention_without_days_keeps_the_history_forever() {
+        let mut settings = stored(r#"{"version":1,"clipboard":{"retentionDays":7}}"#);
+        SettingsPatch::SetRetentionDays(None)
+            .apply_to(&mut settings, Platform::MacOs)
+            .unwrap();
+        assert_eq!(settings.clipboard.retention_days, None);
+    }
+
+    #[test]
+    fn the_excluded_apps_hold_each_app_once_and_500_at_most() {
+        let mut settings = stored(UNKNOWN);
+        let mut change = |patch: SettingsPatch| {
+            let result = patch.apply_to(&mut settings, Platform::MacOs);
+            (result, settings.clipboard.excluded_apps.clone())
+        };
+        let (_, only_vault) = change(remove_app("org.unknown"));
+        assert_eq!(only_vault, stored(UNKNOWN).clipboard.excluded_apps);
+        let again = change(add_app("com.example.vault", "Renamed"));
+        assert_eq!(again, (Ok(()), only_vault));
+
+        let longest = "ö".repeat(508);
+        for n in 1..500 {
+            let added = change(add_app(&format!("{longest}{n}"), &"ş".repeat(256))).0;
+            assert_eq!(added, Ok(()), "{n}");
+        }
+        let (full, apps) = change(add_app("org.one-too-many", "Notes"));
+        assert_eq!(full, Err(SettingsError::ExcludedAppsFull));
+        assert_eq!(apps.len(), 500);
+        assert_eq!(change(add_app("com.example.vault", "Vault")).0, Ok(()));
+        let text = String::from_utf8(encode(&settings).unwrap()).unwrap();
+        assert_eq!(stored(&text), settings);
+    }
+
+    #[test]
+    fn an_offered_app_fits_the_list() {
+        let offered = |id: usize, name: usize| {
+            let app = AppRef {
+                id: "ö".repeat(id),
+                name: "ş".repeat(name),
+            };
+            offered_app(app).map(|app| (app.id.chars().count(), app.name.chars().count()))
+        };
+        assert_eq!(offered(512, 256), Some((512, 256)));
+        assert_eq!(offered(1, 257), Some((1, 256)));
+        assert_eq!(offered(513, 5), None);
     }
 
     #[test]

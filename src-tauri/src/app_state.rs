@@ -164,6 +164,7 @@ pub struct AppFlags {
     pub shortcut_recording: ShortcutRecording,
     pub settings_reset_pending: AtomicBool,
     pub image_dialog_open: AtomicBool,
+    pub app_dialog_open: AtomicBool,
     pub launch_error: Mutex<Option<AutostartError>>,
 }
 
