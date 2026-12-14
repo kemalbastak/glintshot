@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use glintshot_core::store::StoreNotice;
+use rusqlite::types::Value;
 
 use super::*;
 
@@ -95,29 +96,51 @@ fn tree(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
 }
 
 #[cfg(test)]
-fn damage_items(bed: &Bed) {
+fn overwrite_page(bed: &Bed, page: impl FnOnce(&Connection) -> i64) {
     let db = bed.db();
-    let (root, page_size): (u64, u64) = db
-        .query_row(
-            "SELECT rootpage, (SELECT page_size FROM pragma_page_size)
-             FROM sqlite_schema WHERE name = 'items'",
-            [],
-            |row| Ok((row.get::<_, i64>(0)? as u64, row.get::<_, i64>(1)? as u64)),
-        )
-        .unwrap();
     db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
+        .unwrap();
+    let page = page(&db) as u64;
+    let page_size: i64 = db
+        .pragma_query_value(None, "page_size", |row| row.get(0))
         .unwrap();
     let mut file = fs::OpenOptions::new()
         .write(true)
         .open(&bed.paths.db)
         .unwrap();
-    file.seek(SeekFrom::Start((root - 1) * page_size)).unwrap();
+    file.seek(SeekFrom::Start((page - 1) * page_size as u64))
+        .unwrap();
     file.write_all(&vec![0xAA; page_size as usize]).unwrap();
-    db.execute(
-        "INSERT INTO sections (name, created_at) VALUES ('x', 0)",
-        [],
-    )
-    .unwrap();
+    db.execute_batch("PRAGMA user_version = 1").unwrap();
+}
+
+#[cfg(test)]
+fn damage_root(bed: &Bed, table: &str) {
+    overwrite_page(bed, |db| {
+        let sql = "SELECT rootpage FROM sqlite_schema WHERE name = ?1";
+        db.query_row(sql, [table], |row| row.get(0)).unwrap()
+    });
+}
+
+#[cfg(test)]
+fn damage_freelist(bed: &Bed) {
+    bed.db()
+        .execute_batch(
+            "CREATE TABLE filler (x); INSERT INTO filler VALUES (zeroblob(100000));
+             DROP TABLE filler;",
+        )
+        .unwrap();
+    overwrite_page(bed, |_| {
+        let header = fs::read(&bed.paths.db).unwrap();
+        let first_free = u32::from_be_bytes(header[32..36].try_into().unwrap());
+        assert!(first_free > 0);
+        i64::from(first_free)
+    });
+}
+
+#[cfg(test)]
+fn damage_items(bed: &Bed) {
+    damage_root(bed, "items");
 }
 
 #[cfg(test)]
@@ -404,6 +427,317 @@ fn index_only_damage() {
         assert_eq!(bed.store.delete(city), Ok(()), "{name}");
         assert_eq!(bed.indexed_rows(), 2, "{name}");
     }
+}
+
+const LIVE_FILES: [&str; 3] = ["history.db", "history.db-shm", "history.db-wal"];
+
+#[cfg(test)]
+impl Bed {
+    fn dump(&self) -> Vec<Vec<Value>> {
+        let db = self.db();
+        let mut rows = Vec::new();
+        for table in ["sections", "items"] {
+            let mut select = db
+                .prepare(&format!("SELECT * FROM {table} ORDER BY id"))
+                .unwrap();
+            let columns = select.column_count();
+            let found = select
+                .query_map([], |row| (0..columns).map(|at| row.get(at)).collect())
+                .unwrap();
+            rows.extend(found.map(Result::unwrap));
+        }
+        rows
+    }
+
+    fn fill_for_salvage(&self, texts: u32) -> ItemId {
+        for n in 0..texts {
+            self.insert(text(&format!("note {n}")));
+        }
+        self.insert(text(CARD));
+        let image = self.insert(picture(1, 8, 8));
+        self.store.set_pinned(image, true).unwrap();
+        self.db()
+            .execute_batch(
+                "INSERT INTO sections (name, created_at) VALUES ('work', 5);
+                 UPDATE items SET section_id = 1, html = 'h', rtf = x'00ff' WHERE id = 1;",
+            )
+            .unwrap();
+        let deleted = self.insert(text("deleted"));
+        self.store.delete(deleted).unwrap();
+        deleted
+    }
+
+    fn assert_salvaged(&self, before: &[Vec<Value>], case: &str) {
+        assert!(self.dump() == before, "{case}");
+        self.assert_rows_have_their_files(case);
+        assert_eq!(self.files(), (1, 1), "{case}");
+        assert_eq!(self.ids(Section::All, "note 0").len(), 1, "{case}");
+        assert_eq!(self.page(Section::All, "today").total, 0, "{case}");
+        let sections_and_card = 2;
+        assert_eq!(
+            self.indexed_rows(),
+            before.len() as i64 - sections_and_card,
+            "{case}"
+        );
+        assert_eq!(self.store.take_notice(), None, "{case}");
+        assert!(!self.old_copy(), "{case}");
+        let files: Vec<String> = self.history_files().into_iter().collect();
+        assert_eq!(files, LIVE_FILES, "{case}");
+        assert_eq!(mode(&self.paths.db), 0o600, "{case}");
+    }
+
+    fn assert_salvaged_after_open(&self, before: &[Vec<Value>], case: &str) {
+        assert_eq!(self.total(), before.len() as u64 - 1, "{case}");
+        self.assert_salvaged(before, case);
+    }
+
+    fn assert_set_aside(&self, case: &str) {
+        let files = self.history_files();
+        let side_file = |name: &str| name.ends_with("-wal") || name.ends_with("-shm");
+        let main_files: Vec<&String> = files.iter().filter(|name| !side_file(name)).collect();
+        let aside = format!("history.db.corrupt-{}", self.clock.unix_ms());
+        assert_eq!(main_files, ["history.db", &aside], "{case}");
+        assert!(self.old_copy(), "{case}");
+        let notice = self.store.take_notice();
+        assert_eq!(notice, Some(StoreNotice::Reset), "{case}");
+        assert_eq!(self.store.take_notice(), None, "{case}");
+    }
+}
+
+#[test]
+fn index_page_damage() {
+    type Damage = fn(&Bed);
+    let damages: [(&str, Damage); 4] = [
+        ("data", |bed| damage_root(bed, "items_fts_data")),
+        ("idx", |bed| damage_root(bed, "items_fts_idx")),
+        ("config", |bed| damage_root(bed, "items_fts_config")),
+        ("freelist", damage_freelist),
+    ];
+    for (name, damage) in damages {
+        for found_at in ["op", "open"] {
+            let case = format!("{name} {found_at}");
+            let mut bed = bed();
+            let deleted = bed.fill_for_salvage(299);
+            let before = bed.dump();
+            assert_eq!(before.len(), 1 + 301);
+            damage(&bed);
+            if found_at == "open" {
+                bed.restart(TestFs::default());
+            }
+            assert_eq!(bed.store.clean(None), Ok(0), "{case}");
+            bed.assert_salvaged(&before, &case);
+            assert_eq!(bed.store.scrub(), Ok(true), "{case}");
+            assert!(bed.insert(text("after")) > deleted, "{case}");
+        }
+    }
+}
+
+#[cfg(test)]
+fn refusing(op: &'static str, name: &'static str, error: FsError) -> (TestFs, Arc<AtomicBool>) {
+    let refused = Arc::new(AtomicBool::new(true));
+    let on = Arc::clone(&refused);
+    let fs = TestFs::gated(move |at, path| {
+        if at == op && path.ends_with(name) && on.load(Ordering::Relaxed) {
+            return Err(error);
+        }
+        Ok(())
+    });
+    (fs, refused)
+}
+
+#[test]
+fn salvage_no_room() {
+    for step in ["write_new", "rename"] {
+        for found_at in ["op", "open"] {
+            let case = format!("{step} {found_at}");
+            let (fs, full) = refusing(step, "history.db.salvage-part", FsError::NoSpace);
+            let mut bed = bed();
+            bed.restart(fs);
+            bed.fill_for_salvage(5);
+            let before = bed.dump();
+            damage_root(&bed, "items_fts_data");
+            if found_at == "open" {
+                let (fs, again) = refusing(step, "history.db.salvage-part", FsError::NoSpace);
+                bed.restart(fs);
+                full.store(false, Ordering::Relaxed);
+                assert_eq!(bed.store.counts(), Err(HistoryError::Full), "{case}");
+                assert_no_room_changed_nothing(&bed, &before, &case);
+                again.store(false, Ordering::Relaxed);
+            } else {
+                assert_eq!(bed.store.clean(None), Err(HistoryError::Full), "{case}");
+                assert_no_room_changed_nothing(&bed, &before, &case);
+                assert_eq!(bed.total(), 7, "{case}");
+                full.store(false, Ordering::Relaxed);
+            }
+            assert_eq!(bed.store.clean(None), Ok(0), "{case}");
+            bed.assert_salvaged(&before, &case);
+        }
+    }
+}
+
+#[cfg(test)]
+fn assert_no_room_changed_nothing(bed: &Bed, before: &[Vec<Value>], case: &str) {
+    assert!(bed.dump() == before, "{case}");
+    assert_eq!(bed.files(), (1, 1), "{case}");
+    assert_eq!(bed.store.take_notice(), None, "{case}");
+    let extra = bed.history_files();
+    let extra = extra.iter().find(|name| !LIVE_FILES.contains(&&***name));
+    assert_eq!(extra, None, "{case}");
+}
+
+#[test]
+fn salvage_left_over_part_is_removed() {
+    for damaged in [false, true] {
+        let mut bed = bed();
+        bed.fill_for_salvage(5);
+        let before = bed.dump();
+        if damaged {
+            damage_root(&bed, "items_fts_data");
+        }
+        bed.restart(TestFs::default());
+        for end in ["", "-journal"] {
+            let part = format!("history.db.salvage-part{end}");
+            fs::write(bed.paths.dir.join(part), b"half a copy").unwrap();
+        }
+        bed.assert_salvaged_after_open(&before, &format!("damaged {damaged}"));
+    }
+}
+
+#[test]
+fn salvage_left_over_ready_file_replaces_the_damaged_one() {
+    for old_wal in [false, true] {
+        let mut bed = bed();
+        bed.fill_for_salvage(5);
+        let before = bed.dump();
+        bed.store.scrub().unwrap();
+        let ready = fs::read(&bed.paths.db).unwrap();
+        damage_items(&bed);
+        bed.db()
+            .execute_batch("CREATE TABLE only_in_the_old_file (x)")
+            .unwrap();
+        let sides = ["history.db-wal", "history.db-shm"].map(|name| bed.paths.dir.join(name));
+        let kept = sides.clone().map(|side| fs::read(side).unwrap());
+        assert!(!kept[0].is_empty());
+        bed.restart(TestFs::default());
+        for (side, bytes) in sides.iter().zip(kept).filter(|_| old_wal) {
+            fs::write(side, bytes).unwrap();
+        }
+        let path = bed.paths.dir.join("history.db.salvage");
+        fs::write(&path, ready).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+
+        let case = format!("old wal {old_wal}");
+        bed.assert_salvaged_after_open(&before, &case);
+        let from_old = "SELECT count(*) FROM sqlite_schema WHERE name = 'only_in_the_old_file'";
+        let from_old: i64 = bed.db().query_row(from_old, [], |row| row.get(0)).unwrap();
+        assert_eq!(from_old, 0, "{case}");
+    }
+}
+
+#[test]
+fn salvage_that_cannot_replace_the_file_never_opens_the_damaged_one() {
+    let (fs, refused) = refusing("rename", "history.db.salvage", FsError::PermissionDenied);
+    let bed = bed_on(fs);
+    bed.fill_for_salvage(5);
+    let before = bed.dump();
+    damage_root(&bed, "items_fts_data");
+    assert_eq!(bed.store.clean(None), Err(HistoryError::Open));
+    assert_eq!(bed.store.record(text("new")), Err(HistoryError::Open));
+    refused.store(false, Ordering::Relaxed);
+    bed.assert_salvaged_after_open(&before, "swap");
+}
+
+#[cfg(test)]
+fn make_twins(bed: &Bed) {
+    let [one, two] = ["twin-hash-a", "twin-hash-b"];
+    for name in [one, two] {
+        bed.add_row(name, 1, false, None);
+    }
+    overwrite_bytes(bed, two.as_bytes(), one.as_bytes());
+}
+
+#[cfg(test)]
+fn overwrite_bytes(bed: &Bed, from: &[u8], to: &[u8]) {
+    let db = bed.db();
+    db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
+        .unwrap();
+    let mut bytes = fs::read(&bed.paths.db).unwrap();
+    for at in 0..bytes.len() - from.len() {
+        if bytes[at..].starts_with(from) {
+            bytes[at..at + to.len()].copy_from_slice(to);
+        }
+    }
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .open(&bed.paths.db)
+        .unwrap();
+    file.write_all(&bytes).unwrap();
+    db.execute_batch("PRAGMA user_version = 1").unwrap();
+}
+
+#[test]
+fn salvage_copy_damaged() {
+    type Damage = fn(&Bed);
+    let damages: [(&str, Damage); 2] = [
+        ("unreadable", |bed| damage_root(bed, "sqlite_sequence")),
+        ("same hash twice", make_twins),
+    ];
+    for (name, damage) in damages {
+        let bed = bed();
+        bed.fill_for_salvage(5);
+        damage(&bed);
+        damage_root(&bed, "items_fts_data");
+        assert_eq!(bed.store.clean(None), Ok(0), "{name}");
+        bed.assert_set_aside(name);
+        assert_eq!(bed.total(), 0, "{name}");
+    }
+}
+
+#[test]
+fn damage_that_a_new_index_does_not_cure_is_set_aside() {
+    type Op = fn(&Bed) -> u64;
+    let ops: [(&str, Op); 2] = [
+        ("record", |bed| {
+            let recorded = bed.store.record(text("after"));
+            assert!(
+                matches!(recorded, Ok(Recorded::Inserted(_))),
+                "{recorded:?}"
+            );
+            1
+        }),
+        ("clean", |bed| {
+            assert_eq!(bed.store.clean(None), Ok(0));
+            0
+        }),
+    ];
+    for (name, op) in ops {
+        let mut bed = bed();
+        bed.fill_for_salvage(5);
+        damage_root(&bed, "sqlite_sequence");
+        let rows = op(&bed);
+        bed.assert_set_aside(name);
+        bed.restart(TestFs::default());
+        assert_eq!(bed.total(), rows, "{name}");
+        assert_eq!(bed.store.take_notice(), None, "{name}");
+    }
+}
+
+#[test]
+fn clear_reports_a_salvage_file_that_cannot_be_deleted() {
+    let (fs, stuck) = refusing(
+        "remove_file",
+        "history.db.salvage-part",
+        FsError::PermissionDenied,
+    );
+    let bed = bed_on(fs);
+    fs::create_dir_all(&bed.paths.dir).unwrap();
+    fs::write(bed.paths.dir.join("history.db.salvage-part"), WORD).unwrap();
+    bed.insert(text("kept"));
+    let denied = HistoryError::Fs(FsError::PermissionDenied);
+    assert_eq!(bed.store.clear(false), Err(denied));
+    stuck.store(false, Ordering::Relaxed);
+    assert_eq!(bed.store.clear(false), Ok(()));
+    assert_eq!(bed.hits(WORD), 0);
 }
 
 #[cfg(test)]
@@ -693,15 +1027,18 @@ fn clear_that_keeps_pins_keeps_the_only_copy_of_a_damaged_file() {
 
 #[test]
 fn clear_that_keeps_pins_repairs_a_damaged_index() {
-    let bed = bed();
-    let pin = bed.insert(text("pinned"));
-    bed.store.set_pinned(pin, true).unwrap();
-    bed.insert(text("other"));
-    damage_index(&bed);
-    assert_eq!(bed.store.clear(true), Ok(()));
-    assert_eq!(bed.ids(Section::All, ""), [pin]);
-    assert_eq!(bed.ids(Section::All, "pinned"), [pin]);
-    assert_eq!(bed.store.take_notice(), None);
+    let damages: [fn(&Bed); 2] = [damage_index, |bed| damage_root(bed, "items_fts_data")];
+    for (case, damage) in damages.into_iter().enumerate() {
+        let bed = bed();
+        let pin = bed.insert(text("pinned"));
+        bed.store.set_pinned(pin, true).unwrap();
+        bed.insert(text("other"));
+        damage(&bed);
+        assert_eq!(bed.store.clear(true), Ok(()), "{case}");
+        assert_eq!(bed.ids(Section::All, ""), [pin], "{case}");
+        assert_eq!(bed.ids(Section::All, "pinned"), [pin], "{case}");
+        assert_eq!(bed.store.take_notice(), None, "{case}");
+    }
 }
 
 #[test]

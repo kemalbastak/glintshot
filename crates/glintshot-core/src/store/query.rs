@@ -53,6 +53,21 @@ pub(super) struct IndexedText {
     pub(super) app: Option<String>,
 }
 
+impl IndexedText {
+    pub(super) fn of(
+        sensitive: bool,
+        text: Option<&str>,
+        ocr: Option<&str>,
+        app: Option<&str>,
+    ) -> Option<Self> {
+        (!sensitive).then(|| Self {
+            search: text.map(fold),
+            ocr: ocr.map(fold),
+            app: app.map(fold),
+        })
+    }
+}
+
 pub(super) struct StoredImage {
     pub(super) id: ItemId,
     pub(super) pinned: bool,
@@ -361,22 +376,53 @@ pub(super) fn rebuild_index(tx: &Connection) -> Sql<()> {
     )?;
     tx.execute_batch("DROP TABLE items_fts")?;
     tx.execute_batch(&create)?;
-    let folded = |row: &Row<'_>, column: usize| -> Sql<Option<String>> {
-        let text: Option<String> = row.get(column)?;
-        Ok(text.as_deref().map(fold))
-    };
+    index_all(tx)
+}
+
+fn index_all(tx: &Connection) -> Sql<()> {
     let mut statement =
-        tx.prepare("SELECT id, text, ocr_text, source_app_name FROM items WHERE is_sensitive = 0")?;
+        tx.prepare("SELECT id, is_sensitive, text, ocr_text, source_app_name FROM items")?;
     let mut rows = statement.query([])?;
     while let Some(row) = rows.next()? {
-        let words = IndexedText {
-            search: folded(row, 1)?,
-            ocr: folded(row, 2)?,
-            app: folded(row, 3)?,
-        };
-        index(tx, ItemId(row.get(0)?), &words)?;
+        let text =
+            |column: usize| -> Sql<Option<&str>> { Ok(row.get_ref(column)?.as_str_or_null()?) };
+        let words = IndexedText::of(row.get(1)?, text(2)?, text(3)?, text(4)?);
+        if let Some(words) = words {
+            index(tx, ItemId(row.get(0)?), &words)?;
+        }
     }
     Ok(())
+}
+
+pub(super) fn copy_all(old: &Connection, tx: &Connection) -> Sql<()> {
+    copy_table(old, tx, "sections")?;
+    copy_table(old, tx, "items")?;
+    tx.execute("DELETE FROM sqlite_sequence", [])?;
+    copy_table(old, tx, "sqlite_sequence")?;
+    index_all(tx)
+}
+
+fn copy_table(old: &Connection, tx: &Connection, table: &str) -> Sql<()> {
+    let mut select = old.prepare(&format!("SELECT * FROM {table}"))?;
+    let columns = select.column_count();
+    let places = vec!["?"; columns].join(", ");
+    let mut insert = tx.prepare(&format!("INSERT INTO {table} VALUES ({places})"))?;
+    let mut rows = select.query([])?;
+    while let Some(row) = rows.next()? {
+        for column in 0..columns {
+            insert.raw_bind_parameter(column + 1, row.get_ref(column)?)?;
+        }
+        insert.raw_execute()?;
+    }
+    Ok(())
+}
+
+pub(super) fn row_counts(db: &Connection) -> Sql<(i64, i64)> {
+    db.query_row(
+        "SELECT (SELECT count(*) FROM items), (SELECT count(*) FROM sections)",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )
 }
 
 pub(super) fn image_files(db: &Connection) -> Sql<Vec<(ItemId, ItemFiles)>> {

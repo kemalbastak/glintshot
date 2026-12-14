@@ -1,3 +1,4 @@
+use std::path::Path;
 use std::time::Duration;
 
 use rusqlite::{Connection, OpenFlags, TransactionBehavior};
@@ -20,12 +21,12 @@ pub(super) fn open(paths: &HistoryPaths, fs: &dyn FsPort) -> Result<Connections,
         Ok(()) | Err(FsError::AlreadyExists) => {}
         Err(error) => return Err(cannot_open(error)),
     }
-    let reader = connect(paths, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let reader = connect(&paths.db, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     let version = pending_from(&reader)?;
     for dir in [&paths.images, &paths.thumbs] {
         fs.ensure_dir(dir, true).map_err(cannot_open)?;
     }
-    let mut writer = connect(paths, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+    let mut writer = connect(&paths.db, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
     let journal: String =
         writer.pragma_update_and_check(None, "journal_mode", "WAL", |row| row.get(0))?;
     if journal != "wal" {
@@ -46,9 +47,9 @@ pub(super) fn cannot_open(error: FsError) -> HistoryError {
     }
 }
 
-pub(super) fn connect(paths: &HistoryPaths, access: OpenFlags) -> Result<Connection, HistoryError> {
+pub(super) fn connect(db: &Path, access: OpenFlags) -> Result<Connection, HistoryError> {
     let flags = access | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-    let connection = Connection::open_with_flags(&paths.db, flags)?;
+    let connection = Connection::open_with_flags(db, flags)?;
     connection.busy_timeout(BUSY_TIMEOUT)?;
     connection.execute_batch("PRAGMA cache_size = -2000; PRAGMA temp_store = MEMORY;")?;
     Ok(connection)

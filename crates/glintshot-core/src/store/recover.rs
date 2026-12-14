@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use rusqlite::{Connection, OpenFlags, ffi};
 
+use crate::clock::Clock;
 use crate::fs_port::{FsError, FsPort};
 use crate::history::ItemId;
 
@@ -16,6 +17,9 @@ use super::{lock, schema, stored_file, transact};
 
 const LISTING_ROOM: usize = 10_000;
 const WAL_AND_SHM: [&str; 2] = ["-wal", "-shm"];
+const OLD_COPY: &str = ".corrupt-";
+const SALVAGE_PART: &str = ".salvage-part";
+const SALVAGE_READY: &str = ".salvage";
 pub(super) const MERGE_PAGES: i64 = 64;
 
 pub(super) fn sweep(
@@ -96,7 +100,7 @@ pub(super) fn truncate_wal(
 }
 
 pub(super) fn check(paths: &HistoryPaths) -> Result<(), HistoryError> {
-    let reader = schema::connect(paths, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let reader = schema::connect(&paths.db, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     require_ok(&reader, "PRAGMA quick_check(1)")
 }
 
@@ -114,6 +118,82 @@ fn require_ok(db: &Connection, check: &str) -> Result<(), HistoryError> {
     (first == "ok").then_some(()).ok_or(HistoryError::Corrupt)
 }
 
+pub(super) fn salvage(
+    fs: &dyn FsPort,
+    paths: &HistoryPaths,
+    clock: &dyn Clock,
+) -> Result<(), HistoryError> {
+    let started = clock.monotonic_ms();
+    let part = beside(&paths.db, SALVAGE_PART);
+    discard_part(fs, paths);
+    let copied = copy_to(fs, paths, &part).and_then(|rows| {
+        fs.rename(&part, &beside(&paths.db, SALVAGE_READY))
+            .map_err(schema::cannot_open)?;
+        Ok(rows)
+    });
+    match copied {
+        Ok(rows) => {
+            let ms = clock.monotonic_ms().saturating_sub(started);
+            tracing::warn!(code = "history_salvaged", rows, ms);
+            Ok(())
+        }
+        Err(error) => {
+            tracing::warn!(code = "history_salvage_failed", error = %error);
+            discard_part(fs, paths);
+            Err(match error {
+                HistoryError::Db { code } if code & 0xff == ffi::SQLITE_CONSTRAINT => {
+                    HistoryError::Corrupt
+                }
+                other => other,
+            })
+        }
+    }
+}
+
+fn copy_to(fs: &dyn FsPort, paths: &HistoryPaths, part: &Path) -> Result<i64, HistoryError> {
+    let old = schema::connect(&paths.db, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    require_ok(&old, "PRAGMA quick_check(items)")?;
+    fs.write_new(part, &[], true).map_err(schema::cannot_open)?;
+    let mut copy = schema::connect(part, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+    copy.execute_batch("PRAGMA synchronous = FULL; PRAGMA fullfsync = ON;")?;
+    schema::migrate(&mut copy, 0)?;
+    transact(&mut copy, |tx| Ok(query::copy_all(&old, tx)?))?;
+    require_ok(&copy, "PRAGMA quick_check(1)")?;
+    let counts = query::row_counts(&copy)?;
+    if counts != query::row_counts(&old)? {
+        return Err(HistoryError::Corrupt);
+    }
+    copy.close().map_err(|(_, error)| error)?;
+    Ok(counts.0)
+}
+
+pub(super) fn finish_salvage(fs: &dyn FsPort, paths: &HistoryPaths) -> Result<(), HistoryError> {
+    discard_part(fs, paths);
+    let ready = beside(&paths.db, SALVAGE_READY);
+    if !fs.exists(&ready).map_err(schema::cannot_open)? {
+        return Ok(());
+    }
+    remove_wal_and_shm(fs, paths)
+        .and_then(|()| fs.rename(&ready, &paths.db))
+        .map_err(schema::cannot_open)
+}
+
+fn discard_part(fs: &dyn FsPort, paths: &HistoryPaths) {
+    let part = beside(&paths.db, SALVAGE_PART);
+    unlink(fs, &beside(&part, "-journal"));
+    unlink(fs, &part);
+}
+
+fn remove_wal_and_shm(fs: &dyn FsPort, paths: &HistoryPaths) -> Result<(), FsError> {
+    for end in WAL_AND_SHM {
+        match fs.remove_file(&beside(&paths.db, end)) {
+            Ok(()) | Err(FsError::NotFound) => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn set_aside(
     fs: &dyn FsPort,
     paths: &HistoryPaths,
@@ -122,7 +202,7 @@ pub(super) fn set_aside(
     let ends = WAL_AND_SHM.into_iter().chain([""]);
     let mut stamp = now;
     let aside = loop {
-        let aside = beside(&paths.db, &format!(".corrupt-{stamp}"));
+        let aside = beside(&paths.db, &format!("{OLD_COPY}{stamp}"));
         let mut taken = false;
         for end in ends.clone() {
             taken |= fs
@@ -152,11 +232,11 @@ fn beside(path: &Path, end: &str) -> PathBuf {
 
 pub(super) fn has_old_copy(fs: &dyn FsPort, paths: &HistoryPaths) -> Result<bool, FsError> {
     let listed = fs.list_files(&paths.dir, LISTING_ROOM)?;
-    Ok(listed.iter().any(|path| is_old_copy(paths, path)))
+    Ok(listed.iter().any(|path| is_beside(paths, OLD_COPY, path)))
 }
 
-fn is_old_copy(paths: &HistoryPaths, path: &Path) -> bool {
-    let prefix = beside(&paths.db, ".corrupt-");
+fn is_beside(paths: &HistoryPaths, end: &str, path: &Path) -> bool {
+    let prefix = beside(&paths.db, end);
     match (path.file_name(), prefix.file_name()) {
         (Some(name), Some(prefix)) => name
             .as_encoded_bytes()
@@ -186,7 +266,9 @@ pub(super) fn clear(
     let removed = [
         remove_all(fs, &paths.images, room, |path| without_row(&images, path)),
         remove_all(fs, &paths.thumbs, room, |path| without_row(&thumbs, path)),
-        remove_all(fs, &paths.dir, room, |path| is_old_copy(paths, path)),
+        remove_all(fs, &paths.dir, room, |path| {
+            is_beside(paths, OLD_COPY, path) || is_beside(paths, SALVAGE_PART, path)
+        }),
     ];
     writer.execute_batch("VACUUM")?;
     if !truncate_wal(writer, reader)? {
@@ -200,12 +282,7 @@ pub(super) fn clear(
 pub(super) fn wipe(fs: &dyn FsPort, paths: &HistoryPaths) -> Result<(), FsError> {
     let images = remove_all(fs, &paths.images, LISTING_ROOM, |_| true);
     let thumbs = remove_all(fs, &paths.thumbs, LISTING_ROOM, |_| true);
-    for end in WAL_AND_SHM {
-        match fs.remove_file(&beside(&paths.db, end)) {
-            Ok(()) | Err(FsError::NotFound) => {}
-            Err(error) => return Err(error),
-        }
-    }
+    remove_wal_and_shm(fs, paths)?;
     remove_all(fs, &paths.dir, LISTING_ROOM, |_| true)?;
     images.and(thumbs)
 }

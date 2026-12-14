@@ -20,7 +20,7 @@ use crate::history::limits::{
     IMAGE_BUDGET_BYTES, IMAGE_MAX_LEN, MAX_ITEMS, PREVIEW_MAX_CHARS, THUMB_MAX_EDGE,
 };
 use crate::history::{
-    Body, ClipImage, ItemId, content_hash, encode_files, fold, match_query, plan_image_room,
+    Body, ClipImage, ItemId, content_hash, encode_files, match_query, plan_image_room,
 };
 use crate::image_ops::{ImageOpsError, decode_png};
 use crate::redact::Redacted;
@@ -452,23 +452,26 @@ impl HistoryStore {
 
     fn check_once(&self) -> Result<(), HistoryError> {
         self.run(|opened| {
-            if opened.checked.swap(true, Ordering::Relaxed) {
+            if opened.checked.load(Ordering::Relaxed) {
                 return Ok(());
             }
-            unless_corrupt(recover::check(&self.paths), "history_check_failed")
+            unless_corrupt(recover::check(&self.paths), "history_check_failed")?;
+            opened.checked.store(true, Ordering::Relaxed);
+            Ok(())
         })
     }
 
     fn run<T>(&self, work: impl Fn(&Opened) -> Result<T, HistoryError>) -> Result<T, HistoryError> {
-        let (repairs, result) = self.attempt(&work)?;
-        if !matches!(result, Err(HistoryError::Corrupt)) {
-            return result;
+        for repair in [Self::rebuild_index, Self::replace_file] {
+            let (repairs, result) = self.attempt(&work)?;
+            if !matches!(result, Err(HistoryError::Corrupt)) {
+                return result;
+            }
+            let mut session = self.exclusive();
+            if self.repairs.load(Ordering::Relaxed) == repairs {
+                repair(self, &mut session)?;
+            }
         }
-        let mut session = self.exclusive();
-        if self.repairs.load(Ordering::Relaxed) == repairs {
-            self.repair(&mut session)?;
-        }
-        drop(session);
         self.attempt(&work)?.1
     }
 
@@ -500,7 +503,7 @@ impl HistoryStore {
         }
         let opened = match self.open() {
             Err(HistoryError::Corrupt) => {
-                self.set_aside()?;
+                self.salvage_or_set_aside(session)?;
                 self.open()
             }
             opened => opened,
@@ -517,7 +520,14 @@ impl HistoryStore {
     }
 
     fn open(&self) -> Result<Opened, HistoryError> {
-        let connections = schema::open(&self.paths, self.fs.as_ref())?;
+        recover::finish_salvage(self.fs.as_ref(), &self.paths)?;
+        let connections = match schema::open(&self.paths, self.fs.as_ref()) {
+            Err(HistoryError::Corrupt) => {
+                self.set_aside()?;
+                schema::open(&self.paths, self.fs.as_ref())?
+            }
+            connections => connections?,
+        };
         let opened = Opened {
             reader: Mutex::new(connections.reader),
             writer: Mutex::new(connections.writer),
@@ -539,21 +549,40 @@ impl HistoryStore {
         unless_corrupt(scrubbed.map_err(HistoryError::from), "history_scrub_failed")
     }
 
-    fn repair(&self, session: &mut Session) -> Result<(), HistoryError> {
-        if let Session::Open(opened) = session {
-            match recover::rebuild_index(&mut lock(&opened.writer)) {
-                Ok(()) => {
-                    self.repairs.fetch_add(1, Ordering::Relaxed);
-                    return Ok(());
-                }
-                Err(HistoryError::Corrupt) => {}
-                Err(error) => return Err(error),
+    fn rebuild_index(&self, session: &mut Session) -> Result<(), HistoryError> {
+        let Session::Open(opened) = session else {
+            return self.ensure_open(session);
+        };
+        let rebuilt = recover::rebuild_index(&mut lock(&opened.writer));
+        match rebuilt {
+            Err(HistoryError::Corrupt) => self.replace_file(session),
+            rebuilt => {
+                rebuilt?;
+                self.repairs.fetch_add(1, Ordering::Relaxed);
+                Ok(())
             }
-            *session = Session::Closed;
-            self.set_aside()?;
+        }
+    }
+
+    fn replace_file(&self, session: &mut Session) -> Result<(), HistoryError> {
+        if matches!(session, Session::Open(_)) {
+            self.salvage_or_set_aside(session)?;
             self.repairs.fetch_add(1, Ordering::Relaxed);
         }
         self.ensure_open(session)
+    }
+
+    fn salvage_or_set_aside(&self, session: &mut Session) -> Result<(), HistoryError> {
+        let salvaged = recover::salvage(self.fs.as_ref(), &self.paths, self.clock.as_ref());
+        match salvaged {
+            Ok(()) => *session = Session::Closed,
+            Err(HistoryError::Corrupt) => {
+                *session = Session::Closed;
+                self.set_aside()?;
+            }
+            Err(error) => return Err(error),
+        }
+        Ok(())
     }
 
     fn set_aside(&self) -> Result<(), HistoryError> {
@@ -648,11 +677,8 @@ fn transact<T>(
 }
 
 fn indexed_text(row: &NewRow<'_>) -> Option<IndexedText> {
-    row.sensitive.is_none().then(|| IndexedText {
-        search: row.text.map(fold),
-        ocr: None,
-        app: row.source.map(|app| fold(&app.name)),
-    })
+    let app = row.source.map(|app| app.name.as_str());
+    IndexedText::of(row.sensitive.is_some(), row.text, None, app)
 }
 
 fn room_for(tx: &Connection, incoming: u64) -> Result<Option<Vec<ItemId>>, HistoryError> {
