@@ -229,6 +229,12 @@ fn every_writer_of_the_app_is_known_to_the_recorder() {
     bed.watcher_pass();
     assert_eq!(bed.kinds(), [], "text of a capture");
 
+    let shot = state.shots.get(card_shot(state)).unwrap();
+    state.store.delete(bed.rows()[0].id).unwrap();
+    state.post.copy_shot(&shot).unwrap();
+    bed.watcher_pass();
+    assert_eq!(bed.kinds(), [], "copy of a shown shot");
+
     let own = ClipboardWrite {
         entries: vec![(ClipboardFormat::PlainText, b"own")],
         markers: PrivacyMarkers::default(),
