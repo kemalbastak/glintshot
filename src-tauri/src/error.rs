@@ -7,6 +7,7 @@ use glintshot_core::clipboard::ClipboardError;
 use glintshot_core::drag_out::DragOutError;
 use glintshot_core::errors::PlatformError;
 use glintshot_core::fs_port::FsError;
+use glintshot_core::history::{PasteFailed, ShelfError};
 use glintshot_core::post_capture::PostCaptureError;
 use glintshot_core::save::SaveError;
 use glintshot_core::settings::SettingsError;
@@ -278,6 +279,30 @@ impl From<HistoryError> for CommandError {
     }
 }
 
+impl From<PasteFailed> for CommandError {
+    fn from(error: PasteFailed) -> Self {
+        match error {
+            PasteFailed::NotFound => Self::not_found(),
+            PasteFailed::InvalidInput => Self::invalid_input(),
+            PasteFailed::Busy | PasteFailed::Clipboard(ClipboardError::Busy) => {
+                Self::new(ErrorCode::ClipboardBusy)
+            }
+            PasteFailed::Clipboard(_) => Self::new(ErrorCode::ClipboardFailed),
+            PasteFailed::History(error) => Self::from(error),
+        }
+    }
+}
+
+impl From<ShelfError> for CommandError {
+    fn from(error: ShelfError) -> Self {
+        match error {
+            ShelfError::NotOpen => Self::invalid_input(),
+            ShelfError::Ui(error) => Self::from(error),
+            ShelfError::Settings(error) => Self::from(error),
+        }
+    }
+}
+
 impl From<AutostartError> for CommandError {
     fn from(_: AutostartError) -> Self {
         Self::with_key(ErrorCode::AutostartFailed, LAUNCH_ERROR_KEY)
@@ -424,6 +449,14 @@ mod tests {
                 CommandError::with_key(ErrorCode::HistoryFailed, "error.history-failed")
             );
         }
+    }
+
+    #[test]
+    fn a_second_paste_is_told_as_a_busy_clipboard() {
+        assert_eq!(
+            CommandError::from(PasteFailed::Busy),
+            CommandError::new(ErrorCode::ClipboardBusy)
+        );
     }
 
     #[test]

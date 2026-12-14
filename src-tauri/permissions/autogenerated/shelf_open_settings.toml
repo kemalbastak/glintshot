@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-shelf-open-settings"
+description = "Enables the shelf_open_settings command without any pre-configured scope."
+commands.allow = ["shelf_open_settings"]
+
+[[permission]]
+identifier = "deny-shelf-open-settings"
+description = "Denies the shelf_open_settings command without any pre-configured scope."
+commands.deny = ["shelf_open_settings"]

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-shelf-painted"
+description = "Enables the shelf_painted command without any pre-configured scope."
+commands.allow = ["shelf_painted"]
+
+[[permission]]
+identifier = "deny-shelf-painted"
+description = "Denies the shelf_painted command without any pre-configured scope."
+commands.deny = ["shelf_painted"]

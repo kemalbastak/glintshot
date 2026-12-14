@@ -21,3 +21,7 @@ export function shotUrl(shotId: number, thumb: boolean): string {
 export function shotPixelsUrl(shotId: number): string {
   return `${shotUrl(shotId, false)}/pixels`;
 }
+
+export function clipThumbUrl(id: number): string {
+  return `${schemeBase()}/clip/${routeId(id)}/thumb`;
+}

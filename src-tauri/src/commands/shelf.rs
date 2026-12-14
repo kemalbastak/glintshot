@@ -1,0 +1,260 @@
+use std::path::PathBuf;
+
+use glintshot_core::clipboard::PasteMode;
+use glintshot_core::fs_port::{FsError, FsPort};
+use glintshot_core::history::{ItemId, ShelfClose, ShelfError, ShelfService};
+use glintshot_core::settings::ShelfPosition;
+use glintshot_core::store::HistoryError;
+use glintshot_core::tray_model::SettingsTab;
+use glintshot_core::ui_port::ShelfFrame;
+use tauri::{AppHandle, Manager, Runtime, WebviewWindow};
+
+use super::settings::publish_settings;
+use super::{Arg, CommandResult, WindowKind, app_state, blocking, require};
+use crate::app_state::AppState;
+use crate::dto::{
+    Named, PasteResult, ShelfFileStatus, ShelfFrameView, ShelfItemId, ShelfPage, ShelfQuery,
+    ShelfRevealView, ShelfShowEvent,
+};
+use crate::error::CommandError;
+use crate::window_manager::open_settings_from;
+
+const MAX_STATUS_IDS: usize = 50;
+const MAX_STATUS_PATHS: usize = 20;
+const SHELF_SIZES: std::ops::RangeInclusive<f64> = 1.0..=4_000.0;
+
+async fn with_state<R: Runtime, T: Send + 'static>(
+    window: &WebviewWindow<R>,
+    op: &'static str,
+    job: impl FnOnce(&AppHandle<R>, &AppState) -> CommandResult<T> + Send + 'static,
+) -> CommandResult<T> {
+    let app = window.app_handle().clone();
+    blocking(op, move || job(&app, &*app_state(&app)?)).await?
+}
+
+fn file_status(fs: &dyn FsPort, id: ItemId, paths: &[PathBuf]) -> ShelfFileStatus {
+    let stamps: Vec<_> = paths
+        .iter()
+        .take(MAX_STATUS_PATHS)
+        .map(|path| fs.stamp(path))
+        .collect();
+    let bytes = match stamps.as_slice() {
+        [Ok(stamp)] => Some(stamp.len),
+        _ => None,
+    };
+    ShelfFileStatus {
+        id: id.0,
+        missing: stamps.contains(&Err(FsError::NotFound)),
+        bytes,
+    }
+}
+
+fn change_frame<R: Runtime>(
+    app: &AppHandle<R>,
+    state: &AppState,
+    change: impl FnOnce(&ShelfService) -> Result<ShelfFrame, ShelfError>,
+) -> CommandResult<ShelfFrameView> {
+    let before = state.settings.get().clipboard;
+    let framed = change(&state.shelf);
+    if state.settings.get().clipboard != before {
+        publish_settings(app, state)?;
+    }
+    Ok(ShelfFrameView::from(&framed?))
+}
+
+#[tauri::command]
+pub async fn shelf_ready<R: Runtime>(
+    window: WebviewWindow<R>,
+) -> CommandResult<Option<ShelfShowEvent>> {
+    require(&window, &[WindowKind::Shelf])?;
+    with_state(&window, "shelf_ready", |_, state| {
+        Ok(state.shelf.current().as_ref().map(ShelfShowEvent::from))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn shelf_close<R: Runtime>(window: WebviewWindow<R>) -> CommandResult<()> {
+    require(&window, &[WindowKind::Shelf])?;
+    with_state(&window, "shelf_close", |_, state| {
+        state.shelf.close(ShelfClose::Escape);
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn shelf_open_settings<R: Runtime>(window: WebviewWindow<R>) -> CommandResult<()> {
+    require(&window, &[WindowKind::Shelf])?;
+    with_state(&window, "shelf_open_settings", |app, state| {
+        state.shelf.close(ShelfClose::Settings);
+        open_settings_from(app, SettingsTab::Clipboard);
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn shelf_painted<R: Runtime>(
+    window: WebviewWindow<R>,
+    generation: Arg<u64>,
+) -> CommandResult<()> {
+    require(&window, &[WindowKind::Shelf])?;
+    let generation = generation.get()?;
+    with_state(&window, "shelf_painted", move |_, state| {
+        state.shelf.painted(generation);
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn shelf_hidden<R: Runtime>(
+    window: WebviewWindow<R>,
+    generation: Arg<u64>,
+) -> CommandResult<()> {
+    require(&window, &[WindowKind::Shelf])?;
+    let generation = generation.get()?;
+    with_state(&window, "shelf_hidden", move |_, state| {
+        state.shelf.hidden(generation);
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn shelf_items<R: Runtime>(
+    window: WebviewWindow<R>,
+    query: Arg<ShelfQuery>,
+) -> CommandResult<ShelfPage> {
+    require(&window, &[WindowKind::Shelf])?;
+    let query = query.get()?.into_query()?;
+    with_state(&window, "shelf_items", move |_, state| {
+        let page = state.store.page(&query)?;
+        let mask_sensitive = state.settings.get().clipboard.mask_sensitive;
+        Ok(ShelfPage::from((&page, mask_sensitive)))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn shelf_file_status<R: Runtime>(
+    window: WebviewWindow<R>,
+    ids: Arg<Vec<ShelfItemId>>,
+) -> CommandResult<Vec<ShelfFileStatus>> {
+    require(&window, &[WindowKind::Shelf])?;
+    let ids: Vec<ItemId> = ids.get()?.into_iter().map(|ShelfItemId(id)| id).collect();
+    if ids.len() > MAX_STATUS_IDS {
+        return Err(CommandError::invalid_input());
+    }
+    with_state(&window, "shelf_file_status", move |_, state| {
+        let mut files = match state.store.file_paths(&ids) {
+            Err(HistoryError::NotFound) => Vec::new(),
+            found => found?,
+        };
+        files.sort_by_key(|(id, _)| ids.iter().position(|asked| asked == id));
+        let fs = state.platform.fs.as_ref();
+        Ok(files
+            .iter()
+            .map(|(id, paths)| file_status(fs, *id, paths))
+            .collect())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn shelf_paste<R: Runtime>(
+    window: WebviewWindow<R>,
+    id: Arg<ShelfItemId>,
+    plain: Arg<bool>,
+) -> CommandResult<PasteResult> {
+    require(&window, &[WindowKind::Shelf])?;
+    let ShelfItemId(id) = id.get()?;
+    let mode = if plain.get()? {
+        PasteMode::PlainText
+    } else {
+        PasteMode::Normal
+    };
+    with_state(&window, "shelf_paste", move |_, state| {
+        Ok(state.shelf.paste(id, mode)?.into())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn shelf_pin<R: Runtime>(
+    window: WebviewWindow<R>,
+    id: Arg<ShelfItemId>,
+    pinned: Arg<bool>,
+) -> CommandResult<()> {
+    require(&window, &[WindowKind::Shelf])?;
+    let ShelfItemId(id) = id.get()?;
+    let pinned = pinned.get()?;
+    with_state(&window, "shelf_pin", move |_, state| {
+        state.store.set_pinned(id, pinned)?;
+        state.history.publish();
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn shelf_delete<R: Runtime>(
+    window: WebviewWindow<R>,
+    id: Arg<ShelfItemId>,
+) -> CommandResult<()> {
+    require(&window, &[WindowKind::Shelf])?;
+    let ShelfItemId(id) = id.get()?;
+    with_state(&window, "shelf_delete", move |_, state| {
+        state.store.delete(id)?;
+        state.history.publish();
+        state.history.removed();
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn shelf_reveal<R: Runtime>(
+    window: WebviewWindow<R>,
+    id: Arg<ShelfItemId>,
+) -> CommandResult<ShelfRevealView> {
+    require(&window, &[WindowKind::Shelf])?;
+    let ShelfItemId(id) = id.get()?;
+    with_state(&window, "shelf_reveal", move |_, state| {
+        let text = state.store.reveal(id)?.into_inner();
+        Ok(ShelfRevealView { text })
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn shelf_resize<R: Runtime>(
+    window: WebviewWindow<R>,
+    size: Arg<f64>,
+    commit: Arg<bool>,
+) -> CommandResult<ShelfFrameView> {
+    require(&window, &[WindowKind::Shelf])?;
+    let size = size.get()?;
+    let commit = commit.get()?;
+    if !SHELF_SIZES.contains(&size) {
+        return Err(CommandError::invalid_input());
+    }
+    with_state(&window, "shelf_resize", move |app, state| {
+        change_frame(app, state, |shelf| shelf.resize(size, commit))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn shelf_set_position<R: Runtime>(
+    window: WebviewWindow<R>,
+    position: Arg<Named<ShelfPosition>>,
+) -> CommandResult<ShelfFrameView> {
+    require(&window, &[WindowKind::Shelf])?;
+    let Named(position) = position.get()?;
+    with_state(&window, "shelf_set_position", move |app, state| {
+        change_frame(app, state, |shelf| shelf.set_position(position))
+    })
+    .await
+}

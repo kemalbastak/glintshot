@@ -228,7 +228,7 @@ pub(super) fn content(db: &Connection, id: ItemId) -> Sql<Option<(ItemContent, O
 
 pub(super) fn preview(db: &Connection, id: ItemId) -> Sql<Option<String>> {
     let preview = db
-        .prepare_cached("SELECT preview FROM items WHERE id = ?1")?
+        .prepare_cached("SELECT preview FROM items WHERE id = ?1 AND kind <> 'file'")?
         .query_row([id.0], |row| row.get(0))
         .optional()?;
     Ok(preview.flatten())

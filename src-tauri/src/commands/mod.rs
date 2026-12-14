@@ -8,6 +8,7 @@ pub mod permissions;
 pub mod pin;
 pub mod quick_card;
 pub mod settings;
+pub mod shelf;
 pub mod updater;
 
 use std::sync::Arc;
@@ -23,11 +24,12 @@ use crate::app_state::AppState;
 use crate::editor_windows::editor_id;
 use crate::error::CommandError;
 use crate::pin_windows::pin_id;
+use crate::shelf_window::SHELF_LABEL;
 use crate::window_manager::{
     ONBOARDING_LABEL, QUICK_CARD_LABEL, SETTINGS_LABEL, WindowShell, overlay_label,
 };
 
-pub const COMMANDS: [&str; 46] = [
+pub const COMMANDS: [&str; 59] = [
     "overlay_ready",
     "overlay_painted",
     "overlay_cancel",
@@ -74,6 +76,19 @@ pub const COMMANDS: [&str; 46] = [
     "running_apps",
     "pick_excluded_app",
     "open_pasteboard_settings",
+    "shelf_ready",
+    "shelf_close",
+    "shelf_open_settings",
+    "shelf_painted",
+    "shelf_hidden",
+    "shelf_items",
+    "shelf_file_status",
+    "shelf_paste",
+    "shelf_pin",
+    "shelf_delete",
+    "shelf_reveal",
+    "shelf_resize",
+    "shelf_set_position",
 ];
 
 pub type CommandResult<T> = Result<T, CommandError>;
@@ -117,6 +132,7 @@ pub enum WindowKind {
     Onboarding,
     Editor(EditorId),
     Pin(PinId),
+    Shelf,
 }
 
 pub fn window_kind(label: &str) -> Option<WindowKind> {
@@ -124,6 +140,7 @@ pub fn window_kind(label: &str) -> Option<WindowKind> {
         QUICK_CARD_LABEL => Some(WindowKind::QuickCard),
         SETTINGS_LABEL => Some(WindowKind::Settings),
         ONBOARDING_LABEL => Some(WindowKind::Onboarding),
+        SHELF_LABEL => Some(WindowKind::Shelf),
         _ => label
             .strip_prefix("overlay-")
             .filter(|id| !id.is_empty() && id.len() <= 10 && id.bytes().all(|b| b.is_ascii_digit()))
@@ -240,6 +257,19 @@ pub fn handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + 
         clipboard::running_apps,
         clipboard::pick_excluded_app,
         clipboard::open_pasteboard_settings,
+        shelf::shelf_ready,
+        shelf::shelf_close,
+        shelf::shelf_open_settings,
+        shelf::shelf_painted,
+        shelf::shelf_hidden,
+        shelf::shelf_items,
+        shelf::shelf_file_status,
+        shelf::shelf_paste,
+        shelf::shelf_pin,
+        shelf::shelf_delete,
+        shelf::shelf_reveal,
+        shelf::shelf_resize,
+        shelf::shelf_set_position,
     ]
 }
 
@@ -252,6 +282,7 @@ mod tests {
         assert_eq!(window_kind("quick-card"), Some(WindowKind::QuickCard));
         assert_eq!(window_kind("settings"), Some(WindowKind::Settings));
         assert_eq!(window_kind("onboarding"), Some(WindowKind::Onboarding));
+        assert_eq!(window_kind("shelf"), Some(WindowKind::Shelf));
         assert_eq!(
             window_kind("overlay-12"),
             Some(WindowKind::Overlay(MonitorId(12)))
@@ -288,6 +319,9 @@ mod tests {
             "overlay-x",
             "main",
             "Settings",
+            "shelf-1",
+            "Shelf",
+            "shelf ",
             "",
         ] {
             assert_eq!(window_kind(label), None, "{label}");

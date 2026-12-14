@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-shelf-close"
+description = "Enables the shelf_close command without any pre-configured scope."
+commands.allow = ["shelf_close"]
+
+[[permission]]
+identifier = "deny-shelf-close"
+description = "Denies the shelf_close command without any pre-configured scope."
+commands.deny = ["shelf_close"]

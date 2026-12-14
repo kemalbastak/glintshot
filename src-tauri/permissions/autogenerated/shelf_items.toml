@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-shelf-items"
+description = "Enables the shelf_items command without any pre-configured scope."
+commands.allow = ["shelf_items"]
+
+[[permission]]
+identifier = "deny-shelf-items"
+description = "Denies the shelf_items command without any pre-configured scope."
+commands.deny = ["shelf_items"]

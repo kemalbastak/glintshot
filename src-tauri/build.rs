@@ -47,6 +47,19 @@ const COMMANDS: &[&str] = &[
     "running_apps",
     "pick_excluded_app",
     "open_pasteboard_settings",
+    "shelf_ready",
+    "shelf_close",
+    "shelf_open_settings",
+    "shelf_painted",
+    "shelf_hidden",
+    "shelf_items",
+    "shelf_file_status",
+    "shelf_paste",
+    "shelf_pin",
+    "shelf_delete",
+    "shelf_reveal",
+    "shelf_resize",
+    "shelf_set_position",
 ];
 
 fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {

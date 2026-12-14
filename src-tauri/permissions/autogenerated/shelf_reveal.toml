@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-shelf-reveal"
+description = "Enables the shelf_reveal command without any pre-configured scope."
+commands.allow = ["shelf_reveal"]
+
+[[permission]]
+identifier = "deny-shelf-reveal"
+description = "Denies the shelf_reveal command without any pre-configured scope."
+commands.deny = ["shelf_reveal"]

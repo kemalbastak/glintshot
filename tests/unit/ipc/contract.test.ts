@@ -1,7 +1,9 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { describe, expect, it } from 'vitest';
 import {
+  commandResultGuards,
   isAppInfoView,
   isCaptureBeginEvent,
   isCaptureEndEvent,
@@ -17,6 +19,7 @@ import {
   isFinishMetaView,
   isFinishOutcomeView,
   isHistoryStateView,
+  isPasteResult,
   isPermissionView,
   isPinView,
   isPinZoomView,
@@ -26,8 +29,11 @@ import {
   isSelectionClaimedEvent,
   isSettingsShowTabEvent,
   isSettingsView,
+  isShelfFileStatuses,
   isShelfFrameView,
   isShelfHideEvent,
+  isShelfPage,
+  isShelfRevealView,
   isShelfShowEvent,
   isShortcutPressedEvent,
   isToastHideEvent,
@@ -39,6 +45,8 @@ import {
   type Guard,
 } from '../../../src/ipc/guards';
 import type {
+  CommandArgs,
+  CommandName,
   ErrorCode,
   SensitiveName,
   SettingsPatchView,
@@ -141,6 +149,53 @@ const isSettingsPatchView: Guard<SettingsPatchView> = (value): value is Settings
   );
 };
 
+type ShelfCommand = Extract<CommandName, `shelf_${string}`>;
+type ShelfCall = { [K in ShelfCommand]: { command: K; args: CommandArgs[K] } }[ShelfCommand];
+
+const SHELF_CALLS: ShelfCall[] = [
+  { command: 'shelf_ready', args: {} },
+  { command: 'shelf_close', args: {} },
+  { command: 'shelf_open_settings', args: {} },
+  { command: 'shelf_painted', args: { generation: 3 } },
+  { command: 'shelf_hidden', args: { generation: 3 } },
+  {
+    command: 'shelf_items',
+    args: { query: { section: 'all', text: '', after: null, limit: 50 } },
+  },
+  {
+    command: 'shelf_items',
+    args: {
+      query: {
+        section: 'pinned',
+        text: 'report',
+        after: { usedAt: 1_765_500_002_000, id: 8 },
+        limit: 100,
+      },
+    },
+  },
+  {
+    command: 'shelf_items',
+    args: { query: { section: 'screenshots', text: '', after: null, limit: 1 } },
+  },
+  {
+    command: 'shelf_items',
+    args: { query: { section: 'links', text: '', after: null, limit: 1 } },
+  },
+  {
+    command: 'shelf_items',
+    args: { query: { section: 'code', text: '', after: null, limit: 1 } },
+  },
+  { command: 'shelf_file_status', args: { ids: [] } },
+  { command: 'shelf_paste', args: { id: 21, plain: true } },
+  { command: 'shelf_pin', args: { id: 21, pinned: true } },
+  { command: 'shelf_delete', args: { id: 21 } },
+  { command: 'shelf_reveal', args: { id: 21 } },
+  { command: 'shelf_resize', args: { size: 380.5, commit: false } },
+  { command: 'shelf_set_position', args: { position: 'left' } },
+];
+const isShelfCall: Guard<ShelfCall> = (value): value is ShelfCall =>
+  SHELF_CALLS.some((call) => isDeepStrictEqual(call, value));
+
 const guards: Record<string, Guard<unknown>> = {
   app_info_view: isAppInfoView,
   capture_begin_event: isCaptureBeginEvent,
@@ -166,8 +221,13 @@ const guards: Record<string, Guard<unknown>> = {
   settings_patch_view: isSettingsPatchView,
   settings_show_tab_event: isSettingsShowTabEvent,
   settings_view: isSettingsView,
+  shelf_args: isShelfCall,
+  shelf_file_status: isShelfFileStatuses,
   shelf_frame: isShelfFrameView,
   shelf_hide: isShelfHideEvent,
+  shelf_page: isShelfPage,
+  shelf_paste_result: isPasteResult,
+  shelf_reveal: isShelfRevealView,
   shelf_show: isShelfShowEvent,
   shortcut_pressed_event: isShortcutPressedEvent,
   toast_hide_event: isToastHideEvent,
@@ -237,6 +297,13 @@ describe('Rust DTO contract fixtures', () => {
     expect([...kinds].sort()).toEqual(Object.keys(SHELF_KINDS).sort());
     const names = new Set(items.flatMap((item) => item.sensitive ?? []));
     expect([...names].sort()).toEqual(Object.keys(SENSITIVE_NAMES).sort());
+  });
+
+  it('covers the arguments of every shelf command', () => {
+    expect(fixture('shelf_args')).toEqual(SHELF_CALLS);
+    const named = new Set<string>(SHELF_CALLS.map((call) => call.command));
+    const declared = Object.keys(commandResultGuards).filter((name) => name.startsWith('shelf_'));
+    expect([...named].sort()).toEqual(declared.sort());
   });
 
   it('covers every settings patch op', () => {

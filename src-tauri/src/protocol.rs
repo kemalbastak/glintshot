@@ -3,8 +3,10 @@ use std::sync::Arc;
 use glintshot_core::capture::CaptureId;
 use glintshot_core::capture::frame_cache::{FrameCache, FrameCacheError, FrameEncoding};
 use glintshot_core::geometry::MonitorId;
+use glintshot_core::history::ItemId;
 use glintshot_core::recents::{RecentsError, RecentsStore};
 use glintshot_core::shots::{ShotId, ShotStore};
+use glintshot_core::store::{HistoryError, HistoryStore};
 use tauri::http::header::{
     ACCESS_CONTROL_ALLOW_METHODS, ACCESS_CONTROL_ALLOW_ORIGIN, ACCESS_CONTROL_EXPOSE_HEADERS,
     ALLOW, CACHE_CONTROL, CONTENT_TYPE, HeaderName, HeaderValue, VARY, X_CONTENT_TYPE_OPTIONS,
@@ -13,6 +15,7 @@ use tauri::http::{Method, Request, Response, StatusCode};
 use tauri::{Builder, Manager, Runtime, UriSchemeResponder};
 
 use crate::app_state::AppState;
+use crate::shelf_window::SHELF_LABEL;
 
 pub const SCHEME: &str = "glintshot";
 const EXPOSED_HEADERS: &str = "X-Glintshot-Width, X-Glintshot-Height, X-Glintshot-Encoding";
@@ -37,6 +40,9 @@ pub enum Route {
     ShotPixels {
         id: ShotId,
     },
+    ClipThumb {
+        id: ItemId,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,6 +56,7 @@ pub struct ProtocolCtx {
     pub frames: Arc<FrameCache>,
     pub shots: Arc<ShotStore>,
     pub recents: Arc<RecentsStore>,
+    pub history: Arc<HistoryStore>,
     pub allowed_origins: Vec<String>,
 }
 
@@ -59,6 +66,7 @@ impl ProtocolCtx {
             frames: Arc::clone(&state.frames),
             shots: Arc::clone(&state.shots),
             recents: Arc::clone(&state.recents),
+            history: Arc::clone(&state.store),
             allowed_origins: allowed_origins(),
         }
     }
@@ -111,6 +119,13 @@ pub fn parse_route(method: &Method, path: &str) -> Result<Route, RouteError> {
         },
         ["shot", id, "pixels"] => Route::ShotPixels {
             id: ShotId(id_segment(id).ok_or(RouteError::NotFound)?),
+        },
+        ["clip", id, "thumb"] => Route::ClipThumb {
+            id: ItemId(
+                id_segment(id)
+                    .and_then(|id| i64::try_from(id).ok())
+                    .ok_or(RouteError::NotFound)?,
+            ),
         },
         _ => return Err(RouteError::NotFound),
     };
@@ -232,8 +247,26 @@ fn shot_pixels(id: ShotId, origin: Option<&str>, ctx: &ProtocolCtx) -> Response<
     response
 }
 
-pub fn respond(route: Route, origin: Option<&str>, ctx: &ProtocolCtx) -> Response<Vec<u8>> {
+fn clip_thumb(id: ItemId, origin: Option<&str>, ctx: &ProtocolCtx) -> Response<Vec<u8>> {
+    match ctx.history.thumb(id) {
+        Ok(bytes) => png(bytes, origin, ctx),
+        Err(HistoryError::NotFound) => empty(StatusCode::NOT_FOUND, origin, ctx),
+        Err(error) => {
+            tracing::warn!(code = "clip_thumbnail_failed", error = %error);
+            empty(StatusCode::INTERNAL_SERVER_ERROR, origin, ctx)
+        }
+    }
+}
+
+pub fn respond(
+    route: Route,
+    label: &str,
+    origin: Option<&str>,
+    ctx: &ProtocolCtx,
+) -> Response<Vec<u8>> {
     match route {
+        Route::ClipThumb { id } if label == SHELF_LABEL => clip_thumb(id, origin, ctx),
+        Route::ClipThumb { .. } => empty(StatusCode::NOT_FOUND, origin, ctx),
         Route::ShotPixels { id } => shot_pixels(id, origin, ctx),
         Route::Frame { capture, monitor } => frame(capture, monitor, origin, ctx),
         Route::Shot { id } => shot(id, origin, ctx),
@@ -269,11 +302,12 @@ pub fn respond_error(
 pub fn handle(
     method: &Method,
     path: &str,
+    label: &str,
     origin: Option<&str>,
     ctx: &ProtocolCtx,
 ) -> Response<Vec<u8>> {
     match parse_route(method, path) {
-        Ok(route) => respond(route, origin, ctx),
+        Ok(route) => respond(route, label, origin, ctx),
         Err(error) => respond_error(error, origin, ctx),
     }
 }
@@ -289,6 +323,7 @@ fn unavailable() -> Response<Vec<u8>> {
 
 pub fn serve<R: Runtime>(
     app: &tauri::AppHandle<R>,
+    label: &str,
     request: &Request<Vec<u8>>,
 ) -> Response<Vec<u8>> {
     let Some(state) = app.try_state::<AppState>() else {
@@ -304,6 +339,7 @@ pub fn serve<R: Runtime>(
     handle(
         request.method(),
         path,
+        label,
         origin,
         &ProtocolCtx::from_state(&state),
     )
@@ -314,8 +350,9 @@ pub fn register<R: Runtime>(b: Builder<R>) -> Builder<R> {
         SCHEME,
         |ctx, request, responder: UriSchemeResponder| {
             let app = ctx.app_handle().clone();
+            let label = ctx.webview_label().to_owned();
             tauri::async_runtime::spawn_blocking(move || {
-                responder.respond(serve(&app, &request));
+                responder.respond(serve(&app, &label, &request));
             });
         },
     )

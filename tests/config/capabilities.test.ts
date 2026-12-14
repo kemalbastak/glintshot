@@ -97,6 +97,21 @@ const EXPECTED: Record<string, string[]> = {
     'allow-pin-menu',
     'allow-pin-action',
   ],
+  shelf: [
+    'allow-shelf-ready',
+    'allow-shelf-close',
+    'allow-shelf-open-settings',
+    'allow-shelf-painted',
+    'allow-shelf-hidden',
+    'allow-shelf-items',
+    'allow-shelf-file-status',
+    'allow-shelf-paste',
+    'allow-shelf-pin',
+    'allow-shelf-delete',
+    'allow-shelf-reveal',
+    'allow-shelf-resize',
+    'allow-shelf-set-position',
+  ],
 };
 
 function matches(pattern: string, label: string): boolean {
@@ -142,6 +157,7 @@ describe('capabilities', () => {
     'editor-42',
     'pin-1',
     'pin-42',
+    'shelf',
   ])('window %s is matched by exactly one capability', (label) => {
     const matched = capabilities.filter((c) => c.windows.some((w) => matches(w, label)));
     expect(matched).toHaveLength(1);
@@ -166,12 +182,15 @@ describe('capabilities', () => {
     'pin',
     'pins-1',
     'Pin-1',
+    'Shelf',
+    'shelf-1',
+    'shelf ',
   ])('unknown window %s gets no capability', (label) => {
     expect(capabilities.filter((c) => c.windows.some((w) => matches(w, label)))).toHaveLength(0);
   });
 
   it('maps every app permission to a build.rs command and every command to a window', () => {
-    expect(buildCommands).toHaveLength(46);
+    expect(buildCommands).toHaveLength(59);
     const granted = new Set(
       capabilities.flatMap((c) => c.permissions).filter((p) => p.startsWith('allow-')),
     );

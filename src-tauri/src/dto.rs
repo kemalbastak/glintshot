@@ -10,7 +10,9 @@ use glintshot_core::capture::window_list::WindowTarget;
 use glintshot_core::clipboard::ClipboardKind;
 use glintshot_core::filename::validate_pattern;
 use glintshot_core::geometry::{LogicalRect, MonitorId, MonitorInfo, shelf_range};
-use glintshot_core::history::{HistoryState, ItemId, decode_files, shown};
+use glintshot_core::history::{
+    CopyOnlyCause, HistoryState, ItemId, PasteOutcome, decode_files, shown,
+};
 use glintshot_core::i18n::{Locale, native_name, resolve};
 use glintshot_core::image_ops::ImageFormat;
 use glintshot_core::ocr::ReadOutcome;
@@ -24,7 +26,7 @@ use glintshot_core::settings::{
 };
 use glintshot_core::shortcut::ShortcutId;
 use glintshot_core::shortcut::rules::ToolKey;
-use glintshot_core::store::{ItemPage, ItemRow};
+use glintshot_core::store::{ItemPage, ItemQuery, ItemRow, MAX_PAGE, Section};
 use glintshot_core::system::{AppRef, AutostartError, PermissionState};
 use glintshot_core::ui_port::{ShelfFrame, ShelfOpen, ToastAction, ToastSpec};
 use glintshot_core::updater::{CheckFailure, ReadyActivity, ReadyProblem, UpdaterState};
@@ -604,11 +606,148 @@ impl From<(&ItemRow, bool)> for ShelfItem {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ShelfCursor {
     pub used_at: u64,
     pub id: i64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "i64")]
+pub struct ShelfItemId(pub ItemId);
+
+impl TryFrom<i64> for ShelfItemId {
+    type Error = &'static str;
+
+    fn try_from(id: i64) -> Result<Self, Self::Error> {
+        if id < 0 {
+            return Err("negative id");
+        }
+        Ok(Self(ItemId(id)))
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ShelfSection {
+    All,
+    Pinned,
+    Screenshots,
+    Links,
+    Code,
+}
+
+impl From<ShelfSection> for Section {
+    fn from(section: ShelfSection) -> Self {
+        match section {
+            ShelfSection::All => Self::All,
+            ShelfSection::Pinned => Self::Pinned,
+            ShelfSection::Screenshots => Self::Screenshots,
+            ShelfSection::Links => Self::Links,
+            ShelfSection::Code => Self::Code,
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ShelfQuery {
+    section: ShelfSection,
+    text: String,
+    #[serde(deserialize_with = "Option::deserialize")]
+    after: Option<ShelfCursor>,
+    limit: u16,
+}
+
+impl fmt::Debug for ShelfQuery {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ShelfQuery")
+            .field("section", &self.section)
+            .field("text_len", &self.text.len())
+            .field("after", &self.after)
+            .field("limit", &self.limit)
+            .finish()
+    }
+}
+
+const MAX_SEARCH_CHARS: usize = 200;
+
+impl ShelfQuery {
+    pub fn into_query(self) -> Result<ItemQuery, CommandError> {
+        let is_valid = self.text.chars().count() <= MAX_SEARCH_CHARS
+            && (1..=MAX_PAGE).contains(&self.limit)
+            && self.after.is_none_or(|after| after.id >= 0);
+        if !is_valid {
+            return Err(CommandError::invalid_input());
+        }
+        Ok(ItemQuery {
+            section: self.section.into(),
+            text: self.text,
+            after: self.after.map(|after| (after.used_at, ItemId(after.id))),
+            limit: self.limit,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct ShelfFileStatus {
+    pub id: i64,
+    pub missing: bool,
+    pub bytes: Option<u64>,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize)]
+pub struct ShelfRevealView {
+    pub text: String,
+}
+
+impl fmt::Debug for ShelfRevealView {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ShelfRevealView")
+            .field("text_len", &self.text.len())
+            .finish()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PasteCause {
+    Accessibility,
+    SecureInput,
+    TargetGone,
+    Elevated,
+    Failed,
+}
+
+impl From<CopyOnlyCause> for PasteCause {
+    fn from(cause: CopyOnlyCause) -> Self {
+        match cause {
+            CopyOnlyCause::Accessibility => Self::Accessibility,
+            CopyOnlyCause::SecureInput => Self::SecureInput,
+            CopyOnlyCause::TargetGone => Self::TargetGone,
+            CopyOnlyCause::Elevated => Self::Elevated,
+            CopyOnlyCause::Failed => Self::Failed,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum PasteResult {
+    Pasted,
+    Copied { cause: PasteCause },
+}
+
+impl From<PasteOutcome> for PasteResult {
+    fn from(outcome: PasteOutcome) -> Self {
+        match outcome {
+            PasteOutcome::Pasted => Self::Pasted,
+            PasteOutcome::CopiedOnly(cause) => Self::Copied {
+                cause: cause.into(),
+            },
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -1375,6 +1514,7 @@ pub enum FrontendContext {
     Onboarding,
     Editor,
     Pin,
+    Shelf,
 }
 
 #[cfg(test)]

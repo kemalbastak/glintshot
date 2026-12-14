@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-shelf-file-status"
+description = "Enables the shelf_file_status command without any pre-configured scope."
+commands.allow = ["shelf_file_status"]
+
+[[permission]]
+identifier = "deny-shelf-file-status"
+description = "Denies the shelf_file_status command without any pre-configured scope."
+commands.deny = ["shelf_file_status"]

@@ -10,9 +10,11 @@ use glintshot_core::capture::{CaptureId, ColorProfile, Frame};
 use glintshot_core::clock::{LocalDateTime, MockClock};
 use glintshot_core::fs_port::mock::MockFs;
 use glintshot_core::geometry::MonitorId;
+use glintshot_core::history::ItemId;
 use glintshot_core::image_ops::{PngSpeed, encode_png};
 use glintshot_core::recents::RecentsStore;
 use glintshot_core::shots::{Shot, ShotHolder, ShotId, ShotInit, ShotSource, ShotStore};
+use glintshot_core::store::{HistoryPaths, HistoryStore};
 use tauri::http::{Method, Response, StatusCode};
 
 const LOCAL: LocalDateTime = LocalDateTime {
@@ -60,7 +62,7 @@ fn fixture(encoding: FrameEncoding) -> Fixture {
     let (state, _) = AppStateStore::load(
         Path::new("/data/state.json").to_path_buf(),
         fs.clone(),
-        clock,
+        clock.clone(),
     )
     .unwrap();
     let recents = Arc::new(
@@ -78,18 +80,29 @@ fn fixture(encoding: FrameEncoding) -> Fixture {
     let shots = Arc::new(ShotStore::new());
     shots.insert(shot(7, 1600, 400), ShotHolder::Card);
     Fixture {
-        fs,
+        fs: fs.clone(),
         ctx: ProtocolCtx {
             frames,
             shots,
             recents,
+            history: Arc::new(HistoryStore::new(history_paths(), fs, clock)),
             allowed_origins: allowed_origins(),
         },
     }
 }
 
+fn history_paths() -> HistoryPaths {
+    let dir = Path::new("/data/history");
+    HistoryPaths {
+        dir: dir.to_path_buf(),
+        db: dir.join("history.db"),
+        images: dir.join("images"),
+        thumbs: dir.join("thumbs"),
+    }
+}
+
 fn get(ctx: &ProtocolCtx, path: &str, origin: Option<&str>) -> Response<Vec<u8>> {
-    handle(&Method::GET, path, origin, ctx)
+    handle(&Method::GET, path, "editor-1", origin, ctx)
 }
 
 #[allow(clippy::unwrap_used)]
@@ -113,7 +126,7 @@ fn assert_common_headers(response: &Response<Vec<u8>>) {
 }
 
 #[test]
-fn parse_route_accepts_the_three_routes() {
+fn parse_route_accepts_the_known_routes() {
     assert_eq!(
         parse_route(&Method::GET, "/frame/4/1"),
         Ok(Route::Frame {
@@ -130,6 +143,12 @@ fn parse_route_accepts_the_three_routes() {
     assert_eq!(
         parse_route(&Method::GET, "/shot/7/thumb"),
         Ok(Route::ShotThumb { id: ShotId(7) })
+    );
+    assert_eq!(
+        parse_route(&Method::GET, "/clip/9223372036854775807/thumb"),
+        Ok(Route::ClipThumb {
+            id: ItemId(i64::MAX)
+        })
     );
     assert_eq!(
         parse_route(&Method::OPTIONS, "/frame/4/1"),
@@ -253,8 +272,18 @@ fn traversal_variants_404_zero_fs_calls() {
         "/SHOT/9",
         "shot/9",
         "/shot/\u{0661}",
+        "/clip/7",
+        "/clip/7/",
+        "/clip/7/thumb/x",
+        "/clip/7/thumb?x=1",
+        "/clip/7/image",
+        "/clip/../thumb",
+        "/clip/%2e%2e/thumb",
+        "/clip/-1/thumb",
+        "/clip/9223372036854775808/thumb",
+        "/clip/99999999999999999999/thumb",
     ] {
-        let response = get(&f.ctx, path, None);
+        let response = handle(&Method::GET, path, "shelf", None, &f.ctx);
         assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
         assert!(response.body().is_empty(), "{path}");
     }
@@ -330,7 +359,13 @@ fn cors_echo_allowed_only() {
         );
     }
 
-    let preflight = handle(&Method::OPTIONS, "/frame/4/1", Some(APP_ORIGIN), &f.ctx);
+    let preflight = handle(
+        &Method::OPTIONS,
+        "/frame/4/1",
+        "editor-1",
+        Some(APP_ORIGIN),
+        &f.ctx,
+    );
     assert_eq!(preflight.status(), StatusCode::NO_CONTENT);
     assert_eq!(
         header(&preflight, "access-control-allow-origin"),
@@ -342,7 +377,13 @@ fn cors_echo_allowed_only() {
     );
     assert_common_headers(&preflight);
 
-    let post = handle(&Method::POST, "/frame/4/1", Some(APP_ORIGIN), &f.ctx);
+    let post = handle(
+        &Method::POST,
+        "/frame/4/1",
+        "editor-1",
+        Some(APP_ORIGIN),
+        &f.ctx,
+    );
     assert_eq!(post.status(), StatusCode::METHOD_NOT_ALLOWED);
     assert_eq!(header(&post, "allow"), Some("GET, OPTIONS"));
     assert_common_headers(&post);

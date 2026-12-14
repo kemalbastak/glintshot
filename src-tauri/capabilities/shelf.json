@@ -1,0 +1,25 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "shelf",
+  "windows": ["shelf"],
+  "platforms": ["macOS", "windows"],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "allow-shelf-ready",
+    "allow-shelf-close",
+    "allow-shelf-open-settings",
+    "allow-shelf-painted",
+    "allow-shelf-hidden",
+    "allow-shelf-items",
+    "allow-shelf-file-status",
+    "allow-shelf-paste",
+    "allow-shelf-pin",
+    "allow-shelf-delete",
+    "allow-shelf-reveal",
+    "allow-shelf-resize",
+    "allow-shelf-set-position",
+    "allow-app-info",
+    "allow-report-frontend-error"
+  ]
+}

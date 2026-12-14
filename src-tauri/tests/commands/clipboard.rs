@@ -22,7 +22,7 @@ const DAY_MS: u64 = 86_400_000;
 const PATIENCE: Duration = Duration::from_secs(10);
 const NOTES_APP: &str = "/Users/someone/Secret Project/Notes.app";
 
-fn item(kind: ClipboardKind, body: Body) -> NewItem {
+pub(super) fn item(kind: ClipboardKind, body: Body) -> NewItem {
     NewItem {
         item: Classified {
             kind,
@@ -36,12 +36,12 @@ fn item(kind: ClipboardKind, body: Body) -> NewItem {
     }
 }
 
-fn text(words: &str) -> NewItem {
+pub(super) fn text(words: &str) -> NewItem {
     let body = Body::Text(ClipText::limited(words.to_owned(), words.len()));
     item(ClipboardKind::Text, body)
 }
 
-fn picture() -> NewItem {
+pub(super) fn picture() -> NewItem {
     let image = ClipImage {
         rgba: [9, 8, 7, 255].repeat(12),
         width: 4,
@@ -51,7 +51,7 @@ fn picture() -> NewItem {
     item(ClipboardKind::Image, Body::Image(image))
 }
 
-fn until(what: &str, mut holds: impl FnMut() -> bool) {
+pub(super) fn until(what: &str, mut holds: impl FnMut() -> bool) {
     let deadline = Instant::now() + PATIENCE;
     while !holds() {
         assert!(Instant::now() < deadline, "never happened: {what}");
@@ -73,7 +73,7 @@ impl Harness {
         self.invoke("settings", "pick_excluded_app", json!({}))
     }
 
-    fn record(&self, item: NewItem) {
+    pub(super) fn record(&self, item: NewItem) {
         self.state().store.record(item).unwrap();
     }
 
@@ -90,7 +90,7 @@ impl Harness {
         store.set_pinned(id, true).unwrap();
     }
 
-    fn total(&self) -> u64 {
+    pub(super) fn total(&self) -> u64 {
         self.state().store.counts().unwrap().total
     }
 
@@ -102,7 +102,7 @@ impl Harness {
             .sum()
     }
 
-    fn change_clipboard(&self, change: impl FnOnce(&mut ClipboardSettings)) {
+    pub(super) fn change_clipboard(&self, change: impl FnOnce(&mut ClipboardSettings)) {
         let mut clipboard = self.state().settings.get().clipboard;
         change(&mut clipboard);
         self.state().settings.set_clipboard(clipboard);
@@ -497,7 +497,7 @@ fn a_choice_that_is_no_app_names_its_reason_and_never_its_path() {
 }
 
 #[derive(Clone, Default)]
-struct Log(Arc<Mutex<Vec<u8>>>);
+pub(super) struct Log(pub(super) Arc<Mutex<Vec<u8>>>);
 
 impl std::io::Write for Log {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {

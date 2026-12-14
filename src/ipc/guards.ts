@@ -24,6 +24,8 @@ import type {
   LastToolId,
   LogicalRectView,
   MonitorView,
+  PasteCause,
+  PasteResult,
   PermissionView,
   PinView,
   PinZoomView,
@@ -36,11 +38,13 @@ import type {
   SettingsShowTabEvent,
   SettingsView,
   ShelfCursor,
+  ShelfFileStatus,
   ShelfFrameView,
   ShelfHideEvent,
   ShelfItem,
   ShelfPage,
   ShelfPosition,
+  ShelfRevealView,
   ShelfShowEvent,
   ShortcutPairJson,
   ShortcutPressedEvent,
@@ -63,6 +67,7 @@ type Shape<T> = { [K in keyof T]-?: Guard<T[K]> };
 const MAX_EXPORT_DIM = 16_384;
 const MAX_WINDOWS = 256;
 const MAX_SHELF_PAGE = 100;
+const MAX_FILE_STATUSES = 50;
 const MAX_RUNNING_APPS = 10_000;
 export const MAX_EXCLUDED_APPS = 500;
 
@@ -581,7 +586,7 @@ const isShelfItem = exact<ShelfItem>({
   fileCount: nullable(isUint),
   plain: isBool,
 });
-const isShelfPage = exact<ShelfPage>({
+export const isShelfPage = exact<ShelfPage>({
   items: arrayOf(isShelfItem, MAX_SHELF_PAGE),
   total: isUint,
   next: nullable(exact<ShelfCursor>({ usedAt: isUint, id: isUint })),
@@ -597,6 +602,18 @@ export const isShelfShowEvent = exact<ShelfShowEvent>({
   page: nullable(isShelfPage),
 });
 export const isShelfHideEvent = exact<ShelfHideEvent>({ generation: isUint, animate: isBool });
+export const isShelfFileStatuses = arrayOf(
+  exact<ShelfFileStatus>({ id: isUint, missing: isBool, bytes: nullable(isUint) }),
+  MAX_FILE_STATUSES,
+);
+export const isPasteResult = oneOf<PasteResult>(
+  exact<Extract<PasteResult, { kind: 'pasted' }>>({ kind: literal('pasted') }),
+  exact<Extract<PasteResult, { kind: 'copied' }>>({
+    kind: literal('copied'),
+    cause: literal<PasteCause>('accessibility', 'secureInput', 'targetGone', 'elevated', 'failed'),
+  }),
+);
+export const isShelfRevealView = exact<ShelfRevealView>({ text: isString });
 
 export const eventGuards: { [E in EventName]: Guard<EventPayload[E]> } = {
   'capture:begin': isCaptureBeginEvent,
@@ -668,4 +685,17 @@ export const commandResultGuards: { [K in CommandName]: Guard<CommandResult[K]> 
   running_apps: isRunningApps,
   pick_excluded_app: isSettingsView,
   open_pasteboard_settings: isNull,
+  shelf_ready: nullable(isShelfShowEvent),
+  shelf_close: isNull,
+  shelf_open_settings: isNull,
+  shelf_painted: isNull,
+  shelf_hidden: isNull,
+  shelf_items: isShelfPage,
+  shelf_file_status: isShelfFileStatuses,
+  shelf_paste: isPasteResult,
+  shelf_pin: isNull,
+  shelf_delete: isNull,
+  shelf_reveal: isShelfRevealView,
+  shelf_resize: isShelfFrameView,
+  shelf_set_position: isShelfFrameView,
 };

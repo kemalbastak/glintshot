@@ -329,7 +329,7 @@ export interface UpdaterView {
   lastCheck: number | null;
 }
 export type FrontendContext =
-  'overlay' | 'quick-card' | 'settings' | 'onboarding' | 'editor' | 'pin';
+  'overlay' | 'quick-card' | 'settings' | 'onboarding' | 'editor' | 'pin' | 'shelf';
 export interface QuickCardHideEvent {
   shotId: number;
 }
@@ -463,6 +463,23 @@ export interface ShelfHideEvent {
   generation: number;
   animate: boolean;
 }
+export type ShelfSection = 'all' | 'pinned' | 'screenshots' | 'links' | 'code';
+export interface ShelfQuery {
+  section: ShelfSection;
+  text: string;
+  after: ShelfCursor | null;
+  limit: number;
+}
+export interface ShelfFileStatus {
+  id: number;
+  missing: boolean;
+  bytes: number | null;
+}
+export type PasteCause = 'accessibility' | 'secureInput' | 'targetGone' | 'elevated' | 'failed';
+export type PasteResult = { kind: 'pasted' } | { kind: 'copied'; cause: PasteCause };
+export interface ShelfRevealView {
+  text: string;
+}
 
 type NoArgs = Record<string, never>;
 
@@ -516,6 +533,19 @@ export interface CommandSpec {
   running_apps: { args: NoArgs; result: AppRefView[] };
   pick_excluded_app: { args: NoArgs; result: SettingsView };
   open_pasteboard_settings: { args: NoArgs; result: null };
+  shelf_ready: { args: NoArgs; result: ShelfShowEvent | null };
+  shelf_close: { args: NoArgs; result: null };
+  shelf_open_settings: { args: NoArgs; result: null };
+  shelf_painted: { args: { generation: number }; result: null };
+  shelf_hidden: { args: { generation: number }; result: null };
+  shelf_items: { args: { query: ShelfQuery }; result: ShelfPage };
+  shelf_file_status: { args: { ids: number[] }; result: ShelfFileStatus[] };
+  shelf_paste: { args: { id: number; plain: boolean }; result: PasteResult };
+  shelf_pin: { args: { id: number; pinned: boolean }; result: null };
+  shelf_delete: { args: { id: number }; result: null };
+  shelf_reveal: { args: { id: number }; result: ShelfRevealView };
+  shelf_resize: { args: { size: number; commit: boolean }; result: ShelfFrameView };
+  shelf_set_position: { args: { position: ShelfPosition }; result: ShelfFrameView };
 }
 export type CommandName = keyof CommandSpec;
 export type CommandArgs = { [K in CommandName]: CommandSpec[K]['args'] };

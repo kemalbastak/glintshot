@@ -5,12 +5,12 @@ use glintshot_app::dto::{
     AppInfoView, AppRefView, CaptureBeginEvent, CaptureEndEvent, CaptureReadingEvent, CardStatus,
     ClipboardOverview, EditorExportActionView, EditorExportMetaView, EditorExportView,
     EditorSaveRequestedEvent, EditorSavedEvent, EditorView, FinishActionView, FinishMetaView,
-    FinishOutcomeView, FinishSourceView, FrameMetaView, HistoryStateView, MonitorView,
+    FinishOutcomeView, FinishSourceView, FrameMetaView, HistoryStateView, MonitorView, PasteResult,
     PermissionView, PinView, PinZoomView, PixelRectView, QuickCardHideEvent, QuickCardView,
-    SelectionClaimedEvent, SettingsPatchView, SettingsView, ShelfFrameView, ShelfHideEvent,
-    ShelfShowEvent, ShortcutPressedEvent, ShowTabEvent, ToastHideEvent, ToastResultView, ToastView,
-    ToolDefaultsView, ToolStateView, UpdaterView, capture_intent_name, close_reason_name,
-    overlay_mode_name, windows_on,
+    SelectionClaimedEvent, SettingsPatchView, SettingsView, ShelfFileStatus, ShelfFrameView,
+    ShelfHideEvent, ShelfPage, ShelfRevealView, ShelfShowEvent, ShortcutPressedEvent, ShowTabEvent,
+    ToastHideEvent, ToastResultView, ToastView, ToolDefaultsView, ToolStateView, UpdaterView,
+    capture_intent_name, close_reason_name, overlay_mode_name, windows_on,
 };
 use glintshot_app::error::{CommandError, ErrorCode};
 use glintshot_core::capture::CaptureId;
@@ -26,7 +26,7 @@ use glintshot_core::capture::window_list::WindowTarget;
 use glintshot_core::clipboard::ClipboardKind;
 use glintshot_core::editor::{EditorExportAction, EditorExportMeta, parse_editor_export};
 use glintshot_core::geometry::{MonitorId, PhysRect, shelf_frame, shelf_range};
-use glintshot_core::history::{HistoryState, ItemId};
+use glintshot_core::history::{CopyOnlyCause, HistoryState, ItemId, PasteOutcome};
 use glintshot_core::i18n::Locale;
 use glintshot_core::image_ops::ImageFormat;
 use glintshot_core::ocr::ReadOutcome;
@@ -878,6 +878,75 @@ fn fixtures() -> BTreeMap<&'static str, Value> {
                 ]
                 .map(|(position, size)| ShelfFrameView::from(&shelf_at(position, size))),
             ),
+        ),
+        (
+            "shelf_page",
+            samples(
+                &shelf_shows()
+                    .into_iter()
+                    .filter_map(|show| show.page)
+                    .collect::<Vec<ShelfPage>>(),
+            ),
+        ),
+        (
+            "shelf_file_status",
+            samples(&[
+                vec![
+                    ShelfFileStatus {
+                        id: 21,
+                        missing: false,
+                        bytes: Some(48_213),
+                    },
+                    ShelfFileStatus {
+                        id: 20,
+                        missing: true,
+                        bytes: None,
+                    },
+                ],
+                Vec::new(),
+            ]),
+        ),
+        (
+            "shelf_paste_result",
+            samples(
+                &[
+                    PasteOutcome::Pasted,
+                    PasteOutcome::CopiedOnly(CopyOnlyCause::Accessibility),
+                    PasteOutcome::CopiedOnly(CopyOnlyCause::SecureInput),
+                    PasteOutcome::CopiedOnly(CopyOnlyCause::TargetGone),
+                    PasteOutcome::CopiedOnly(CopyOnlyCause::Elevated),
+                    PasteOutcome::CopiedOnly(CopyOnlyCause::Failed),
+                ]
+                .map(PasteResult::from),
+            ),
+        ),
+        (
+            "shelf_reveal",
+            samples(&[ShelfRevealView {
+                text: "A copied line".to_owned(),
+            }]),
+        ),
+        (
+            "shelf_args",
+            json!([
+                {"command": "shelf_ready", "args": {}},
+                {"command": "shelf_close", "args": {}},
+                {"command": "shelf_open_settings", "args": {}},
+                {"command": "shelf_painted", "args": {"generation": 3}},
+                {"command": "shelf_hidden", "args": {"generation": 3}},
+                {"command": "shelf_items", "args": {"query": {"section": "all", "text": "", "after": null, "limit": 50}}},
+                {"command": "shelf_items", "args": {"query": {"section": "pinned", "text": "report", "after": {"usedAt": 1_765_500_002_000_u64, "id": 8}, "limit": 100}}},
+                {"command": "shelf_items", "args": {"query": {"section": "screenshots", "text": "", "after": null, "limit": 1}}},
+                {"command": "shelf_items", "args": {"query": {"section": "links", "text": "", "after": null, "limit": 1}}},
+                {"command": "shelf_items", "args": {"query": {"section": "code", "text": "", "after": null, "limit": 1}}},
+                {"command": "shelf_file_status", "args": {"ids": []}},
+                {"command": "shelf_paste", "args": {"id": 21, "plain": true}},
+                {"command": "shelf_pin", "args": {"id": 21, "pinned": true}},
+                {"command": "shelf_delete", "args": {"id": 21}},
+                {"command": "shelf_reveal", "args": {"id": 21}},
+                {"command": "shelf_resize", "args": {"size": 380.5, "commit": false}},
+                {"command": "shelf_set_position", "args": {"position": "left"}}
+            ]),
         ),
         (
             "updater_view",

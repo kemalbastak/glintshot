@@ -1,0 +1,129 @@
+[
+  {
+    "args": {},
+    "command": "shelf_ready"
+  },
+  {
+    "args": {},
+    "command": "shelf_close"
+  },
+  {
+    "args": {},
+    "command": "shelf_open_settings"
+  },
+  {
+    "args": {
+      "generation": 3
+    },
+    "command": "shelf_painted"
+  },
+  {
+    "args": {
+      "generation": 3
+    },
+    "command": "shelf_hidden"
+  },
+  {
+    "args": {
+      "query": {
+        "after": null,
+        "limit": 50,
+        "section": "all",
+        "text": ""
+      }
+    },
+    "command": "shelf_items"
+  },
+  {
+    "args": {
+      "query": {
+        "after": {
+          "id": 8,
+          "usedAt": 1765500002000
+        },
+        "limit": 100,
+        "section": "pinned",
+        "text": "report"
+      }
+    },
+    "command": "shelf_items"
+  },
+  {
+    "args": {
+      "query": {
+        "after": null,
+        "limit": 1,
+        "section": "screenshots",
+        "text": ""
+      }
+    },
+    "command": "shelf_items"
+  },
+  {
+    "args": {
+      "query": {
+        "after": null,
+        "limit": 1,
+        "section": "links",
+        "text": ""
+      }
+    },
+    "command": "shelf_items"
+  },
+  {
+    "args": {
+      "query": {
+        "after": null,
+        "limit": 1,
+        "section": "code",
+        "text": ""
+      }
+    },
+    "command": "shelf_items"
+  },
+  {
+    "args": {
+      "ids": []
+    },
+    "command": "shelf_file_status"
+  },
+  {
+    "args": {
+      "id": 21,
+      "plain": true
+    },
+    "command": "shelf_paste"
+  },
+  {
+    "args": {
+      "id": 21,
+      "pinned": true
+    },
+    "command": "shelf_pin"
+  },
+  {
+    "args": {
+      "id": 21
+    },
+    "command": "shelf_delete"
+  },
+  {
+    "args": {
+      "id": 21
+    },
+    "command": "shelf_reveal"
+  },
+  {
+    "args": {
+      "commit": false,
+      "size": 380.5
+    },
+    "command": "shelf_resize"
+  },
+  {
+    "args": {
+      "position": "left"
+    },
+    "command": "shelf_set_position"
+  }
+]

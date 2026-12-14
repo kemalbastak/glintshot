@@ -3,12 +3,14 @@
 
 #[path = "commands/clipboard.rs"]
 mod clipboard;
+#[path = "commands/shelf.rs"]
+mod shelf;
 
 use std::collections::BTreeMap;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Barrier, Mutex, mpsc};
+use std::sync::{Arc, Barrier, Mutex, OnceLock, mpsc};
 use std::time::{Duration, Instant};
 
 use glintshot_app::app_state::{AppState, StateParts, assemble_state};
@@ -95,7 +97,7 @@ const LOCAL: LocalDateTime = LocalDateTime {
     minute: 30,
     second: 0,
 };
-const LABELS: [&str; 12] = [
+const LABELS: [&str; 15] = [
     "overlay-1",
     "overlay-2",
     "quick-card",
@@ -108,6 +110,9 @@ const LABELS: [&str; 12] = [
     "pin-1",
     "pin-2",
     "pin-01",
+    "shelf",
+    "shelf-1",
+    "Shelf",
 ];
 
 #[derive(Default)]
@@ -346,6 +351,8 @@ struct HookedFs {
     while_removing: Hook,
     keeps_files: AtomicBool,
     disk_full: AtomicBool,
+    denied: Mutex<Option<PathBuf>>,
+    stamped: Mutex<Vec<PathBuf>>,
 }
 
 impl HookedFs {
@@ -404,6 +411,10 @@ impl FsPort for HookedFs {
     }
 
     fn stamp(&self, path: &Path) -> Result<FileStamp, FsError> {
+        self.stamped.lock().unwrap().push(path.to_owned());
+        if self.denied.lock().unwrap().as_deref() == Some(path) {
+            return Err(FsError::PermissionDenied);
+        }
         StdFs.stamp(path)
     }
 
@@ -448,6 +459,7 @@ struct Harness {
     registrar: Arc<MockRegistrar>,
     clipboard: Arc<MockClipboard>,
     clipboard_events: Arc<MockClipboardEvents>,
+    paste: Arc<MockPasteInjector>,
     history: Arc<MockHistorySink>,
     app_info: Arc<MockAppInfo>,
     ocr: Arc<MockOcr>,
@@ -502,6 +514,7 @@ fn harness_with_windows(
     let autostart = Arc::new(MockAutostart::default());
     let clipboard = Arc::new(MockClipboard::default());
     let clipboard_events = Arc::new(MockClipboardEvents::new(Some(1_000)));
+    let paste = Arc::new(MockPasteInjector::new(true));
     let history = Arc::new(MockHistorySink::default());
     let app_info = Arc::new(MockAppInfo::new(1));
     let ocr = Arc::new(MockOcr::new(Vec::new(), Ok(read_text(FOUND_TEXT))));
@@ -515,7 +528,7 @@ fn harness_with_windows(
             capturer: Arc::new(MockCapturer::new(layout)),
             clipboard: clipboard.clone(),
             clipboard_events: clipboard_events.clone(),
-            paste: Arc::new(MockPasteInjector::new(true)),
+            paste: paste.clone(),
             permissions: permissions.clone(),
             app_info: app_info.clone(),
             system_events: Arc::new(MockSystemEvents::default()),
@@ -572,6 +585,7 @@ fn harness_with_windows(
         registrar,
         clipboard,
         clipboard_events,
+        paste,
         history,
         app_info,
         ocr,
@@ -837,7 +851,8 @@ fn capability_acl_scopes_commands_per_window_label() {
         "pin_menu",
         "pin_action",
     ];
-    let allowed: [(&str, &[&str]); 10] = [
+    let allowed: [(&str, &[&str]); 11] = [
+        ("shelf", &shelf::SHELF_COMMANDS),
         ("pin-1", pin),
         ("pin-2", pin),
         ("editor-1", editor),
@@ -923,11 +938,13 @@ fn capability_acl_scopes_commands_per_window_label() {
             assert_eq!(denied, !permitted, "{label} {cmd} {result:?}");
         }
     }
-    for cmd in COMMANDS {
-        assert!(
-            matches!(h.invoke("rogue", cmd, json!({})), Err(Value::String(_))),
-            "rogue {cmd}"
-        );
+    for label in ["rogue", "shelf-1", "Shelf"] {
+        for cmd in COMMANDS {
+            assert!(
+                matches!(h.invoke(label, cmd, json!({})), Err(Value::String(_))),
+                "{label} {cmd}"
+            );
+        }
     }
     for plugin_cmd in [
         "plugin:dialog|open",
@@ -937,21 +954,25 @@ fn capability_acl_scopes_commands_per_window_label() {
         "plugin:updater|check",
         "plugin:opener|open_url",
         "plugin:shell|open",
+        "plugin:fs|read_file",
+        "plugin:clipboard-manager|read_text",
     ] {
-        assert!(
-            matches!(
-                h.invoke("settings", plugin_cmd, json!({})),
-                Err(Value::String(_))
-            ),
-            "{plugin_cmd}"
-        );
+        for label in ["settings", "shelf"] {
+            assert!(
+                matches!(
+                    h.invoke(label, plugin_cmd, json!({})),
+                    Err(Value::String(_))
+                ),
+                "{label} {plugin_cmd}"
+            );
+        }
     }
 }
 
 #[test]
 fn every_design_command_is_registered() {
     let h = harness(PermissionState::Granted);
-    assert_eq!(COMMANDS.len(), 46);
+    assert_eq!(COMMANDS.len(), 59);
     for cmd in COMMANDS {
         let error = h.invoke("rogue", cmd, json!({})).unwrap_err();
         assert_eq!(error["code"], json!("invalid-input"), "{cmd}: {error}");
@@ -2379,6 +2400,35 @@ impl<S: tracing::Subscriber> Layer<S> for EditorOpenTimes {
     }
 }
 
+struct Traces {
+    times: ExportTimes,
+    opens: EditorOpenTimes,
+    log: clipboard::Log,
+}
+
+fn traces() -> &'static Traces {
+    static TRACES: OnceLock<Traces> = OnceLock::new();
+    TRACES.get_or_init(|| {
+        let traces = Traces {
+            times: ExportTimes::default(),
+            opens: EditorOpenTimes::default(),
+            log: clipboard::Log::default(),
+        };
+        let log = traces.log.clone();
+        let lines = tracing_subscriber::fmt::layer()
+            .with_ansi(false)
+            .with_writer(move || log.clone());
+        tracing::subscriber::set_global_default(
+            tracing_subscriber::registry()
+                .with(traces.times.clone())
+                .with(traces.opens.clone())
+                .with(lines),
+        )
+        .unwrap();
+        traces
+    })
+}
+
 fn editor_spans_are_recorded(times: &ExportTimes, opens: &EditorOpenTimes) {
     let h = harness(PermissionState::Granted);
     let id = h.open_editor(5);
@@ -2422,15 +2472,8 @@ fn editor_spans_are_recorded(times: &ExportTimes, opens: &EditorOpenTimes) {
 
 #[test]
 fn overlay_finish_records_only_an_in_range_export_time() {
-    let times = ExportTimes::default();
-    let opens = EditorOpenTimes::default();
-    tracing::subscriber::set_global_default(
-        tracing_subscriber::registry()
-            .with(times.clone())
-            .with(opens.clone()),
-    )
-    .unwrap();
-    editor_spans_are_recorded(&times, &opens);
+    let Traces { times, opens, .. } = traces();
+    editor_spans_are_recorded(times, opens);
     for export_ms in ["4321", "60001"] {
         let h = harness(PermissionState::Granted);
         let capture = h.start_capture();
@@ -2465,7 +2508,11 @@ fn scheme_handler_reads_method_query_and_origin_from_the_request() {
             .unwrap()
     };
     let app = h.app.handle();
-    let served = serve(app, &request(Method::GET, "glintshot://localhost/shot/5"));
+    let served = serve(
+        app,
+        "editor-1",
+        &request(Method::GET, "glintshot://localhost/shot/5"),
+    );
     assert_eq!(served.status(), StatusCode::OK);
     assert_eq!(served.body(), &[9; 3]);
     assert_eq!(
@@ -2490,7 +2537,7 @@ fn scheme_handler_reads_method_query_and_origin_from_the_request() {
         ),
     ] {
         assert_eq!(
-            serve(app, &request(method, uri)).status(),
+            serve(app, "editor-1", &request(method, uri)).status(),
             expected,
             "{uri}"
         );
@@ -2499,6 +2546,7 @@ fn scheme_handler_reads_method_query_and_origin_from_the_request() {
     let unmanaged = mock_app();
     let response = serve(
         unmanaged.handle(),
+        "editor-1",
         &request(Method::GET, "glintshot://localhost/shot/5"),
     );
     assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
@@ -5261,7 +5309,11 @@ fn the_pixels_route_serves_the_rgba_of_a_shot_until_it_is_gone() {
             .unwrap()
     };
     let app = h.app.handle();
-    let served = serve(app, &request("glintshot://localhost/shot/5/pixels"));
+    let served = serve(
+        app,
+        "editor-1",
+        &request("glintshot://localhost/shot/5/pixels"),
+    );
     assert_eq!(served.status(), StatusCode::OK);
     assert_eq!(served.body(), &[7; 8]);
     assert_eq!(served.headers()["content-type"], "application/octet-stream");
@@ -5279,7 +5331,7 @@ fn the_pixels_route_serves_the_rgba_of_a_shot_until_it_is_gone() {
         .body(Vec::new())
         .unwrap();
     assert!(
-        !serve(app, &foreign)
+        !serve(app, "editor-1", &foreign)
             .headers()
             .contains_key("access-control-allow-origin")
     );
@@ -5291,7 +5343,7 @@ fn the_pixels_route_serves_the_rgba_of_a_shot_until_it_is_gone() {
         "glintshot://localhost/shot//pixels",
     ] {
         assert_eq!(
-            serve(app, &request(uri)).status(),
+            serve(app, "editor-1", &request(uri)).status(),
             StatusCode::NOT_FOUND,
             "{uri}"
         );
@@ -5299,7 +5351,12 @@ fn the_pixels_route_serves_the_rgba_of_a_shot_until_it_is_gone() {
     h.state().shots.release(ShotId(5), ShotHolder::Card);
     editor_windows::on_destroyed(app, id);
     assert_eq!(
-        serve(app, &request("glintshot://localhost/shot/5/pixels")).status(),
+        serve(
+            app,
+            "editor-1",
+            &request("glintshot://localhost/shot/5/pixels")
+        )
+        .status(),
         StatusCode::NOT_FOUND
     );
 }

@@ -46,6 +46,7 @@ pub enum ShelfClose {
     Blur,
     Capture,
     Paste,
+    Settings,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

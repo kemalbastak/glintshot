@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-shelf-ready"
+description = "Enables the shelf_ready command without any pre-configured scope."
+commands.allow = ["shelf_ready"]
+
+[[permission]]
+identifier = "deny-shelf-ready"
+description = "Denies the shelf_ready command without any pre-configured scope."
+commands.deny = ["shelf_ready"]

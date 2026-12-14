@@ -563,7 +563,7 @@ impl HistoryService {
         toasts.show(key, BTreeMap::new(), None, toasts.cursor_monitor());
     }
 
-    fn publish(&self) {
+    pub fn publish(&self) {
         let counts = self.deps.store.counts().unwrap_or_else(|error| {
             tracing::debug!(code = "history_counts_failed", error = %error);
             Counts {

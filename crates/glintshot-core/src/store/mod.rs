@@ -33,7 +33,7 @@ pub use model::{
     NewItem, Recorded, Section, StoreNotice,
 };
 
-const MAX_PAGE: u16 = 100;
+pub const MAX_PAGE: u16 = 100;
 const CLEAN_BATCH: usize = 200;
 const CLEAN_BATCH_BYTES: u64 = 2 * 1_048_576;
 const LOCK_GAP: Duration = Duration::from_millis(1);

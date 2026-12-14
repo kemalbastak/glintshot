@@ -308,6 +308,19 @@ const validResults: Record<CommandName, unknown> = {
   running_apps: [{ id: 'com.example', name: 'Example' }],
   pick_excluded_app: settingsView,
   open_pasteboard_settings: null,
+  shelf_ready: shelfShow,
+  shelf_close: null,
+  shelf_open_settings: null,
+  shelf_painted: null,
+  shelf_hidden: null,
+  shelf_items: shelfPage,
+  shelf_file_status: [{ id: 21, missing: true, bytes: null }],
+  shelf_paste: { kind: 'copied', cause: 'targetGone' },
+  shelf_pin: null,
+  shelf_delete: null,
+  shelf_reveal: { text: 'A copied line' },
+  shelf_resize: shelfFrame,
+  shelf_set_position: shelfFrame,
 };
 
 function without(value: Record<string, unknown>, key: string): Record<string, unknown> {
@@ -367,6 +380,26 @@ describe('event guards', () => {
     expect(withPage(rows(101))).toBe(false);
     expect(withPage({ next: { usedAt: 1 } })).toBe(false);
     expect(withPage({ total: -1 })).toBe(false);
+  });
+
+  it('shelf_file_status accepts the size of 50 files at most', () => {
+    const guard = commandResultGuards.shelf_file_status;
+    const status = { id: 21, missing: false, bytes: 48_213 };
+    const statuses = (count: number) => Array.from({ length: count }, () => status);
+    expect(guard(statuses(50))).toBe(true);
+    expect(guard(statuses(51))).toBe(false);
+    for (const wrong of [{ bytes: -1 }, { missing: null }, { path: '/Users/someone' }]) {
+      expect(guard([{ ...status, ...wrong }]), JSON.stringify(wrong)).toBe(false);
+    }
+  });
+
+  it.each([
+    { kind: 'copied' },
+    { kind: 'copied', cause: 'unknown' },
+    { kind: 'pasted', cause: 'failed' },
+    { kind: 'failed' },
+  ])('shelf_paste refuses the result %j', (result) => {
+    expect(commandResultGuards.shelf_paste(result)).toBe(false);
   });
 
   it('shelf events refuse an unknown dock, a size of zero and a negative generation', () => {
