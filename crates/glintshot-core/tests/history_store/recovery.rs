@@ -41,6 +41,12 @@ impl Bed {
         names
     }
 
+    fn old_databases(&self) -> usize {
+        let side_file = |name: &&String| name.ends_with("-wal") || name.ends_with("-shm");
+        let names = self.old_files();
+        names.iter().filter(|name| !side_file(name)).count()
+    }
+
     fn hits(&self, word: &str) -> usize {
         self.history_files()
             .iter()
@@ -674,10 +680,7 @@ fn clear_that_keeps_pins_keeps_the_only_copy_of_a_damaged_file() {
 
         let cleared = bed.store.clear(true);
         assert_eq!(cleared, Err(HistoryError::Corrupt), "{damaged_at}");
-        let copies = bed.old_files();
-        let side_file = |name: &&String| name.ends_with("-wal") || name.ends_with("-shm");
-        let main_files = copies.iter().filter(|name| !side_file(name)).count();
-        assert_eq!(main_files, 1, "{damaged_at} {copies:?}");
+        assert_eq!(bed.old_databases(), 1, "{damaged_at}");
         assert!(bed.old_copy(), "{damaged_at}");
         let notice = bed.store.take_notice();
         assert_eq!(notice, Some(StoreNotice::Reset), "{damaged_at}");
@@ -739,6 +742,41 @@ fn a_clear_waits_for_an_image_that_is_being_written() {
         assert_eq!(cleared.recv_timeout(WAIT).unwrap(), Ok(()));
     });
     assert_eq!((bed.total(), bed.files()), (0, (0, 0)));
+}
+
+#[test]
+fn clear_waits_on_image_write_that_finds_damage() {
+    let (fs, at_stop, go) = stop_at("write_new", "images");
+    let bed = bed_on(fs);
+    let pin = bed.insert(text("pinned"));
+    bed.store.set_pinned(pin, true).unwrap();
+    std::thread::scope(|scope| {
+        let image = scope.spawn(|| bed.store.record(picture(1, 8, 8)));
+        at_stop.recv_timeout(WAIT).unwrap();
+        damage_items(&bed);
+        let (calling, called) = channel();
+        let (done, cleared) = channel();
+        let store = &bed.store;
+        scope.spawn(move || {
+            calling.send(()).unwrap();
+            done.send(store.clear(true)).unwrap();
+        });
+        called.recv_timeout(WAIT).unwrap();
+        let early = cleared.recv_timeout(Duration::from_millis(200));
+        for _write_and_retry in 0..2 {
+            go.send(()).unwrap();
+        }
+        assert!(early.is_err());
+        assert!(matches!(image.join().unwrap(), Ok(Recorded::Inserted(_))));
+        let cleared = cleared.recv_timeout(WAIT).unwrap();
+        assert_eq!(cleared, Err(HistoryError::Corrupt));
+    });
+    assert_eq!(bed.old_databases(), 1);
+    assert!(bed.old_copy());
+    assert_eq!(bed.store.take_notice(), Some(StoreNotice::Reset));
+
+    assert_eq!(bed.store.clear(true), Ok(()));
+    assert_eq!(bed.old_files(), [""; 0]);
 }
 
 #[test]

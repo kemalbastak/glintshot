@@ -410,8 +410,8 @@ impl HistoryStore {
     }
 
     pub fn clear(&self, keep_pinned: bool) -> Result<(), HistoryError> {
-        let _nothing_staged = self.staging.write().unwrap_or_else(PoisonError::into_inner);
         let set_asides = self.set_asides.load(Ordering::Relaxed);
+        let _nothing_staged = self.staging.write().unwrap_or_else(PoisonError::into_inner);
         let pins_set_aside =
             || keep_pinned && self.set_asides.load(Ordering::Relaxed) != set_asides;
         let cleared = self.run(|opened| {
