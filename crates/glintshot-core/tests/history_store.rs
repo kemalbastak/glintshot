@@ -408,7 +408,7 @@ fn limits_flags() {
     let expected = three.map(PathBuf::from).to_vec();
     assert_eq!(bed.store.content(listed).unwrap().files, expected);
     assert_eq!(
-        bed.store.file_paths(&[listed, long]),
+        bed.store.file_paths(&[listed, long, ItemId(i64::MAX)]),
         Ok(vec![(listed, expected)])
     );
 }
@@ -677,6 +677,18 @@ fn item_cap_never_drops_pinned_rows_or_the_new_one() {
     assert!(bed.store.content(second).is_ok());
 }
 
+#[test]
+fn an_image_evicted_for_room_counts_for_the_item_cap() {
+    let bed = opened_bed();
+    let evicted = bed.add_row("image", 5_000, false, Some(IMAGE_BUDGET_BYTES));
+    fill(&bed, false);
+    let new = bed.insert(picture(1, 8, 8));
+    assert_eq!(bed.ids(Section::All, "")[0], new);
+    assert_eq!(bed.store.content(evicted), Err(HistoryError::NotFound));
+    assert_eq!(bed.store.counts().unwrap().total, 5_000);
+    assert_eq!(bed.files(), (1, 1));
+}
+
 #[cfg(test)]
 fn with_png(mut item: NewItem, len: u64) -> NewItem {
     if let Body::Image(image) = &mut item.item.body {
@@ -792,6 +804,32 @@ fn delete_and_missing() {
     assert_eq!(bed.store.thumb(id), Err(gone));
     assert_eq!(bed.store.file_paths(&[id]), Err(gone));
     assert_eq!(bed.store.file_paths(&[]), Ok(vec![]));
+}
+
+#[test]
+fn the_id_of_a_deleted_item_is_not_given_again() {
+    let bed = bed();
+    let deleted = bed.insert(text("deleted"));
+    bed.store.delete(deleted).unwrap();
+    bed.insert(text("next copy"));
+    assert_eq!(bed.store.content(deleted), Err(HistoryError::NotFound));
+}
+
+#[test]
+fn the_id_of_a_deleted_section_is_not_given_again() {
+    let bed = opened_bed();
+    let db = bed.db();
+    let add = |name: &str| -> i64 {
+        db.query_row(
+            "INSERT INTO sections (name, created_at) VALUES (?1, 0) RETURNING id",
+            [name],
+            |row| row.get(0),
+        )
+        .unwrap()
+    };
+    let deleted = add("deleted");
+    db.execute("DELETE FROM sections", []).unwrap();
+    assert!(add("next") > deleted);
 }
 
 #[test]
