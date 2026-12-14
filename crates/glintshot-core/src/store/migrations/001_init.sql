@@ -1,12 +1,12 @@
 CREATE TABLE sections (
-  id              INTEGER PRIMARY KEY,
+  id              INTEGER PRIMARY KEY AUTOINCREMENT,
   name            TEXT NOT NULL,
   sort_order      INTEGER NOT NULL DEFAULT 0,
   created_at      INTEGER NOT NULL
 );
 
 CREATE TABLE items (
-  id              INTEGER PRIMARY KEY,
+  id              INTEGER PRIMARY KEY AUTOINCREMENT,
   kind            TEXT NOT NULL CHECK (kind IN ('text','rich_text','link','image','screenshot','file','color','code')),
   created_at      INTEGER NOT NULL,
   last_used_at    INTEGER NOT NULL,
