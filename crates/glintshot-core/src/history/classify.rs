@@ -305,6 +305,35 @@ mod tests {
     }
 
     #[test]
+    fn files() {
+        let path = |name: &str| PathBuf::from(format!("{ROOT}{name}"));
+        let three = vec![path("a.txt"), path("b.png"), path("c")];
+        let copied = |snapshot: Snapshot| Snapshot {
+            files: three.clone(),
+            ..snapshot
+        };
+        for snapshot in [
+            copied(Snapshot::default()),
+            copied(text("https://example.com")),
+            copied(Snapshot {
+                image: image(),
+                ..Snapshot::default()
+            }),
+        ] {
+            let item = classify(snapshot.clone(), None).unwrap();
+            assert_eq!(item.kind, ClipboardKind::File, "{snapshot:?}");
+            assert_eq!(item.body, Body::Files(three.clone()), "{snapshot:?}");
+        }
+        for path_text in ["/Users/me/a.txt", r"C:\Users\me\a.txt"] {
+            assert_eq!(
+                kind_of(text(path_text)),
+                Some(ClipboardKind::Text),
+                "{path_text}"
+            );
+        }
+    }
+
+    #[test]
     fn only_storable_paths_are_kept() {
         let good = PathBuf::from(format!("{ROOT}a"));
         let bad = PathBuf::from(format!("{ROOT}b\nc"));
