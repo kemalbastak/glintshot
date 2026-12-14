@@ -158,6 +158,8 @@ const updaterView = {
   lastCheck: 1_765_500_002_000,
 };
 
+const historyState = { total: 1_240, pinned: 12, oldCopy: true, readDenied: false };
+
 const validEvents: Record<EventName, unknown> = {
   'capture:begin': captureBegin,
   'capture:reading': { captureId: 4 },
@@ -175,6 +177,7 @@ const validEvents: Record<EventName, unknown> = {
   'settings:show-tab': { tab: 'shortcuts' },
   'shortcut:pressed': { id: 'openRecent' },
   'updater:changed': updaterView,
+  'history:changed': historyState,
 };
 
 const editorView = {
@@ -276,6 +279,12 @@ describe('event guards', () => {
       expect(guard({ ...(payload as object), extra: 1 })).toBe(false);
     },
   );
+
+  it('history:changed refuses a negative count', () => {
+    const guard = eventGuards['history:changed'];
+    expect(guard({ ...historyState, total: -1 })).toBe(false);
+    expect(guard({ ...historyState, pinned: -1 })).toBe(false);
+  });
 
   it('settings:show-tab and shortcut:pressed accept known names only', () => {
     const showTab = eventGuards['settings:show-tab'];

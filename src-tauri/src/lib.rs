@@ -9,6 +9,7 @@ pub mod dto;
 pub mod editor_windows;
 pub mod error;
 pub mod events;
+pub mod history;
 pub mod hotkeys;
 pub mod i18n;
 pub mod links;

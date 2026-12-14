@@ -168,7 +168,8 @@ impl Rig {
             ScheduledEvent::CardTick { .. }
             | ScheduledEvent::ToastExpire { .. }
             | ScheduledEvent::DragCleanup { .. }
-            | ScheduledEvent::Updater { .. } => None,
+            | ScheduledEvent::Updater { .. }
+            | ScheduledEvent::HistoryCleanup => None,
         }
     }
 
@@ -1360,6 +1361,7 @@ fn direct_delivery_matches_done_truth_table() {
         );
         assert_eq!(direct.post.sound.plays(), u32::from(sound), "{ctx}");
         assert_eq!(direct.post.recents.list().len(), 1, "{ctx}");
+        assert_eq!(direct.post.history.shots(), [ShotId(1)], "{ctx}");
         assert_eq!(direct.rig.toast_keys(), [], "{ctx}");
         assert_eq!(mocks.frames.len(), 0, "{ctx}");
         assert_eq!(mocks.shots.len(), usize::from(card), "{ctx}");

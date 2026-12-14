@@ -7,7 +7,7 @@ use glintshot_core::updater::UpdaterEvent;
 use tauri::{AppHandle, Runtime};
 
 use crate::app_state::AppState;
-use crate::managed_state;
+use crate::{history, managed_state};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ScheduledTarget {
@@ -16,6 +16,7 @@ pub enum ScheduledTarget {
     ToastExpire(ToastId),
     DragCleanup(u64),
     Updater { generation: u64 },
+    HistoryCleanup,
 }
 
 pub fn route(ev: ScheduledEvent) -> ScheduledTarget {
@@ -35,6 +36,7 @@ pub fn route(ev: ScheduledEvent) -> ScheduledTarget {
         ScheduledEvent::ToastExpire { id } => ScheduledTarget::ToastExpire(id),
         ScheduledEvent::DragCleanup { token } => ScheduledTarget::DragCleanup(token),
         ScheduledEvent::Updater { generation } => ScheduledTarget::Updater { generation },
+        ScheduledEvent::HistoryCleanup => ScheduledTarget::HistoryCleanup,
     }
 }
 
@@ -56,6 +58,7 @@ pub fn deliver(state: &AppState, ev: ScheduledEvent) {
         ScheduledTarget::Updater { generation } => {
             state.updater.tell(UpdaterEvent::TimerFired { generation });
         }
+        ScheduledTarget::HistoryCleanup => history::cleanup_due(state),
     }
 }
 
@@ -142,6 +145,10 @@ mod tests {
         assert_eq!(
             route(ScheduledEvent::Updater { generation: 7 }),
             ScheduledTarget::Updater { generation: 7 }
+        );
+        assert_eq!(
+            route(ScheduledEvent::HistoryCleanup),
+            ScheduledTarget::HistoryCleanup
         );
     }
 }

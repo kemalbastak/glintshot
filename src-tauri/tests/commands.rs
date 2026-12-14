@@ -44,6 +44,7 @@ use glintshot_core::fs_port::{FileStamp, FsError, FsPort};
 use glintshot_core::geometry::{
     LogicalRect, LogicalSize, MonitorId, MonitorLayout, PhysRect, PhysSize,
 };
+use glintshot_core::history::mock::MockHistorySink;
 use glintshot_core::i18n::Locale;
 use glintshot_core::image_ops::{ImageFormat, decode_png, encode};
 use glintshot_core::image_probe::MAX_IMAGE_FILE_BYTES;
@@ -484,6 +485,7 @@ fn harness_with_windows(
         runner: inline_runner(),
         ui: ui.clone(),
         saved: saved.clone(),
+        history: Arc::new(MockHistorySink::default()),
         drag: drag.clone(),
         scheduler: scheduler.clone(),
         registrar: registrar.clone(),

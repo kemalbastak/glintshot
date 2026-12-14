@@ -22,6 +22,7 @@ use crate::card_page::CardPageLease;
 use crate::dialogs::{Dialogs, NativeDialogs};
 use crate::drag_source::CardDragSource;
 use crate::editor_windows::SavedEvents;
+use crate::history::{self, HistoryEvents};
 use crate::hotkeys::{self, PluginRegistrar};
 use crate::main_thread::TauriMainThread;
 use crate::scheduler::{TauriScheduler, run_blocking};
@@ -66,6 +67,7 @@ pub fn setup<R: Runtime>(app: &mut App<R>, started: Instant) -> anyhow::Result<(
         runner,
         ui: Arc::clone(&windows) as Arc<dyn UiPort>,
         saved: Arc::new(SavedEvents::new(handle.clone())),
+        history: Arc::new(HistoryEvents::new(handle.clone())),
         drag: card_drag_source(&handle, &windows),
         scheduler: Arc::clone(&scheduler),
         registrar: Arc::new(PluginRegistrar::new(handle.clone())),
@@ -111,6 +113,7 @@ pub fn setup<R: Runtime>(app: &mut App<R>, started: Instant) -> anyhow::Result<(
     }
     start_updater(&handle, &state, scheduler);
     show_settings_reset(&state);
+    history::start(&state);
     Ok(())
 }
 
@@ -280,6 +283,7 @@ pub fn show_settings_reset(state: &AppState) {
 pub fn on_exit<R: Runtime>(app: &AppHandle<R>) {
     if let Some(state) = app.try_state::<AppState>() {
         state.frames.clear();
+        history::stop(&state.history);
     }
     save_before_installer(app);
 }

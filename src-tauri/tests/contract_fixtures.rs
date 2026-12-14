@@ -5,11 +5,11 @@ use glintshot_app::dto::{
     AppInfoView, CaptureBeginEvent, CaptureEndEvent, CaptureReadingEvent, CardStatus,
     EditorExportActionView, EditorExportMetaView, EditorExportView, EditorSaveRequestedEvent,
     EditorSavedEvent, EditorView, FinishActionView, FinishMetaView, FinishOutcomeView,
-    FinishSourceView, FrameMetaView, MonitorView, PermissionView, PinView, PinZoomView,
-    PixelRectView, QuickCardHideEvent, QuickCardView, SelectionClaimedEvent, SettingsPatchView,
-    SettingsView, ShortcutPressedEvent, ShowTabEvent, ToastHideEvent, ToastResultView, ToastView,
-    ToolDefaultsView, ToolStateView, UpdaterView, capture_intent_name, close_reason_name,
-    overlay_mode_name, windows_on,
+    FinishSourceView, FrameMetaView, HistoryStateView, MonitorView, PermissionView, PinView,
+    PinZoomView, PixelRectView, QuickCardHideEvent, QuickCardView, SelectionClaimedEvent,
+    SettingsPatchView, SettingsView, ShortcutPressedEvent, ShowTabEvent, ToastHideEvent,
+    ToastResultView, ToastView, ToolDefaultsView, ToolStateView, UpdaterView, capture_intent_name,
+    close_reason_name, overlay_mode_name, windows_on,
 };
 use glintshot_app::error::{CommandError, ErrorCode};
 use glintshot_core::capture::CaptureId;
@@ -24,6 +24,7 @@ use glintshot_core::capture::mock::monitor;
 use glintshot_core::capture::window_list::WindowTarget;
 use glintshot_core::editor::{EditorExportAction, EditorExportMeta, parse_editor_export};
 use glintshot_core::geometry::{MonitorId, PhysRect};
+use glintshot_core::history::HistoryState;
 use glintshot_core::i18n::Locale;
 use glintshot_core::image_ops::ImageFormat;
 use glintshot_core::ocr::ReadOutcome;
@@ -34,6 +35,7 @@ use glintshot_core::settings::{
 use glintshot_core::shortcut::rules::{ALL_TOOL_KEYS, ToolKey};
 use glintshot_core::shortcut::{ALL_SHORTCUTS, ShortcutId};
 use glintshot_core::shots::ShotId;
+use glintshot_core::store::Counts;
 use glintshot_core::system::{AutostartError, PermissionState};
 use glintshot_core::tray_model::SettingsTab;
 use glintshot_core::ui_port::{ToastAction, ToastId, ToastSpec};
@@ -671,6 +673,17 @@ fn fixtures() -> BTreeMap<&'static str, Value> {
         (
             "shortcut_pressed_event",
             samples(&ALL_SHORTCUTS.map(|id| ShortcutPressedEvent { id: id.as_str() })),
+        ),
+        (
+            "history_state",
+            samples(&[HistoryStateView::from(&HistoryState {
+                counts: Counts {
+                    total: 1_240,
+                    pinned: 12,
+                    old_copy: true,
+                },
+                read_denied: false,
+            })]),
         ),
         (
             "updater_view",

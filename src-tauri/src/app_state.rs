@@ -9,9 +9,13 @@ use glintshot_core::capture::driver::{CaptureDriver, DriverDeps, LayoutEnricher}
 use glintshot_core::capture::frame_cache::{FrameCache, FrameEncoding};
 use glintshot_core::capture::last_area::LastAreaSource;
 use glintshot_core::capture::layout_cell::LayoutCell;
+use glintshot_core::clipboard::ClipboardBackend;
 use glintshot_core::drag_out::{DragOut, DragOutDeps, DragSource};
 use glintshot_core::editor::EditorRegistry;
 use glintshot_core::geometry::MonitorLayout;
+use glintshot_core::history::{
+    HistoryDeps, HistoryService, HistorySink, ShotHistory, TrackedClipboard,
+};
 use glintshot_core::i18n::{self as core_i18n, I18nError, Translator};
 use glintshot_core::ocr::{TextReader, TextReaderDeps};
 use glintshot_core::pin::PinRegistry;
@@ -20,6 +24,7 @@ use glintshot_core::recents::{RecentsError, RecentsStore};
 use glintshot_core::settings::{LoadReport, Platform, Settings, SettingsError, SettingsStore};
 use glintshot_core::shortcut::{ShortcutId, ShortcutRegistrar};
 use glintshot_core::shots::ShotStore;
+use glintshot_core::store::HistoryStore;
 use glintshot_core::system::{Autostart, AutostartError};
 use glintshot_core::toasts::{ToastPresenter, ToastRegistry};
 use glintshot_core::ui_port::{Scheduler, UiPort};
@@ -48,8 +53,11 @@ pub struct AppState {
     pub editor_pages: Arc<EditorPages>,
     pub pins: Arc<PinRegistry>,
     pub drag: Arc<DragOut>,
+    pub history: Arc<HistoryService>,
+    pub store: Arc<HistoryStore>,
     pub platform: PlatformServices,
     pub ui: Arc<dyn UiPort>,
+    pub scheduler: Arc<dyn Scheduler>,
     pub autostart: Arc<dyn Autostart>,
     pub shortcuts: Arc<LiveShortcuts>,
     pub translator: RwLock<Translator>,
@@ -160,6 +168,7 @@ pub struct StateParts {
     pub runner: Arc<dyn MainThreadRunner>,
     pub ui: Arc<dyn UiPort>,
     pub saved: Arc<dyn SavedSink>,
+    pub history: Arc<dyn HistorySink>,
     pub drag: Arc<dyn DragSource>,
     pub scheduler: Arc<dyn Scheduler>,
     pub registrar: Arc<dyn ShortcutRegistrar>,
@@ -199,10 +208,11 @@ fn log_load_report(file: &'static str, report: &LoadReport) {
 
 pub fn assemble_state(parts: StateParts) -> Result<AppState, SetupError> {
     let StateParts {
-        services,
+        mut services,
         runner: _,
         ui,
         saved,
+        history: history_sink,
         drag,
         scheduler,
         registrar,
@@ -212,6 +222,8 @@ pub fn assemble_state(parts: StateParts) -> Result<AppState, SetupError> {
         platform,
         system_locale,
     } = parts;
+    let clipboard = Arc::new(TrackedClipboard::new(services.clipboard));
+    services.clipboard = Arc::clone(&clipboard) as Arc<dyn ClipboardBackend>;
     let fs = Arc::clone(&services.fs);
     let clock = Arc::clone(&services.clock);
 
@@ -292,6 +304,20 @@ pub fn assemble_state(parts: StateParts) -> Result<AppState, SetupError> {
         state: Arc::clone(&app_state),
     }));
     drag.sweep();
+    let store = Arc::new(HistoryStore::new(
+        paths.history_files(),
+        Arc::clone(&fs),
+        Arc::clone(&clock),
+    ));
+    let history = HistoryService::new(HistoryDeps {
+        clipboard,
+        events: Arc::clone(&services.clipboard_events),
+        store: Arc::clone(&store),
+        settings: Arc::clone(&settings),
+        toasts: Arc::clone(&presenter),
+        sink: history_sink,
+        clock: Arc::clone(&clock),
+    });
     let post = Arc::new(PostCaptureService::new(PostCaptureDeps {
         editors: Arc::clone(&editors),
         pins: Arc::clone(&pins),
@@ -309,6 +335,7 @@ pub fn assemble_state(parts: StateParts) -> Result<AppState, SetupError> {
         recents: Arc::clone(&recents),
         state: Arc::clone(&app_state),
         settings: Arc::clone(&settings),
+        history: Arc::clone(&history) as Arc<dyn ShotHistory>,
         layout: layout.clone(),
         default_folder: Settings::defaults(platform, &paths.pictures)
             .general
@@ -324,7 +351,7 @@ pub fn assemble_state(parts: StateParts) -> Result<AppState, SetupError> {
             app_info: Arc::clone(&services.app_info),
             clock: Arc::clone(&clock),
             ui: Arc::clone(&ui),
-            scheduler,
+            scheduler: Arc::clone(&scheduler),
             frames: Arc::clone(&frames),
             hotkeys,
             toasts: Arc::clone(&toasts),
@@ -363,8 +390,11 @@ pub fn assemble_state(parts: StateParts) -> Result<AppState, SetupError> {
         editor_pages: Arc::new(EditorPages::default()),
         pins,
         drag,
+        history,
+        store,
         platform: services,
         ui,
+        scheduler,
         autostart,
         shortcuts,
         translator: RwLock::new(translator),

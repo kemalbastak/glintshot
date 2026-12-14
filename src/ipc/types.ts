@@ -386,6 +386,13 @@ export interface SettingsJsonV1 {
   updates: { autoCheck: boolean; autoDownload: boolean };
 }
 
+export interface HistoryStateView {
+  total: number;
+  pinned: number;
+  oldCopy: boolean;
+  readDenied: boolean;
+}
+
 type NoArgs = Record<string, never>;
 
 export interface CommandSpec {
@@ -455,6 +462,7 @@ export interface EventSpec {
   'settings:show-tab': SettingsShowTabEvent;
   'shortcut:pressed': ShortcutPressedEvent;
   'updater:changed': UpdaterView;
+  'history:changed': HistoryStateView;
 }
 export type EventName = keyof EventSpec;
 export type EventPayload = EventSpec;

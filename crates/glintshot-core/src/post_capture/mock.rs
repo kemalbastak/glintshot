@@ -12,6 +12,7 @@ use crate::drag_out::{DragOut, DragOutDeps};
 use crate::editor::EditorRegistry;
 use crate::fs_port::mock::MockFs;
 use crate::geometry::MonitorLayout;
+use crate::history::mock::MockShotHistory;
 use crate::pin::PinRegistry;
 use crate::recents::RecentsStore;
 use crate::settings::{Platform, SettingsPatch, SettingsStore};
@@ -57,6 +58,7 @@ pub struct PostCaptureMocks {
     pub state: Arc<AppStateStore>,
     pub recents: Arc<RecentsStore>,
     pub settings: Arc<SettingsStore>,
+    pub history: Arc<MockShotHistory>,
     deps: PostCaptureDeps,
 }
 
@@ -106,6 +108,7 @@ impl PostCaptureMocks {
             settings: Arc::clone(&settings),
             state: Arc::clone(&state),
         }));
+        let history = Arc::new(MockShotHistory::default());
         let deps = PostCaptureDeps {
             editors: Arc::clone(&editors),
             pins: Arc::clone(&pins),
@@ -123,6 +126,7 @@ impl PostCaptureMocks {
             recents: Arc::clone(&recents),
             state: Arc::clone(&state),
             settings: Arc::clone(&settings),
+            history: history.clone(),
             layout: LayoutCell::new(layout),
             default_folder: PathBuf::from(DEFAULT_FOLDER),
         };
@@ -138,6 +142,7 @@ impl PostCaptureMocks {
             state,
             recents,
             settings,
+            history,
             deps,
         }
     }

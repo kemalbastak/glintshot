@@ -19,6 +19,7 @@ import type {
   FinishMetaView,
   FinishOutcomeView,
   FrameMetaView,
+  HistoryStateView,
   LastToolId,
   LogicalRectView,
   MonitorView,
@@ -525,6 +526,12 @@ export const isUpdaterView = exact<UpdaterView>({
   problemVersion: nullable(isString),
   lastCheck: nullable(isUint),
 });
+export const isHistoryStateView = exact<HistoryStateView>({
+  total: isUint,
+  pinned: isUint,
+  oldCopy: isBool,
+  readDenied: isBool,
+});
 
 export const eventGuards: { [E in EventName]: Guard<EventPayload[E]> } = {
   'capture:begin': isCaptureBeginEvent,
@@ -543,6 +550,7 @@ export const eventGuards: { [E in EventName]: Guard<EventPayload[E]> } = {
   'settings:show-tab': isSettingsShowTabEvent,
   'shortcut:pressed': isShortcutPressedEvent,
   'updater:changed': isUpdaterView,
+  'history:changed': isHistoryStateView,
 };
 
 export const commandResultGuards: { [K in CommandName]: Guard<CommandResult[K]> } = {

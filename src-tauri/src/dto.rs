@@ -7,6 +7,7 @@ use glintshot_core::capture::frame_cache::{FrameEncoding, FrameMeta};
 use glintshot_core::capture::window_list::WindowTarget;
 use glintshot_core::filename::validate_pattern;
 use glintshot_core::geometry::{LogicalRect, MonitorId, MonitorInfo};
+use glintshot_core::history::HistoryState;
 use glintshot_core::i18n::{Locale, native_name, resolve};
 use glintshot_core::image_ops::ImageFormat;
 use glintshot_core::ocr::ReadOutcome;
@@ -407,6 +408,26 @@ impl From<CheckFailure> for UpdaterProblem {
             CheckFailure::Server => Self::Server,
             CheckFailure::Invalid => Self::Invalid,
             CheckFailure::Download => Self::Download,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryStateView {
+    pub total: u64,
+    pub pinned: u64,
+    pub old_copy: bool,
+    pub read_denied: bool,
+}
+
+impl From<&HistoryState> for HistoryStateView {
+    fn from(state: &HistoryState) -> Self {
+        Self {
+            total: state.counts.total,
+            pinned: state.counts.pinned,
+            old_copy: state.counts.old_copy,
+            read_denied: state.read_denied,
         }
     }
 }

@@ -11,6 +11,9 @@ mod recorder;
 mod service;
 mod watch;
 
+#[cfg(any(test, feature = "mock"))]
+pub mod mock;
+
 pub use classify::{Classified, allowed, classify};
 pub use content::{
     Body, ClipImage, ClipText, Primary, Snapshot, content_hash, decode_files, encode_files,

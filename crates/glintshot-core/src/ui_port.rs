@@ -83,6 +83,7 @@ pub enum ScheduledEvent {
     ToastExpire { id: ToastId },
     DragCleanup { token: u64 },
     Updater { generation: u64 },
+    HistoryCleanup,
 }
 
 pub trait Scheduler: Send + Sync {

@@ -20,6 +20,7 @@ use crate::geometry::{
     LogicalRect, MonitorId, MonitorInfo, PhysRect, PhysSize, clamp_rect, logical_side,
     to_logical_rect,
 };
+use crate::history::ShotHistory;
 use crate::image_ops::{
     ImageOpsError, PngSpeed, crop, decode_png, encode_png, encode_tiff, resize, validate_rgba,
 };
@@ -50,6 +51,7 @@ pub enum PostStep {
     ShowQuickCard,
     RecordRecent,
     RefreshTray,
+    RecordHistory,
     OpenPin,
 }
 
@@ -75,7 +77,11 @@ pub fn plan(action: FinishAction, after: &AfterCapture) -> Vec<PostStep> {
         FinishAction::Pin => vec![PostStep::OpenPin],
         FinishAction::Ocr => return Vec::new(),
     };
-    steps.extend([PostStep::RecordRecent, PostStep::RefreshTray]);
+    steps.extend([
+        PostStep::RecordRecent,
+        PostStep::RefreshTray,
+        PostStep::RecordHistory,
+    ]);
     steps
 }
 
@@ -158,6 +164,7 @@ pub struct PostCaptureDeps {
     pub recents: Arc<RecentsStore>,
     pub state: Arc<AppStateStore>,
     pub settings: Arc<SettingsStore>,
+    pub history: Arc<dyn ShotHistory>,
     pub layout: LayoutCell,
     pub default_folder: PathBuf,
 }
@@ -304,6 +311,10 @@ impl PostCaptureService {
                     .map(|_evicted| ())
                     .map_err(PostCaptureError::Recents),
                 PostStep::RefreshTray => self.deps.ui.refresh_tray().map_err(PostCaptureError::Ui),
+                PostStep::RecordHistory => {
+                    self.deps.history.record_shot(shot);
+                    Ok(())
+                }
                 PostStep::OpenPin => self.pin(shot).map(|_| ()),
             };
             if let Err(error) = outcome {
@@ -3254,7 +3265,8 @@ mod tests {
                 [
                     PostStep::OpenPin,
                     PostStep::RecordRecent,
-                    PostStep::RefreshTray
+                    PostStep::RefreshTray,
+                    PostStep::RecordHistory
                 ],
                 "{settings:?}"
             );
@@ -3279,24 +3291,31 @@ mod tests {
                 PlaySound,
                 ShowQuickCard,
                 RecordRecent,
-                RefreshTray
+                RefreshTray,
+                RecordHistory
             ]
         );
         assert_eq!(
             plan(FinishAction::Done, &after(false, false, false)),
-            [RecordRecent, RefreshTray]
+            [RecordRecent, RefreshTray, RecordHistory]
         );
         assert_eq!(
             plan(FinishAction::Copy, &after(false, true, true)),
-            [CopyToClipboard, RecordRecent, RefreshTray]
+            [CopyToClipboard, RecordRecent, RefreshTray, RecordHistory]
         );
         assert_eq!(
             plan(FinishAction::Save, &after(true, true, true)),
-            [SaveToDisk, ShowQuickCard, RecordRecent, RefreshTray]
+            [
+                SaveToDisk,
+                ShowQuickCard,
+                RecordRecent,
+                RefreshTray,
+                RecordHistory
+            ]
         );
         assert_eq!(
             plan(FinishAction::Save, &after(true, false, true)),
-            [SaveToDisk, RecordRecent, RefreshTray]
+            [SaveToDisk, RecordRecent, RefreshTray, RecordHistory]
         );
     }
 }
