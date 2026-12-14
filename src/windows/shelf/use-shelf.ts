@@ -13,7 +13,7 @@ import type {
   ShelfView,
 } from '../../ipc/types';
 import { useEvent } from '../../ipc/use-event';
-import { twoAnimationFrames } from '../animation-frames';
+import { twoAnimationFramesWithin } from '../animation-frames';
 import type { Orientation, ShelfAction } from './keys';
 import { ListQuery, type Ask, type Scope } from './list-query';
 import { SECTIONS, buttonOf, emptyList, type ListState, type Saving } from './list-state';
@@ -23,6 +23,7 @@ import { useFileStatus } from './use-file-status';
 
 type Phase = 'blank' | 'loading' | 'failed' | 'ready';
 
+const FRAMES_WITHIN_MS = 50;
 const LOADING_AFTER_MS = 150;
 const NUMBERS_AFTER_MS = 300;
 const ERROR_MS = 6_000;
@@ -211,7 +212,7 @@ export function useShelf(panel: Readonly<ShallowRef<Element | null>>) {
 
   async function reportPaint(generation: number): Promise<void> {
     await nextTick();
-    await twoAnimationFrames();
+    await twoAnimationFramesWithin(FRAMES_WITHIN_MS);
     if (generation !== (applied ?? told) || leaving.value !== null) return;
     motion.value = 'in';
     await nextTick();
@@ -405,7 +406,7 @@ export function useShelf(panel: Readonly<ShallowRef<Element | null>>) {
     if (!isCurrent()) return;
     motion.value = 'away';
     await nextTick();
-    await twoAnimationFrames();
+    await twoAnimationFramesWithin(FRAMES_WITHIN_MS);
     if (!isCurrent()) return;
     motion.value = 'in';
     docking.value = null;

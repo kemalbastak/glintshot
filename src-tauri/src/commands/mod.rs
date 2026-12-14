@@ -24,7 +24,7 @@ use crate::app_state::AppState;
 use crate::editor_windows::editor_id;
 use crate::error::CommandError;
 use crate::pin_windows::pin_id;
-use crate::shelf_window::SHELF_LABEL;
+use crate::shelf_window::is_shelf;
 use crate::window_manager::{
     ONBOARDING_LABEL, QUICK_CARD_LABEL, SETTINGS_LABEL, WindowShell, overlay_label,
 };
@@ -140,7 +140,7 @@ pub fn window_kind(label: &str) -> Option<WindowKind> {
         QUICK_CARD_LABEL => Some(WindowKind::QuickCard),
         SETTINGS_LABEL => Some(WindowKind::Settings),
         ONBOARDING_LABEL => Some(WindowKind::Onboarding),
-        SHELF_LABEL => Some(WindowKind::Shelf),
+        _ if is_shelf(label) => Some(WindowKind::Shelf),
         _ => label
             .strip_prefix("overlay-")
             .filter(|id| !id.is_empty() && id.len() <= 10 && id.bytes().all(|b| b.is_ascii_digit()))
@@ -283,6 +283,7 @@ mod tests {
         assert_eq!(window_kind("settings"), Some(WindowKind::Settings));
         assert_eq!(window_kind("onboarding"), Some(WindowKind::Onboarding));
         assert_eq!(window_kind("shelf"), Some(WindowKind::Shelf));
+        assert_eq!(window_kind("shelf-2"), Some(WindowKind::Shelf));
         assert_eq!(
             window_kind("overlay-12"),
             Some(WindowKind::Overlay(MonitorId(12)))

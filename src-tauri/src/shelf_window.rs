@@ -1,11 +1,15 @@
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, channel};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use glintshot_core::geometry::{LogicalRect, MonitorInfo};
 use glintshot_core::history::ShelfClose;
 use glintshot_core::ui_port::{ShelfFrame, ShelfOpen, UiError};
 use glintshot_platform::on_main;
 use serde::Serialize;
+use tauri::utils::config::BackgroundThrottlingPolicy;
+use tauri::webview::PageLoadEvent;
 use tauri::{
     AppHandle, Manager, Runtime, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
@@ -19,8 +23,13 @@ use crate::window_manager::{WINDOW_TITLE, destroy_and_wait, main_failed, missing
 use crate::window_renewal::{RenewalTicket, WindowRenewal};
 use crate::{managed_state, platform};
 
-pub const SHELF_LABEL: &str = "shelf";
+const SHELF_LABELS: [&str; 2] = ["shelf", "shelf-2"];
 pub const SHELF_URL: &str = "windows/shelf/index.html";
+const PAGE_LOAD_TIMEOUT: Duration = Duration::from_secs(2);
+
+pub fn is_shelf(label: &str) -> bool {
+    SHELF_LABELS.contains(&label)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ShelfWindowConfig {
@@ -65,6 +74,7 @@ pub trait ShelfSurface<R: Runtime>: Send + Sync {
     fn order_front(&self, window: &WebviewWindow<R>) -> Result<(), UiError>;
     fn focus(&self, window: &WebviewWindow<R>) -> Result<(), UiError>;
     fn hide(&self, window: &WebviewWindow<R>) -> Result<(), UiError>;
+    fn wait_for_page(&self, loaded: &Receiver<()>) -> Result<(), UiError>;
     fn destroy(&self, window: &WebviewWindow<R>) -> Result<(), UiError>;
 }
 
@@ -100,6 +110,14 @@ impl<R: Runtime> ShelfSurface<R> for NativeShelf {
         platform::hide_window(window, "hide_shelf")
     }
 
+    fn wait_for_page(&self, loaded: &Receiver<()>) -> Result<(), UiError> {
+        loaded
+            .recv_timeout(PAGE_LOAD_TIMEOUT)
+            .map_err(|_| UiError::Tauri {
+                operation: "load_shelf",
+            })
+    }
+
     fn destroy(&self, window: &WebviewWindow<R>) -> Result<(), UiError> {
         destroy_and_wait(window)
     }
@@ -111,7 +129,9 @@ pub struct ShelfWindow<R: Runtime> {
     surface: Arc<dyn ShelfSurface<R>>,
     visible: Arc<AtomicBool>,
     has_policy: AtomicBool,
+    is_second: AtomicBool,
     renewal: WindowRenewal,
+    renewing: Mutex<()>,
 }
 
 impl<R: Runtime> ShelfWindow<R> {
@@ -126,7 +146,9 @@ impl<R: Runtime> ShelfWindow<R> {
             surface,
             visible: Arc::default(),
             has_policy: AtomicBool::default(),
+            is_second: AtomicBool::default(),
             renewal: WindowRenewal::default(),
+            renewing: Mutex::default(),
         }
     }
 
@@ -134,8 +156,20 @@ impl<R: Runtime> ShelfWindow<R> {
         self.visible.load(Ordering::SeqCst)
     }
 
+    pub fn label(&self) -> &'static str {
+        SHELF_LABELS[usize::from(self.is_second.load(Ordering::SeqCst))]
+    }
+
+    pub fn is_spare(&self, label: &str) -> bool {
+        label == self.spare_label()
+    }
+
+    fn spare_label(&self) -> &'static str {
+        SHELF_LABELS[usize::from(!self.is_second.load(Ordering::SeqCst))]
+    }
+
     fn window(&self) -> Option<WebviewWindow<R>> {
-        self.app.get_webview_window(SHELF_LABEL)
+        self.app.get_webview_window(self.label())
     }
 
     fn on_window(
@@ -147,7 +181,18 @@ impl<R: Runtime> ShelfWindow<R> {
     ) -> Result<(), UiError> {
         let window = self
             .window()
-            .ok_or_else(|| missing(SHELF_LABEL.to_owned()))?;
+            .ok_or_else(|| missing(self.label().to_owned()))?;
+        self.on(window, operation, act)
+    }
+
+    fn on(
+        &self,
+        window: WebviewWindow<R>,
+        operation: &'static str,
+        act: impl FnOnce(&dyn ShelfSurface<R>, &WebviewWindow<R>, &AtomicBool) -> Result<(), UiError>
+        + Send
+        + 'static,
+    ) -> Result<(), UiError> {
         let (surface, visible) = (Arc::clone(&self.surface), Arc::clone(&self.visible));
         on_main(&self.runner, operation, move || {
             act(surface.as_ref(), &window, &visible)
@@ -157,7 +202,8 @@ impl<R: Runtime> ShelfWindow<R> {
 
     pub fn ensure(&self) -> Result<(), UiError> {
         if self.window().is_none() {
-            self.create()?;
+            self.has_policy.store(false, Ordering::SeqCst);
+            self.create(self.label())?;
         }
         if self.has_policy.load(Ordering::SeqCst) {
             return Ok(());
@@ -169,29 +215,34 @@ impl<R: Runtime> ShelfWindow<R> {
         Ok(())
     }
 
-    fn create(&self) -> Result<(), UiError> {
-        self.has_policy.store(false, Ordering::SeqCst);
+    fn create(&self, label: &str) -> Result<(WebviewWindow<R>, Receiver<()>), UiError> {
+        let (page, loaded) = channel();
         let config = shelf_window_config();
-        let window =
-            WebviewWindowBuilder::new(&self.app, SHELF_LABEL, WebviewUrl::App(SHELF_URL.into()))
-                .title(WINDOW_TITLE)
-                .decorations(config.decorations)
-                .transparent(config.transparent)
-                .shadow(config.shadow)
-                .resizable(config.resizable)
-                .maximizable(config.maximizable)
-                .skip_taskbar(config.skip_taskbar)
-                .always_on_top(config.always_on_top)
-                .content_protected(config.content_protected)
-                .focusable(config.focusable)
-                .focused(config.focused)
-                .visible(config.visible)
-                .on_navigation(shelf_guard)
-                .build()
-                .map_err(tauri_failed("create_shelf"))?;
+        let window = WebviewWindowBuilder::new(&self.app, label, WebviewUrl::App(SHELF_URL.into()))
+            .title(WINDOW_TITLE)
+            .decorations(config.decorations)
+            .transparent(config.transparent)
+            .shadow(config.shadow)
+            .resizable(config.resizable)
+            .maximizable(config.maximizable)
+            .skip_taskbar(config.skip_taskbar)
+            .always_on_top(config.always_on_top)
+            .content_protected(config.content_protected)
+            .focusable(config.focusable)
+            .focused(config.focused)
+            .visible(config.visible)
+            .on_navigation(shelf_guard)
+            .background_throttling(BackgroundThrottlingPolicy::Disabled)
+            .on_page_load(move |_, load| {
+                if load.event() == PageLoadEvent::Finished && page.send(()).is_err() {
+                    tracing::debug!(code = "shelf_page_loaded");
+                }
+            })
+            .build()
+            .map_err(tauri_failed("create_shelf"))?;
         let app = self.app.clone();
         window.on_window_event(move |event| on_window_event(&app, event));
-        Ok(())
+        Ok((window, loaded))
     }
 
     pub fn ticket(&self) -> Option<RenewalTicket> {
@@ -199,19 +250,43 @@ impl<R: Runtime> ShelfWindow<R> {
     }
 
     pub fn renew(&self, ticket: RenewalTicket) {
-        self.renewal.redeem(ticket, || {
-            if let Err(error) = self.replace() {
-                tracing::warn!(code = "renew_shelf_failed", error = %error);
-            }
-        });
+        let _renewing = self.renewing.lock().unwrap_or_else(PoisonError::into_inner);
+        if self.ticket() != Some(ticket) {
+            return;
+        }
+        if let Err(error) = self.replace(ticket) {
+            tracing::warn!(code = "renew_shelf_failed", error = %error);
+        }
     }
 
-    fn replace(&self) -> Result<(), UiError> {
-        if let Some(window) = self.window() {
-            self.surface.destroy(&window)?;
-            self.has_policy.store(false, Ordering::SeqCst);
+    fn replace(&self, ticket: RenewalTicket) -> Result<(), UiError> {
+        let spare = self.prepare_spare()?;
+        let mut old = None;
+        let is_replaced = self.renewal.redeem(ticket, || {
+            old = self.window();
+            self.is_second.fetch_xor(true, Ordering::SeqCst);
+            self.has_policy.store(true, Ordering::SeqCst);
+        });
+        let unused = if is_replaced { old } else { Some(spare) };
+        unused.map_or(Ok(()), |window| self.surface.destroy(&window))
+    }
+
+    fn prepare_spare(&self) -> Result<WebviewWindow<R>, UiError> {
+        let label = self.spare_label();
+        if let Some(left) = self.app.get_webview_window(label) {
+            self.surface.destroy(&left)?;
         }
-        self.ensure()
+        let (window, loaded) = self.create(label)?;
+        self.on(window.clone(), "shelf_policy", |surface, window, _| {
+            surface.apply_policy(window)
+        })
+        .and_then(|()| self.surface.wait_for_page(&loaded))
+        .inspect_err(|_| {
+            if let Err(error) = self.surface.destroy(&window) {
+                tracing::warn!(code = "shelf_window_left", error = %error);
+            }
+        })?;
+        Ok(window)
     }
 
     pub fn show(&self, open: &ShelfOpen, monitor: &MonitorInfo) -> Result<(), UiError> {
@@ -280,7 +355,7 @@ impl<R: Runtime> ShelfWindow<R> {
     }
 
     fn tell<T: Serialize>(&self, name: EventName, payload: &T) -> Result<(), UiError> {
-        emit_to(&self.app, SHELF_LABEL, name, payload)
+        emit_to(&self.app, self.label(), name, payload)
     }
 }
 
@@ -302,8 +377,7 @@ pub fn on_window_event<R: Runtime>(app: &AppHandle<R>, event: &WindowEvent) {
 #[cfg(test)]
 #[cfg(feature = "test-harness")]
 mod tests {
-    use std::sync::Mutex;
-    use std::time::{Duration, Instant};
+    use std::time::Instant;
 
     use glintshot_core::capture::mock::monitor;
     use glintshot_core::clipboard::ClipboardKind;
@@ -325,6 +399,7 @@ mod tests {
     struct RecordingShelf {
         calls: Mutex<Vec<String>>,
         failing: Mutex<Option<&'static str>>,
+        while_loading: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     }
 
     impl RecordingShelf {
@@ -379,8 +454,15 @@ mod tests {
             self.record("hide", "hide".to_owned())
         }
 
-        fn destroy(&self, _window: &WebviewWindow<MockRuntime>) -> Result<(), UiError> {
-            self.record("destroy", "destroy".to_owned())
+        fn wait_for_page(&self, _loaded: &Receiver<()>) -> Result<(), UiError> {
+            if let Some(act) = self.while_loading.lock().unwrap().take() {
+                act();
+            }
+            self.record("page", "page".to_owned())
+        }
+
+        fn destroy(&self, window: &WebviewWindow<MockRuntime>) -> Result<(), UiError> {
+            self.record("destroy", format!("destroy {}", window.label()))
         }
     }
 
@@ -388,7 +470,7 @@ mod tests {
 
     struct Bed {
         app: tauri::App<MockRuntime>,
-        shelf: ShelfWindow<MockRuntime>,
+        shelf: Arc<ShelfWindow<MockRuntime>>,
         surface: Arc<RecordingShelf>,
         heard: Heard,
     }
@@ -403,7 +485,7 @@ mod tests {
             );
             Self {
                 app,
-                shelf,
+                shelf: Arc::new(shelf),
                 surface,
                 heard: Heard::default(),
             }
@@ -412,7 +494,7 @@ mod tests {
         fn with_window() -> Self {
             let bed = Self::new();
             bed.shelf.ensure().unwrap();
-            let window = bed.app.get_webview_window(SHELF_LABEL).unwrap();
+            let window = bed.app.get_webview_window("shelf").unwrap();
             for name in ["shelf:show", "shelf:hide", "shelf:moved"] {
                 let heard = Arc::clone(&bed.heard);
                 window.listen(name, move |event| {
@@ -503,7 +585,7 @@ mod tests {
     fn a_missing_window_is_created_by_the_next_show() {
         let bed = Bed::new();
         bed.shelf.show(&open(1), &screen()).unwrap();
-        assert!(bed.app.get_webview_window(SHELF_LABEL).is_some());
+        assert!(bed.app.get_webview_window("shelf").is_some());
         assert_eq!(bed.surface.take()[..2], ["policy", "alpha 0"]);
     }
 
@@ -620,13 +702,81 @@ mod tests {
         bed.surface.take();
 
         bed.shelf.renew(ticket);
-        assert_eq!(bed.surface.take(), ["destroy", "policy"]);
+        assert_eq!(bed.surface.take(), ["policy", "page", "destroy shelf"]);
+        assert_eq!(bed.shelf.label(), "shelf-2");
         bed.shelf.renew(ticket);
         assert_eq!(bed.surface.take(), [] as [String; 0]);
         assert_eq!(bed.shelf.ticket(), None);
 
         bed.shelf.show(&open(4), &screen()).unwrap();
+        assert_eq!(bed.surface.take()[0], "alpha 0");
         assert!(bed.shelf.is_visible());
+    }
+
+    #[test]
+    fn a_shelf_opened_during_its_renewal_keeps_the_window_it_has() {
+        let bed = Bed::with_window();
+        bed.shelf.show(&open(3), &screen()).unwrap();
+        bed.shelf.hide(3, false).unwrap();
+        bed.surface.take();
+        bed.heard();
+        let shelf = Arc::clone(&bed.shelf);
+        *bed.surface.while_loading.lock().unwrap() = Some(Box::new(move || {
+            shelf.show(&open(4), &screen()).unwrap();
+        }));
+
+        bed.shelf.renew(bed.shelf.ticket().unwrap());
+        assert_eq!(bed.heard(), [("shelf:show", json!({"generation": 4}))]);
+        assert_eq!(
+            bed.surface.take(),
+            [
+                "policy",
+                "alpha 0",
+                "frame 24,576 1392x300 on 2",
+                "front",
+                "page",
+                "destroy shelf-2"
+            ]
+        );
+        assert_eq!(bed.shelf.label(), "shelf");
+        assert!(bed.shelf.is_visible());
+        assert!(bed.shelf.ticket().is_some());
+    }
+
+    #[test]
+    fn a_shelf_whose_new_window_fails_keeps_the_old_one() {
+        for (failing, calls) in [
+            ("policy", &["policy", "destroy shelf-2"][..]),
+            ("page", &["policy", "page", "destroy shelf-2"]),
+        ] {
+            let bed = Bed::with_window();
+            bed.shelf.show(&open(3), &screen()).unwrap();
+            bed.shelf.hide(3, false).unwrap();
+            bed.surface.take();
+            *bed.surface.failing.lock().unwrap() = Some(failing);
+            bed.shelf.renew(bed.shelf.ticket().unwrap());
+            assert_eq!(bed.surface.take(), calls, "{failing}");
+            assert_eq!(bed.shelf.label(), "shelf", "{failing}");
+
+            *bed.surface.failing.lock().unwrap() = None;
+            bed.shelf.show(&open(4), &screen()).unwrap();
+            assert_eq!(bed.surface.take()[0], "alpha 0", "{failing}");
+        }
+    }
+
+    #[test]
+    fn a_window_left_by_a_failed_renewal_is_removed_before_the_next_one() {
+        let bed = Bed::with_window();
+        bed.shelf.show(&open(3), &screen()).unwrap();
+        bed.shelf.hide(3, false).unwrap();
+        *bed.surface.failing.lock().unwrap() = Some("page");
+        bed.shelf.renew(bed.shelf.ticket().unwrap());
+        *bed.surface.failing.lock().unwrap() = Some("destroy");
+        bed.surface.take();
+
+        bed.shelf.renew(bed.shelf.ticket().unwrap());
+        assert_eq!(bed.surface.take(), ["destroy shelf-2"]);
+        assert_eq!(bed.shelf.label(), "shelf");
     }
 
     #[test]
@@ -650,7 +800,7 @@ mod tests {
             .build()
             .unwrap();
         let mut manager = WindowManager::new(bed.app.handle().clone());
-        manager.shelf = bed.shelf;
+        manager.shelf = Arc::into_inner(bed.shelf).unwrap();
         let manager = Arc::new(manager);
         bed.app.manage(Arc::clone(&manager));
         manager.show_shelf(&open(3), &screen()).unwrap();
@@ -660,11 +810,11 @@ mod tests {
 
         let mut calls = Vec::new();
         let deadline = Instant::now() + RENEWAL_DELAY * 3;
-        while calls.len() < 2 && Instant::now() < deadline {
+        while calls.len() < 3 && Instant::now() < deadline {
             calls.extend(bed.surface.take());
             std::thread::sleep(Duration::from_millis(5));
         }
-        assert_eq!(calls, ["destroy", "policy"]);
+        assert_eq!(calls, ["policy", "page", "destroy shelf"]);
     }
 
     #[test]
@@ -681,12 +831,12 @@ mod tests {
     fn a_history_change_is_told_to_the_shelf_only_while_it_is_visible() {
         let bed = Bed::with_window();
         let mut manager = WindowManager::new(bed.app.handle().clone());
-        manager.shelf = bed.shelf;
+        manager.shelf = Arc::into_inner(bed.shelf).unwrap();
         let manager = Arc::new(manager);
         bed.app.manage(Arc::clone(&manager));
         let totals = Arc::new(Mutex::new(Vec::new()));
         let sink = Arc::clone(&totals);
-        let window = bed.app.get_webview_window(SHELF_LABEL).unwrap();
+        let window = bed.app.get_webview_window("shelf").unwrap();
         window.listen("history:changed", move |event| {
             let state: Value = serde_json::from_str(event.payload()).unwrap();
             sink.lock().unwrap().push(state["total"].clone());

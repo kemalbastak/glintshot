@@ -459,10 +459,10 @@ describe('RELEASE-NOTES-0.4.0.md', () => {
 
   it('gives the numbers that the performance file records', () => {
     const performance = read('docs/performance.md');
-    for (const number of ['67 ms', '9.7 ms', '0.060 %']) {
+    for (const number of ['71 ms', '9.7 ms', '0.060 %']) {
       expect(performance, number).toContain(number);
     }
-    for (const number of ['67 ms', '9.7 ms', '0.06 %']) {
+    for (const number of ['71 ms', '9.7 ms', '0.06 %']) {
       expect(text, number).toContain(number);
     }
   });

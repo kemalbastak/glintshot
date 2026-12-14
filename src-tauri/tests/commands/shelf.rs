@@ -128,7 +128,10 @@ fn only_the_shelf_may_use_its_commands() {
     let file = h.add(files(&[h.dir.path().join("a.txt")]));
     h.open_shelf();
     let before = (h.rows(), h.ui.calls(), h.files(), h.history.states());
-    for label in LABELS.into_iter().filter(|label| *label != "shelf") {
+    let others = LABELS
+        .into_iter()
+        .filter(|label| !["shelf", "shelf-2"].contains(label));
+    for label in others {
         for (cmd, mut args) in contract_args() {
             if args.get("id").is_some() {
                 args["id"] = json!(id);
@@ -144,6 +147,17 @@ fn only_the_shelf_may_use_its_commands() {
     assert!(before == after);
     assert_eq!(h.clipboard.writes().len(), 0);
     assert!(h.fs.stamped.lock().unwrap().is_empty());
+}
+
+#[test]
+fn only_the_window_in_use_gets_the_view_of_the_shelf() {
+    let h = harness(PermissionState::Granted);
+    h.app
+        .manage(Arc::new(WindowManager::new(h.app.handle().clone())));
+    h.open_shelf();
+    let view = |label: &str| h.invoke(label, "shelf_ready", json!({})).unwrap();
+    assert_eq!(view("shelf")["generation"], json!(1));
+    assert_eq!(view("shelf-2"), Value::Null);
 }
 
 #[test]
@@ -565,6 +579,7 @@ fn a_thumbnail_is_served_to_the_shelf_and_to_no_other_window() {
         serve(h.app.handle(), label, &request)
     };
     let thumb = format!("/clip/{id}/thumb");
+    assert_eq!(ask(Method::GET, "shelf-2", &thumb).status(), StatusCode::OK);
     let served = ask(Method::GET, "shelf", &thumb);
     assert_eq!(served.status(), StatusCode::OK);
     assert_eq!(served.headers()["content-type"], "image/png");
@@ -577,6 +592,7 @@ fn a_thumbnail_is_served_to_the_shelf_and_to_no_other_window() {
         "pin-1",
         "overlay-1",
         "shelf-1",
+        "shelf-3",
         "Shelf",
         "shelf ",
         "",

@@ -97,7 +97,7 @@ const LOCAL: LocalDateTime = LocalDateTime {
     minute: 30,
     second: 0,
 };
-const LABELS: [&str; 15] = [
+const LABELS: [&str; 16] = [
     "overlay-1",
     "overlay-2",
     "quick-card",
@@ -111,6 +111,7 @@ const LABELS: [&str; 15] = [
     "pin-2",
     "pin-01",
     "shelf",
+    "shelf-2",
     "shelf-1",
     "Shelf",
 ];

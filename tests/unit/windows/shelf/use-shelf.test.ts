@@ -62,6 +62,16 @@ describe('opening the shelf', () => {
     expect(shelf.callsTo('shelf_items')).toEqual([]);
   });
 
+  it('reports the paint after 50 ms when the page gets no animation frames', async () => {
+    fakeTimers();
+    vi.stubGlobal('requestAnimationFrame', () => 1);
+    await shelf.open({ generation: 7 });
+    await elapse(49);
+    expect(shelf.callsTo('shelf_painted')).toEqual([]);
+    await elapse(1);
+    expect(shelf.callsTo('shelf_painted')).toEqual([{ generation: 7 }]);
+  });
+
   it('calls once more for a show during a call and the newest answer wins', async () => {
     await shelf.start();
     const calls = [held<ShelfView>(), held<ShelfView>()];

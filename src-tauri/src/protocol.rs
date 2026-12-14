@@ -15,7 +15,7 @@ use tauri::http::{Method, Request, Response, StatusCode};
 use tauri::{Builder, Manager, Runtime, UriSchemeResponder};
 
 use crate::app_state::AppState;
-use crate::shelf_window::SHELF_LABEL;
+use crate::shelf_window::is_shelf;
 
 pub const SCHEME: &str = "glintshot";
 const EXPOSED_HEADERS: &str = "X-Glintshot-Width, X-Glintshot-Height, X-Glintshot-Encoding";
@@ -265,7 +265,7 @@ pub fn respond(
     ctx: &ProtocolCtx,
 ) -> Response<Vec<u8>> {
     match route {
-        Route::ClipThumb { id } if label == SHELF_LABEL => clip_thumb(id, origin, ctx),
+        Route::ClipThumb { id } if is_shelf(label) => clip_thumb(id, origin, ctx),
         Route::ClipThumb { .. } => empty(StatusCode::NOT_FOUND, origin, ctx),
         Route::ShotPixels { id } => shot_pixels(id, origin, ctx),
         Route::Frame { capture, monitor } => frame(capture, monitor, origin, ctx),

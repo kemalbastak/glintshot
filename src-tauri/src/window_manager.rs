@@ -576,17 +576,8 @@ impl<R: Runtime> WindowManager<R> {
 
     fn schedule_shelf_renewal(&self) {
         if let Some(ticket) = self.shelf.ticket() {
-            self.schedule_renewal("renew_shelf", move |manager| manager.renew_shelf(ticket));
+            self.schedule_renewal("renew_shelf", move |manager| manager.shelf.renew(ticket));
         }
-    }
-
-    fn renew_shelf(&self, ticket: RenewalTicket) {
-        let _windows = self.renewal.hold_windows();
-        if let Err(error) = self.ensure_quick_card() {
-            tracing::warn!(code = "renew_shelf_failed", error = %error);
-            return;
-        }
-        self.shelf.renew(ticket);
     }
 
     fn renew_quick_card(&self, empty: EmptyPage) {
@@ -708,8 +699,12 @@ impl<R: Runtime> WindowManager<R> {
         self.shelf.ensure()
     }
 
-    pub fn shelf_visible(&self) -> bool {
-        self.shelf.is_visible()
+    pub fn is_spare_shelf(&self, label: &str) -> bool {
+        self.shelf.is_spare(label)
+    }
+
+    pub fn visible_shelf(&self) -> Option<&'static str> {
+        self.shelf.is_visible().then(|| self.shelf.label())
     }
 
     pub fn ensure_quick_card(&self) -> Result<(), UiError> {

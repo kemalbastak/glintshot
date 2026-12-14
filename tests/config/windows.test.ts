@@ -71,6 +71,7 @@ describe('window builders', () => {
     expect(shelfFlags).toHaveLength(11);
     for (const flag of shelfFlags) expect(shelf).toContain(`.${flag}(config.${flag})`);
     expect(shelf).toContain('.on_navigation(shelf_guard)');
+    expect(shelf).toContain('.background_throttling(BackgroundThrottlingPolicy::Disabled)');
   });
 
   it('set the app menu only on the system that shows it outside of the windows', () => {

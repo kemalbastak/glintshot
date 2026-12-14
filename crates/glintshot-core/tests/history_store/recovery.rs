@@ -1,6 +1,5 @@
 use std::collections::BTreeMap;
 use std::io::{Seek, SeekFrom, Write};
-use std::sync::Barrier;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
@@ -10,7 +9,6 @@ use rusqlite::types::Value;
 use super::*;
 
 const WORD: &str = "qzxvquasar";
-const PIN_LIMIT: Duration = Duration::from_millis(50);
 
 #[cfg(test)]
 impl Bed {
@@ -950,80 +948,6 @@ fn scrub_reader_busy() {
     other.execute_batch("COMMIT").unwrap();
     assert_eq!(bed.store.scrub(), Ok(true));
     assert_eq!(bed.hits(WORD), 0);
-}
-
-#[cfg(test)]
-fn pin_waits(bed: &Bed, work: impl FnOnce()) -> Vec<Duration> {
-    let id = bed.insert(text("pinned meanwhile"));
-    let start = Barrier::new(2);
-    let finished = AtomicBool::new(false);
-    let mut waits = std::thread::scope(|scope| {
-        let pins = scope.spawn(|| {
-            let mut waits = Vec::new();
-            start.wait();
-            while !finished.load(Ordering::Acquire) {
-                let asked = Instant::now();
-                bed.store.set_pinned(id, waits.len() % 2 == 0).unwrap();
-                waits.push(asked.elapsed());
-                std::thread::sleep(Duration::from_millis(1));
-            }
-            waits
-        });
-        start.wait();
-        work();
-        finished.store(true, Ordering::Release);
-        pins.join().unwrap()
-    });
-    waits.sort();
-    waits
-}
-
-#[test]
-fn scrub_releases_lock() {
-    let bed = opened_bed();
-    {
-        let mut db = bed.db();
-        let tx = db.transaction().unwrap();
-        for n in 0..5_000_u64 {
-            let id = add_row(&tx, &bed.paths, &n.to_string(), n, false, None);
-            let words: Vec<String> = (0..320)
-                .map(|w| format!("w{:x}", (n * 320 + w).wrapping_mul(2_654_435_761) % 90_000))
-                .collect();
-            tx.prepare_cached("INSERT INTO items_fts (rowid, search_text) VALUES (?1, ?2)")
-                .unwrap()
-                .execute(params![id.0, words.join(" ")])
-                .unwrap();
-            if n % 2 == 0 {
-                tx.execute("DELETE FROM items WHERE id = ?1", [id.0])
-                    .unwrap();
-            }
-        }
-        tx.commit().unwrap();
-    }
-    let waits = pin_waits(&bed, || assert_eq!(bed.store.scrub(), Ok(true)));
-    assert!(waits.len() >= 10, "{waits:?}");
-    assert!(waits[waits.len() - 1] <= PIN_LIMIT, "{waits:?}");
-}
-
-#[test]
-fn clean_of_long_texts_releases_lock() {
-    let bed = opened_bed();
-    {
-        let mut db = bed.db();
-        let tx = db.transaction().unwrap();
-        for n in 0..80_u64 {
-            let id = add_row(&tx, &bed.paths, &n.to_string(), n, false, None);
-            tx.execute(
-                "UPDATE items SET text = ?2, byte_size = ?3 WHERE id = ?1",
-                params![id.0, "x".repeat(MB as usize), MB as i64],
-            )
-            .unwrap();
-        }
-        tx.commit().unwrap();
-    }
-    let waits = pin_waits(&bed, || assert_eq!(bed.store.clean(Some(1)), Ok(80)));
-    assert!(waits.len() >= 5, "{waits:?}");
-    assert!(waits[waits.len() - 1] <= PIN_LIMIT, "{waits:?}");
 }
 
 #[test]

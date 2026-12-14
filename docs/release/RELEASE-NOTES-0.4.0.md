@@ -71,7 +71,7 @@ starts empty at the first start and saves from then on. From 0.4.0 on, updates a
 - Checked by tests and scripts on macOS: what the history saves and leaves out, duplicates, limits, search,
   retention, recovery of a damaged history, the placement of the shelf, the order of a paste, the Clipboard
   tab, and the checks for secrets, licences and network use. Measured on one Mac with 5,000 items: the shelf
-  opens in 67 ms (p95), a search over 10,000 items takes 9.7 ms (p95), the idle CPU is 0.06 % over 10 minutes,
+  opens in 71 ms (p95), a search over 10,000 items takes 9.7 ms (p95), the idle CPU is 0.06 % over 10 minutes,
   and the idle memory is 134 MB. The numbers are in `docs/performance.md`.
 - Not run by a person on macOS: the real shortcut, the Dock at each edge, paste into TextEdit after the
   Accessibility grant, copies from password managers, the 8-hour idle run, the memory and start time with the

@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use glintshot_core::clipboard::PasteMode;
 use glintshot_core::fs_port::{FsError, FsPort};
@@ -17,7 +18,7 @@ use crate::dto::{
     ShelfRevealView, ShelfView,
 };
 use crate::error::CommandError;
-use crate::window_manager::open_settings_from;
+use crate::window_manager::{WindowManager, open_settings_from};
 
 const MAX_STATUS_IDS: usize = 50;
 const MAX_STATUS_PATHS: usize = 20;
@@ -65,7 +66,14 @@ fn change_frame<R: Runtime>(
 #[tauri::command]
 pub async fn shelf_ready<R: Runtime>(window: WebviewWindow<R>) -> CommandResult<Option<ShelfView>> {
     require(&window, &[WindowKind::Shelf])?;
-    with_state(&window, "shelf_ready", |_, state| {
+    let label = window.label().to_owned();
+    with_state(&window, "shelf_ready", move |app, state| {
+        let is_spare = app
+            .try_state::<Arc<WindowManager<R>>>()
+            .is_some_and(|windows| windows.is_spare_shelf(&label));
+        if is_spare {
+            return Ok(None);
+        }
         Ok(state.shelf.current().as_ref().map(ShelfView::from))
     })
     .await

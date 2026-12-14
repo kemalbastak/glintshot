@@ -1076,7 +1076,9 @@ What was built:
   are closed, so one stays.
 - A capture is closed when the display with the cursor does not paint within 2 s. Another display that is
   slower than that no longer closes it; its overlay appears when it has painted.
-- The shelf window is replaced 2 s after it was hidden, never while it is open.
+- The shelf window is replaced 2 s after it was hidden, never while it is open. The new window is created and
+  its page loaded next to the old one, under the second label `shelf-2`, and the two change places only then.
+  An open during that time uses the old window, and the new one is closed.
 
 Cost of the overlay on demand, two displays, six captures each, in turn. The capturer was replaced, so the
 times compare the two ways and are not values for NFR-M1-1:
@@ -1400,7 +1402,7 @@ also has the rules of Spike S27. `PENDING (manual)` needs a person at a Mac, `PE
 
 | Requirement | Target                                                                         | Mac                                                                                                                                                                                                                                                                                                                                                                                                                            | Windows                               |
 | ----------- | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------- |
-| NFR-M4-1    | Hotkey to the shelf with its items, p95 at most 120 ms                         | Span `shelf_open`: first open after the start 73 ms; 30 opens 3 s apart p50 61 ms, p95 67 ms, longest 68 ms; 30 opens 0.6 s apart p50 45 ms, p95 58 ms. 20 opens timed on the moment the window is replaced: p50 60 ms, p95 129 ms. In one of three runs of 50 opens, 3 opens took 254 ms: the page did not answer within 250 ms and the shelf was shown anyway. With the real hotkey: PENDING (manual), row `M4-SHELF-HOTKEY` | PENDING (Windows), row `M4-SHELF-WIN` |
+| NFR-M4-1    | Hotkey to the shelf with its items, p95 at most 120 ms                         | Span `shelf_open`, 2026-12-15, three runs of 50 opens with the display on, in each 25 opens 3 s apart and 25 timed on the moment the window is replaced: p95 71 ms, 67 ms and 62 ms, p50 55 ms in each, longest 75 ms. The 75 opens on the replacement alone: p95 67, 67 and 62 ms. First open after the start 61 to 71 ms. See "Slow opens of the shelf" below. With the real hotkey: PENDING (manual), row `M4-SHELF-HOTKEY` | PENDING (Windows), row `M4-SHELF-WIN` |
 | NFR-M4-4    | Idle poll of the clipboard, CPU at most 0.1 % over 10 minutes                  | 0.060 % over 10 minutes of `ps` (2,399 polls) with one display and the default log level. Before the rules of Spike S27 it was 0.19 %. The span of a poll is written only at the level `debug`; counted in a separate run over 2 minutes each: 480 polls with saving on, 0 with saving off                                                                                                                                     | PENDING (Windows), row `M4-CLIP-WIN`  |
 | NFR-M4-5    | Idle with all windows hidden, at most 150 MB in total, Rust core at most 40 MB | 131.9 MB, core 29.2 MB with two displays; 131.4 MB, core 28.6 MB with one (Spike S24), and 133.8 MB, core 31.1 MB with one and the final build. With the real clipboard: PENDING (manual), row `M4-MEMORY`                                                                                                                                                                                                                     | PENDING (Windows)                     |
 | NFR-M4-6    | Cold start to the tray at most 1 s, median of 10                               | `tray_ready_ms`: median 90.5 ms, longest 101 ms; with an empty history median 114.5 ms, longest 119 ms. The program was already in the file cache. After a restart of the Mac: PENDING (manual), row `M4-COLD-START`                                                                                                                                                                                                           | PENDING (Windows)                     |
@@ -1409,6 +1411,26 @@ also has the rules of Spike S27. `PENDING (manual)` needs a person at a Mac, `PE
 | NFR-M4-10   | Idle for 8 hours, memory at most +10 MB, CPU at most 0.1 %                     | 1 hour: from 133.8 to 127.1 MB (Rust core from 31.1 to 28.0 MB), CPU 0.062 % with 14,403 polls, no line of the poll in the log. 8 hours: PENDING (manual), row `M4-IDLE-8H`                                                                                                                                                                                                                                                    | PENDING (Windows)                     |
 | NFR-M4-12   | The history makes no connection of its own                                     | PENDING (manual), row `M4-NETWORK`. The checks of `cargo deny` and `scripts/check-network-scope.mjs` stay in the gates.                                                                                                                                                                                                                                                                                                        | PENDING (Windows)                     |
 | NFR-M4-13   | Data files readable by you only                                                | Folders 0700 and files 0600 (database, its side files, images, thumbnails) in `modes`, and no copied text in an error value in `errors_hold_no_content`, both in `crates/glintshot-core/tests/history_store.rs`.                                                                                                                                                                                                               | PENDING (Windows), row `M4-ACL-WIN`   |
+
+### Slow opens of the shelf
+
+Before 2026-12-15 an open could miss the target in two ways: 20 opens timed on the moment the window is replaced
+had p95 129 ms, and in one of three runs of 50 opens, 3 opens took 254 ms, the limit after which the shelf is
+shown without an answer of its page. Time marks in the page showed the causes:
+
+- The old window was closed before the new one was created, so an open in between waited for a new window and
+  its page.
+- WebKit still counted the page as hidden at some opens. It then slows down timers and may give the page no
+  animation frames, and the page waited for two of them before it reported that it had painted.
+
+What was changed: the new window is loaded next to the old one (see Spike S24), the shelf window is created
+with background throttling off, and the page waits for its two animation frames for at most 50 ms. With the
+shelf hidden the new build uses 128.4 MB in total, Rust core 32 MB, one minute after the start, and all its
+processes together 0.07 % CPU over the next 2 minutes.
+
+The build measured is the one with the changes, with its own identifier and data folder. The method is that of
+Spike S24: 5,000 stored items, the clipboard, the hotkey and the paste replaced. The display was on and unlocked
+before and after each run.
 
 ## All manual checks for a Windows PC
 

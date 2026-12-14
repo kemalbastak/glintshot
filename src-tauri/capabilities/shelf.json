@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "shelf",
-  "windows": ["shelf"],
+  "windows": ["shelf", "shelf-2"],
   "platforms": ["macOS", "windows"],
   "permissions": [
     "core:event:allow-listen",

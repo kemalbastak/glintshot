@@ -158,6 +158,7 @@ describe('capabilities', () => {
     'pin-1',
     'pin-42',
     'shelf',
+    'shelf-2',
   ])('window %s is matched by exactly one capability', (label) => {
     const matched = capabilities.filter((c) => c.windows.some((w) => matches(w, label)));
     expect(matched).toHaveLength(1);
@@ -184,6 +185,7 @@ describe('capabilities', () => {
     'Pin-1',
     'Shelf',
     'shelf-1',
+    'shelf-3',
     'shelf ',
   ])('unknown window %s gets no capability', (label) => {
     expect(capabilities.filter((c) => c.windows.some((w) => matches(w, label)))).toHaveLength(0);
