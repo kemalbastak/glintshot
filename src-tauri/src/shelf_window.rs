@@ -2,17 +2,21 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use glintshot_core::geometry::{LogicalRect, MonitorInfo};
+use glintshot_core::history::ShelfClose;
 use glintshot_core::ui_port::{ShelfFrame, ShelfOpen, UiError};
 use glintshot_platform::on_main;
 use serde::Serialize;
-use tauri::{AppHandle, Manager, Runtime, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::{
+    AppHandle, Manager, Runtime, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
+};
 
 use crate::dto::{ShelfFrameView, ShelfHideEvent, ShelfShowEvent};
 use crate::events::{EventName, emit_to};
 use crate::main_thread::TauriMainThread;
 use crate::navigation::shelf_guard;
-use crate::platform;
+use crate::scheduler::run_blocking;
 use crate::window_manager::{WINDOW_TITLE, main_failed, missing, tauri_failed};
+use crate::{managed_state, platform};
 
 pub const SHELF_LABEL: &str = "shelf";
 pub const SHELF_URL: &str = "windows/shelf/index.html";
@@ -146,22 +150,25 @@ impl<R: Runtime> ShelfWindow<R> {
             return Ok(());
         }
         let config = shelf_window_config();
-        WebviewWindowBuilder::new(&self.app, SHELF_LABEL, WebviewUrl::App(SHELF_URL.into()))
-            .title(WINDOW_TITLE)
-            .decorations(config.decorations)
-            .transparent(config.transparent)
-            .shadow(config.shadow)
-            .resizable(config.resizable)
-            .maximizable(config.maximizable)
-            .skip_taskbar(config.skip_taskbar)
-            .always_on_top(config.always_on_top)
-            .content_protected(config.content_protected)
-            .focusable(config.focusable)
-            .focused(config.focused)
-            .visible(config.visible)
-            .on_navigation(shelf_guard)
-            .build()
-            .map_err(tauri_failed("create_shelf"))?;
+        let window =
+            WebviewWindowBuilder::new(&self.app, SHELF_LABEL, WebviewUrl::App(SHELF_URL.into()))
+                .title(WINDOW_TITLE)
+                .decorations(config.decorations)
+                .transparent(config.transparent)
+                .shadow(config.shadow)
+                .resizable(config.resizable)
+                .maximizable(config.maximizable)
+                .skip_taskbar(config.skip_taskbar)
+                .always_on_top(config.always_on_top)
+                .content_protected(config.content_protected)
+                .focusable(config.focusable)
+                .focused(config.focused)
+                .visible(config.visible)
+                .on_navigation(shelf_guard)
+                .build()
+                .map_err(tauri_failed("create_shelf"))?;
+        let app = self.app.clone();
+        window.on_window_event(move |event| on_window_event(&app, event));
         self.on_window("shelf_policy", |surface, window, _| {
             surface.apply_policy(window)
         })
@@ -233,6 +240,21 @@ impl<R: Runtime> ShelfWindow<R> {
     fn tell<T: Serialize>(&self, name: EventName, payload: &T) -> Result<(), UiError> {
         emit_to(&self.app, SHELF_LABEL, name, payload)
     }
+}
+
+pub fn on_window_event<R: Runtime>(app: &AppHandle<R>, event: &WindowEvent) {
+    let WindowEvent::Focused(is_focused) = event else {
+        return;
+    };
+    let Some(state) = managed_state(app) else {
+        return;
+    };
+    if *is_focused {
+        state.shelf.focused();
+        return;
+    }
+    let shelf = Arc::clone(&state.shelf);
+    run_blocking("shelf_blur", move || shelf.close(ShelfClose::Blur));
 }
 
 #[cfg(test)]

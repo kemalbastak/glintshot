@@ -1,0 +1,182 @@
+use std::sync::Mutex;
+use std::thread;
+
+use glintshot_app::setup::subscribe_system_events;
+use glintshot_app::shelf_window::on_window_event;
+use glintshot_core::history::ShelfClose;
+use glintshot_core::system::{AppIdentity, SystemEvent};
+use tauri::WindowEvent;
+
+use super::*;
+
+const OWN_PID: i32 = 1;
+const PATIENCE: Duration = Duration::from_secs(10);
+
+struct Bed {
+    app: tauri::App<MockRuntime>,
+    ui: Arc<MockUi>,
+    front: Arc<MockAppInfo>,
+    capturer: Arc<MockCapturer>,
+    events: Arc<MockSystemEvents>,
+    _dir: tempfile::TempDir,
+}
+
+fn until(what: &str, mut holds: impl FnMut() -> bool) {
+    let deadline = Instant::now() + PATIENCE;
+    while !holds() {
+        assert!(Instant::now() < deadline, "never happened: {what}");
+        thread::sleep(Duration::from_millis(2));
+    }
+}
+
+fn app(pid: i32) -> AppIdentity {
+    AppIdentity {
+        pid,
+        name: "App".to_owned(),
+        app_id: None,
+    }
+}
+
+#[allow(clippy::unwrap_used)]
+impl Bed {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let ui = Arc::new(MockUi::new());
+        let front = Arc::new(MockAppInfo::new(OWN_PID));
+        let capturer = Arc::new(MockCapturer::new(layout_of(vec![
+            monitor(1, 0.0, 20.0, 10.0, 2.0),
+            monitor(2, 20.0, 20.0, 10.0, 2.0),
+        ])));
+        let events = Arc::new(MockSystemEvents::default());
+        let mut parts = parts(dir.path(), Arc::clone(&ui), None);
+        parts.services.app_info = front.clone();
+        parts.services.capturer = capturer.clone();
+        parts.services.system_events = events.clone();
+        let state = assemble_state(parts).unwrap();
+        let app = build_app(mock_builder(), Some(TestDeps { state }))
+            .build(mock_context(noop_assets()))
+            .unwrap();
+        Self {
+            app,
+            ui,
+            front,
+            capturer,
+            events,
+            _dir: dir,
+        }
+    }
+
+    fn open_over(pid: i32) -> Self {
+        let bed = Self::new();
+        bed.front.set_frontmost(Ok(Some(app(pid))));
+        bed.state().shelf.toggle();
+        bed.state().shelf.painted(1);
+        bed.front.set_frontmost(Ok(Some(app(OWN_PID))));
+        assert!(bed.state().shelf.is_open());
+        bed
+    }
+
+    fn state(&self) -> tauri::State<'_, AppState> {
+        self.app.state::<AppState>()
+    }
+
+    fn capture(&self) {
+        shortcut_pressed(self.app.handle(), ShortcutId::CaptureArea);
+        until("the overlays are shown", || {
+            self.ui.count(UiMethod::PresentOverlays) == 1
+        });
+    }
+}
+
+fn hide(generation: u64, animate: bool) -> UiCall {
+    UiCall::HideShelf {
+        generation,
+        animate,
+    }
+}
+
+#[test]
+fn the_shelf_timers_reveal_and_hide_the_window() {
+    let bed = Bed::new();
+    let state = bed.state();
+    state.shelf.toggle();
+    deliver(&state, ScheduledEvent::ShelfReveal { generation: 1 });
+    assert_eq!(bed.ui.calls().last(), Some(&UiCall::RevealShelf));
+    state.shelf.toggle();
+    deliver(&state, ScheduledEvent::ShelfHide { generation: 1 });
+    assert_eq!(bed.ui.calls()[2..], [hide(1, true), hide(1, false)]);
+}
+
+#[test]
+fn a_capture_hides_the_open_shelf_first_and_returns_to_the_app_below_it() {
+    let bed = Bed::open_over(412);
+    let captured_before = Arc::new(Mutex::new(None));
+    let (seen, capturer) = (Arc::clone(&captured_before), Arc::clone(&bed.capturer));
+    bed.ui.set_hook(
+        UiMethod::HideShelf,
+        Arc::new(move || *seen.lock().unwrap() = Some(capturer.capture_calls())),
+    );
+    bed.capture();
+    assert_eq!(*captured_before.lock().unwrap(), Some(0));
+    assert!(bed.ui.calls().contains(&hide(1, false)));
+    assert!(!bed.state().shelf.is_open());
+    assert_eq!(bed.state().driver.previous_app(), Some(app(412)));
+    assert_eq!(bed.front.reactivated(), [] as [i32; 0]);
+}
+
+#[test]
+fn a_capture_without_the_shelf_returns_to_the_app_in_front() {
+    let bed = Bed::open_over(412);
+    bed.state().shelf.close(ShelfClose::Blur);
+    bed.state().shelf.hidden(1);
+    let hides = bed.ui.count(UiMethod::HideShelf);
+    bed.front.set_frontmost(Ok(Some(app(500))));
+    bed.capture();
+    assert_eq!(bed.ui.count(UiMethod::HideShelf), hides);
+    assert_eq!(bed.state().driver.previous_app(), Some(app(500)));
+}
+
+#[test]
+fn the_shelf_stays_closed_while_the_capture_runs() {
+    let bed = Bed::new();
+    bed.capture();
+    bed.state().shelf.toggle();
+    assert_eq!(bed.ui.count(UiMethod::ShowShelf), 0);
+}
+
+#[test]
+fn a_window_that_loses_the_focus_closes_unless_it_is_resized() {
+    let bed = Bed::open_over(412);
+    let state = bed.state();
+    let event = |focused| on_window_event(bed.app.handle(), &WindowEvent::Focused(focused));
+    state.shelf.resize(5.0, false).unwrap();
+    let before = state.settings.get().clipboard.horizontal_height;
+    event(false);
+    until("the size is stored", || {
+        state.settings.get().clipboard.horizontal_height != before
+    });
+    event(true);
+    state.shelf.resize(5.0, true).unwrap();
+    assert!(state.shelf.is_open());
+
+    event(false);
+    until("the shelf closes", || {
+        bed.ui.calls().last() == Some(&hide(1, true))
+    });
+    assert_eq!(bed.front.reactivated(), [] as [i32; 0]);
+}
+
+#[test]
+fn the_shelf_closes_when_its_monitor_goes_away() {
+    for event in [SystemEvent::DisplaysChanged, SystemEvent::DidWake] {
+        let bed = Bed::new();
+        bed.ui.set_cursor_monitor(Some(MonitorId(2)));
+        bed.state().shelf.toggle();
+        subscribe_system_events(bed.app.handle(), &bed.state());
+        let left = layout_of(vec![monitor(1, 0.0, 20.0, 10.0, 2.0)]);
+        bed.capturer.set_layout(Ok(left));
+        bed.events.emit(event);
+        until("the shelf is closed", || !bed.state().shelf.is_open());
+        assert_eq!(bed.ui.calls().last(), Some(&hide(1, false)), "{event:?}");
+    }
+}

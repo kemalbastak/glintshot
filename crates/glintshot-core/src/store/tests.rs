@@ -1,17 +1,13 @@
 #![cfg(unix)]
 
-#[allow(dead_code)]
-#[path = "../../tests/common/test_fs.rs"]
-mod test_fs;
-
 use std::sync::RwLockReadGuard;
 
 use rusqlite::trace::{TraceEvent, TraceEventCodes};
 
+use super::test_fs::TestFs;
 use super::*;
 use crate::clock::{EPOCH, MockClock};
 use crate::history::{ClipText, Snapshot, classify};
-use test_fs::TestFs;
 
 const NOW: u64 = 1_800_000_000_000;
 const MB: u64 = 1_048_576;

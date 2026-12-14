@@ -14,7 +14,7 @@ pub(crate) use decode::{Obj, Reader, color, named, number};
 pub use encode::encode;
 pub use migrate::migrate;
 pub(crate) use migrate::migrate_with;
-pub use patch::{FONT_SIZES_PT, SettingsPatch};
+pub use patch::{FONT_SIZES_PT, SHELF_HEIGHT, SHELF_WIDTH, SettingsPatch};
 pub(crate) use schema::named_enum;
 pub use schema::{
     AfterCapture, ArrowStyle, ClipboardSettings, ClipboardTypes, Editor, ExcludedApp, Extras,

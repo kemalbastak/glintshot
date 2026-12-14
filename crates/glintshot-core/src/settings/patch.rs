@@ -1,7 +1,9 @@
+use std::ops::RangeInclusive;
+
 use super::schema::is_language_tag;
 use super::{
-    ArrowStyle, HexColor, LanguagePref, MosaicMode, Platform, Settings, SettingsError, Shortcuts,
-    StrokeWidth,
+    ArrowStyle, HexColor, LanguagePref, MosaicMode, Platform, Settings, SettingsError,
+    ShelfPosition, Shortcuts, StrokeWidth,
 };
 use crate::filename::validate_pattern;
 use crate::image_ops::ImageFormat;
@@ -11,7 +13,9 @@ use crate::shortcut::rules::{
 use crate::shortcut::{ALL_SHORTCUTS, Accelerator, ShortcutError, ShortcutId, parse, storage_text};
 
 pub const FONT_SIZES_PT: [u8; 4] = [14, 18, 24, 32];
-const MOSAIC_INTENSITY: std::ops::RangeInclusive<u8> = 1..=10;
+pub const SHELF_HEIGHT: RangeInclusive<u32> = 220..=2000;
+pub const SHELF_WIDTH: RangeInclusive<u32> = 300..=2000;
+const MOSAIC_INTENSITY: RangeInclusive<u8> = 1..=10;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SettingsPatch {
@@ -44,6 +48,9 @@ pub enum SettingsPatch {
     SetSaveRetina2x(bool),
     SetAutoCheck(bool),
     SetAutoDownload(bool),
+    SetShelfPosition(ShelfPosition),
+    SetShelfHeight(u32),
+    SetShelfWidth(u32),
 }
 
 fn invalid(field: &'static str, reason: &'static str) -> SettingsError {
@@ -111,6 +118,7 @@ impl SettingsPatch {
     ) -> Result<(), SettingsError> {
         let general = &mut s.general;
         let editor = &mut s.editor;
+        let clipboard = &mut s.clipboard;
         let updates = &mut s.updates;
         match self {
             Self::SetCopyToClipboard(on) => general.after_capture.copy_to_clipboard = on,
@@ -171,6 +179,19 @@ impl SettingsPatch {
             Self::SetSaveRetina2x(on) => editor.save_retina_2x = on,
             Self::SetAutoCheck(on) => updates.auto_check = on,
             Self::SetAutoDownload(on) => updates.auto_download = on,
+            Self::SetShelfPosition(position) => clipboard.shelf_position = position,
+            Self::SetShelfHeight(height) => {
+                if !SHELF_HEIGHT.contains(&height) {
+                    return Err(invalid("clipboard.shelf.horizontalHeight", "out of range"));
+                }
+                clipboard.horizontal_height = height;
+            }
+            Self::SetShelfWidth(width) => {
+                if !SHELF_WIDTH.contains(&width) {
+                    return Err(invalid("clipboard.shelf.verticalWidth", "out of range"));
+                }
+                clipboard.vertical_width = width;
+            }
         }
         Ok(())
     }
@@ -228,7 +249,7 @@ mod tests {
     }
 
     #[test]
-    fn every_shortcut_editor_and_update_patch_changes_its_own_key_only() {
+    fn every_shortcut_editor_update_and_shelf_patch_changes_its_own_key_only() {
         use Platform::{MacOs, Windows};
         use SettingsPatch::*;
         let table = [
@@ -348,6 +369,24 @@ mod tests {
                 "/updates/autoDownload",
                 json!(true),
             ),
+            (
+                SetShelfPosition(ShelfPosition::Right),
+                MacOs,
+                "/clipboard/shelf/position",
+                json!("right"),
+            ),
+            (
+                SetShelfHeight(220),
+                MacOs,
+                "/clipboard/shelf/horizontalHeight",
+                json!(220),
+            ),
+            (
+                SetShelfWidth(2000),
+                MacOs,
+                "/clipboard/shelf/verticalWidth",
+                json!(2000),
+            ),
         ];
         for (patch, platform, path, value) in table {
             let expected = with(path, value);
@@ -408,6 +447,22 @@ mod tests {
             (
                 SettingsPatch::SetMosaicIntensity(11),
                 invalid("editor.mosaic.intensity", "out of range"),
+            ),
+            (
+                SettingsPatch::SetShelfHeight(219),
+                invalid("clipboard.shelf.horizontalHeight", "out of range"),
+            ),
+            (
+                SettingsPatch::SetShelfHeight(2001),
+                invalid("clipboard.shelf.horizontalHeight", "out of range"),
+            ),
+            (
+                SettingsPatch::SetShelfWidth(299),
+                invalid("clipboard.shelf.verticalWidth", "out of range"),
+            ),
+            (
+                SettingsPatch::SetShelfWidth(2001),
+                invalid("clipboard.shelf.verticalWidth", "out of range"),
             ),
         ];
         for (patch, expected) in table {

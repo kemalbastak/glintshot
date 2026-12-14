@@ -9,6 +9,7 @@ mod mask;
 mod own_writes;
 mod recorder;
 mod service;
+mod shelf;
 mod watch;
 
 #[cfg(any(test, feature = "mock"))]
@@ -24,6 +25,7 @@ pub use limits::plan_image_room;
 pub use mask::{Shown, shown};
 pub use own_writes::TrackedClipboard;
 pub use service::{HistoryDeps, HistoryService, HistorySink, HistoryState, ShotHistory, Wake};
+pub use shelf::{ShelfClose, ShelfDeps, ShelfError, ShelfService};
 pub use watch::{CAP_MS, QUIET_MS, Settle, SettleStep, SourceTrail};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]

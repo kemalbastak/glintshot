@@ -2,6 +2,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use glintshot_core::capture::controller::{CaptureMode, ControllerEvent};
 use glintshot_core::capture::driver::{CaptureDriver, DriverError, HotkeyService};
+use glintshot_core::history::ShelfClose;
 use glintshot_core::settings::{Platform, Settings, SettingsError, SettingsPatch, SettingsStore};
 use glintshot_core::shortcut::{
     Accelerator, HotkeyError, HotkeyReport, ShortcutId, ShortcutRegistrar, UnavailableReason,
@@ -107,8 +108,13 @@ fn start_capture(
             None
         });
     state.driver.remember_previous_app(previous);
-    let driver = Arc::clone(&state.driver);
+    let (driver, shelf) = (Arc::clone(&state.driver), Arc::clone(&state.shelf));
     run_blocking("trigger", move || {
+        let below_shelf = shelf.take_target();
+        shelf.close(ShelfClose::Capture);
+        if below_shelf.is_some() {
+            driver.remember_previous_app(below_shelf);
+        }
         if let Err(error) = trigger(&driver) {
             tracing::warn!(code = "trigger_dispatch_failed", error = %error);
         }

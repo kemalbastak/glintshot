@@ -228,19 +228,23 @@ pub fn subscribe_system_events<R: Runtime>(app: &AppHandle<R>, state: &AppState)
     }
     let driver = Arc::clone(&state.driver);
     let updater = Arc::clone(&state.updater);
+    let shelf = Arc::clone(&state.shelf);
     tauri::async_runtime::spawn(pump_system_events(rx, DISPLAY_DEBOUNCE, move |action| {
         let driver = Arc::clone(&driver);
         let updater = Arc::clone(&updater);
+        let shelf = Arc::clone(&shelf);
         match action {
             SystemAction::RefreshMonitors => run_blocking("refresh_monitors", move || {
                 if let Err(error) = driver.refresh_monitors() {
                     tracing::warn!(code = "refresh_monitors_failed", error = %error);
                 }
+                shelf.follow_layout();
             }),
             SystemAction::DidWake => run_blocking("did_wake", move || {
                 if let Err(error) = driver.dispatch(ControllerEvent::DidWake) {
                     tracing::warn!(code = "did_wake_dispatch_failed", error = %error);
                 }
+                shelf.follow_layout();
                 updater.tell(UpdaterEvent::Woke);
             }),
         }

@@ -111,6 +111,8 @@ pub enum ScheduledEvent {
     DragCleanup { token: u64 },
     Updater { generation: u64 },
     HistoryCleanup,
+    ShelfReveal { generation: u64 },
+    ShelfHide { generation: u64 },
 }
 
 pub trait Scheduler: Send + Sync {

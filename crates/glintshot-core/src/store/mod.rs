@@ -713,5 +713,9 @@ fn insert_row(
     Ok((Recorded::Inserted(id), evicted))
 }
 
+#[cfg(all(test, unix))]
+#[allow(dead_code)]
+#[path = "../../tests/common/test_fs.rs"]
+pub(crate) mod test_fs;
 #[cfg(test)]
 mod tests;

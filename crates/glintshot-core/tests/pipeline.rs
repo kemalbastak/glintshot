@@ -169,7 +169,9 @@ impl Rig {
             | ScheduledEvent::ToastExpire { .. }
             | ScheduledEvent::DragCleanup { .. }
             | ScheduledEvent::Updater { .. }
-            | ScheduledEvent::HistoryCleanup => None,
+            | ScheduledEvent::HistoryCleanup
+            | ScheduledEvent::ShelfReveal { .. }
+            | ScheduledEvent::ShelfHide { .. } => None,
         }
     }
 

@@ -2,6 +2,8 @@
 
 #[path = "app_state/history.rs"]
 mod history;
+#[path = "app_state/shelf.rs"]
+mod shelf;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

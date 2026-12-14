@@ -14,7 +14,8 @@ use glintshot_core::drag_out::{DragOut, DragOutDeps, DragSource};
 use glintshot_core::editor::EditorRegistry;
 use glintshot_core::geometry::MonitorLayout;
 use glintshot_core::history::{
-    HistoryDeps, HistoryService, HistorySink, ShotHistory, TrackedClipboard,
+    HistoryDeps, HistoryService, HistorySink, ShelfDeps, ShelfService, ShotHistory,
+    TrackedClipboard,
 };
 use glintshot_core::i18n::{self as core_i18n, I18nError, Translator};
 use glintshot_core::ocr::{TextReader, TextReaderDeps};
@@ -55,6 +56,7 @@ pub struct AppState {
     pub drag: Arc<DragOut>,
     pub history: Arc<HistoryService>,
     pub store: Arc<HistoryStore>,
+    pub shelf: Arc<ShelfService>,
     pub platform: PlatformServices,
     pub ui: Arc<dyn UiPort>,
     pub scheduler: Arc<dyn Scheduler>,
@@ -364,8 +366,20 @@ pub fn assemble_state(parts: StateParts) -> Result<AppState, SetupError> {
             },
         },
         ControllerConfig::default(),
-        layout,
+        layout.clone(),
     ));
+    let shelf = ShelfService::new(ShelfDeps {
+        store: Arc::clone(&store),
+        settings: Arc::clone(&settings),
+        ui: Arc::clone(&ui),
+        app_info: Arc::clone(&services.app_info),
+        scheduler: Arc::clone(&scheduler),
+        layout,
+        is_capturing: {
+            let driver = Arc::clone(&driver);
+            Arc::new(move || driver.is_busy())
+        },
+    });
     let reader = Arc::new(TextReader::new(TextReaderDeps {
         engine: Arc::clone(&services.ocr),
         driver: Arc::clone(&driver),
@@ -392,6 +406,7 @@ pub fn assemble_state(parts: StateParts) -> Result<AppState, SetupError> {
         drag,
         history,
         store,
+        shelf,
         platform: services,
         ui,
         scheduler,

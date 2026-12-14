@@ -17,6 +17,8 @@ pub enum ScheduledTarget {
     DragCleanup(u64),
     Updater { generation: u64 },
     HistoryCleanup,
+    ShelfReveal { generation: u64 },
+    ShelfHide { generation: u64 },
 }
 
 pub fn route(ev: ScheduledEvent) -> ScheduledTarget {
@@ -37,6 +39,8 @@ pub fn route(ev: ScheduledEvent) -> ScheduledTarget {
         ScheduledEvent::DragCleanup { token } => ScheduledTarget::DragCleanup(token),
         ScheduledEvent::Updater { generation } => ScheduledTarget::Updater { generation },
         ScheduledEvent::HistoryCleanup => ScheduledTarget::HistoryCleanup,
+        ScheduledEvent::ShelfReveal { generation } => ScheduledTarget::ShelfReveal { generation },
+        ScheduledEvent::ShelfHide { generation } => ScheduledTarget::ShelfHide { generation },
     }
 }
 
@@ -59,6 +63,8 @@ pub fn deliver(state: &AppState, ev: ScheduledEvent) {
             state.updater.tell(UpdaterEvent::TimerFired { generation });
         }
         ScheduledTarget::HistoryCleanup => history::cleanup_due(state),
+        ScheduledTarget::ShelfReveal { generation } => state.shelf.painted(generation),
+        ScheduledTarget::ShelfHide { generation } => state.shelf.hidden(generation),
     }
 }
 
@@ -149,6 +155,14 @@ mod tests {
         assert_eq!(
             route(ScheduledEvent::HistoryCleanup),
             ScheduledTarget::HistoryCleanup
+        );
+        assert_eq!(
+            route(ScheduledEvent::ShelfReveal { generation: 8 }),
+            ScheduledTarget::ShelfReveal { generation: 8 }
+        );
+        assert_eq!(
+            route(ScheduledEvent::ShelfHide { generation: 9 }),
+            ScheduledTarget::ShelfHide { generation: 9 }
         );
     }
 }
