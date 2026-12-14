@@ -64,6 +64,7 @@ pub struct ShelfOpen {
 pub trait UiPort: Send + Sync {
     fn quick_card_visible(&self) -> bool;
     fn hide_quick_card(&self) -> Result<(), UiError>;
+    fn prepare_cursor_overlay(&self, monitor: &MonitorInfo) -> Result<(), UiError>;
     fn present_overlays(
         &self,
         capture: CaptureId,

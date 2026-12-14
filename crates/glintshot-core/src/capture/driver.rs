@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::thread::ScopedJoinHandle;
+use std::thread::{Scope, ScopedJoinHandle};
 
 use super::controller::{
     CaptureController, CaptureMode, CaptureOutput, ControllerConfig, ControllerEvent, Effect,
@@ -23,7 +23,7 @@ use crate::system::{
     AppIdentity, AppInfoProvider, PermissionProbe, PermissionState, SessionState, SystemEvents,
 };
 use crate::toasts::{ToastPresenter, ToastRegistry};
-use crate::ui_port::{ScheduledEvent, Scheduler, UiPort};
+use crate::ui_port::{ScheduledEvent, Scheduler, UiError, UiPort};
 
 pub const MAX_FOLLOW_UPS: usize = 16;
 
@@ -531,9 +531,11 @@ impl CaptureDriver {
         let _in_flight = FlagGuard(&self.capture_in_flight);
         match mode {
             CaptureMode::Area | CaptureMode::Text => {
-                self.capture_overlays(capture, OverlayMode::Area, layout)
+                self.capture_overlays(capture, OverlayMode::Area, layout, cursor)
             }
-            CaptureMode::Window => self.capture_overlays(capture, OverlayMode::Window, layout),
+            CaptureMode::Window => {
+                self.capture_overlays(capture, OverlayMode::Window, layout, cursor)
+            }
             CaptureMode::Full => {
                 let monitor = cursor
                     .and_then(|id| layout.get(id))
@@ -554,7 +556,7 @@ impl CaptureDriver {
                     Some(target) => {
                         self.capture_direct(capture, layout, target, ShotSource::Recapture)
                     }
-                    None => self.capture_overlays(capture, OverlayMode::Area, layout),
+                    None => self.capture_overlays(capture, OverlayMode::Area, layout, cursor),
                 }
             }
         }
@@ -565,19 +567,25 @@ impl CaptureDriver {
         capture: CaptureId,
         mode: OverlayMode,
         layout: &MonitorLayout,
+        cursor: Option<MonitorId>,
     ) -> Result<CaptureOutput, CaptureError> {
         check_capture_budget(layout)?;
         let capturer = &self.deps.capturer;
+        let ui = &self.deps.ui;
         let (frames, raw) = std::thread::scope(|scope| {
             let span = tracing::info_span!(SPAN_WINDOW_LIST);
-            let subscriber = tracing::dispatcher::get_default(Clone::clone);
-            let list_windows = move || span.in_scope(|| capturer.windows(layout));
-            let listing = std::thread::Builder::new()
-                .name("window-list".to_owned())
-                .spawn_scoped(scope, move || {
-                    tracing::dispatcher::with_default(&subscriber, list_windows)
-                });
+            let listing = spawn_traced(scope, "window-list", move || {
+                span.in_scope(|| capturer.windows(layout))
+            });
+            let preparing = cursor.and_then(|id| layout.get(id)).map(|monitor| {
+                spawn_traced(scope, "cursor-overlay", move || {
+                    ui.prepare_cursor_overlay(monitor)
+                })
+            });
             let frames = self.capture_frames(capture, || capturer.capture_all(layout));
+            if let Some(preparing) = preparing {
+                await_overlay(preparing);
+            }
             (frames, joined_windows(listing))
         });
         let frames = frames?;
@@ -751,6 +759,28 @@ impl<'a> CountGuard<'a> {
 impl Drop for CountGuard<'_> {
     fn drop(&mut self) {
         self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+fn spawn_traced<'scope, T: Send + 'scope>(
+    scope: &'scope Scope<'scope, '_>,
+    name: &'static str,
+    job: impl FnOnce() -> T + Send + 'scope,
+) -> std::io::Result<ScopedJoinHandle<'scope, T>> {
+    let subscriber = tracing::dispatcher::get_default(Clone::clone);
+    std::thread::Builder::new()
+        .name(name.to_owned())
+        .spawn_scoped(scope, move || {
+            tracing::dispatcher::with_default(&subscriber, job)
+        })
+}
+
+fn await_overlay(preparing: std::io::Result<ScopedJoinHandle<'_, Result<(), UiError>>>) {
+    match preparing.map(ScopedJoinHandle::join) {
+        Ok(Ok(Ok(()))) => {}
+        Ok(Ok(Err(error))) => tracing::warn!(code = "prepare_overlay_failed", error = %error),
+        Ok(Err(_payload)) => tracing::warn!(code = "prepare_overlay_failed", panicked = true),
+        Err(error) => tracing::warn!(code = "prepare_overlay_failed", error = %error),
     }
 }
 

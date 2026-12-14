@@ -203,14 +203,19 @@ fn trigger_captures_presents_and_reveals_on_paint() {
     let frames = rig.mocks.frames.metas(FIRST).unwrap();
     assert_eq!(
         rig.mocks.ui.calls(),
-        [UiCall::PresentOverlays {
-            capture: FIRST,
-            mode: OverlayMode::Area,
-            intent: CaptureIntent::Capture,
-            frames,
-            windows: Vec::new(),
-            layout: two_monitors()
-        }]
+        [
+            UiCall::PrepareCursorOverlay {
+                monitor: MonitorId(2)
+            },
+            UiCall::PresentOverlays {
+                capture: FIRST,
+                mode: OverlayMode::Area,
+                intent: CaptureIntent::Capture,
+                frames,
+                windows: Vec::new(),
+                layout: two_monitors()
+            }
+        ]
     );
     assert_eq!(
         rig.mocks.scheduler.scheduled(),
@@ -224,7 +229,7 @@ fn trigger_captures_presents_and_reveals_on_paint() {
     rig.paint(FIRST, 1);
     rig.paint(FIRST, 2);
     assert_eq!(
-        rig.mocks.ui.calls()[1..],
+        rig.mocks.ui.calls()[2..],
         [
             UiCall::RevealOverlay {
                 monitor: MonitorId(1),
@@ -1376,11 +1381,13 @@ fn direct_delivery_opens_no_overlay() {
     let size = (5, 3);
     let area = area_on(2, size, px(1, 1, 3, 2));
     direct.rig.mocks.last_area.set(Some(area));
+    direct.rig.mocks.ui.set_cursor_monitor(Some(MonitorId(2)));
     for mode in [CaptureMode::Full, CaptureMode::Recapture] {
         run_mode(&direct.rig, mode);
         direct.rig.mocks.clock.advance(301);
     }
     assert_eq!(direct.post.clipboard.writes().len(), 2);
+    assert_eq!(direct.rig.count(UiMethod::PrepareCursorOverlay), 0);
     assert_eq!(direct.rig.count(UiMethod::PresentOverlays), 0);
     assert_eq!(direct.rig.count(UiMethod::CloseOverlays), 0);
     assert_eq!(direct.rig.mocks.app_info.reactivated(), [] as [i32; 0]);
@@ -1515,6 +1522,50 @@ fn windows_are_listed_while_the_frames_are_captured() {
     gate.release();
     assert_eq!(worker.join().unwrap(), Ok(()));
     assert_eq!(listed, 1);
+}
+
+#[test]
+fn the_overlay_at_the_cursor_is_prepared_while_the_frames_are_captured() {
+    let rig = Rig::new();
+    rig.mocks.ui.set_cursor_monitor(Some(MonitorId(2)));
+    let gate = rig.mocks.capturer.block_next();
+    let worker = {
+        let driver = Arc::clone(&rig.driver);
+        std::thread::spawn(move || driver.dispatch(AREA_TRIGGER))
+    };
+    gate.wait_entered();
+    let deadline = std::time::Instant::now() + HOOK_TIMEOUT;
+    while rig.count(UiMethod::PrepareCursorOverlay) == 0 && std::time::Instant::now() < deadline {
+        std::thread::yield_now();
+    }
+    let prepared = rig.count(UiMethod::PrepareCursorOverlay);
+    gate.release();
+    assert_eq!(worker.join().unwrap(), Ok(()));
+    assert_eq!(prepared, 1);
+}
+
+#[test]
+fn a_capture_goes_on_when_the_overlay_at_the_cursor_cannot_be_prepared() {
+    for panics in [false, true] {
+        let rig = Rig::new();
+        rig.mocks.ui.set_cursor_monitor(Some(MonitorId(2)));
+        rig.mocks.ui.set_fail(UiMethod::PrepareCursorOverlay, true);
+        if panics {
+            rig.mocks.ui.set_hook(
+                UiMethod::PrepareCursorOverlay,
+                Arc::new(|| panic!("prepare the overlay")),
+            );
+        }
+        let ((), trace) = common::capture_trace(|| rig.trigger());
+        assert!(
+            trace.text.contains("prepare_overlay_failed"),
+            "{}",
+            trace.text
+        );
+        assert_eq!(rig.count(UiMethod::PresentOverlays), 1);
+        assert_eq!(rig.toast_keys(), []);
+        assert_eq!(rig.driver.active_capture(), Some(FIRST));
+    }
 }
 
 #[test]

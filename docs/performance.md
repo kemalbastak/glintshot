@@ -1056,6 +1056,12 @@ What was built:
 
 - Before a capture only the display with the cursor has an overlay. A capture shows that one first and creates
   the others; after the capture all are closed and one is prepared again.
+- If the display with the cursor has no overlay at a trigger, its overlay is created while the frames are
+  captured, not after them. When such a capture ends before it is shown, one overlay stays after 2 s.
+- When the displays change while no capture is open, the overlays of all displays but the one with the cursor
+  are closed, so one stays.
+- A capture is closed when the display with the cursor does not paint within 2 s. Another display that is
+  slower than that no longer closes it; its overlay appears when it has painted.
 - The shelf window is replaced 2 s after it was hidden, never while it is open.
 
 Cost of the overlay on demand, two displays, six captures each, in turn. The capturer was replaced, so the
@@ -1068,6 +1074,31 @@ times compare the two ways and are not values for NFR-M1-1:
 
 The overlays were closed 0.45 s after the trigger. In neither way was the page on the simulated display seen
 to paint in that time. That needs a second display: PENDING (manual), row `FR-M1-11 sleep and wake`.
+
+### Cursor on a display without an overlay
+
+The one overlay is prepared on the display where the cursor was after the last capture. If the cursor is on
+another display at the next trigger, that display starts with a new page. Its overlay used to be created after
+the frames were captured; now both start together.
+
+Measured on 2026-12-14 with the same Mac and method as above: two runs of 40 captures for each of the two
+ways, in the order new, old, old, new, with one build and a switch. In half of the captures the cursor was on
+the other display, equally often on each of the two. Each capture started 5 s after the end of one that had
+prepared the overlay. The replaced capturer waited 42 ms, the time of a real capture on this Mac (NFR-M1-2),
+and then built its frames; together 46 to 61 ms. A 16 ms timer replaced `requestAnimationFrame`, so the overlay
+on the simulated display painted too. Trigger to painted overlay in ms:
+
+| Cursor at the trigger          | Overlay created    | Captures | Display with the cursor: p50, p95, max | The other display: p50, p95, max |
+| ------------------------------ | ------------------ | -------- | -------------------------------------- | -------------------------------- |
+| On the display with an overlay | before the trigger | 40       | 142, 152, 154                          | 200, 207, 251                    |
+| On the other display           | during the capture | 40       | 145, 151, 155                          | 298.5, 334, 339                  |
+| On the other display, old way  | after the capture  | 40       | 196, 204, 204                          | 325.5, 341, 348                  |
+
+A new page now costs about 3 ms at p50 instead of 53 ms, and a prepared overlay is as fast as it was (143, 150,
+152 in the old way). Both ways to start are close to the 150 ms of NFR-M1-1 here: 4 of 40 captures with a
+prepared overlay and 5 of 40 with a new one were above it. These times come from a replaced capturer and are not
+values for NFR-M1-1. The value with the real capturer is PENDING (manual), row
+`Memory and latency, displays awake`, with the two kinds of captures noted apart.
 
 ## Spike S27: the activation notification and the app in front
 
@@ -1496,7 +1527,7 @@ have or a person to judge the result.
 | M-CARD-HOVER                              | user  | With TextEdit in front, hover the card (the 6 s timer pauses) and leave it (the timer resumes).                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | M-PANEL-FRONT                             | user  | `Change…` in Settings opens the folder panel in front of all apps.                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | D-M1-8                                    | user  | Two or three monitors, mixed scale, a monitor to the left of the main one, unplugging a monitor during a capture, 5K and 3x4K timings, macOS 13 to 15.                                                                                                                                                                                                                                                                                                                                                                |
-| Memory and latency, displays awake        | user  | Release build, real capturer, real clipboard. Idle for 5 minutes, then 10 captures, then 5 minutes; read `footprint`. The real clipboard may add about 12 MB. Read `hotkey_to_painted_ms` for NFR-M1-1 over 100 captures.                                                                                                                                                                                                                                                                                             |
+| Memory and latency, displays awake        | user  | Release build, real capturer, real clipboard. Idle for 5 minutes, then 10 captures, then 5 minutes; read `footprint`. The real clipboard may add about 12 MB. Read `hotkey_to_painted_ms` for NFR-M1-1 over 100 captures. With two displays also do 20 captures after moving the cursor to the other display, and note them apart.                                                                                                                                                                                    |
 | No flicker after a renewal                | user  | 2 s after a capture, and after its card is gone, nothing flickers and the focus does not change.                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | Tab order in the real WKWebView           | user  | Tab reaches every toolbar and popover control in the overlay, and every control in Settings and the welcome window.                                                                                                                                                                                                                                                                                                                                                                                                   |
 | Start with the displays asleep, then wake | user  | Start the app with the displays asleep, wake them, and capture.                                                                                                                                                                                                                                                                                                                                                                                                                                                       |

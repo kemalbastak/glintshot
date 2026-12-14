@@ -384,7 +384,7 @@ impl CaptureController {
                 self.on_painted(capture, monitor)
             }
             ControllerEvent::PaintTimeout { capture } => {
-                if !matches!(&self.phase, Phase::Presenting { capture: c, .. } if *c == capture) {
+                if !self.waits_for_focused_paint(capture) {
                     return Vec::new();
                 }
                 let mut effects = self.close(capture, CloseReason::PaintTimeout);
@@ -644,6 +644,14 @@ impl CaptureController {
         matches!(
             self.phase,
             Phase::HidingCard { capture: c, .. } | Phase::Capturing { capture: c, .. } if c == capture
+        )
+    }
+
+    fn waits_for_focused_paint(&self, capture: CaptureId) -> bool {
+        matches!(
+            &self.phase,
+            Phase::Presenting { capture: c, pending }
+                if *c == capture && self.focus_monitor.is_none_or(|focus| pending.contains(&focus))
         )
     }
 
@@ -1368,6 +1376,34 @@ mod tests {
                 Effect::Toast(ToastKey::CaptureFailed)
             ]
         );
+        assert_eq!(rig.phase(), Phase::Idle);
+    }
+
+    #[test]
+    fn a_slow_other_display_does_not_close_a_capture_painted_at_the_cursor() {
+        let mut rig = Rig::in_presenting();
+        rig.send(painted(ID, 2));
+        assert_eq!(rig.send(ControllerEvent::PaintTimeout { capture: ID }), []);
+        assert_eq!(
+            rig.send(painted(ID, 1)),
+            [Effect::RevealOverlay {
+                capture: ID,
+                monitor: MonitorId(1),
+                focus: false
+            }]
+        );
+        assert_eq!(rig.phase(), Phase::Active { capture: ID });
+    }
+
+    #[test]
+    fn paint_timeout_closes_a_capture_painted_only_away_from_the_cursor() {
+        let mut rig = Rig::in_presenting();
+        rig.send(painted(ID, 1));
+        let effects = rig.send(ControllerEvent::PaintTimeout { capture: ID });
+        assert!(effects.contains(&Effect::CloseOverlays {
+            capture: ID,
+            reason: CloseReason::PaintTimeout
+        }));
         assert_eq!(rig.phase(), Phase::Idle);
     }
 

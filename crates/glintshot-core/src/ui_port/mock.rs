@@ -22,6 +22,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UiMethod {
     HideQuickCard,
+    PrepareCursorOverlay,
     PresentOverlays,
     RevealOverlay,
     OverlaysReading,
@@ -48,6 +49,7 @@ impl UiMethod {
     fn operation(self) -> &'static str {
         match self {
             Self::HideQuickCard => "hide_quick_card",
+            Self::PrepareCursorOverlay => "prepare_cursor_overlay",
             Self::PresentOverlays => "present_overlays",
             Self::RevealOverlay => "reveal_overlay",
             Self::OverlaysReading => "overlays_reading",
@@ -75,6 +77,9 @@ impl UiMethod {
 #[derive(Debug, Clone, PartialEq)]
 pub enum UiCall {
     HideQuickCard,
+    PrepareCursorOverlay {
+        monitor: MonitorId,
+    },
     PresentOverlays {
         capture: CaptureId,
         mode: OverlayMode,
@@ -147,6 +152,7 @@ impl UiCall {
     pub fn method(&self) -> UiMethod {
         match self {
             Self::HideQuickCard => UiMethod::HideQuickCard,
+            Self::PrepareCursorOverlay { .. } => UiMethod::PrepareCursorOverlay,
             Self::PresentOverlays { .. } => UiMethod::PresentOverlays,
             Self::RevealOverlay { .. } => UiMethod::RevealOverlay,
             Self::OverlaysReading { .. } => UiMethod::OverlaysReading,
@@ -268,6 +274,12 @@ impl UiPort for MockUi {
     fn hide_quick_card(&self) -> Result<(), UiError> {
         timed_main_thread("hide_quick_card", || {
             self.record_card(UiCall::HideQuickCard, false)
+        })
+    }
+
+    fn prepare_cursor_overlay(&self, monitor: &MonitorInfo) -> Result<(), UiError> {
+        self.record(UiCall::PrepareCursorOverlay {
+            monitor: monitor.id,
         })
     }
 
