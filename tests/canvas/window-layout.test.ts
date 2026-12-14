@@ -132,11 +132,12 @@ describe('settings layout', () => {
 
   it('tab-order-focus-visible', async () => {
     settings();
-    const { reached, withoutRing } = await tabThrough(12);
+    const { reached, withoutRing } = await tabThrough(13);
     expect(reached).toEqual([
       'General',
       'Shortcuts',
       'Editor',
+      'About',
       'Copy to clipboard automatically',
       'Show preview card',
       'Play shutter sound',

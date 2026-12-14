@@ -116,8 +116,8 @@ describe('highlighter', () => {
     });
     renderer.render(doc2, { kind: 'mosaic', box: { x: 1, y: 1, width: 5, height: 5 }, block: 4 });
     const children = layer.getChildren();
-    expect(children.map((n) => n.getClassName())).toEqual(['Image', 'Line', 'Rect']);
-    expect(children[1]).toBe(lineNode);
+    expect(children.map((n) => n.getClassName())).toEqual(['Image', 'Shape', 'Line', 'Rect']);
+    expect(children[2]).toBe(lineNode);
     renderer.render(doc1, null);
     expect(layer.getChildren().map((n) => n.getClassName())).toEqual(['Image', 'Line']);
     renderer.render(
