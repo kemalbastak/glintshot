@@ -502,7 +502,12 @@ impl<R: Runtime> WindowManager<R> {
         .build()
         .map_err(tauri_failed("create_overlay"))?;
         let (surface, target) = (Arc::clone(&self.overlay_surface), window.clone());
-        self.on_main("overlay_policy", move || surface.apply_policy(&target))?;
+        if let Err(error) = self.on_main("overlay_policy", move || surface.apply_policy(&target)) {
+            if let Err(error) = self.overlay_surface.destroy(&window) {
+                tracing::warn!(code = "destroy_overlay_failed", overlay = window.label(), error = %error);
+            }
+            return Err(error);
+        }
         Ok(window)
     }
 
@@ -1779,17 +1784,20 @@ mod tests {
 
     #[cfg(feature = "test-harness")]
     #[derive(Default)]
-    struct RecordingOverlays(Mutex<Vec<String>>);
+    struct RecordingOverlays {
+        calls: Mutex<Vec<String>>,
+        is_policy_failing: AtomicBool,
+    }
 
     #[cfg(feature = "test-harness")]
     impl RecordingOverlays {
         fn record(&self, call: String) -> Result<(), UiError> {
-            self.0.lock().unwrap().push(call);
+            self.calls.lock().unwrap().push(call);
             Ok(())
         }
 
         fn take(&self) -> Vec<String> {
-            std::mem::take(&mut *self.0.lock().unwrap())
+            std::mem::take(&mut *self.calls.lock().unwrap())
         }
     }
 
@@ -1799,7 +1807,13 @@ mod tests {
             &self,
             window: &WebviewWindow<tauri::test::MockRuntime>,
         ) -> Result<(), UiError> {
-            self.record(format!("policy {}", window.label()))
+            self.record(format!("policy {}", window.label()))?;
+            if self.is_policy_failing.load(Ordering::SeqCst) {
+                return Err(UiError::Tauri {
+                    operation: "overlay_policy",
+                });
+            }
+            Ok(())
         }
 
         fn present(
@@ -2106,6 +2120,23 @@ mod tests {
         }
         assert_eq!(surface.take(), ["policy overlay-2"]);
         assert_eq!(overlay_labels(&manager), ["overlay-1", "overlay-2"]);
+    }
+
+    #[cfg(feature = "test-harness")]
+    #[test]
+    fn an_overlay_without_its_policy_is_destroyed_and_never_kept_for_the_capture() {
+        let app = tauri::test::mock_app();
+        let (manager, surface) = recorded_manager(&app);
+        surface.is_policy_failing.store(true, Ordering::SeqCst);
+        let layout = left_and_right();
+        let cursor = layout.get(MonitorId(2)).unwrap();
+        assert_eq!(
+            manager.prepare_cursor_overlay(cursor),
+            Err(UiError::Tauri {
+                operation: "overlay_policy"
+            })
+        );
+        assert_eq!(surface.take(), ["policy overlay-2", "destroy overlay-2"]);
     }
 
     #[cfg(feature = "test-harness")]
