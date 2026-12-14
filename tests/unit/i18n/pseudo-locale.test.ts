@@ -1,11 +1,11 @@
-import { clearMocks, mockIPC } from '@tauri-apps/api/mocks';
+import { clearMocks, mockConvertFileSrc, mockIPC } from '@tauri-apps/api/mocks';
 import { createPinia } from 'pinia';
 import { page } from 'vitest/browser';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { nextTick } from 'vue';
 import '../../../src/styles/base.css';
 import { createAppI18n, type AppI18n, type MessageSchema } from '../../../src/i18n';
-import type { SettingsPatchView, UpdaterView } from '../../../src/ipc/types';
+import type { SettingsPatchView, ShelfView, UpdaterView } from '../../../src/ipc/types';
 import en from '../../../src/locales/en.json';
 import { useSettingsStore } from '../../../src/stores/settings';
 import EditorApp from '../../../src/windows/editor/EditorApp.vue';
@@ -23,15 +23,21 @@ import EditorTab from '../../../src/windows/settings/components/EditorTab.vue';
 import GeneralTab from '../../../src/windows/settings/components/GeneralTab.vue';
 import SettingsNav from '../../../src/windows/settings/components/SettingsNav.vue';
 import ShortcutsTab from '../../../src/windows/settings/components/ShortcutsTab.vue';
+import ShelfApp from '../../../src/windows/shelf/ShelfApp.vue';
 import { mountInBrowser } from '../../setup/browser-mount';
 import { editorView, makeEditor, onImage, serveShot } from '../../setup/editor';
 import { clipboardOverview, settingsView } from '../../setup/settings';
+import { imageItem, maskedItem, shelfItem, shelfPage, shelfView } from '../../setup/shelf-window';
 import { routeTauriEvents } from '../../setup/tauri-events';
 import { appInfo, updaterView } from '../../setup/updater';
 
 const SETTINGS_WINDOW = { width: 720, height: 560 };
 const EDITOR_WINDOW = { width: 760, height: 480 };
 const SMALL_DISPLAY = { width: 1024, height: 640 };
+const SHELF_WINDOWS = {
+  bottom: { width: 1232, height: 300 },
+  left: { width: 300, height: 620 },
+};
 const PIN_WINDOW = { width: 240, height: 120 };
 const SETTINGS_NAV_WIDTH = 200;
 const CONTENT_PADDING = '24px 32px';
@@ -336,6 +342,46 @@ describe('pseudo-locale-40pct-no-clip', () => {
       const { width, height } = button.getBoundingClientRect();
       expect(Math.min(width, height)).toBeGreaterThanOrEqual(36);
     }
+  });
+
+  const shelfItemsOfEveryKind = [
+    shelfItem({ pinned: true }),
+    shelfItem({ id: 2, kind: 'code', truncated: true }),
+    shelfItem({ id: 3, kind: 'link', preview: 'https://example.com/a/very/long/way' }),
+    shelfItem({ id: 4, kind: 'color', preview: 'rgb(242, 181, 68)' }),
+    shelfItem({ id: 5, kind: 'file', preview: 'a design with a long name.pdf', fileCount: 3 }),
+    maskedItem({ id: 6, sensitive: 'secret' }),
+    imageItem({ id: 7, kind: 'screenshot', reduced: true }),
+  ];
+
+  it.each<[string, 'bottom' | 'left', Partial<ShelfView>, string]>([
+    ['cards', 'bottom', { page: shelfPage(shelfItemsOfEveryKind) }, 'Screenshoté'],
+    ['rows', 'left', { page: shelfPage(shelfItemsOfEveryKind) }, 'hiddené'],
+    ['switched off', 'bottom', { page: shelfPage([]), savingAny: false }, 'settingséé'],
+    ['switched off at a side', 'left', { page: shelfPage([]), savingAny: false }, 'settingséé'],
+    ['failed at a side', 'left', { page: null }, 'loadéé'],
+  ])('shelf with %s', async (_name, position, over, text) => {
+    const { width, height } = SHELF_WINDOWS[position];
+    await page.viewport(width, height);
+    const answers: Record<string, unknown> = {
+      shelf_ready: shelfView({ position, ...over }),
+      shelf_file_status: [],
+    };
+    routeTauriEvents('shelf', (name) => answers[name] ?? null);
+    mockConvertFileSrc('macos');
+    const host = mountInBrowser(ShelfApp, {}, [pseudoI18n(), providePlatform('windows')]);
+    await expect.poll(() => host.textContent).toContain(text);
+    expect(host.innerHTML).not.toMatch(/shelf\.[a-z]/);
+    const cut = [...host.querySelectorAll('button, .notice, [role="option"], .card__time')]
+      .filter((node) => node.scrollWidth > node.clientWidth)
+      .map((node) => `${node.id}${node.className}`);
+    expect(cut).toEqual([]);
+    for (const time of host.querySelectorAll('.card__time')) {
+      const card = time.closest('[role="option"]')?.getBoundingClientRect();
+      expect(time.getBoundingClientRect().right).toBeLessThan(card?.right ?? 0);
+    }
+    await page.viewport(SETTINGS_WINDOW.width, SETTINGS_WINDOW.height);
+    clearMocks();
   });
 
   it('pin that cannot show its image', async () => {

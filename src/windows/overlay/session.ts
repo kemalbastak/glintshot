@@ -31,7 +31,6 @@ import {
   restyleSelectedArrow,
   sameSnapshot,
   sameToolState,
-  twoAnimationFrames,
 } from '../../annotation-ui/host';
 import { insertImage, insertProblem } from '../../annotation-ui/insert-image';
 import {
@@ -71,6 +70,7 @@ import type {
   ToolStateView,
   WindowRectView,
 } from '../../ipc/types';
+import { twoAnimationFrames } from '../animation-frames';
 import { overlayKey, type OverlayKey } from './selection/keyboard';
 import { windowAt } from './selection/window-pick';
 

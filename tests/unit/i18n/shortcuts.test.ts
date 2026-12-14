@@ -51,6 +51,11 @@ describe('formatShortcut', () => {
     expect(formatShortcut(['mod', 'comma'], 'windows')).toBe('Ctrl+,');
   });
 
+  it('names the key that deletes an item', () => {
+    expect(formatShortcut(['mod', 'backspace'], 'macos')).toBe('⌘⌫');
+    expect(formatShortcut(['mod', 'backspace'], 'windows')).toBe('Ctrl+Backspace');
+  });
+
   it('names single keys the same way on both platforms', () => {
     expect(formatShortcut(['enter'], 'macos')).toBe('Enter');
     expect(formatShortcut(['esc'], 'windows')).toBe('Esc');

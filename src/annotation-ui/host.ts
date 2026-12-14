@@ -45,12 +45,6 @@ export function restyleSelectedArrow(engine: AnnotationEngine, style: ArrowStyle
   if (selected !== null) engine.setArrowStyle(selected, style);
 }
 
-export function twoAnimationFrames(): Promise<void> {
-  return new Promise((resolve) => {
-    requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
-  });
-}
-
 export function offscreenStage(width: number, height: number): Konva.Stage {
   return new Konva.Stage({ container: document.createElement('div'), width, height });
 }

@@ -30,7 +30,7 @@ type Letter =
 type Digit = '0' | '1' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9';
 type FunctionKey = `F${1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12}`;
 export type ModifierKey = 'mod' | 'ctrl' | 'alt' | 'shift';
-export type NamedKey = 'enter' | 'esc' | 'space' | 'comma';
+export type NamedKey = 'enter' | 'esc' | 'space' | 'comma' | 'backspace';
 export type ShortcutKey = ModifierKey | NamedKey | Letter | Digit | FunctionKey;
 
 const macSymbols: Record<ModifierKey | NamedKey, string> = {
@@ -42,6 +42,7 @@ const macSymbols: Record<ModifierKey | NamedKey, string> = {
   esc: 'Esc',
   space: 'Space',
   comma: ',',
+  backspace: '⌫',
 };
 
 const windowsNames: Record<ModifierKey | NamedKey, string> = {
@@ -53,6 +54,7 @@ const windowsNames: Record<ModifierKey | NamedKey, string> = {
   esc: 'Esc',
   space: 'Space',
   comma: ',',
+  backspace: 'Backspace',
 };
 
 function isNamed(key: ShortcutKey): key is ModifierKey | NamedKey {

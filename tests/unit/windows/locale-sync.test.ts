@@ -5,6 +5,7 @@ import type { EventName, QuickCardView } from '../../../src/ipc/types';
 import { installKonvaStub, stubCanvas } from '../../setup/konva-stub';
 import { beginEvent, stubFrames } from '../../setup/overlay';
 import { settingsView } from '../../setup/settings';
+import { shelfPage, shelfView } from '../../setup/shelf-window';
 import { routeTauriEvents } from '../../setup/tauri-events';
 
 const card: QuickCardView = { shotId: 3, width: 10, height: 10, status: { kind: 'copied' } };
@@ -44,6 +45,12 @@ const windows: WindowEntry[] = [
     english: 'Allow screen recording',
     turkish: 'Ekran kaydına izin verin',
   },
+  {
+    label: 'shelf',
+    entry: () => import('../../../src/windows/shelf/main'),
+    english: 'Nothing copied yet',
+    turkish: 'Henüz bir şey kopyalanmadı',
+  },
 ];
 
 afterEach(() => {
@@ -73,6 +80,7 @@ describe('locale sync', () => {
         },
         settings_get: settingsView(),
         permission_status: permission,
+        shelf_ready: shelfView({ page: shelfPage([]) }),
       };
       const events = routeTauriEvents(label, (name) => answers[name] ?? null);
       const root = document.createElement('div');

@@ -16,7 +16,6 @@ import {
   restyleSelectedArrow,
   sameSnapshot,
   sameToolState,
-  twoAnimationFrames,
 } from '../../annotation-ui/host';
 import { imageInvalid, insertImage, insertProblem } from '../../annotation-ui/insert-image';
 import { activatesButton, isTextField } from '../../annotation-ui/keys';
@@ -35,6 +34,7 @@ import type {
   ToolDefaultsView,
   ToolStateView,
 } from '../../ipc/types';
+import { twoAnimationFrames } from '../animation-frames';
 import { DirtyReporter } from './dirty-reporter';
 import { editorKey, type EditorKey } from './keyboard';
 import { EditorWorkspace, type CanvasPointer, type CanvasSize, type ShownCrop } from './workspace';
