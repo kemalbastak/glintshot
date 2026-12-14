@@ -14,7 +14,7 @@ use super::{Arg, CommandResult, WindowKind, app_state, blocking, require};
 use crate::app_state::AppState;
 use crate::dto::{
     Named, PasteResult, ShelfFileStatus, ShelfFrameView, ShelfItemId, ShelfPage, ShelfQuery,
-    ShelfRevealView, ShelfShowEvent,
+    ShelfRevealView, ShelfView,
 };
 use crate::error::CommandError;
 use crate::window_manager::open_settings_from;
@@ -63,12 +63,10 @@ fn change_frame<R: Runtime>(
 }
 
 #[tauri::command]
-pub async fn shelf_ready<R: Runtime>(
-    window: WebviewWindow<R>,
-) -> CommandResult<Option<ShelfShowEvent>> {
+pub async fn shelf_ready<R: Runtime>(window: WebviewWindow<R>) -> CommandResult<Option<ShelfView>> {
     require(&window, &[WindowKind::Shelf])?;
     with_state(&window, "shelf_ready", |_, state| {
-        Ok(state.shelf.current().as_ref().map(ShelfShowEvent::from))
+        Ok(state.shelf.current().as_ref().map(ShelfView::from))
     })
     .await
 }

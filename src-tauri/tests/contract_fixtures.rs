@@ -8,9 +8,9 @@ use glintshot_app::dto::{
     FinishOutcomeView, FinishSourceView, FrameMetaView, HistoryStateView, MonitorView, PasteResult,
     PermissionView, PinView, PinZoomView, PixelRectView, QuickCardHideEvent, QuickCardView,
     SelectionClaimedEvent, SettingsPatchView, SettingsView, ShelfFileStatus, ShelfFrameView,
-    ShelfHideEvent, ShelfPage, ShelfRevealView, ShelfShowEvent, ShortcutPressedEvent, ShowTabEvent,
-    ToastHideEvent, ToastResultView, ToastView, ToolDefaultsView, ToolStateView, UpdaterView,
-    capture_intent_name, close_reason_name, overlay_mode_name, windows_on,
+    ShelfHideEvent, ShelfPage, ShelfRevealView, ShelfShowEvent, ShelfView, ShortcutPressedEvent,
+    ShowTabEvent, ToastHideEvent, ToastResultView, ToastView, ToolDefaultsView, ToolStateView,
+    UpdaterView, capture_intent_name, close_reason_name, overlay_mode_name, windows_on,
 };
 use glintshot_app::error::{CommandError, ErrorCode};
 use glintshot_core::capture::CaptureId;
@@ -186,7 +186,7 @@ fn shelf_rows() -> Vec<ItemRow> {
     ]
 }
 
-fn shelf_shows() -> Vec<ShelfShowEvent> {
+fn shelf_views() -> Vec<ShelfView> {
     let first = ShelfOpen {
         generation: 3,
         frame: shelf_at(ShelfPosition::Bottom, 300.0),
@@ -221,7 +221,7 @@ fn shelf_shows() -> Vec<ShelfShowEvent> {
     };
     [first, unmasked, failed]
         .iter()
-        .map(ShelfShowEvent::from)
+        .map(ShelfView::from)
         .collect()
 }
 
@@ -859,7 +859,8 @@ fn fixtures() -> BTreeMap<&'static str, Value> {
                 Vec::new(),
             ]),
         ),
-        ("shelf_show", samples(&shelf_shows())),
+        ("shelf_show", samples(&[ShelfShowEvent { generation: 3 }])),
+        ("shelf_view", samples(&shelf_views())),
         (
             "shelf_hide",
             samples(&[true, false].map(|animate| ShelfHideEvent {
@@ -882,9 +883,9 @@ fn fixtures() -> BTreeMap<&'static str, Value> {
         (
             "shelf_page",
             samples(
-                &shelf_shows()
+                &shelf_views()
                     .into_iter()
-                    .filter_map(|show| show.page)
+                    .filter_map(|view| view.page)
                     .collect::<Vec<ShelfPage>>(),
             ),
         ),

@@ -46,6 +46,7 @@ import type {
   ShelfPosition,
   ShelfRevealView,
   ShelfShowEvent,
+  ShelfView,
   ShortcutPairJson,
   ShortcutPressedEvent,
   TextStatus,
@@ -592,7 +593,7 @@ export const isShelfPage = exact<ShelfPage>({
   next: nullable(exact<ShelfCursor>({ usedAt: isUint, id: isUint })),
 });
 export const isShelfFrameView = exact<ShelfFrameView>(shelfFrameShape);
-export const isShelfShowEvent = exact<ShelfShowEvent>({
+export const isShelfView = exact<ShelfView>({
   ...shelfFrameShape,
   generation: isUint,
   saving: isBool,
@@ -601,6 +602,7 @@ export const isShelfShowEvent = exact<ShelfShowEvent>({
   maskSensitive: isBool,
   page: nullable(isShelfPage),
 });
+export const isShelfShowEvent = exact<ShelfShowEvent>({ generation: isUint });
 export const isShelfHideEvent = exact<ShelfHideEvent>({ generation: isUint, animate: isBool });
 export const isShelfFileStatuses = arrayOf(
   exact<ShelfFileStatus>({ id: isUint, missing: isBool, bytes: nullable(isUint) }),
@@ -685,7 +687,7 @@ export const commandResultGuards: { [K in CommandName]: Guard<CommandResult[K]> 
   running_apps: isRunningApps,
   pick_excluded_app: isSettingsView,
   open_pasteboard_settings: isNull,
-  shelf_ready: nullable(isShelfShowEvent),
+  shelf_ready: nullable(isShelfView),
   shelf_close: isNull,
   shelf_open_settings: isNull,
   shelf_painted: isNull,

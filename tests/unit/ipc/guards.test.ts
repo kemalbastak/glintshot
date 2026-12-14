@@ -182,7 +182,7 @@ const shelfItem = {
 };
 const shelfPage = { items: [shelfItem], total: 1_240, next: { usedAt: 1_765_500_002_000, id: 21 } };
 const shelfFrame = { position: 'left', size: 380.5, min: 300, max: 720 };
-const shelfShow = {
+const shelfView = {
   generation: 3,
   ...shelfFrame,
   saving: true,
@@ -210,7 +210,7 @@ const validEvents: Record<EventName, unknown> = {
   'shortcut:pressed': { id: 'openRecent' },
   'updater:changed': updaterView,
   'history:changed': historyState,
-  'shelf:show': shelfShow,
+  'shelf:show': { generation: 3 },
   'shelf:hide': { generation: 3, animate: true },
   'shelf:moved': shelfFrame,
 };
@@ -308,7 +308,7 @@ const validResults: Record<CommandName, unknown> = {
   running_apps: [{ id: 'com.example', name: 'Example' }],
   pick_excluded_app: settingsView,
   open_pasteboard_settings: null,
-  shelf_ready: shelfShow,
+  shelf_ready: shelfView,
   shelf_close: null,
   shelf_open_settings: null,
   shelf_painted: null,
@@ -348,8 +348,15 @@ describe('event guards', () => {
     expect(guard({ ...historyState, pinned: -1 })).toBe(false);
   });
 
-  it('shelf:show accepts a page that could not be read', () => {
-    expect(eventGuards['shelf:show']({ ...shelfShow, page: null })).toBe(true);
+  it('shelf:show refuses the open state and its page', () => {
+    const guard = eventGuards['shelf:show'];
+    expect(guard(shelfView)).toBe(false);
+    expect(guard({ generation: 3, page: shelfPage })).toBe(false);
+    expect(guard({ generation: 3, page: null })).toBe(false);
+  });
+
+  it('shelf_ready accepts a page that could not be read', () => {
+    expect(commandResultGuards.shelf_ready({ ...shelfView, page: null })).toBe(true);
   });
 
   it.each([
@@ -360,19 +367,23 @@ describe('event guards', () => {
     ['a negative id', { id: -1 }],
     ['a negative width', { width: -1 }],
     ['an extra field', { path: '/Users/me' }],
-  ])('shelf:show refuses an item with %s', (_, wrong) => {
+  ])('shelf_ready refuses an item with %s', (_, wrong) => {
     const items = [{ ...shelfItem, ...wrong }];
-    expect(eventGuards['shelf:show']({ ...shelfShow, page: { ...shelfPage, items } })).toBe(false);
+    expect(commandResultGuards.shelf_ready({ ...shelfView, page: { ...shelfPage, items } })).toBe(
+      false,
+    );
   });
 
-  it('shelf:show refuses an item without its tail field', () => {
+  it('shelf_ready refuses an item without its tail field', () => {
     const items = [without(shelfItem, 'tail')];
-    expect(eventGuards['shelf:show']({ ...shelfShow, page: { ...shelfPage, items } })).toBe(false);
+    expect(commandResultGuards.shelf_ready({ ...shelfView, page: { ...shelfPage, items } })).toBe(
+      false,
+    );
   });
 
-  it('shelf:show refuses a page that is too long, has a broken cursor or a negative total', () => {
+  it('shelf_ready refuses a page that is too long, has a broken cursor or a negative total', () => {
     const withPage = (wrong: object): boolean =>
-      eventGuards['shelf:show']({ ...shelfShow, page: { ...shelfPage, ...wrong } });
+      commandResultGuards.shelf_ready({ ...shelfView, page: { ...shelfPage, ...wrong } });
     const rows = (count: number): object => ({
       items: Array.from({ length: count }, () => shelfItem),
     });
@@ -407,7 +418,8 @@ describe('event guards', () => {
     expect(moved({ ...shelfFrame, position: 'center' })).toBe(false);
     expect(moved({ ...shelfFrame, size: 0 })).toBe(false);
     expect(moved(without(shelfFrame, 'max'))).toBe(false);
-    expect(eventGuards['shelf:show']({ ...shelfShow, generation: -1 })).toBe(false);
+    expect(eventGuards['shelf:show']({ generation: -1 })).toBe(false);
+    expect(commandResultGuards.shelf_ready({ ...shelfView, generation: -1 })).toBe(false);
     expect(eventGuards['shelf:hide']({ generation: -1, animate: true })).toBe(false);
     expect(eventGuards['shelf:hide']({ generation: 3 })).toBe(false);
   });

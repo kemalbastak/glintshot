@@ -35,6 +35,7 @@ import {
   isShelfPage,
   isShelfRevealView,
   isShelfShowEvent,
+  isShelfView,
   isShortcutPressedEvent,
   isToastHideEvent,
   isToastResultView,
@@ -52,7 +53,7 @@ import type {
   SettingsPatchView,
   ShelfItem,
   ShelfItemKind,
-  ShelfShowEvent,
+  ShelfView,
   ToastKey,
 } from '../../../src/ipc/types';
 
@@ -229,6 +230,7 @@ const guards: Record<string, Guard<unknown>> = {
   shelf_paste_result: isPasteResult,
   shelf_reveal: isShelfRevealView,
   shelf_show: isShelfShowEvent,
+  shelf_view: isShelfView,
   shortcut_pressed_event: isShortcutPressedEvent,
   toast_hide_event: isToastHideEvent,
   toast_result_view: isToastResultView,
@@ -290,8 +292,8 @@ describe('Rust DTO contract fixtures', () => {
   });
 
   it('covers every item kind and every sensitive name of a shelf item', () => {
-    const items = fixture('shelf_show').flatMap(
-      (sample): ShelfItem[] => (sample as ShelfShowEvent).page?.items ?? [],
+    const items = fixture('shelf_view').flatMap(
+      (sample): ShelfItem[] => (sample as ShelfView).page?.items ?? [],
     );
     const kinds = new Set(items.map((item) => item.kind));
     expect([...kinds].sort()).toEqual(Object.keys(SHELF_KINDS).sort());

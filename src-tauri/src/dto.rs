@@ -794,7 +794,7 @@ impl From<&ShelfFrame> for ShelfFrameView {
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ShelfShowEvent {
+pub struct ShelfView {
     pub generation: u64,
     #[serde(flatten)]
     pub frame: ShelfFrameView,
@@ -805,7 +805,7 @@ pub struct ShelfShowEvent {
     pub page: Option<ShelfPage>,
 }
 
-impl From<&ShelfOpen> for ShelfShowEvent {
+impl From<&ShelfOpen> for ShelfView {
     fn from(open: &ShelfOpen) -> Self {
         Self {
             generation: open.generation,
@@ -820,6 +820,11 @@ impl From<&ShelfOpen> for ShelfShowEvent {
                 .map(|page| ShelfPage::from((page, open.mask_sensitive))),
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct ShelfShowEvent {
+    pub generation: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

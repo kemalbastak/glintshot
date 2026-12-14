@@ -185,7 +185,7 @@ impl<R: Runtime> ShelfWindow<R> {
             visible.store(true, Ordering::SeqCst);
             surface.order_front(window)
         })
-        .and_then(|()| self.tell(EventName::ShelfShow, &ShelfShowEvent::from(open)))
+        .and_then(|()| self.tell(EventName::ShelfShow, &ShelfShowEvent { generation }))
         .inspect(|()| {
             let position = frame.position.as_str();
             tracing::debug!(code = "shelf_shown", generation, position);
@@ -264,10 +264,11 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use glintshot_core::capture::mock::monitor;
+    use glintshot_core::clipboard::ClipboardKind;
     use glintshot_core::geometry::{shelf_frame, shelf_range};
-    use glintshot_core::history::{HistorySink, HistoryState};
+    use glintshot_core::history::{HistorySink, HistoryState, ItemId};
     use glintshot_core::settings::ShelfPosition;
-    use glintshot_core::store::Counts;
+    use glintshot_core::store::{Counts, ItemPage, ItemRow};
     use glintshot_core::ui_port::UiPort;
     use serde_json::{Value, json};
     use tauri::test::{MockRuntime, mock_app};
@@ -450,6 +451,63 @@ mod tests {
 
         bed.shelf.reveal().unwrap();
         assert_eq!(bed.surface.take(), ["alpha 1", "focus"]);
+    }
+
+    fn copied(words: &str) -> ItemPage {
+        let row = ItemRow {
+            id: ItemId(21),
+            kind: ClipboardKind::Text,
+            sensitive: None,
+            tail: None,
+            preview: Some(words.to_owned()),
+            title: Some(words.to_owned()),
+            app: None,
+            used_at: 1,
+            pinned: false,
+            truncated: false,
+            reduced: false,
+            width: None,
+            height: None,
+            chars: None,
+            bytes: 1,
+            file_count: None,
+            plain: true,
+        };
+        ItemPage {
+            rows: vec![row],
+            total: 1,
+            next: None,
+        }
+    }
+
+    #[test]
+    fn a_listener_of_every_event_hears_that_the_shelf_opens_but_never_its_content() {
+        let bed = Bed::with_window();
+        let heard = Heard::default();
+        for name in EventName::ALL.map(EventName::as_str) {
+            let heard = Arc::clone(&heard);
+            bed.app.listen_any(name, move |event| {
+                let payload = serde_json::from_str(event.payload()).unwrap();
+                heard.lock().unwrap().push((name, payload));
+            });
+        }
+        let open = ShelfOpen {
+            page: Some(copied("SENTINEL-7f3a")),
+            ..open(3)
+        };
+        bed.shelf.show(&open, &screen()).unwrap();
+        bed.shelf.frame(&open.frame, &screen()).unwrap();
+        bed.shelf.hide(3, true).unwrap();
+
+        let moved = json!({"position": "bottom", "size": 300.0, "min": 220.0, "max": 540.0});
+        assert_eq!(
+            *heard.lock().unwrap(),
+            [
+                ("shelf:show", json!({"generation": 3})),
+                ("shelf:moved", moved),
+                ("shelf:hide", json!({"generation": 3, "animate": true})),
+            ]
+        );
     }
 
     #[test]

@@ -451,13 +451,16 @@ export interface ShelfFrameView {
   min: number;
   max: number;
 }
-export interface ShelfShowEvent extends ShelfFrameView {
+export interface ShelfView extends ShelfFrameView {
   generation: number;
   saving: boolean;
   savingAny: boolean;
   savingImages: boolean;
   maskSensitive: boolean;
   page: ShelfPage | null;
+}
+export interface ShelfShowEvent {
+  generation: number;
 }
 export interface ShelfHideEvent {
   generation: number;
@@ -533,7 +536,7 @@ export interface CommandSpec {
   running_apps: { args: NoArgs; result: AppRefView[] };
   pick_excluded_app: { args: NoArgs; result: SettingsView };
   open_pasteboard_settings: { args: NoArgs; result: null };
-  shelf_ready: { args: NoArgs; result: ShelfShowEvent | null };
+  shelf_ready: { args: NoArgs; result: ShelfView | null };
   shelf_close: { args: NoArgs; result: null };
   shelf_open_settings: { args: NoArgs; result: null };
   shelf_painted: { args: { generation: number }; result: null };
