@@ -10,6 +10,7 @@ description = "Glintshot core logic without OS or Tauri dependencies"
 mock = []
 
 [dependencies]
+base64 = "=0.23.1"
 fast_image_resize = "6.2.0"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp", "tiff"] }
 serde = { version = "1.0.228", features = ["derive"] }

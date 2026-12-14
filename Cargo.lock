@@ -1811,6 +1811,7 @@ dependencies = [
 name = "glintshot-core"
 version = "0.3.0"
 dependencies = [
+ "base64 0.23.1",
  "criterion",
  "fast_image_resize",
  "image",

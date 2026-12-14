@@ -1,16 +1,20 @@
 mod classify;
 mod content;
 mod filter;
+mod fold;
 pub mod limits;
 mod managers;
 mod markers;
+mod mask;
 
 pub use classify::{Classified, allowed, classify};
 pub use content::{
     Body, ClipImage, ClipText, Primary, Snapshot, content_hash, decode_files, encode_files,
 };
 pub use filter::{FilterInput, Skip, Sources, filter};
+pub use fold::{fold, match_query};
 pub use limits::plan_image_room;
+pub use mask::{Shown, shown};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ItemId(pub i64);
