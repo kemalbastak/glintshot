@@ -45,9 +45,12 @@ impl fmt::Debug for Finding {
 
 type Detector = fn(&str) -> Option<&str>;
 
-const DETECTORS: [(SensitiveKind, Detector); 6] = [
+const NUMBER_DETECTORS: [(SensitiveKind, Detector); 2] = [
     (SensitiveKind::Card, numbers::card),
     (SensitiveKind::Iban, numbers::iban),
+];
+
+const TOKEN_DETECTORS: [(SensitiveKind, Detector); 4] = [
     (SensitiveKind::ApiKey, tokens::api_key),
     (SensitiveKind::Jwt, tokens::jwt),
     (SensitiveKind::PrivateKey, tokens::private_key),
@@ -55,7 +58,12 @@ const DETECTORS: [(SensitiveKind, Detector); 6] = [
 ];
 
 pub fn detect(text: &str) -> Option<Finding> {
-    DETECTORS.iter().find_map(|&(kind, find)| {
+    first_finding(&NUMBER_DETECTORS, &numbers::plain(text))
+        .or_else(|| first_finding(&TOKEN_DETECTORS, text))
+}
+
+fn first_finding(detectors: &[(SensitiveKind, Detector)], text: &str) -> Option<Finding> {
+    detectors.iter().find_map(|&(kind, find)| {
         find(text).map(|value| Finding {
             kind,
             tail: tail(kind, value),

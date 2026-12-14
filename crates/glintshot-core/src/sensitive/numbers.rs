@@ -1,8 +1,15 @@
+use std::borrow::Cow;
 use std::ops::{Range, RangeInclusive};
 
 const CARD_DIGITS: RangeInclusive<usize> = 13..=19;
-const PRINTED_CARD_GROUPS: [&[usize]; 4] =
-    [&[4, 4, 4, 4, 3], &[4, 4, 4, 4], &[4, 6, 5], &[4, 6, 4]];
+const PRINTED_CARD_GROUPS: [&[usize]; 5] = [
+    &[4, 4, 4, 4, 3],
+    &[4, 4, 4, 4],
+    &[4, 4, 4, 3],
+    &[4, 6, 5],
+    &[4, 6, 4],
+];
+const FULLWIDTH_OFFSET: u32 = 0xFEE0;
 const PHONE_PREFIX: &[u8] = b"00";
 const PHONE_MAX_DIGITS: usize = 15;
 
@@ -98,6 +105,56 @@ const IBAN_LENGTHS: [([u8; 2], usize); 89] = [
     (*b"YE", 30),
 ];
 
+pub(super) fn plain(text: &str) -> Cow<'_, str> {
+    if text.is_ascii() {
+        return Cow::Borrowed(text);
+    }
+    let mut plain = String::with_capacity(text.len());
+    let mut after_invisible = false;
+    for c in text.chars() {
+        if is_invisible(c) {
+            after_invisible = true;
+            continue;
+        }
+        let c = plain_char(c);
+        let splits_word = after_invisible
+            && c.is_ascii_alphanumeric()
+            && plain.ends_with(|last: char| last.is_ascii_alphanumeric());
+        if splits_word {
+            plain.push(' ');
+        }
+        plain.push(c);
+        after_invisible = false;
+    }
+    Cow::Owned(plain)
+}
+
+fn is_invisible(c: char) -> bool {
+    matches!(
+        c,
+        '\u{ad}'
+            | '\u{200b}'..='\u{200f}'
+            | '\u{202a}'..='\u{202e}'
+            | '\u{2060}'..='\u{2069}'
+            | '\u{feff}'
+    )
+}
+
+fn plain_char(c: char) -> char {
+    match c {
+        '\u{a0}' | '\u{1680}' | '\u{2000}'..='\u{200a}' | '\u{202f}' | '\u{205f}' | '\u{3000}' => {
+            ' '
+        }
+        '\u{2010}'..='\u{2015}' | '\u{2212}' | '\u{fe58}' | '\u{fe63}' => '-',
+        '\u{ff01}'..='\u{ff5e}' => fullwidth_to_ascii(c),
+        _ => c,
+    }
+}
+
+fn fullwidth_to_ascii(c: char) -> char {
+    char::from_u32(u32::from(c) - FULLWIDTH_OFFSET).unwrap_or(c)
+}
+
 pub(super) fn card(text: &str) -> Option<&str> {
     let bytes = text.as_bytes();
     let mut at = 0;
@@ -122,12 +179,7 @@ pub(super) fn iban(text: &str) -> Option<&str> {
 }
 
 fn separator_len(bytes: &[u8]) -> usize {
-    match bytes {
-        [b' ' | b'-', ..] => 1,
-        [0xC2, 0xA0, ..] => '\u{a0}'.len_utf8(),
-        [0xE2, 0x80, 0xAF, ..] => '\u{202f}'.len_utf8(),
-        _ => 0,
-    }
+    usize::from(matches!(bytes, [b' ' | b'-', ..]))
 }
 
 fn digit_groups(bytes: &[u8], start: usize) -> Vec<Range<usize>> {
