@@ -1,10 +1,13 @@
 // @vitest-environment node
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ScriptTree } from '../setup/script-tree';
+import { brokenRules, hasKey, releaseRules } from './helpers/release-rules';
+import { parseWorkflow, runs, workflowSource, type Step, type Workflow } from './helpers/workflow';
 
 const repoRoot = resolve(import.meta.dirname, '..', '..');
 const read = (path: string): string => readFileSync(join(repoRoot, path), 'utf8');
@@ -388,5 +391,376 @@ describe('RELEASE-NOTES-0.3.0.md', () => {
     expect(text.replace(marker, '')).not.toMatch(
       /<!--|@[A-Z0-9_]+@|<(?!data>)[a-z][\w-]*>|\bTODO\b|\bTBD\b/,
     );
+  });
+});
+
+const { SECRET_NAMES, VARIABLE_NAMES } = (await import(
+  pathToFileURL(join(repoRoot, 'scripts', 'release-names.mjs')).href
+)) as { SECRET_NAMES: string[]; VARIABLE_NAMES: string[] };
+const release = parseWorkflow(workflowSource('release.yml'));
+const dryRunOff = '${{ !inputs.dry_run }}';
+
+function stepsOf(job: string): Step[] {
+  return release.jobs[job]?.steps ?? [];
+}
+
+function indexOfRun(job: string, text: string): number {
+  const index = stepsOf(job).findIndex((step) => step.run?.includes(text));
+  expect(index, `${text} in ${job}`).toBeGreaterThan(-1);
+  return index;
+}
+
+function namesIn(source: string, context: 'secrets' | 'vars'): string[] {
+  const found = [...source.matchAll(new RegExp(`\\b${context}\\.(\\w+)`, 'g'))];
+  return [...new Set(found.map((match) => match[1] as string))].sort();
+}
+
+describe('release.yml', () => {
+  it('starts for a version tag or by hand, by hand as a dry run unless told otherwise', () => {
+    expect(release.on).toEqual({
+      push: { tags: ['v[0-9]+.[0-9]+.[0-9]+'] },
+      workflow_dispatch: {
+        inputs: {
+          dry_run: {
+            description: 'Build unsigned files and release nothing',
+            type: 'boolean',
+            default: true,
+          },
+        },
+      },
+    });
+    expect(release.permissions).toEqual({ contents: 'read' });
+    expect(release.concurrency).toBe('release-${{ github.ref }}');
+  });
+
+  it('compiles without a key, signs on other machines and publishes last', () => {
+    const environment = "${{ inputs.dry_run && 'release-dry-run' || 'release' }}";
+    const graph = Object.entries(release.jobs).map(([name, job]) => [
+      name,
+      job.needs,
+      job['runs-on'],
+      job.environment,
+      job.permissions,
+    ]);
+    expect(graph).toEqual([
+      ['preflight', undefined, 'ubuntu-latest', environment, undefined],
+      ['verify', 'preflight', 'macos-latest', undefined, undefined],
+      ['compile-macos', 'verify', 'macos-latest', undefined, undefined],
+      ['compile-windows', 'verify', 'windows-latest', undefined, undefined],
+      ['sign-macos', 'compile-macos', 'macos-latest', environment, undefined],
+      ['sign-windows', ['compile-windows', 'preflight'], 'windows-latest', environment, undefined],
+      [
+        'publish',
+        ['preflight', 'sign-macos', 'sign-windows'],
+        'ubuntu-latest',
+        undefined,
+        { contents: 'write' },
+      ],
+    ]);
+  });
+
+  it('breaks no rule', () => {
+    expect(brokenRules(release)).toEqual([]);
+  });
+
+  it.each<[string, (workflow: Workflow) => void]>([
+    ['a signing job runs no build code', runIn('sign-macos', 'cargo build --locked')],
+    ['a signing job runs no build code', runIn('sign-macos', 'node x/tauri.js build -- --locked')],
+    ['a signing job runs no build code', runIn('sign-macos', 'pnpm build')],
+    ['a signing job runs no build code', runIn('sign-windows', 'pnpm run lint')],
+    ['a signing job runs no build code', runIn('sign-windows', 'npm ci')],
+    ['a signing job runs no build code', runIn('preflight', 'npx tauri')],
+    ['a signing job runs no build code', runIn('sign-macos', 'pnpm install --frozen-lockfile')],
+    ['a signing job restores no cache', add('sign-macos', { uses: 'Swatinem/rust-cache@v2' })],
+    ['a signing job restores no cache', add('sign-macos', { uses: 'actions/setup-node@v5' })],
+    [
+      'a signing job restores no cache',
+      add('sign-windows', { uses: 'pnpm/action-setup@v4', with: { cache: true } }),
+    ],
+    [
+      'a job without an environment names no secret',
+      add('compile-macos', { run: 'true', env: { A: '${{ secrets.A }}' } }),
+    ],
+    [
+      'a compile job names no environment',
+      (workflow) => Object.assign(jobIn(workflow, 'compile-windows'), { environment: 'release' }),
+    ],
+    ['a build uses the lock files', runIn('compile-macos', 'node x/tauri.js build --no-bundle')],
+    ['a build uses the lock files', runIn('verify', 'pnpm install')],
+    [
+      'a secret is only in the env of a step',
+      (workflow) =>
+        Object.assign(jobIn(workflow, 'sign-macos'), { env: { A: '${{ secrets.A }}' } }),
+    ],
+    [
+      'a secret is only in the env of a step',
+      add('sign-macos', { run: 'true', if: "${{ secrets.A != '' }}" }),
+    ],
+    [
+      'the hash is compared before the first key',
+      (workflow) =>
+        jobIn(workflow, 'sign-windows').steps.unshift({
+          if: dryRunOff,
+          run: 'true',
+          env: { A: '${{ secrets.A }}' },
+        }),
+    ],
+    [
+      'the hash is compared before the first key',
+      add('preflight', { if: dryRunOff, run: 'true', env: { A: '${{ secrets.A }}' } }),
+    ],
+    [
+      'no step with a key runs after a failure',
+      add('sign-macos', { if: 'always()', run: 'true', env: { A: '${{ secrets.A }}' } }),
+    ],
+    [
+      'a dry run reaches no key',
+      add('sign-macos', { run: 'true', env: { A: '${{ secrets.A }}' } }),
+    ],
+    [
+      'only publish can write',
+      (workflow) =>
+        Object.assign(jobIn(workflow, 'verify'), { permissions: { contents: 'write' } }),
+    ],
+    ['only publish can write', (workflow) => Object.assign(workflow, { permissions: 'write-all' })],
+    [
+      'only publish creates a release, as a draft and never in a dry run',
+      (workflow) => Object.assign(jobIn(workflow, 'publish'), { if: undefined }),
+    ],
+    [
+      'only publish creates a release, as a draft and never in a dry run',
+      runIn('publish', 'gh release create "$GITHUB_REF_NAME"'),
+    ],
+    [
+      'only publish creates a release, as a draft and never in a dry run',
+      runIn('sign-macos', 'gh release create "$GITHUB_REF_NAME" --draft'),
+    ],
+    ['no expression is inside a command', runIn('verify', 'echo ${{ github.ref_name }}')],
+    ['an action is pinned to a major version', add('verify', { uses: 'actions/checkout@main' })],
+    [
+      'a job has a time limit',
+      (workflow) => Object.assign(jobIn(workflow, 'verify'), { 'timeout-minutes': undefined }),
+    ],
+  ])('would break the rule "%s" (planted %#)', (rule, plant) => {
+    const planted = structuredClone(release);
+    plant(planted);
+    expect(releaseRules[rule]?.(planted)).toHaveLength(1);
+  });
+
+  it('asks for exactly the secrets and variables of release-names.mjs', () => {
+    const source = workflowSource('release.yml');
+    expect(namesIn(source, 'secrets')).toEqual([...SECRET_NAMES].sort());
+    expect(namesIn(source, 'vars')).toEqual([...VARIABLE_NAMES].sort());
+    const check = stepsOf('preflight').find((step) => step.id === 'check');
+    expect(check?.env).toEqual({
+      DRY_RUN: '${{ inputs.dry_run == true }}',
+      ...Object.fromEntries(
+        SECRET_NAMES.map((name) => [`HAS_${name}`, `\${{ secrets.${name} != '' }}`]),
+      ),
+      ...Object.fromEntries(
+        VARIABLE_NAMES.map((name) => [`HAS_${name}`, `\${{ vars.${name} != '' }}`]),
+      ),
+    });
+  });
+
+  it('verifies with every check of ci.yml on macOS and the release check', () => {
+    const ci = runs(parseWorkflow(workflowSource('ci.yml')).jobs.macos);
+    const builtLater = [
+      'pnpm tauri build --target universal-apple-darwin --bundles app,dmg',
+      'pnpm check:dist && pnpm check:size',
+    ];
+    const expected = ci.filter((command) => !builtLater.includes(command));
+    expect(expected).toHaveLength(ci.length - builtLater.length);
+    expect(runs(release.jobs.verify)).toEqual([
+      ...expected,
+      'pnpm check:dist',
+      'pnpm release:check',
+    ]);
+  });
+
+  it('compiles and bundles with the same release overlay', () => {
+    const commands = Object.values(release.jobs)
+      .flatMap((job) => runs(job))
+      .flatMap((run) => run.split('\n'))
+      .filter((line) => /tauri\.js (?:build|bundle)\b/.test(line));
+    expect(commands).toHaveLength(7);
+    for (const command of commands) {
+      expect(command).toContain('--config src-tauri/tauri.release.conf.json');
+    }
+  });
+
+  it.each(['macos', 'windows'])('hands the %s program over with its hash', (system) => {
+    const compile = release.jobs[`compile-${system}`];
+    expect(compile?.outputs).toEqual({ sha256: '${{ steps.pack.outputs.sha256 }}' });
+    const uploads = stepsOf(`compile-${system}`).filter((step) =>
+      step.uses?.startsWith('actions/upload-artifact@'),
+    );
+    expect(uploads.map((step) => step.with?.path)).toEqual(['program.tar']);
+    const compare = stepsOf(`sign-${system}`).find((step) => step.env?.EXPECTED);
+    expect(compare?.env).toEqual({
+      EXPECTED: `\${{ needs.compile-${system}.outputs.sha256 }}`,
+    });
+  });
+
+  it('keeps the key file of the notary service only while it is needed', () => {
+    const steps = stepsOf('sign-macos');
+    const written = indexOfRun('sign-macos', '> "$RUNNER_TEMP/notary-key.p8"');
+    const removed = indexOfRun('sign-macos', 'rm -f "$RUNNER_TEMP/notary-key.p8"');
+    expect(steps[written]?.run).toMatch(/^umask 077\n/);
+    expect(steps[removed]?.if).toBe('always()');
+    expect(steps.map(hasKey).lastIndexOf(true)).toBeLessThan(removed);
+  });
+
+  it('notarizes the disk image itself, then checks the app, the archive and the image', () => {
+    const order = [
+      'then unset APPLE_ID APPLE_PASSWORD; fi',
+      'xcrun notarytool submit',
+      'codesign --verify --deep --strict "$app"',
+      'release-files',
+    ].map((text) => indexOfRun('sign-macos', text));
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+    expect(stepsOf('sign-macos')[order[1] as number]?.run).toMatch(
+      /notarytool submit [^\n]*--wait[^\n]*\nxcrun stapler staple /,
+    );
+    const checks = stepsOf('sign-macos')[order[2] as number];
+    expect(checks?.if).toBe(dryRunOff);
+    for (const command of [
+      '"$RUNNER_TEMP"/archive/*.app',
+      'spctl -a -vv "$app"',
+      'xcrun stapler validate "$app"',
+      'codesign --verify --strict "${dmg[0]}"',
+      'spctl -a -t open --context context:primary-signature -vv "${dmg[0]}"',
+      'xcrun stapler validate "${dmg[0]}"',
+    ]) {
+      expect(checks?.run, command).toContain(command);
+    }
+  });
+
+  it.each([
+    ['none', [], '--bundles nsis'],
+    [
+      'azure',
+      ['Azure.CodeSigning.Dlib.dll', 'metadata.json'],
+      '--config "$RUNNER_TEMP/azure.conf.json"',
+    ],
+    ['signpath', ['signpath/program/glintshot-app.exe'], '--no-binary-patching'],
+  ])('has the Windows steps for the provider %s', (provider, before, option) => {
+    const chosen = `\${{ needs.preflight.outputs.windows_signing == '${provider}' }}`;
+    const own = stepsOf('sign-windows').filter((step) => step.if === chosen);
+    const bundles = own.filter((step) => step.run?.includes('tauri.js bundle'));
+    expect(bundles).toHaveLength(1);
+    expect(bundles[0]?.run).toContain(option);
+    expect(bundles[0]?.run).toContain(`'{"bundle":{"createUpdaterArtifacts":false}}'`);
+    const text = own.map((step) => step.run ?? '').join('\n');
+    for (const part of before) expect(text).toContain(part);
+  });
+
+  it('sends the program and then the installer to SignPath', () => {
+    const steps = stepsOf('sign-windows');
+    const sent = steps.filter((step) => step.uses?.startsWith('SignPath/'));
+    expect(sent.map((step) => step.with?.['output-artifact-directory'])).toEqual([
+      'signpath/program',
+      'signpath/installer',
+    ]);
+    const bundle = indexOfRun('sign-windows', '--no-binary-patching');
+    expect(steps.indexOf(sent[0] as Step)).toBeLessThan(bundle);
+    expect(steps.indexOf(sent[1] as Step)).toBeGreaterThan(bundle);
+  });
+
+  it('signs the installer for the updater last, for the version it announces', () => {
+    const steps = stepsOf('sign-windows');
+    const updater = indexOfRun('sign-windows', 'tauri.js signer sign --app-version "$VERSION"');
+    const authenticode = indexOfRun('sign-windows', 'Get-AuthenticodeSignature');
+    expect(authenticode).toBeLessThan(updater);
+    const signPath = steps.map((step) => step.uses?.startsWith('SignPath/')).lastIndexOf(true);
+    expect(signPath).toBeGreaterThan(-1);
+    expect(signPath).toBeLessThan(authenticode);
+    expect(steps[authenticode]?.if).toBe(
+      "${{ needs.preflight.outputs.windows_signing != 'none' }}",
+    );
+    expect(steps[updater]?.env?.VERSION).toBe('${{ needs.preflight.outputs.version }}');
+    const withUpdaterKey = steps.filter((step) => step.env?.TAURI_SIGNING_PRIVATE_KEY);
+    expect(withUpdaterKey).toEqual([steps[updater]]);
+  });
+
+  it('publishes the release files only and keeps unsigned ones apart', () => {
+    const uploads = ['sign-macos', 'sign-windows'].map((job) =>
+      stepsOf(job)
+        .filter((step) => step.uses?.startsWith('actions/upload-artifact@'))
+        .at(-1),
+    );
+    expect(uploads.map((step) => step?.with?.name)).toEqual([
+      "${{ inputs.dry_run && 'dry-run' || 'release' }}-macos",
+      "${{ inputs.dry_run && 'dry-run' || 'release' }}-windows",
+    ]);
+    const download = stepsOf('publish').find((step) =>
+      step.uses?.startsWith('actions/download-artifact@'),
+    );
+    expect(download?.with).toEqual({
+      pattern: 'release-*',
+      path: 'release-files',
+      'merge-multiple': true,
+    });
+    expect(stepsOf('publish').at(-1)?.run).toMatch(
+      /--notes-file notes\.md release-files\/\* latest\.json SHA256SUMS$/,
+    );
+  });
+});
+
+function jobIn(workflow: Workflow, name: string): Workflow['jobs'][string] {
+  const job = workflow.jobs[name];
+  if (job === undefined) throw new Error(`no job ${name}`);
+  return job;
+}
+
+function add(job: string, step: Step): (workflow: Workflow) => void {
+  return (workflow) => void jobIn(workflow, job).steps.push(step);
+}
+
+function runIn(job: string, run: string): (workflow: Workflow) => void {
+  return add(job, { run });
+}
+
+describe('the files that a signing job reads', () => {
+  it('name no other compiler and no other program', () => {
+    expect(read('rust-toolchain.toml')).not.toMatch(/^\s*path\s*=/m);
+    for (const path of ['.cargo/config.toml', '.cargo/config', 'src-tauri/.cargo']) {
+      expect(existsSync(join(repoRoot, path)), path).toBe(false);
+    }
+  });
+});
+
+describe('release-please', () => {
+  const config = readJson('release-please-config.json') as {
+    'skip-github-release': boolean;
+    'include-component-in-tag': boolean;
+    packages: Record<string, { 'release-type': string; 'extra-files': Json[] }>;
+  };
+
+  it('starts by hand only and may only prepare a pull request', () => {
+    const workflow = parseWorkflow(workflowSource('release-please.yml'));
+    expect(workflow.on).toEqual({ workflow_dispatch: '' });
+    expect(workflow.permissions).toEqual({ contents: 'read' });
+    expect(Object.values(workflow.jobs).map((job) => job.permissions)).toEqual([
+      { contents: 'write', issues: 'write', 'pull-requests': 'write' },
+    ]);
+    expect(config['skip-github-release']).toBe(true);
+    expect(config['include-component-in-tag']).toBe(false);
+  });
+
+  it('starts from the current version and changes every file that carries it', () => {
+    const { version } = readJson('package.json') as { version: string };
+    expect(readJson('.release-please-manifest.json')).toEqual({ '.': version });
+    const crates = ['glintshot-app', 'glintshot-core', 'glintshot-platform'];
+    expect(config.packages['.']?.['release-type']).toBe('node');
+    expect(config.packages['.']?.['extra-files']).toEqual([
+      { type: 'json', path: 'src-tauri/tauri.conf.json', jsonpath: '$.version' },
+      { type: 'toml', path: 'Cargo.toml', jsonpath: '$.workspace.package.version' },
+      ...crates.map((name) => ({
+        type: 'toml',
+        path: 'Cargo.lock',
+        jsonpath: `$.package[?(@.name.value=='${name}')].version`,
+      })),
+    ]);
   });
 });

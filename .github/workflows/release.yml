@@ -1,0 +1,456 @@
+name: release
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Build unsigned files and release nothing
+        type: boolean
+        default: true
+permissions:
+  contents: read
+concurrency: release-${{ github.ref }}
+defaults:
+  run:
+    shell: bash
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: '0'
+jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: ${{ inputs.dry_run && 'release-dry-run' || 'release' }}
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      windows_signing: ${{ steps.check.outputs.windows_signing }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - run: node scripts/release-preflight.mjs
+        id: check
+        env:
+          DRY_RUN: ${{ inputs.dry_run == true }}
+          HAS_TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
+          HAS_TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD != '' }}
+          HAS_APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE != '' }}
+          HAS_APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD != '' }}
+          HAS_APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY != '' }}
+          HAS_APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID != '' }}
+          HAS_APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER != '' }}
+          HAS_APPLE_API_KEY: ${{ secrets.APPLE_API_KEY != '' }}
+          HAS_APPLE_API_PRIVATE_KEY: ${{ secrets.APPLE_API_PRIVATE_KEY != '' }}
+          HAS_APPLE_ID: ${{ secrets.APPLE_ID != '' }}
+          HAS_APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD != '' }}
+          HAS_SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN != '' }}
+          HAS_AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID != '' }}
+          HAS_AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID != '' }}
+          HAS_AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET != '' }}
+          HAS_AZURE_TRUSTED_SIGNING_ENDPOINT: ${{ secrets.AZURE_TRUSTED_SIGNING_ENDPOINT != '' }}
+          HAS_AZURE_TRUSTED_SIGNING_ACCOUNT: ${{ secrets.AZURE_TRUSTED_SIGNING_ACCOUNT != '' }}
+          HAS_AZURE_TRUSTED_SIGNING_PROFILE: ${{ secrets.AZURE_TRUSTED_SIGNING_PROFILE != '' }}
+          HAS_HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN != '' }}
+          HAS_WINGET_PKGS_TOKEN: ${{ secrets.WINGET_PKGS_TOKEN != '' }}
+          HAS_SIGNPATH_ORGANIZATION_ID: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}
+          HAS_SIGNPATH_PROJECT_SLUG: ${{ vars.SIGNPATH_PROJECT_SLUG != '' }}
+          HAS_SIGNPATH_SIGNING_POLICY_SLUG: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG != '' }}
+  verify:
+    needs: preflight
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: rustup show active-toolchain || rustup toolchain install
+      - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin && rustup component add llvm-tools-preview
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny,cargo-audit,cargo-llvm-cov
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+      - run: cargo test --workspace --all-features --locked --no-fail-fast
+      - run: cargo bench -p glintshot-core --no-run --locked
+      - run: cargo llvm-cov -p glintshot-core --all-features --locked --fail-under-lines 80
+      - run: cargo deny check
+      - run: cargo audit
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm test:coverage
+      - run: pnpm exec playwright install webkit
+      - run: pnpm test:canvas
+      - run: pnpm i18n:check
+      - run: pnpm check:arch
+      - run: pnpm check:docs
+      - run: cargo fetch --locked
+      - run: pnpm check:licenses
+      - run: pnpm check:secrets
+      - run: pnpm check:dist
+      - run: pnpm release:check
+  compile-macos:
+    needs: verify
+    runs-on: macos-latest
+    timeout-minutes: 60
+    outputs:
+      sha256: ${{ steps.pack.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - run: rustup show active-toolchain || rustup toolchain install
+      - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - run: pnpm install --frozen-lockfile
+      - run: cargo fetch --locked
+      - run: pnpm check:licenses
+      - run: pnpm check:secrets
+      - run: node node_modules/@tauri-apps/cli/tauri.js build --no-bundle --target universal-apple-darwin --config src-tauri/tauri.release.conf.json -- --locked
+      - name: Pack the program and write down its hash
+        id: pack
+        run: |
+          tar -cf program.tar -C target/universal-apple-darwin/release glintshot-app
+          hash=$(shasum -a 256 program.tar | cut -d ' ' -f 1)
+          echo "sha256=$hash" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: program-macos
+          path: program.tar
+          if-no-files-found: error
+          retention-days: 7
+  compile-windows:
+    needs: verify
+    runs-on: windows-latest
+    timeout-minutes: 60
+    outputs:
+      sha256: ${{ steps.pack.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - run: rustup show active-toolchain || rustup toolchain install
+      - run: pnpm install --frozen-lockfile
+      - run: cargo fetch --locked
+      - run: pnpm check:licenses
+      - run: pnpm check:secrets
+      - run: node node_modules/@tauri-apps/cli/tauri.js build --no-bundle --config src-tauri/tauri.release.conf.json -- --locked
+      - name: Pack the program and write down its hash
+        id: pack
+        run: |
+          tar -cf program.tar -C target/release glintshot-app.exe
+          hash=$(sha256sum program.tar | cut -d ' ' -f 1)
+          echo "sha256=$hash" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: program-windows
+          path: program.tar
+          if-no-files-found: error
+          retention-days: 7
+  sign-macos:
+    needs: compile-macos
+    runs-on: macos-latest
+    timeout-minutes: 120
+    environment: ${{ inputs.dry_run && 'release-dry-run' || 'release' }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - run: rustup show active-toolchain || rustup toolchain install
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - uses: actions/download-artifact@v4
+        with:
+          name: program-macos
+      - name: Compare the hash and unpack the program
+        env:
+          EXPECTED: ${{ needs.compile-macos.outputs.sha256 }}
+        run: |
+          test -n "$EXPECTED"
+          echo "$EXPECTED  program.tar" | shasum -a 256 --check --strict -
+          mkdir -p target/universal-apple-darwin/release
+          tar -xf program.tar -C target/universal-apple-darwin/release glintshot-app
+      - name: Bundle without a key
+        if: ${{ inputs.dry_run }}
+        run: node node_modules/@tauri-apps/cli/tauri.js bundle --bundles app,dmg --target universal-apple-darwin --config src-tauri/tauri.release.conf.json --config '{"bundle":{"createUpdaterArtifacts":false}}'
+      - name: Write the key file of the notary service
+        if: ${{ !inputs.dry_run }}
+        env:
+          APPLE_API_PRIVATE_KEY: ${{ secrets.APPLE_API_PRIVATE_KEY }}
+        run: |
+          umask 077
+          printf '%s\n' "$APPLE_API_PRIVATE_KEY" > "$RUNNER_TEMP/notary-key.p8"
+      - name: Bundle, sign and notarize the app
+        if: ${{ !inputs.dry_run }}
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_PATH: ${{ runner.temp }}/notary-key.p8
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if [ -z "$APPLE_ID" ] || [ -z "$APPLE_PASSWORD" ]; then unset APPLE_ID APPLE_PASSWORD; fi
+          node node_modules/@tauri-apps/cli/tauri.js bundle --bundles app,dmg --target universal-apple-darwin --config src-tauri/tauri.release.conf.json
+      - name: Notarize and staple the disk image
+        if: ${{ !inputs.dry_run }}
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+        run: |
+          dmg=(target/universal-apple-darwin/release/bundle/dmg/*.dmg)
+          if [ -z "$APPLE_ID" ] || [ -z "$APPLE_PASSWORD" ]; then
+            credentials=(--key "$RUNNER_TEMP/notary-key.p8" --key-id "$APPLE_API_KEY" --issuer "$APPLE_API_ISSUER")
+          else
+            credentials=(--apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" --team-id "$APPLE_TEAM_ID")
+          fi
+          xcrun notarytool submit "${dmg[0]}" "${credentials[@]}" --wait --timeout 1h
+          xcrun stapler staple "${dmg[0]}"
+      - name: Remove the key file of the notary service
+        if: always()
+        run: rm -f "$RUNNER_TEMP/notary-key.p8"
+      - name: Check the signatures and the tickets
+        if: ${{ !inputs.dry_run }}
+        run: |
+          bundle=target/universal-apple-darwin/release/bundle
+          dmg=("$bundle"/dmg/*.dmg)
+          mkdir -p "$RUNNER_TEMP/archive"
+          tar -xzf "$bundle"/macos/*.app.tar.gz -C "$RUNNER_TEMP/archive"
+          for app in "$bundle"/macos/*.app "$RUNNER_TEMP"/archive/*.app; do
+            codesign --verify --deep --strict "$app"
+            spctl -a -vv "$app"
+            xcrun stapler validate "$app"
+          done
+          codesign --verify --strict "${dmg[0]}"
+          spctl -a -t open --context context:primary-signature -vv "${dmg[0]}"
+          xcrun stapler validate "${dmg[0]}"
+      - run: node scripts/check-bundle-size.mjs
+      - name: Collect the disk image
+        run: |
+          mkdir release-files
+          cp target/universal-apple-darwin/release/bundle/dmg/*.dmg release-files/
+      - name: Collect the update archive and its signature
+        if: ${{ !inputs.dry_run }}
+        run: cp target/universal-apple-darwin/release/bundle/macos/*.app.tar.gz target/universal-apple-darwin/release/bundle/macos/*.app.tar.gz.sig release-files/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.dry_run && 'dry-run' || 'release' }}-macos
+          path: release-files/*
+          if-no-files-found: error
+          retention-days: 7
+  sign-windows:
+    needs: [compile-windows, preflight]
+    runs-on: windows-latest
+    timeout-minutes: 180
+    environment: ${{ inputs.dry_run && 'release-dry-run' || 'release' }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - run: rustup show active-toolchain || rustup toolchain install
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - uses: actions/download-artifact@v4
+        with:
+          name: program-windows
+      - name: Compare the hash and unpack the program
+        env:
+          EXPECTED: ${{ needs.compile-windows.outputs.sha256 }}
+        run: |
+          test -n "$EXPECTED"
+          echo "$EXPECTED  program.tar" | sha256sum --check --strict -
+          mkdir -p target/release
+          tar -xf program.tar -C target/release glintshot-app.exe
+      - name: Bundle without Authenticode
+        if: ${{ needs.preflight.outputs.windows_signing == 'none' }}
+        run: node node_modules/@tauri-apps/cli/tauri.js bundle --bundles nsis --config src-tauri/tauri.release.conf.json --config '{"bundle":{"createUpdaterArtifacts":false}}'
+      - name: Get the Azure signing library and write the signing command
+        if: ${{ needs.preflight.outputs.windows_signing == 'azure' }}
+        shell: pwsh
+        env:
+          CLIENT_VERSION: 1.0.151
+          CLIENT_SHA256: 35375a4bc4e1102da729fc3d8d9925f774c3baae6b8b7ff6398d948ca9ab0d8a
+        run: |
+          $folder = "$env:RUNNER_TEMP\azure-signing"
+          $package = "$folder.zip"
+          Invoke-WebRequest "https://www.nuget.org/api/v2/package/Microsoft.ArtifactSigning.Client/$env:CLIENT_VERSION" -OutFile $package -TimeoutSec 120
+          if ((Get-FileHash $package -Algorithm SHA256).Hash -ne $env:CLIENT_SHA256) { throw 'the Azure signing library has another hash' }
+          Expand-Archive $package $folder
+          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.*\x64\signtool.exe" | Sort-Object { [version]$_.Directory.Parent.Name } | Select-Object -Last 1
+          if (-not $signtool) { throw 'signtool.exe is not installed' }
+          $arguments = 'sign', '/v', '/fd', 'SHA256', '/tr', 'http://timestamp.acs.microsoft.com', '/td', 'SHA256', '/dlib', "$folder\bin\x64\Azure.CodeSigning.Dlib.dll", '/dmdf', "$folder\metadata.json", '%1'
+          $command = @{ cmd = $signtool.FullName; args = $arguments }
+          @{ bundle = @{ windows = @{ signCommand = $command } } } | ConvertTo-Json -Depth 5 | Set-Content "$env:RUNNER_TEMP\azure.conf.json"
+      - name: Write the account of the Azure signing library
+        if: ${{ needs.preflight.outputs.windows_signing == 'azure' }}
+        shell: pwsh
+        env:
+          AZURE_TRUSTED_SIGNING_ENDPOINT: ${{ secrets.AZURE_TRUSTED_SIGNING_ENDPOINT }}
+          AZURE_TRUSTED_SIGNING_ACCOUNT: ${{ secrets.AZURE_TRUSTED_SIGNING_ACCOUNT }}
+          AZURE_TRUSTED_SIGNING_PROFILE: ${{ secrets.AZURE_TRUSTED_SIGNING_PROFILE }}
+        run: |
+          $account = @{
+            Endpoint = $env:AZURE_TRUSTED_SIGNING_ENDPOINT
+            CodeSigningAccountName = $env:AZURE_TRUSTED_SIGNING_ACCOUNT
+            CertificateProfileName = $env:AZURE_TRUSTED_SIGNING_PROFILE
+          }
+          $account | ConvertTo-Json | Set-Content "$env:RUNNER_TEMP\azure-signing\metadata.json"
+      - name: Bundle and sign with Azure
+        if: ${{ needs.preflight.outputs.windows_signing == 'azure' }}
+        env:
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+        run: node node_modules/@tauri-apps/cli/tauri.js bundle --bundles nsis --config src-tauri/tauri.release.conf.json --config '{"bundle":{"createUpdaterArtifacts":false}}' --config "$RUNNER_TEMP/azure.conf.json"
+      - name: Hand the program to SignPath
+        id: signpath-program
+        if: ${{ needs.preflight.outputs.windows_signing == 'signpath' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: signpath-program
+          path: target/release/glintshot-app.exe
+          if-no-files-found: error
+          retention-days: 1
+      - name: Sign the program with SignPath
+        if: ${{ needs.preflight.outputs.windows_signing == 'signpath' }}
+        uses: SignPath/github-action-submit-signing-request@v2
+        env:
+          SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+        with:
+          api-token: ${{ env.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          github-artifact-id: ${{ steps.signpath-program.outputs.artifact-id }}
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: signpath/program
+      - name: Bundle the program that SignPath signed
+        if: ${{ needs.preflight.outputs.windows_signing == 'signpath' }}
+        run: |
+          cp signpath/program/glintshot-app.exe target/release/glintshot-app.exe
+          node node_modules/@tauri-apps/cli/tauri.js bundle --bundles nsis --no-binary-patching --config src-tauri/tauri.release.conf.json --config '{"bundle":{"createUpdaterArtifacts":false}}'
+      - name: Hand the installer to SignPath
+        id: signpath-installer
+        if: ${{ needs.preflight.outputs.windows_signing == 'signpath' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: signpath-installer
+          path: target/release/bundle/nsis/*-setup.exe
+          if-no-files-found: error
+          retention-days: 1
+      - name: Sign the installer with SignPath
+        if: ${{ needs.preflight.outputs.windows_signing == 'signpath' }}
+        uses: SignPath/github-action-submit-signing-request@v2
+        env:
+          SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+        with:
+          api-token: ${{ env.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          github-artifact-id: ${{ steps.signpath-installer.outputs.artifact-id }}
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: signpath/installer
+      - name: Take the installer that SignPath signed
+        if: ${{ needs.preflight.outputs.windows_signing == 'signpath' }}
+        run: cp signpath/installer/*-setup.exe target/release/bundle/nsis/
+      - name: Check the signature of the installer
+        if: ${{ needs.preflight.outputs.windows_signing != 'none' }}
+        shell: pwsh
+        run: |
+          foreach ($file in Get-Item target/release/bundle/nsis/*-setup.exe) {
+            $signature = Get-AuthenticodeSignature $file
+            if ($signature.Status -ne 'Valid') { throw "$($file.Name): $($signature.Status)" }
+          }
+      - name: Sign the installer for the updater
+        if: ${{ !inputs.dry_run }}
+        env:
+          VERSION: ${{ needs.preflight.outputs.version }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: node node_modules/@tauri-apps/cli/tauri.js signer sign --app-version "$VERSION" target/release/bundle/nsis/*-setup.exe
+      - name: Collect the installer
+        run: |
+          mkdir release-files
+          cp target/release/bundle/nsis/*-setup.exe release-files/
+      - name: Collect the signature for the updater
+        if: ${{ !inputs.dry_run }}
+        run: cp target/release/bundle/nsis/*-setup.exe.sig release-files/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.dry_run && 'dry-run' || 'release' }}-windows
+          path: release-files/*
+          if-no-files-found: error
+          retention-days: 7
+  publish:
+    needs: [preflight, sign-macos, sign-windows]
+    if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: release-files
+          merge-multiple: true
+      - name: Write the checksums, the notes and the update file
+        env:
+          VERSION: ${{ needs.preflight.outputs.version }}
+        run: |
+          (cd release-files && sha256sum -- *) > SHA256SUMS
+          node scripts/render-release-notes.mjs --notes "docs/release/RELEASE-NOTES-$VERSION.md" --sums SHA256SUMS --out notes.md
+          node scripts/make-latest-json.mjs --artifacts release-files --base-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME" --version "$VERSION" --notes notes.md --pub-date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --out latest.json
+          sha256sum latest.json >> SHA256SUMS
+      - name: Create the draft of the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.preflight.outputs.version }}
+        run: gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "Glintshot $VERSION" --notes-file notes.md release-files/* latest.json SHA256SUMS

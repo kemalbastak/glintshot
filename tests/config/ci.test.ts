@@ -1,127 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { parseWorkflow, parseYaml, runs, uses, workflowSource } from './helpers/workflow';
 
-const workflowPath = resolve(import.meta.dirname, '..', '..', '.github', 'workflows', 'ci.yml');
-const source = readFileSync(workflowPath, 'utf8');
-
-type Yaml = string | boolean | Yaml[] | { [key: string]: Yaml };
-interface Line {
-  indent: number;
-  text: string;
-}
-
-const keyLine = /^([A-Za-z0-9_.-]+):(?:\s+(.*))?$/;
-
-function scalar(text: string): Yaml {
-  const value = text.trim();
-  if (value === 'true') return true;
-  if (value === 'false') return false;
-  if (value.startsWith('[') && value.endsWith(']')) {
-    return value
-      .slice(1, -1)
-      .split(',')
-      .map((part) => scalar(part))
-      .filter((part) => part !== '');
-  }
-  const quoted = /^(['"])(.*)\1$/.exec(value);
-  return quoted ? (quoted[2] as string) : value;
-}
-
-function parseYaml(text: string): Yaml {
-  if (text.includes('\t')) throw new Error('tab in workflow');
-  const lines: Line[] = text
-    .split('\n')
-    .filter((line) => line.trim() !== '')
-    .map((line) => ({ indent: line.length - line.trimStart().length, text: line.trim() }));
-  let at = 0;
-
-  function block(indent: number): Yaml {
-    const first = lines[at] as Line;
-    return first.text.startsWith('- ') ? sequence(indent) : mapping(indent);
-  }
-
-  function sequence(indent: number): Yaml {
-    const items: Yaml[] = [];
-    while (at < lines.length && (lines[at] as Line).indent === indent) {
-      const line = lines[at] as Line;
-      if (!line.text.startsWith('- ')) break;
-      const rest = line.text.slice(2);
-      if (keyLine.test(rest)) {
-        lines[at] = { indent: indent + 2, text: rest };
-        items.push(mapping(indent + 2));
-      } else {
-        at += 1;
-        items.push(scalar(rest));
-      }
-    }
-    return items;
-  }
-
-  function mapping(indent: number): Yaml {
-    const map: { [key: string]: Yaml } = {};
-    while (at < lines.length && (lines[at] as Line).indent === indent) {
-      const line = lines[at] as Line;
-      const match = keyLine.exec(line.text);
-      if (!match) throw new Error(`not a mapping line: ${line.text}`);
-      const key = match[1] as string;
-      if (key in map) throw new Error(`duplicate key: ${key}`);
-      const value = match[2];
-      at += 1;
-      if (value === '|') {
-        const body: string[] = [];
-        while (at < lines.length && (lines[at] as Line).indent > indent) {
-          body.push((lines[at] as Line).text);
-          at += 1;
-        }
-        map[key] = body.join('\n');
-      } else if (value === undefined) {
-        const next = lines[at];
-        map[key] = next && next.indent > indent ? block(next.indent) : '';
-      } else {
-        map[key] = scalar(value);
-      }
-    }
-    return map;
-  }
-
-  const parsed = block(0);
-  if (at !== lines.length) throw new Error(`unparsed line: ${(lines[at] as Line).text}`);
-  return parsed;
-}
-
-interface Step {
-  id?: string;
-  if?: string;
-  'continue-on-error'?: boolean;
-  name?: string;
-  uses?: string;
-  run?: string;
-  with?: Record<string, string>;
-  shell?: string;
-}
-interface Job {
-  'runs-on': string;
-  needs?: string;
-  'continue-on-error'?: boolean;
-  'timeout-minutes'?: string;
-  permissions?: unknown;
-  steps: Step[];
-}
-interface Workflow {
-  name: string;
-  on: Record<string, unknown>;
-  permissions: Record<string, string>;
-  env: Record<string, string>;
-  jobs: Record<string, Job>;
-}
-
-const workflow = parseYaml(source) as unknown as Workflow;
+const source = workflowSource('ci.yml');
+const workflow = parseWorkflow(source);
 const jobs = workflow.jobs;
-const runs = (job: Job | undefined): string[] =>
-  (job?.steps ?? []).flatMap((step) => (step.run === undefined ? [] : [step.run.trim()]));
-const uses = (job: Job | undefined): string[] =>
-  (job?.steps ?? []).flatMap((step) => (step.uses === undefined ? [] : [step.uses]));
 
 const macosOnly = new Set([
   'rustup target add aarch64-apple-darwin x86_64-apple-darwin && rustup component add llvm-tools-preview',
@@ -294,6 +178,20 @@ describe('the Windows smoke job', () => {
       const script = readFileSync(resolve(import.meta.dirname, '..', '..', path), 'utf8');
       expect(script, path).not.toMatch(/^\s*#|<#/m);
     }
+  });
+
+  it('opens the debugging port with a machine policy, which an elevated app still reads', () => {
+    const commands = runs(smoke);
+    const policy = commands.findIndex((command) =>
+      command.includes(
+        String.raw`HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments`,
+      ),
+    );
+    expect(policy).toBeGreaterThan(-1);
+    expect(commands[policy]).toContain("-Name 'glintshot-app.exe'");
+    expect(commands[policy]).toContain("-Value '--remote-debugging-port=0'");
+    const script = commands.findIndex((command) => command.includes('node e2e/windows-smoke.mjs'));
+    expect(policy).toBeLessThan(script);
   });
 
   it('uploads nothing', () => {

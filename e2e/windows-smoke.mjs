@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { resolve } from 'node:path';
+import { resolve, win32 } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 export const selectors = {
@@ -17,6 +17,11 @@ const REQUEST_TIMEOUT_MS = 20_000;
 const SESSION_TIMEOUT_MS = 150_000;
 
 export class SmokeError extends Error {}
+
+export function webviewFolder(localAppData) {
+  if (!localAppData) throw new SmokeError('LOCALAPPDATA is not set');
+  return win32.join(localAppData, 'app.glintshot.Glintshot');
+}
 
 function sleep(ms) {
   return new Promise((done) => setTimeout(done, ms));
@@ -66,6 +71,7 @@ function client(driverUrl, requestTimeoutMs) {
 export async function runSmoke({
   driverUrl,
   application,
+  userDataFolder,
   openSettings,
   timeoutMs,
   sessionTimeoutMs = SESSION_TIMEOUT_MS,
@@ -76,7 +82,11 @@ export async function runSmoke({
   const created = await send(
     'POST',
     '/session',
-    { capabilities: { alwaysMatch: { 'tauri:options': { application } } } },
+    {
+      capabilities: {
+        alwaysMatch: { 'tauri:options': { application, webviewOptions: { userDataFolder } } },
+      },
+    },
     sessionTimeoutMs,
   );
   const sessionMs = Date.now() - startedAt;
@@ -172,6 +182,7 @@ async function main() {
   const result = await runSmoke({
     driverUrl: process.env.TAURI_DRIVER_URL ?? 'http://127.0.0.1:4444',
     application,
+    userDataFolder: webviewFolder(process.env.LOCALAPPDATA),
     openSettings: () => startSecondInstance(application),
     timeoutMs: Number(process.env.SMOKE_TIMEOUT_MS ?? 30_000),
   });

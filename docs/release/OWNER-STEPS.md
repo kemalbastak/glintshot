@@ -37,7 +37,12 @@ What: set `REPOSITORY` in `src-tauri/src/links.rs` to `Some("https://github.com/
 links in About appear with it. Put the endpoint
 `https://github.com/kemalbastak/glintshot/releases/latest/download/latest.json` into `plugins.updater.endpoints`
 of `src-tauri/tauri.release.conf.json` (it is empty on purpose: empty means the updater is off). Create the
-GitHub environment `release` with a required reviewer. Enable Actions and Dependabot.
+GitHub environment `release` with a required reviewer before the first run: GitHub creates a missing
+environment by itself, without a reviewer. Enable Actions and Dependabot.
+
+A release asks for approval three times: before the preflight, before the macOS signing job and before the
+Windows signing job. A dry run uses the environment `release-dry-run`, which stays empty: store no secret there
+and none at the level of the repository, where a dry run could read it.
 
 Expected: About shows the three project links, and the environment `release` asks for approval. Send back:
 "environment ready".
@@ -68,7 +73,8 @@ What: create an App Store Connect API key for notarization. Secrets: `APPLE_API_
 (the key id) and `APPLE_API_PRIVATE_KEY` (the text of the `.p8` file). Alternative: an app-specific password
 as `APPLE_PASSWORD` with `APPLE_ID` and `APPLE_TEAM_ID`.
 
-Expected: the dry run of OS-9 reaches the notarization step. Send back: nothing.
+Expected: the preflight of the first release (OS-10) no longer names them. The dry run of OS-9 has no secrets, so
+it neither signs nor notarizes. Send back: nothing.
 
 ## OS-7 Test on a clean macOS account (optional)
 
@@ -86,21 +92,26 @@ set up Azure Trusted Signing. SignPath: secret `SIGNPATH_API_TOKEN` and reposito
 `AZURE_TRUSTED_SIGNING_ACCOUNT` and `AZURE_TRUSTED_SIGNING_PROFILE`.
 
 Without it the installer ships unsigned and Windows SmartScreen warns on the first start (see the release
-notes). With SignPath the program and the installer are signed, not the uninstaller.
+notes). With SignPath the program and the installer are signed, not the uninstaller. The default artifact
+configuration of the SignPath project must accept a zip file with one `.exe`, because the workflow sends the
+program and the installer that way. If both providers are set up, the workflow uses SignPath; a provider with
+only some of its names set stops the release.
 
 Send back: which provider.
 
 ## OS-9 Push and dry run
 
 What: push the repository and the `main` branch. Run the `release` workflow once as a dry run
-(`dry_run: true`) and fix what it reports.
+(`dry_run: true`) and fix what it reports. Its preflight lists what a release still lacks; in the dry run every
+secret is listed, because it can read none.
 
-Needs: `git push` rights. Expected: the dry run ends green and publishes nothing.
+Needs: `git push` rights. Expected: the dry run ends green, keeps an unsigned dmg and an unsigned installer as
+workflow artifacts and publishes nothing.
 
 ## OS-10 Tag and release
 
-What: `git tag v0.3.0 && git push origin v0.3.0`. Review the draft release: files, checksums and notes. Publish
-it.
+What: `git tag v0.3.0 && git push origin v0.3.0`. Approve the three jobs of OS-3. Review the draft release:
+files, checksums and notes. Publish it.
 
 Needs: permission to create releases. Send back: the release address.
 

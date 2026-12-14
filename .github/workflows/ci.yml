@@ -172,6 +172,12 @@ jobs:
         env:
           RUST_LOG: debug
         run: ./e2e/windows-start.ps1 -Application target/debug/glintshot-app.exe -Logs $env:RUNNER_TEMP
+      - name: Open the debugging port of WebView2 for the elevated app
+        shell: pwsh
+        run: |
+          $policy = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+          New-Item $policy -Force | Out-Null
+          New-ItemProperty $policy -Name 'glintshot-app.exe' -Value '--remote-debugging-port=0' -PropertyType String -Force | Out-Null
       - name: Run the WebDriver smoke script
         shell: pwsh
         env:

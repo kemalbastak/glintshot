@@ -13,9 +13,11 @@ const read = (file: string): string => readFileSync(resolve(repoRoot, file), 'ut
 interface Smoke {
   selectors: Record<'language' | 'tab' | 'cap' | 'capKeys', string>;
   settingsPath: string;
+  webviewFolder: (localAppData: string | undefined) => string;
   runSmoke: (options: {
     driverUrl: string;
     application: string;
+    userDataFolder: string;
     openSettings: () => Promise<void>;
     timeoutMs: number;
     sessionTimeoutMs?: number;
@@ -42,11 +44,23 @@ describe('the smoke script', () => {
   it('ends with exit code 1 and a message when the driver is not there', () => {
     const result = spawnSync(process.execPath, [scriptPath], {
       encoding: 'utf8',
-      env: { ...process.env, TAURI_DRIVER_URL: 'http://127.0.0.1:1', SMOKE_TIMEOUT_MS: '500' },
+      env: {
+        ...process.env,
+        LOCALAPPDATA: 'local',
+        TAURI_DRIVER_URL: 'http://127.0.0.1:1',
+        SMOKE_TIMEOUT_MS: '500',
+      },
       timeout: 20_000,
     });
     expect(result.status).toBe(1);
     expect(result.stderr).toContain('smoke failed');
+  });
+
+  it('names the folder in which the app keeps the data of WebView2', () => {
+    const { identifier } = JSON.parse(read('src-tauri/tauri.conf.json')) as { identifier: string };
+    const local = String.raw`C:\Users\a\AppData\Local`;
+    expect(smoke.webviewFolder(local)).toBe(`${local}\\${identifier}`);
+    expect(() => smoke.webviewFolder(undefined)).toThrow('LOCALAPPDATA');
   });
 
   it('bounds every request to the driver', () => {
@@ -100,6 +114,7 @@ describe('the selectors of the script', () => {
 
 interface Fake {
   url: string;
+  sessionRequest: () => unknown;
   calls: string[];
   spawn: () => Promise<void>;
 }
@@ -127,6 +142,7 @@ async function body(request: IncomingMessage): Promise<Record<string, unknown>> 
 
 async function fakeDriver(options: FakeOptions): Promise<Fake> {
   const calls: string[] = [];
+  let sessionRequest: unknown;
   const state = {
     current: 'main',
     language: 'system',
@@ -157,6 +173,7 @@ async function fakeDriver(options: FakeOptions): Promise<Fake> {
         reply({ error: 'no such element', message: 'none', stacktrace: '' }, 404);
       const route = `${request.method} ${path}`;
       if (route === 'POST /session') {
+        sessionRequest = payload;
         await new Promise((done) => setTimeout(done, options.sessionDelayMs ?? 0));
         if (options.sessionError !== undefined) {
           const error = { error: 'session not created', message: options.sessionError };
@@ -224,7 +241,12 @@ async function fakeDriver(options: FakeOptions): Promise<Fake> {
   const spawn = async (): Promise<void> => {
     state.spawned = true;
   };
-  return { url: `http://127.0.0.1:${port}`, calls, spawn };
+  return {
+    url: `http://127.0.0.1:${port}`,
+    sessionRequest: () => sessionRequest,
+    calls,
+    spawn,
+  };
 }
 
 describe('runSmoke against a fake WebDriver', () => {
@@ -233,6 +255,7 @@ describe('runSmoke against a fake WebDriver', () => {
     const result = await smoke.runSmoke({
       driverUrl: fake.url,
       application: 'glintshot-app.exe',
+      userDataFolder: 'data',
       openSettings: fake.spawn,
       timeoutMs: 2_000,
     });
@@ -246,11 +269,33 @@ describe('runSmoke against a fake WebDriver', () => {
     expect(fake.calls).toContain('POST /actions');
   });
 
+  it('tells the driver to look for the debugging port in the folder of the app', async () => {
+    const fake = await fakeDriver({ settingsAppears: true, languageChanges: true });
+    await smoke.runSmoke({
+      driverUrl: fake.url,
+      application: 'glintshot-app.exe',
+      userDataFolder: 'data',
+      openSettings: fake.spawn,
+      timeoutMs: 2_000,
+    });
+    expect(fake.sessionRequest()).toEqual({
+      capabilities: {
+        alwaysMatch: {
+          'tauri:options': {
+            application: 'glintshot-app.exe',
+            webviewOptions: { userDataFolder: 'data' },
+          },
+        },
+      },
+    });
+  });
+
   const session = async (fake: FakeOptions, sessionTimeoutMs?: number) => {
     const { url, spawn } = await fakeDriver(fake);
     return smoke.runSmoke({
       driverUrl: url,
       application: 'glintshot-app.exe',
+      userDataFolder: 'data',
       openSettings: spawn,
       timeoutMs: 2_000,
       requestTimeoutMs: 250,
@@ -288,6 +333,7 @@ describe('runSmoke against a fake WebDriver', () => {
       smoke.runSmoke({
         driverUrl: fake.url,
         application: 'glintshot-app.exe',
+        userDataFolder: 'data',
         openSettings: fake.spawn,
         timeoutMs: 300,
       }),
@@ -301,6 +347,7 @@ describe('runSmoke against a fake WebDriver', () => {
       smoke.runSmoke({
         driverUrl: fake.url,
         application: 'glintshot-app.exe',
+        userDataFolder: 'data',
         openSettings: fake.spawn,
         timeoutMs: 300,
       }),
