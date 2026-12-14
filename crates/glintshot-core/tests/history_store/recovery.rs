@@ -533,6 +533,66 @@ fn index_page_damage() {
 }
 
 #[cfg(test)]
+impl Bed {
+    fn stored_bytes(&self) -> Vec<Vec<Value>> {
+        self.db()
+            .prepare("SELECT id, CAST(text AS BLOB), CAST(ocr_text AS BLOB) FROM items ORDER BY id")
+            .unwrap()
+            .query_map([], |row| (0..3).map(|at| row.get(at)).collect())
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    }
+}
+
+#[test]
+fn index_fill_bad_text_byte() {
+    type Damage = fn(&Bed);
+    let damages: [(&str, Damage); 2] = [
+        ("rebuild", damage_index),
+        ("salvage", |bed| damage_root(bed, "items_fts_data")),
+    ];
+    for (name, damage) in damages {
+        for found_at in ["op", "open"] {
+            let case = format!("{name} {found_at}");
+            let mut bed = bed();
+            let ids: Vec<ItemId> = (0..22)
+                .map(|n| bed.insert(text(&format!("note {n}"))))
+                .collect();
+            for (column, id, bytes) in [
+                ("text", ids[3], b"kestrel\xff".as_slice()),
+                ("ocr_text", ids[7], b"lantern\xff".as_slice()),
+            ] {
+                let sql = format!("UPDATE items SET {column} = CAST(?1 AS TEXT) WHERE id = ?2");
+                assert_eq!(bed.db().execute(&sql, params![bytes, id.0]), Ok(1));
+            }
+            let before = bed.stored_bytes();
+            damage(&bed);
+            if found_at == "open" {
+                bed.restart(TestFs::default());
+            }
+
+            assert_eq!(bed.store.clean(None), Ok(0), "{case}");
+            assert_eq!(bed.stored_bytes(), before, "{case}");
+            bed.insert(text("after"));
+            for run in ["same run", "next run"] {
+                let case = format!("{case} {run}");
+                assert_eq!(bed.total(), 23, "{case}");
+                assert_eq!(bed.ids(Section::All, "kestrel"), [ids[3]], "{case}");
+                assert_eq!(bed.ids(Section::All, "lantern"), [ids[7]], "{case}");
+                assert_eq!(bed.store.take_notice(), None, "{case}");
+                assert!(!bed.old_copy(), "{case}");
+                let files: Vec<String> = bed.history_files().into_iter().collect();
+                assert_eq!(files, LIVE_FILES, "{case}");
+                bed.restart(TestFs::default());
+            }
+            assert_eq!(bed.store.clear(false), Ok(()), "{case}");
+            assert_eq!(bed.total(), 0, "{case}");
+        }
+    }
+}
+
+#[cfg(test)]
 fn refusing(op: &'static str, name: &'static str, error: FsError) -> (TestFs, Arc<AtomicBool>) {
     let refused = Arc::new(AtomicBool::new(true));
     let on = Arc::clone(&refused);

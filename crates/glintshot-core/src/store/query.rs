@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::path::PathBuf;
 
 use rusqlite::types::Type;
@@ -384,9 +385,16 @@ fn index_all(tx: &Connection) -> Sql<()> {
         tx.prepare("SELECT id, is_sensitive, text, ocr_text, source_app_name FROM items")?;
     let mut rows = statement.query([])?;
     while let Some(row) = rows.next()? {
-        let text =
-            |column: usize| -> Sql<Option<&str>> { Ok(row.get_ref(column)?.as_str_or_null()?) };
-        let words = IndexedText::of(row.get(1)?, text(2)?, text(3)?, text(4)?);
+        let text = |column: usize| -> Sql<Option<Cow<'_, str>>> {
+            let stored = row.get_ref(column)?.as_bytes_or_null()?;
+            Ok(stored.map(String::from_utf8_lossy))
+        };
+        let words = IndexedText::of(
+            row.get(1)?,
+            text(2)?.as_deref(),
+            text(3)?.as_deref(),
+            text(4)?.as_deref(),
+        );
         if let Some(words) = words {
             index(tx, ItemId(row.get(0)?), &words)?;
         }
