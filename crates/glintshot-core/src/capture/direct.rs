@@ -65,7 +65,7 @@ mod tests {
             source_app: Some(AppIdentity {
                 pid: 412,
                 name: "SENTINEL-app".to_owned(),
-                bundle_id: None,
+                app_id: None,
             }),
             frame_size: PhysSize {
                 width: 1,

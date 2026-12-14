@@ -91,7 +91,7 @@ fn sentinel_never_logged_by_window_lists_and_direct_captures() {
     driver.remember_previous_app(Some(AppIdentity {
         pid: 412,
         name: SENTINEL.to_owned(),
-        bundle_id: Some(SENTINEL.to_owned()),
+        app_id: Some(SENTINEL.to_owned()),
     }));
 
     let ((), trace) = common::capture_trace(|| {
@@ -165,7 +165,7 @@ fn sentinel_never_logged() {
     driver.remember_previous_app(Some(AppIdentity {
         pid: 412,
         name: SENTINEL.to_owned(),
-        bundle_id: Some(SENTINEL.to_owned()),
+        app_id: Some(SENTINEL.to_owned()),
     }));
     let (width, height) = (13, 4);
     let pixels: Vec<u8> = SENTINEL.bytes().cycle().take(width * height * 4).collect();
@@ -298,7 +298,7 @@ fn sentinel_never_logged_by_editors() {
     let app = AppIdentity {
         pid: 412,
         name: SENTINEL.to_owned(),
-        bundle_id: Some(SENTINEL.to_owned()),
+        app_id: Some(SENTINEL.to_owned()),
     };
     let export = |revision: u64| EditorExportMeta {
         width: 2,
@@ -429,7 +429,7 @@ fn sentinel_never_logged_by_pins() {
     let app = AppIdentity {
         pid: 412,
         name: SENTINEL.to_owned(),
-        bundle_id: Some(SENTINEL.to_owned()),
+        app_id: Some(SENTINEL.to_owned()),
     };
 
     let ((), trace) = common::capture_trace(|| {
@@ -732,7 +732,7 @@ fn sentinel_never_logged_by_drags() {
     let app = AppIdentity {
         pid: 412,
         name: SENTINEL.to_owned(),
-        bundle_id: None,
+        app_id: None,
     };
 
     let ((), trace) = common::capture_trace(|| {

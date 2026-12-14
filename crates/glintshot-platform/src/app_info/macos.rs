@@ -25,7 +25,7 @@ fn identity(app: &NSRunningApplication) -> Option<AppIdentity> {
             .localizedName()
             .map(|name| name.to_string())
             .unwrap_or_default(),
-        bundle_id: app.bundleIdentifier().map(|id| id.to_string()),
+        app_id: app.bundleIdentifier().map(|id| id.to_string()),
     })
 }
 
@@ -87,7 +87,7 @@ mod tests {
         let ghost = AppIdentity {
             pid: i32::MAX,
             name: String::new(),
-            bundle_id: None,
+            app_id: None,
         };
         assert_eq!(
             WorkspaceAppInfo::new(inline()).reactivate(&ghost),

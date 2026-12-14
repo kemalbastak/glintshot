@@ -552,7 +552,7 @@ mod tests {
                 source_app: Some(AppIdentity {
                     pid: 4,
                     name: "Finder".to_owned(),
-                    bundle_id: None,
+                    app_id: None,
                 }),
                 scale: 2.0,
                 ..init(1)

@@ -1,6 +1,7 @@
 use std::fmt;
 
 use crate::errors::PlatformError;
+use crate::settings::named_enum;
 use crate::system::AppIdentity;
 
 #[cfg(any(test, feature = "mock"))]
@@ -80,6 +81,7 @@ pub trait ClipboardBackend: Send + Sync {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ClipboardKind {
     Text,
+    RichText,
     Link,
     Image,
     File,
@@ -87,6 +89,17 @@ pub enum ClipboardKind {
     Code,
     Screenshot,
 }
+
+named_enum!(ClipboardKind {
+    Text => "text",
+    RichText => "rich_text",
+    Link => "link",
+    Image => "image",
+    Screenshot => "screenshot",
+    File => "file",
+    Color => "color",
+    Code => "code",
+});
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PasteMode {

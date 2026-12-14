@@ -391,7 +391,7 @@ mod tests {
             source_app: Some(AppIdentity {
                 pid: 4,
                 name: "Find/er".to_owned(),
-                bundle_id: None,
+                app_id: None,
             }),
             source: ShotSource::Area,
             scale: 2.0,

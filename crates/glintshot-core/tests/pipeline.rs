@@ -106,7 +106,7 @@ fn finder() -> AppIdentity {
     AppIdentity {
         pid: 412,
         name: "Finder".to_owned(),
-        bundle_id: Some("com.apple.finder".to_owned()),
+        app_id: Some("com.apple.finder".to_owned()),
     }
 }
 
@@ -790,7 +790,7 @@ fn remember_previous_app_drops_own_pid() {
     rig.driver.remember_previous_app(Some(AppIdentity {
         pid: OWN_PID,
         name: "Glintshot".to_owned(),
-        bundle_id: None,
+        app_id: None,
     }));
     assert_eq!(rig.driver.previous_app(), Some(finder()));
     rig.open_overlay();

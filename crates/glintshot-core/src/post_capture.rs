@@ -1155,7 +1155,7 @@ mod tests {
         AppIdentity {
             pid: 412,
             name: "Finder".to_owned(),
-            bundle_id: Some("com.apple.finder".to_owned()),
+            app_id: Some("com.apple.finder".to_owned()),
         }
     }
 

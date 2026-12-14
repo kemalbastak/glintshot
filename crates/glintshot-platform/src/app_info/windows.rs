@@ -128,7 +128,7 @@ impl AppInfoProvider for ForegroundAppInfo {
             Some(AppIdentity {
                 pid: i32::try_from(pid).ok()?,
                 name: app_name(pid),
-                bundle_id: None,
+                app_id: None,
             })
         }))
     }

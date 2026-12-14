@@ -23,7 +23,7 @@ pub trait PermissionProbe: Send + Sync {
 pub struct AppIdentity {
     pub pid: i32,
     pub name: String,
-    pub bundle_id: Option<String>,
+    pub app_id: Option<String>,
 }
 
 impl fmt::Debug for AppIdentity {
@@ -31,7 +31,7 @@ impl fmt::Debug for AppIdentity {
         f.debug_struct("AppIdentity")
             .field("pid", &self.pid)
             .field("name_len", &self.name.len())
-            .field("has_bundle_id", &self.bundle_id.is_some())
+            .field("has_app_id", &self.app_id.is_some())
             .finish()
     }
 }

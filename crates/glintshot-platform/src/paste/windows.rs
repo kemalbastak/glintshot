@@ -27,7 +27,7 @@ mod tests {
         let target = AppIdentity {
             pid: 7,
             name: "Notes".to_owned(),
-            bundle_id: None,
+            app_id: None,
         };
         assert_eq!(
             UnsupportedPaste.is_available(),

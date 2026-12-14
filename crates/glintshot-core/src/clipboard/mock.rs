@@ -223,7 +223,7 @@ mod tests {
         let target = AppIdentity {
             pid: 501,
             name: "TextEdit".to_owned(),
-            bundle_id: None,
+            app_id: None,
         };
         assert_eq!(injector.is_available(), Ok(true));
         assert_eq!(injector.paste(&target, PasteMode::PlainText), Ok(()));
