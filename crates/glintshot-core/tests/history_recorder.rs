@@ -690,6 +690,30 @@ fn notices_once() {
 }
 
 #[test]
+fn text_lost_to_a_full_disk_is_logged_as_an_error() {
+    let full = Arc::new(AtomicBool::new(true));
+    let disk = full.clone();
+    let bed = Bed::with(Setup {
+        fs: TestFs::gated(move |_, _| {
+            if disk.load(Ordering::SeqCst) {
+                Err(FsError::NoSpace)
+            } else {
+                Ok(())
+            }
+        }),
+        ..Setup::default()
+    });
+    bed.watch();
+    let ((), trace) = capture_trace(|| bed.record(text("lost")));
+    logged_once(&trace.text, "history_full", "ERROR");
+    assert_eq!(bed.all_toasts(), 0);
+
+    full.store(false, Ordering::SeqCst);
+    bed.record(text("kept"));
+    assert_eq!(bed.texts(), ["kept"]);
+}
+
+#[test]
 fn pinned_images_that_fill_the_budget_are_told_once() {
     let bed = Bed::watching();
     bed.store.counts().unwrap();

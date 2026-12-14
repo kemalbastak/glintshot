@@ -2,9 +2,12 @@ use std::io::Cursor;
 
 use image::codecs::png::PngDecoder;
 use image::codecs::tiff::TiffDecoder;
-use image::{DynamicImage, ImageDecoder, ImageError, ImageResult};
+use image::{DynamicImage, ImageDecoder, ImageError, ImageResult, Limits};
 
-use super::{ImageOpsError, check_pixel_budget};
+use super::{BYTES_PER_PIXEL, ImageOpsError, MAX_TOTAL_PIXELS, check_pixel_budget};
+
+const TIFF_WORK_BYTES: u64 = 128 * 1024 * 1024;
+const TIFF_MAX_ALLOC: u64 = MAX_TOTAL_PIXELS * BYTES_PER_PIXEL as u64 + TIFF_WORK_BYTES;
 
 fn decode_failed(format: &'static str) -> impl Fn(ImageError) -> ImageOpsError {
     move |error| {
@@ -48,7 +51,10 @@ pub fn decode_png(png: &[u8]) -> Result<(Vec<u8>, u32, u32), ImageOpsError> {
 }
 
 pub fn decode_tiff(tiff: &[u8]) -> Result<(Vec<u8>, u32, u32), ImageOpsError> {
-    let decoder = within_budget(TiffDecoder::new(Cursor::new(tiff)), "tiff")?;
+    let mut decoder = within_budget(TiffDecoder::new(Cursor::new(tiff)), "tiff")?;
+    let mut limits = Limits::no_limits();
+    limits.max_alloc = Some(TIFF_MAX_ALLOC);
+    decoder.set_limits(limits).map_err(decode_failed("tiff"))?;
     pixels_of(decoder, "tiff")
 }
 
@@ -96,6 +102,16 @@ mod tests {
             Err(ImageOpsError::TooLarge { pixels })
         );
         assert_eq!(decode_tiff(&tiff), Ok((vec![7; 4], 1, 1)));
+    }
+
+    #[test]
+    fn tiff_above_256_mib_of_pixels_is_decoded() {
+        let edge = 8_200;
+        let rgba = vec![7; edge as usize * edge as usize * 4];
+        let tiff = encode_tiff(&rgba, edge, edge).unwrap();
+        let (pixels, width, height) = decode_tiff(&tiff).unwrap();
+        assert_eq!((width, height), (edge, edge));
+        assert!(pixels == rgba);
     }
 
     #[test]
