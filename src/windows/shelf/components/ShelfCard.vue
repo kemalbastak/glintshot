@@ -168,7 +168,7 @@ const name = computed(() => {
       <kbd v-if="index !== null" class="card__key">{{ index }}</kbd>
       <template v-else>
         <span class="card__app">{{ item.app }}</span>
-        <span class="card__time"><template v-if="item.app">· </template>{{ time }}</span>
+        <span class="card__time"><span v-if="item.app" class="card__dot">· </span>{{ time }}</span>
       </template>
     </div>
 
@@ -501,5 +501,19 @@ const name = computed(() => {
   font-size: 13px;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+@container shelf (inline-size < 380px) {
+  .card--row :is(.card__app, .card__dot) {
+    display: none;
+  }
+
+  .card--row .card__time {
+    margin-inline-start: auto;
+  }
+
+  .card--row .card__thumb {
+    inline-size: 72px;
+  }
 }
 </style>

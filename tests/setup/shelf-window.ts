@@ -1,5 +1,5 @@
 import { clearMocks, mockConvertFileSrc } from '@tauri-apps/api/mocks';
-import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
+import { flushPromises, mount, type DOMWrapper, type VueWrapper } from '@vue/test-utils';
 import { vi } from 'vitest';
 import { nextTick } from 'vue';
 import { createAppI18n, type AppLocale } from '../../src/i18n';
@@ -13,6 +13,7 @@ import type {
 } from '../../src/ipc/types';
 import { providePlatform } from '../../src/windows/platform';
 import ShelfApp from '../../src/windows/shelf/ShelfApp.vue';
+import { accessibleName } from './a11y';
 import { routeTauriEvents } from './tauri-events';
 
 export const NOW = 1_790_000_000_000;
@@ -194,6 +195,13 @@ export function shelfWindow() {
 
   const search = () => shown().get<HTMLInputElement>('[role="combobox"]');
 
+  const controlNamed = (name: string): DOMWrapper<Element> => {
+    const controls = shown().findAll('button, [role="separator"]');
+    const control = controls.find(({ element }) => accessibleName(element) === name);
+    if (!control) throw new Error(`no control is named ${name}`);
+    return control;
+  };
+
   const key = (type: 'keydown' | 'keyup', name: string, init: KeyboardEventInit = {}) => {
     const event = new KeyboardEvent(type, {
       key: name,
@@ -252,7 +260,11 @@ export function shelfWindow() {
       return alert.exists() ? alert.text() : null;
     },
     announced: () => shown().get('[role="status"]').text(),
-    button: () => shown().get('button'),
+    control: controlNamed,
+    async click(name: string): Promise<void> {
+      await controlNamed(name).trigger('click');
+      await flushPromises();
+    },
     close(): void {
       wrapper?.unmount();
       wrapper = null;

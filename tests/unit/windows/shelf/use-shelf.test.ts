@@ -174,8 +174,7 @@ describe('opening the shelf', () => {
     await frames();
     expect(shelf.callsTo('shelf_painted')).toEqual([{ generation: 5 }]);
     shelf.responses.shelf_ready = () => shelfView({ generation: 5 });
-    await shelf.button().trigger('click');
-    await flushPromises();
+    await shelf.click('Try again');
     expect(shelf.options()).toEqual([1, 2, 3]);
     expect(shelf.queries()).toEqual([]);
   });
@@ -495,7 +494,7 @@ describe('revealing a masked item', () => {
     shelf.responses.shelf_reveal = throws('history-failed');
     await shelf.press('Alt', { altKey: true });
     expect(text()).toContain('•••• 42');
-    expect(shelf.alert()).toBe("Couldn't load your clipboard history.");
+    expect(shelf.alert()).toBe("Couldn't show this item.");
   });
 
   it('asks nothing for an item that is not masked', async () => {
@@ -595,8 +594,7 @@ describe('list states', () => {
     expect(shelf.options()).toEqual([]);
     expect(text()).toContain("Couldn't load your clipboard history");
     shelf.responses.shelf_items = () => shelfPage(shelfItems(2));
-    await shelf.button().trigger('click');
-    await flushPromises();
+    await shelf.click('Try again');
     expect(shelf.options()).toEqual([1, 2]);
   });
 

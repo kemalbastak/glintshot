@@ -80,6 +80,9 @@ const designTokens: Record<string, string> = {
   '--hit-36': '36px',
   '--hit-40': '40px',
   '--hit-44': '44px',
+  '--motion-in': '160ms',
+  '--motion-out': '120ms',
+  '--motion-ease': 'cubic-bezier(0.2, 0, 0, 1)',
 };
 
 const listedHex = [

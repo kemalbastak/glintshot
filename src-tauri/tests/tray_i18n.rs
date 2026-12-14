@@ -46,6 +46,28 @@ fn labels(locale: Locale) -> Vec<(MenuItemId, String)> {
 }
 
 #[test]
+#[allow(clippy::unwrap_used)]
+fn the_clipboard_row_can_be_pressed_in_both_languages() {
+    let shortcuts = Settings::defaults(Platform::MacOs, std::path::Path::new("/p")).shortcuts;
+    for (locale, expected) in [
+        (Locale::En, "Clipboard history"),
+        (Locale::Tr, "Pano geçmişi"),
+    ] {
+        let menu = build_menu(&full_state(), &translator(locale).unwrap(), &shortcuts, NOW);
+        let row = menu.iter().find_map(|entry| match entry {
+            MenuEntry::Item {
+                id: MenuItemId::ClipboardHistory,
+                label,
+                enabled,
+                ..
+            } => Some((label.as_str(), *enabled)),
+            _ => None,
+        });
+        assert_eq!(row, Some((expected, true)));
+    }
+}
+
+#[test]
 fn the_windows_tray_has_windows_shortcuts_and_no_mac_glyphs() {
     let state = TrayState {
         platform: Platform::Windows,

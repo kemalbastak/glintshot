@@ -70,6 +70,7 @@ pub enum MenuAction {
     OpenSettings { tab: SettingsTab },
     OpenOnboarding,
     OpenRecent(ShotId),
+    OpenShelf,
     Exit,
     None,
 }
@@ -131,46 +132,40 @@ pub fn build_menu(
             None,
         ));
     }
-    let capture_rows = [
+    let shortcut_rows = [
         (
             MenuItemId::CaptureArea,
             "tray.captureArea",
-            true,
             &shortcuts.capture_area,
         ),
         (
             MenuItemId::CaptureWindow,
             "tray.captureWindow",
-            true,
             &shortcuts.capture_window,
         ),
         (
             MenuItemId::CaptureFull,
             "tray.captureFull",
-            true,
             &shortcuts.capture_full,
         ),
         (
             MenuItemId::RecaptureLast,
             "tray.recaptureLast",
-            true,
             &shortcuts.recapture_last,
         ),
         (
             MenuItemId::CaptureText,
             "tray.captureText",
-            true,
             &shortcuts.capture_text,
         ),
         (
             MenuItemId::ClipboardHistory,
             "tray.clipboardHistory",
-            false,
             &shortcuts.clipboard_history,
         ),
     ];
-    for (id, key, enabled, pair) in capture_rows {
-        menu.push(item(id, t.t(key), enabled, accel(pair)));
+    for (id, key, pair) in shortcut_rows {
+        menu.push(item(id, t.t(key), true, accel(pair)));
     }
     menu.push(MenuEntry::Separator);
     if !state.recents.is_empty() {
@@ -225,11 +220,9 @@ pub fn menu_action(id: &MenuItemId) -> MenuAction {
         },
         MenuItemId::WarnPermission => MenuAction::OpenOnboarding,
         MenuItemId::Recent(shot) => MenuAction::OpenRecent(*shot),
+        MenuItemId::ClipboardHistory => MenuAction::OpenShelf,
         MenuItemId::Quit => MenuAction::Exit,
-        MenuItemId::Header
-        | MenuItemId::ClipboardHistory
-        | MenuItemId::RecentHeader
-        | MenuItemId::ShowAll => MenuAction::None,
+        MenuItemId::Header | MenuItemId::RecentHeader | MenuItemId::ShowAll => MenuAction::None,
     }
 }
 
@@ -403,7 +396,7 @@ mod tests {
                 item(
                     ClipboardHistory,
                     "Clipboard history",
-                    false,
+                    true,
                     Some("CmdOrCtrl+Shift+V")
                 ),
                 MenuEntry::Separator,
@@ -448,7 +441,7 @@ mod tests {
     }
 
     #[test]
-    fn every_capture_row_is_enabled_on_both_platforms() {
+    fn every_capture_row_and_the_shelf_row_are_enabled_on_both_platforms() {
         use MenuItemId::*;
         for platform in [Platform::MacOs, Platform::Windows] {
             let menu = build_menu(&state(platform), &en(), &shortcuts(), NOW);
@@ -468,7 +461,7 @@ mod tests {
                     (CaptureFull, true),
                     (RecaptureLast, true),
                     (CaptureText, true),
-                    (ClipboardHistory, false),
+                    (ClipboardHistory, true),
                     (ShowAll, false),
                     (Settings, true),
                     (Quit, true),
@@ -672,7 +665,7 @@ mod tests {
             (CaptureFull, MenuAction::Trigger(CaptureMode::Full)),
             (RecaptureLast, MenuAction::Trigger(CaptureMode::Recapture)),
             (CaptureText, MenuAction::Trigger(CaptureMode::Text)),
-            (ClipboardHistory, MenuAction::None),
+            (ClipboardHistory, MenuAction::OpenShelf),
             (RecentHeader, MenuAction::None),
             (Recent(ShotId(7)), MenuAction::OpenRecent(ShotId(7))),
             (ShowAll, MenuAction::None),

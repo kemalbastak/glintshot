@@ -1,0 +1,93 @@
+import { mount, type VueWrapper } from '@vue/test-utils';
+import { afterEach, describe, expect, it } from 'vitest';
+import { createAppI18n } from '../../../../src/i18n';
+import type { Platform } from '../../../../src/ipc/types';
+import { providePlatform } from '../../../../src/windows/platform';
+import ShelfActions from '../../../../src/windows/shelf/components/ShelfActions.vue';
+import { accessibleName } from '../../../setup/a11y';
+import { imageItem, shelfItem } from '../../../setup/shelf-window';
+
+type Props = InstanceType<typeof ShelfActions>['$props'];
+
+let wrapper: VueWrapper;
+
+afterEach(() => wrapper.unmount());
+
+function actions(over: Partial<Props> = {}, platform: Platform = 'macos'): void {
+  wrapper = mount(ShelfActions, {
+    props: { item: shelfItem(), error: null, orientation: 'horizontal', overlay: false, ...over },
+    global: { plugins: [createAppI18n('en'), providePlatform(platform)] },
+    attachTo: document.body,
+  });
+}
+
+const names = (selector: string): string[] =>
+  wrapper.findAll(selector).map(({ element }) => accessibleName(element));
+const pressAll = async (): Promise<void> => {
+  for (const button of wrapper.findAll('button')) await button.trigger('click');
+};
+const everyAction = [
+  [{ kind: 'paste', plain: false }],
+  [{ kind: 'paste', plain: true }],
+  [{ kind: 'pin' }],
+  [{ kind: 'delete' }],
+  [{ kind: 'close' }],
+];
+
+describe('shelf actions', () => {
+  it('has one button per action', async () => {
+    actions();
+    expect(names('button')).toEqual(['Paste', 'Paste as plain text', 'Pin', 'Delete', 'Close']);
+    await pressAll();
+    expect(wrapper.emitted('press')).toEqual(everyAction);
+  });
+
+  it.each([
+    ['macos', ['Enter', '⇧Enter', '⌘P', '⌘⌫', 'Esc']],
+    ['windows', ['Enter', 'Shift+Enter', 'Ctrl+P', 'Ctrl+Backspace', 'Esc']],
+  ] as const)('shows the keys of %s', (platform, keys) => {
+    actions({}, platform);
+    const shown = wrapper.findAll('button [aria-hidden="true"]').map((key) => key.text());
+    expect(shown).toEqual(keys);
+  });
+
+  it('offers to unpin a pinned item', () => {
+    actions({ item: shelfItem({ pinned: true }) });
+    expect(names('button')[2]).toBe('Unpin');
+  });
+
+  it.each<[string, Props['item'], string[], unknown[][]]>([
+    ['no item', null, ['Paste', 'Paste as plain text', 'Pin', 'Delete'], everyAction.slice(4)],
+    [
+      'an image',
+      imageItem(),
+      ['Paste as plain text'],
+      everyAction.filter((_, index) => index !== 1),
+    ],
+  ])('does nothing for what %s cannot do', async (_name, item, disabled, emitted) => {
+    actions({ item });
+    expect(names('[aria-disabled="true"]')).toEqual(disabled);
+    await pressAll();
+    expect(wrapper.emitted('press')).toEqual(emitted);
+  });
+
+  it('walks between the buttons with the arrows and stops at the ends', async () => {
+    actions();
+    const [first] = wrapper.findAll('button');
+    (first?.element as HTMLElement).focus();
+    const reached: string[] = [];
+    for (const key of ['ArrowLeft', 'ArrowRight', 'ArrowRight', 'ArrowLeft']) {
+      const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+      document.activeElement?.dispatchEvent(event);
+      expect(event.defaultPrevented).toBe(true);
+      reached.push(accessibleName(document.activeElement ?? document.body));
+    }
+    expect(reached).toEqual(['Paste', 'Paste as plain text', 'Pin', 'Paste as plain text']);
+  });
+
+  it('shows an error in place of the buttons', () => {
+    actions({ error: "Couldn't delete this item. Try again." });
+    expect(wrapper.get('[role="alert"]').text()).toBe("Couldn't delete this item. Try again.");
+    expect(wrapper.findAll('button')).toHaveLength(0);
+  });
+});

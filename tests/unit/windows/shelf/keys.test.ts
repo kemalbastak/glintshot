@@ -49,6 +49,13 @@ const bare: Row[] = [
   ['Tab', press('Tab'), { kind: 'section', by: 1 }],
   ['Shift Tab', press('Tab', { shiftKey: true }), { kind: 'section', by: -1 }],
   ['Escape', press('Escape'), { kind: 'escape' }],
+  ['F6', press('F6'), { kind: 'region', by: 1 }],
+  [
+    'Shift F6 on a button',
+    press('F6', { shiftKey: true }),
+    { kind: 'region', by: -1 },
+    { focus: 'button' },
+  ],
   ['Alt', press('Alt', { altKey: true }), { kind: 'reveal' }],
   ['a held arrow', press('ArrowRight', { repeat: true }), { kind: 'move', by: 1 }],
   ['a caret jump', press('ArrowLeft', { altKey: true }), null],

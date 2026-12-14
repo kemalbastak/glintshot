@@ -1,4 +1,5 @@
 use std::sync::Mutex;
+use std::sync::mpsc::channel;
 use std::thread;
 
 use glintshot_app::setup::subscribe_system_events;
@@ -110,6 +111,55 @@ fn hide(generation: u64, animate: bool) -> UiCall {
         generation,
         animate,
     }
+}
+
+type Opener = fn(&AppHandle<MockRuntime>);
+
+const OPENERS: [(&str, Opener); 2] = [
+    ("hotkey", |app| {
+        shortcut_pressed(app, ShortcutId::ClipboardHistory);
+    }),
+    ("tray row", |app| {
+        tray::on_menu(app, MenuId::new("clipboard-history"));
+    }),
+];
+
+#[test]
+fn the_hotkey_and_the_tray_row_open_the_shelf_at_the_cursor_and_close_it_again() {
+    for (name, open) in OPENERS {
+        let bed = Bed::new();
+        bed.ui.set_cursor_monitor(Some(MonitorId(2)));
+        open(bed.app.handle());
+        until("the shelf opens", || bed.ui.count(UiMethod::ShowShelf) == 1);
+        let shown = bed.ui.calls().into_iter().find_map(|call| match call {
+            UiCall::ShowShelf { monitor, .. } => Some(monitor),
+            _ => None,
+        });
+        assert_eq!(shown, Some(MonitorId(2)), "{name}");
+        bed.state().shelf.painted(1);
+
+        open(bed.app.handle());
+        until("the shelf closes", || {
+            bed.ui.calls().last() == Some(&hide(1, true))
+        });
+        assert_eq!(bed.ui.count(UiMethod::ShowShelf), 1, "{name}");
+    }
+}
+
+#[test]
+fn a_press_of_the_shelf_hotkey_never_waits_for_the_shelf() {
+    let bed = Bed::new();
+    let (go, gate) = channel::<()>();
+    let gate = Mutex::new(gate);
+    bed.ui.set_hook(
+        UiMethod::ShowShelf,
+        Arc::new(move || {
+            assert!(gate.lock().unwrap().recv_timeout(PATIENCE).is_ok());
+        }),
+    );
+    shortcut_pressed(bed.app.handle(), ShortcutId::ClipboardHistory);
+    go.send(()).unwrap();
+    until("the shelf opens", || bed.ui.count(UiMethod::ShowShelf) == 1);
 }
 
 #[test]

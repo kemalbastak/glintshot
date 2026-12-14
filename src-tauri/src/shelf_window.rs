@@ -104,6 +104,7 @@ pub struct ShelfWindow<R: Runtime> {
     runner: TauriMainThread,
     surface: Arc<dyn ShelfSurface<R>>,
     visible: Arc<AtomicBool>,
+    has_policy: AtomicBool,
 }
 
 impl<R: Runtime> ShelfWindow<R> {
@@ -117,6 +118,7 @@ impl<R: Runtime> ShelfWindow<R> {
             app,
             surface,
             visible: Arc::default(),
+            has_policy: AtomicBool::default(),
         }
     }
 
@@ -146,9 +148,21 @@ impl<R: Runtime> ShelfWindow<R> {
     }
 
     pub fn ensure(&self) -> Result<(), UiError> {
-        if self.window().is_some() {
+        if self.window().is_none() {
+            self.create()?;
+        }
+        if self.has_policy.load(Ordering::SeqCst) {
             return Ok(());
         }
+        self.on_window("shelf_policy", |surface, window, _| {
+            surface.apply_policy(window)
+        })?;
+        self.has_policy.store(true, Ordering::SeqCst);
+        Ok(())
+    }
+
+    fn create(&self) -> Result<(), UiError> {
+        self.has_policy.store(false, Ordering::SeqCst);
         let config = shelf_window_config();
         let window =
             WebviewWindowBuilder::new(&self.app, SHELF_LABEL, WebviewUrl::App(SHELF_URL.into()))
@@ -169,9 +183,7 @@ impl<R: Runtime> ShelfWindow<R> {
                 .map_err(tauri_failed("create_shelf"))?;
         let app = self.app.clone();
         window.on_window_event(move |event| on_window_event(&app, event));
-        self.on_window("shelf_policy", |surface, window, _| {
-            surface.apply_policy(window)
-        })
+        Ok(())
     }
 
     pub fn show(&self, open: &ShelfOpen, monitor: &MonitorInfo) -> Result<(), UiError> {
@@ -179,6 +191,7 @@ impl<R: Runtime> ShelfWindow<R> {
             generation, frame, ..
         } = *open;
         let monitor = monitor.clone();
+        self.ensure()?;
         self.on_window("show_shelf", move |surface, window, visible| {
             surface.set_alpha(window, 0.0)?;
             surface.set_frame(window, frame.rect, &monitor)?;
@@ -409,14 +422,13 @@ mod tests {
     }
 
     #[test]
-    fn without_a_window_nothing_can_be_shown_and_nothing_is_left_to_hide() {
+    fn without_a_window_nothing_can_be_revealed_or_moved_and_nothing_is_left_to_hide() {
         let bed = Bed::new();
         let gone = || {
             Err(UiError::WindowMissing {
                 label: "shelf".to_owned(),
             })
         };
-        assert_eq!(bed.shelf.show(&open(1), &screen()), gone());
         assert_eq!(bed.shelf.reveal(), gone());
         assert_eq!(bed.shelf.frame(&frame(300.0), &screen()), gone());
         assert_eq!(bed.shelf.hide(1, true), Ok(()));
@@ -433,6 +445,32 @@ mod tests {
         assert!(bed.app.get_webview_window("shelf").is_some());
         assert_eq!(bed.surface.take(), ["policy"]);
         assert!(!bed.shelf.is_visible());
+    }
+
+    #[test]
+    fn a_window_that_could_not_be_prepared_is_prepared_by_the_next_show() {
+        let bed = Bed::new();
+        *bed.surface.failing.lock().unwrap() = Some("policy");
+        assert_eq!(
+            bed.shelf.ensure(),
+            Err(UiError::Tauri {
+                operation: "policy"
+            })
+        );
+
+        *bed.surface.failing.lock().unwrap() = None;
+        bed.surface.take();
+        bed.shelf.show(&open(1), &screen()).unwrap();
+        assert_eq!(bed.surface.take()[..2], ["policy", "alpha 0"]);
+        assert!(bed.shelf.is_visible());
+    }
+
+    #[test]
+    fn a_missing_window_is_created_by_the_next_show() {
+        let bed = Bed::new();
+        bed.shelf.show(&open(1), &screen()).unwrap();
+        assert!(bed.app.get_webview_window(SHELF_LABEL).is_some());
+        assert_eq!(bed.surface.take()[..2], ["policy", "alpha 0"]);
     }
 
     #[test]

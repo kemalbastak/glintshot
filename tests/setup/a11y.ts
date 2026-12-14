@@ -10,6 +10,7 @@ const NAMED_CONTROLS = [
   '[role="switch"]',
   '[role="tab"]',
   '[role="menuitem"]',
+  '[role="separator"][tabindex]',
 ].join(', ');
 
 const LABELABLE = new Set(['INPUT', 'SELECT', 'TEXTAREA']);

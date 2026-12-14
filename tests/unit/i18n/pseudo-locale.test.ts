@@ -4,7 +4,6 @@ import { page } from 'vitest/browser';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { nextTick } from 'vue';
 import '../../../src/styles/base.css';
-import { createAppI18n, type AppI18n, type MessageSchema } from '../../../src/i18n';
 import type { SettingsPatchView, ShelfView, UpdaterView } from '../../../src/ipc/types';
 import en from '../../../src/locales/en.json';
 import { useSettingsStore } from '../../../src/stores/settings';
@@ -26,6 +25,7 @@ import ShortcutsTab from '../../../src/windows/settings/components/ShortcutsTab.
 import ShelfApp from '../../../src/windows/shelf/ShelfApp.vue';
 import { mountInBrowser } from '../../setup/browser-mount';
 import { editorView, makeEditor, onImage, serveShot } from '../../setup/editor';
+import { pseudoI18n } from '../../setup/pseudo-locale';
 import { clipboardOverview, settingsView } from '../../setup/settings';
 import { imageItem, maskedItem, shelfItem, shelfPage, shelfView } from '../../setup/shelf-window';
 import { routeTauriEvents } from '../../setup/tauri-events';
@@ -41,21 +41,6 @@ const SHELF_WINDOWS = {
 const PIN_WINDOW = { width: 240, height: 120 };
 const SETTINGS_NAV_WIDTH = 200;
 const CONTENT_PADDING = '24px 32px';
-
-function pseudo(message: string): string {
-  return message.replace(/\{'[^']*'\}|\{[^}]*\}|[^\s{}|@]+/g, (part) =>
-    part.startsWith('{') ? part : part + 'é'.repeat(Math.ceil(part.length * 0.4)),
-  );
-}
-
-function pseudoI18n(): AppI18n {
-  const i18n = createAppI18n('en');
-  const longer = Object.fromEntries(
-    Object.entries(en).map(([key, message]) => [key, pseudo(message)]),
-  ) as MessageSchema;
-  i18n.global.setLocaleMessage('en', longer);
-  return i18n;
-}
 
 function clipped(root: Element): string[] {
   return [root, ...root.querySelectorAll('*')]

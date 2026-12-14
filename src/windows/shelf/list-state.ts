@@ -1,5 +1,7 @@
 import type { ShelfSection } from '../../ipc/types';
 
+export const SECTIONS: readonly ShelfSection[] = ['all', 'pinned', 'screenshots', 'links', 'code'];
+
 export type EmptyState =
   'all' | 'off' | 'pinned' | 'screenshots' | 'screenshotsOff' | 'links' | 'code';
 

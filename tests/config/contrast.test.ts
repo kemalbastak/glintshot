@@ -37,11 +37,15 @@ const textOnSurfaces: Array<[string, string[]]> = [
       '--surface-panel',
       '--surface-chrome',
       '--surface-control',
+      '--surface-selected',
       '--surface-sunken',
       '--surface-canvas',
     ],
   ],
-  ['--text-secondary', ['--surface-panel', '--surface-chrome', '--surface-control']],
+  [
+    '--text-secondary',
+    ['--surface-panel', '--surface-chrome', '--surface-control', '--surface-selected'],
+  ],
   ['--text-secondary-alt', ['--surface-panel', '--surface-chrome', '--surface-control']],
   ['--text-tertiary', ['--surface-panel', '--surface-chrome']],
   ['--text-muted', ['--surface-panel', '--surface-chrome', '--surface-control']],
@@ -54,6 +58,7 @@ const textOnSurfaces: Array<[string, string[]]> = [
 ];
 
 const uiOnSurfaces: Array<[string, string[]]> = [
+  ['--text-muted', ['--surface-panel']],
   [
     '--color-accent',
     [

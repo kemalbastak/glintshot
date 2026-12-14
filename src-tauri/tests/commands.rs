@@ -3285,14 +3285,14 @@ fn reset_and_undo_register_the_shortcuts_again() {
         glintshot_core::settings::Shortcuts::defaults()
     );
     assert_eq!(view["settings"]["shortcuts"]["tools"]["rect"], json!("R"));
-    assert_eq!(h.registrar.calls().len(), 6);
-    assert_eq!(h.registrar.registered().len(), 5);
+    assert_eq!(h.registrar.calls().len(), 7);
+    assert_eq!(h.registrar.registered().len(), 6);
 
     let view = h
         .patch(json!({"op": "restoreShortcuts", "value": previous}))
         .unwrap();
     assert_eq!(view["settings"]["shortcuts"], previous);
-    assert_eq!(h.registrar.registered().len(), 5);
+    assert_eq!(h.registrar.registered().len(), 6);
     assert_eq!(h.ui.count(UiMethod::RefreshTray), 3);
 }
 
@@ -3321,10 +3321,10 @@ fn undo_after_a_reset_brings_back_duplicates_of_an_edited_file() {
     let previous = view["settings"]["shortcuts"].clone();
     let registered = h.registrar.registered();
     assert_eq!(previous["tools"]["rect"], previous["tools"]["arrow"]);
-    assert_eq!((registered.len(), failed()), (4, [false, true]));
+    assert_eq!((registered.len(), failed()), (5, [false, true]));
 
     h.patch(json!({"op": "resetShortcuts"})).unwrap();
-    assert_eq!(h.registrar.registered().len(), 5);
+    assert_eq!(h.registrar.registered().len(), 6);
     assert_eq!(failed(), [false, false]);
 
     let view = h
@@ -3401,15 +3401,19 @@ fn a_shortcut_pressed_while_recording_goes_to_the_settings_page() {
     };
     let recording = || h.state().flags.shortcut_recording.is_active();
     record(true);
-    for id in [ShortcutId::CaptureArea, ShortcutId::CaptureWindow] {
+    for id in [ShortcutId::CaptureArea, ShortcutId::ClipboardHistory] {
         shortcut_pressed(h.app.handle(), id);
     }
     assert_eq!(
         *pressed.lock().unwrap(),
-        [json!({"id": "captureArea"}), json!({"id": "captureWindow"})]
+        [
+            json!({"id": "captureArea"}),
+            json!({"id": "clipboardHistory"})
+        ]
     );
     assert!(elsewhere.lock().unwrap().is_empty());
     assert_eq!(h.ui.count(UiMethod::PresentOverlays), 0);
+    assert_eq!(h.ui.count(UiMethod::ShowShelf), 0);
 
     record(false);
     assert!(!recording());

@@ -1,4 +1,4 @@
-import { computed, nextTick, onMounted, onScopeDispose, shallowRef } from 'vue';
+import { computed, nextTick, onMounted, onScopeDispose, shallowRef, type ShallowRef } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { invokeCommand } from '../../ipc/commands';
 import { shownError } from '../../ipc/errors';
@@ -8,6 +8,7 @@ import type {
   ShelfFrameView,
   ShelfItem,
   ShelfPage,
+  ShelfPosition,
   ShelfSection,
   ShelfView,
 } from '../../ipc/types';
@@ -15,16 +16,18 @@ import { useEvent } from '../../ipc/use-event';
 import { twoAnimationFrames } from '../animation-frames';
 import type { Orientation, ShelfAction } from './keys';
 import { ListQuery, type Ask, type Scope } from './list-query';
-import { buttonOf, emptyList, type ListState, type Saving } from './list-state';
+import { SECTIONS, buttonOf, emptyList, type ListState, type Saving } from './list-state';
+import { motionEnd, type Motion } from './motion';
+import { ResizeCalls } from './resize-calls';
 import { useFileStatus } from './use-file-status';
 
 type Phase = 'blank' | 'loading' | 'failed' | 'ready';
 
-const SECTIONS: readonly ShelfSection[] = ['all', 'pinned', 'screenshots', 'links', 'code'];
 const LOADING_AFTER_MS = 150;
 const NUMBERS_AFTER_MS = 300;
 const ERROR_MS = 6_000;
 const MINUTE_MS = 60_000;
+const COUNT_AFTER_MS = 300;
 const USER_OUTCOMES: ReadonlySet<ErrorCode> = new Set([
   'not-found',
   'clipboard-failed',
@@ -45,12 +48,16 @@ function survivor(
   return (inOrder.find(({ id }) => left.has(id)) ?? after[0])?.id ?? null;
 }
 
-export function useShelf() {
+export function useShelf(panel: Readonly<ShallowRef<Element | null>>) {
   const { t } = useI18n();
 
   const isOpen = shallowRef(false);
   const opening = shallowRef(0);
   const frame = shallowRef<ShelfFrameView | null>(null);
+  const isPaused = shallowRef(false);
+  const motion = shallowRef<Motion>('away');
+  const leaving = shallowRef<object | null>(null);
+  const docking = shallowRef<object | null>(null);
   const saving = shallowRef<Saving>({ savingAny: true, savingImages: true });
   const section = shallowRef<ShelfSection>('all');
   const query = shallowRef('');
@@ -64,13 +71,14 @@ export function useShelf() {
   const isNumbered = shallowRef(false);
   const now = shallowRef(Date.now());
   const error = shallowRef<string | null>(null);
-  const announcement = shallowRef<{ text: string } | null>(null);
+  const announcement = shallowRef<{ id: number; text: string } | null>(null);
   const files = useFileStatus(failure);
 
   const orientation = computed<Orientation>(() => {
     const position = frame.value?.position ?? 'bottom';
     return position === 'left' || position === 'right' ? 'vertical' : 'horizontal';
   });
+  const isMoving = computed(() => docking.value !== null);
   const selected = computed(() => items.value.find(({ id }) => id === selectedId.value) ?? null);
   const listState = computed<ListState | null>(() => {
     if (phase.value !== 'ready') return { kind: phase.value };
@@ -81,6 +89,8 @@ export function useShelf() {
   let told: number | null = null;
   let applied: number | null = null;
   let closed = -1;
+  let reported = -1;
+  let actual: ShelfFrameView | null = null;
   let moved: ShelfFrameView | null = null;
   let isLoading = false;
   let loadAgain = false;
@@ -93,6 +103,14 @@ export function useShelf() {
   let numbersTimer = 0;
   let errorTimer = 0;
   let minuteTimer = 0;
+  let countTimer = 0;
+  let countAfterMs = 0;
+  let said = 0;
+
+  function announce(text: string): void {
+    said += 1;
+    announcement.value = { id: said, text };
+  }
 
   function showError(text: string): void {
     window.clearTimeout(errorTimer);
@@ -125,12 +143,14 @@ export function useShelf() {
     if (next !== 'blank') return;
     loadingTimer = window.setTimeout(() => {
       phase.value = 'loading';
+      motion.value = 'in';
     }, LOADING_AFTER_MS);
   }
 
   function stopTimers(): void {
     window.clearInterval(minuteTimer);
     window.clearTimeout(loadingTimer);
+    window.clearTimeout(countTimer);
     dropNumbers();
     hideError();
   }
@@ -147,7 +167,7 @@ export function useShelf() {
     select(chosen);
   }
 
-  function reset(): void {
+  function stopWork(): void {
     stopTimers();
     mask();
     announcement.value = null;
@@ -155,7 +175,14 @@ export function useShelf() {
     moved = null;
     isOutdatedOnArrival = false;
     listQuery.restart(null);
+    resizes.stop();
     acting = null;
+    docking.value = null;
+  }
+
+  function reset(): void {
+    stopWork();
+    leaving.value = null;
     files.clear();
     items.value = [];
     total.value = 0;
@@ -168,6 +195,7 @@ export function useShelf() {
   function begin(): void {
     reset();
     opening.value += 1;
+    motion.value = 'away';
     isOpen.value = true;
     setPhase('blank');
     minuteTimer = window.setInterval(() => {
@@ -184,7 +212,9 @@ export function useShelf() {
   async function reportPaint(generation: number): Promise<void> {
     await nextTick();
     await twoAnimationFrames();
-    if (generation !== (applied ?? told)) return;
+    if (generation !== (applied ?? told) || leaving.value !== null) return;
+    motion.value = 'in';
+    await nextTick();
     invokeCommand('shelf_painted', { generation }).catch(failure);
   }
 
@@ -199,6 +229,11 @@ export function useShelf() {
     setPhase('ready');
   }
 
+  function setFrame(next: ShelfFrameView): void {
+    actual = next;
+    if (!resizes.isBusy) frame.value = next;
+  }
+
   function apply(view: ShelfView | null): void {
     if (view === null) {
       end();
@@ -209,7 +244,8 @@ export function useShelf() {
     if (!isOpen.value || (told !== null && told !== generation)) begin();
     told = generation;
     applied = generation;
-    frame.value = moved ?? { position, size, min, max };
+    setFrame(moved ?? { position, size, min, max });
+    isPaused.value = !view.saving;
     saving.value = { savingAny, savingImages };
     listQuery.restart(page?.next ?? null);
     if (page) takeSearch(page, { section: 'all', text: '' });
@@ -221,7 +257,7 @@ export function useShelf() {
 
   function loadFailed(e: unknown): void {
     failure(e);
-    if (applied !== null || (told === null && closed >= 0)) return;
+    if (applied !== null || leaving.value !== null || (told === null && closed >= 0)) return;
     isOpen.value = true;
     setPhase('failed');
     if (told !== null) void reportPaint(told);
@@ -245,9 +281,18 @@ export function useShelf() {
     isLoading = false;
   }
 
+  function countSoon(counted: ShelfSection, n: number): void {
+    window.clearTimeout(countTimer);
+    const count = (): void =>
+      announce(t('shelf.announce.count', { section: t(`shelf.tab.${counted}`), n }, n));
+    if (countAfterMs === 0) count();
+    else countTimer = window.setTimeout(count, countAfterMs);
+  }
+
   function take(page: ShelfPage, asked: Ask, scope: Scope): void {
     if (asked === 'search') {
       takeSearch(page, scope);
+      countSoon(scope.section, page.total);
       return;
     }
     const before = asked === 'more' ? items.value : [];
@@ -289,13 +334,21 @@ export function useShelf() {
   function search(text: string): void {
     if (text === query.value) return;
     query.value = text;
+    window.clearTimeout(countTimer);
+    countAfterMs = COUNT_AFTER_MS;
+    request('search');
+  }
+
+  function showSection(next: ShelfSection): void {
+    if (next === section.value) return;
+    section.value = next;
+    countAfterMs = 0;
     request('search');
   }
 
   function turnSection(by: 1 | -1): void {
-    const at = SECTIONS.indexOf(section.value) + by + SECTIONS.length;
-    section.value = SECTIONS[at % SECTIONS.length] ?? 'all';
-    request('search');
+    const at = SECTIONS.indexOf(section.value) + by;
+    showSection(SECTIONS.at(at % SECTIONS.length) ?? 'all');
   }
 
   function retry(): void {
@@ -311,9 +364,52 @@ export function useShelf() {
     else if (button === 'openSettings') invokeCommand('shelf_open_settings', {}).catch(failure);
   }
 
+  function close(): void {
+    invokeCommand('shelf_close', {}).catch(failure);
+  }
+
   function escape(): void {
     if (query.value !== '') search('');
-    else invokeCommand('shelf_close', {}).catch(failure);
+    else close();
+  }
+
+  const resizes = new ResizeCalls({
+    send: (size, commit) => invokeCommand('shelf_resize', { size, commit }),
+    done: (next) => {
+      const shown = next ?? actual;
+      if (shown) setFrame(shown);
+    },
+    failed: failure,
+  });
+
+  function resize(size: number): void {
+    if (frame.value) frame.value = { ...frame.value, size };
+    resizes.resize(size);
+  }
+
+  async function setPosition(position: ShelfPosition): Promise<void> {
+    if (isMoving.value || position === frame.value?.position) return;
+    const turn = {};
+    const isCurrent = (): boolean => docking.value === turn;
+    docking.value = turn;
+    motion.value = 'out';
+    await motionEnd(panel.value);
+    if (!isCurrent()) return;
+    let refusal: CommandErrorView | null = null;
+    try {
+      const next = await invokeCommand('shelf_set_position', { position });
+      if (isCurrent()) setFrame(next);
+    } catch (e) {
+      refusal = failure(e);
+    }
+    if (!isCurrent()) return;
+    motion.value = 'away';
+    await nextTick();
+    await twoAnimationFrames();
+    if (!isCurrent()) return;
+    motion.value = 'in';
+    docking.value = null;
+    if (refusal) showError(t('shelf.error.position'));
   }
 
   function move(by: 1 | -1): void {
@@ -358,7 +454,7 @@ export function useShelf() {
 
   function pasteItem(item: ShelfItem, plain: boolean): void {
     if (plain && !item.plain) {
-      announcement.value = { text: t('shelf.noPlainText') };
+      announce(t('shelf.noPlainText'));
       return;
     }
     const { id } = item;
@@ -382,6 +478,7 @@ export function useShelf() {
     const pinned = !item.pinned;
     const command = () => invokeCommand('shelf_pin', { id, pinned });
     void act(item, t('shelf.error.pin'), command, () => {
+      announce(t(pinned ? 'shelf.announce.pinned' : 'shelf.announce.unpinned'));
       if (!pinned && answered.value.section === 'pinned') remove(id);
       else items.value = items.value.map((one) => (one.id === id ? { ...one, pinned } : one));
     });
@@ -392,7 +489,10 @@ export function useShelf() {
     if (!item) return;
     const { id } = item;
     const command = () => invokeCommand('shelf_delete', { id });
-    void act(item, t('shelf.error.delete'), command, () => remove(id));
+    void act(item, t('shelf.error.delete'), command, () => {
+      announce(t('shelf.announce.deleted'));
+      remove(id);
+    });
   }
 
   async function reveal(): Promise<void> {
@@ -404,10 +504,10 @@ export function useShelf() {
       const { text } = await invokeCommand('shelf_reveal', { id: item.id });
       if (hold !== turn) return;
       revealed.value = { id: item.id, text };
-      announcement.value = { text };
+      announce(text);
     } catch (e) {
       const refusal = failure(e);
-      if (hold === turn) refused(item.id, refusal, t(refusal.messageKey, refusal.params));
+      if (hold === turn) refused(item.id, refusal, t('shelf.error.reveal'));
     }
   }
 
@@ -444,8 +544,28 @@ export function useShelf() {
         return holdNumbers();
       case 'escape':
         return escape();
+      case 'close':
+        return close();
       default:
     }
+  }
+
+  async function hide(generation: number, isAnimated: boolean): Promise<void> {
+    closed = Math.max(closed, generation);
+    if (told !== null && told > generation) return;
+    if (isAnimated && isOpen.value) {
+      const turn = {};
+      stopWork();
+      leaving.value = turn;
+      motion.value = 'out';
+      await motionEnd(panel.value);
+      if (leaving.value !== turn) return;
+    }
+    end();
+    if (reported >= generation) return;
+    reported = generation;
+    await nextTick();
+    invokeCommand('shelf_hidden', { generation }).catch(failure);
   }
 
   const listening = [
@@ -456,16 +576,10 @@ export function useShelf() {
       }
       void load();
     }),
-    useEvent('shelf', 'shelf:hide', async ({ generation }) => {
-      closed = Math.max(closed, generation);
-      if (told !== null && told > generation) return;
-      end();
-      await nextTick();
-      invokeCommand('shelf_hidden', { generation }).catch(failure);
-    }),
+    useEvent('shelf', 'shelf:hide', ({ generation, animate }) => void hide(generation, animate)),
     useEvent('shelf', 'shelf:moved', (next) => {
       if (applied === null) moved = next;
-      frame.value = next;
+      setFrame(next);
     }),
     useEvent('shelf', 'history:changed', () => request('refresh')),
   ];
@@ -478,7 +592,11 @@ export function useShelf() {
 
   return {
     isOpen,
+    isLeaving: computed(() => leaving.value !== null),
+    isMoving,
+    isPaused,
     opening,
+    motion,
     frame,
     orientation,
     section,
@@ -487,6 +605,7 @@ export function useShelf() {
     total,
     revision,
     selectedId,
+    selected,
     listState,
     revealed,
     statuses: files.statuses,
@@ -496,6 +615,10 @@ export function useShelf() {
     announcement,
     select,
     search,
+    showSection,
+    setPosition,
+    resize,
+    commitSize: (size: number) => resizes.commit(size),
     pasteId,
     pressStateButton,
     showFiles: files.show,

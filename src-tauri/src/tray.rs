@@ -118,6 +118,7 @@ pub fn on_menu<R: Runtime>(app: &AppHandle<R>, id: MenuId) {
                 }
             });
         }
+        MenuAction::OpenShelf => hotkeys::toggle_shelf(app),
         MenuAction::Exit => quit::request_quit(app),
         MenuAction::None => {}
     }

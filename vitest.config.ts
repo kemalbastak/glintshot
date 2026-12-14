@@ -1,10 +1,13 @@
 import { fileURLToPath } from 'node:url';
 import { configDefaults, defineConfig } from 'vitest/config';
 import vue from '@vitejs/plugin-vue';
-import { playwright } from '@vitest/browser-playwright';
+import { defineBrowserCommand, playwright } from '@vitest/browser-playwright';
 import { perfMode } from './tests/setup/perf';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
+const reduceMotion = defineBrowserCommand<[isReduced: boolean]>(({ page }, isReduced) =>
+  page.emulateMedia({ reducedMotion: isReduced ? 'reduce' : 'no-preference' }),
+);
 const realLayoutUnitTest = 'tests/unit/i18n/pseudo-locale.test.ts';
 
 export default defineConfig({
@@ -42,6 +45,7 @@ export default defineConfig({
           browser: {
             enabled: true,
             headless: true,
+            commands: { reduceMotion },
             provider: playwright({ contextOptions: { deviceScaleFactor: 2 } }),
             instances: [{ browser: 'webkit' }],
           },

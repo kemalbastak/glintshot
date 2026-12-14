@@ -6,7 +6,7 @@ use glintshot_core::history::ShelfClose;
 use glintshot_core::settings::{Platform, Settings, SettingsError, SettingsPatch, SettingsStore};
 use glintshot_core::shortcut::{
     Accelerator, HotkeyError, HotkeyReport, ShortcutId, ShortcutRegistrar, UnavailableReason,
-    capture_mode, is_registered_now, parse, plugin_string, register_captures,
+    capture_mode, is_registered_now, parse, plugin_string, register_shortcuts,
 };
 use glintshot_core::ui_port::UiPort;
 use tauri::{AppHandle, Runtime};
@@ -84,6 +84,15 @@ pub fn shortcut_pressed<R: Runtime>(app: &AppHandle<R>, id: ShortcutId) {
     if let Some(mode) = capture_mode(id) {
         let press = state.driver.hotkey_pressed();
         start_capture(&state, move |driver| driver.dispatch_hotkey(press, mode));
+    } else if id == ShortcutId::ClipboardHistory {
+        toggle_shelf(app);
+    }
+}
+
+pub fn toggle_shelf<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(state) = managed_state(app) {
+        let shelf = Arc::clone(&state.shelf);
+        run_blocking("toggle_shelf", move || shelf.toggle());
     }
 }
 
@@ -295,7 +304,7 @@ impl LiveShortcuts {
 
     fn register_stored(&self) -> HotkeyReport {
         let shortcuts = self.settings.get().shortcuts;
-        let report = register_captures(self.registrar.as_ref(), &shortcuts, self.platform);
+        let report = register_shortcuts(self.registrar.as_ref(), &shortcuts, self.platform);
         let failed: Vec<ShortcutId> = report.failed.iter().map(|(id, _)| *id).collect();
         self.flags.hotkey_failed.replace(&failed);
         for (id, error) in &report.failed {
@@ -348,7 +357,7 @@ mod tests {
     use glintshot_core::fs_port::FsError;
     use glintshot_core::fs_port::mock::{FsOp, MockFs};
     use glintshot_core::settings::Shortcuts;
-    use glintshot_core::shortcut::CAPTURE_SHORTCUTS;
+    use glintshot_core::shortcut::REGISTERED_SHORTCUTS;
     use glintshot_core::shortcut::mock::{MockRegistrar, RegistrarCall};
     use glintshot_core::ui_port::mock::{MockUi, UiMethod};
     use serde_json::{Value, json};
@@ -497,7 +506,7 @@ mod tests {
         fn assert_consistent(&self, after: &str) {
             let failed = &self.shortcuts.flags.hotkey_failed;
             let settings = self.shortcuts.settings.get();
-            let working: Vec<(ShortcutId, Accelerator)> = CAPTURE_SHORTCUTS
+            let working: Vec<(ShortcutId, Accelerator)> = REGISTERED_SHORTCUTS
                 .into_iter()
                 .filter(|id| !failed.contains(*id))
                 .filter_map(|id| Some((id, self.shortcuts.accelerator(&settings, id)?)))
@@ -507,7 +516,7 @@ mod tests {
             for entry in working {
                 assert!(registered.contains(&entry), "{after}: {entry:?}");
             }
-            for id in CAPTURE_SHORTCUTS {
+            for id in REGISTERED_SHORTCUTS {
                 let warned_for_nothing = failed.contains(id) && self.stored(id).is_none();
                 assert!(!warned_for_nothing, "{after}: {id:?}");
             }
@@ -662,18 +671,18 @@ mod tests {
     }
 
     #[test]
-    fn startup_registers_the_five_capture_shortcuts() {
+    fn startup_registers_every_shortcut_with_a_handler() {
         let live = live(Platform::MacOs);
         live.shortcuts.flags.hotkey_failed.add(&[CaptureArea]);
-        assert_eq!(live.shortcuts.register().registered, CAPTURE_SHORTCUTS);
+        assert_eq!(live.shortcuts.register().registered, REGISTERED_SHORTCUTS);
         let ids: Vec<ShortcutId> = live.active().into_iter().map(|(id, _)| id).collect();
-        assert_eq!(ids, CAPTURE_SHORTCUTS);
+        assert_eq!(ids, REGISTERED_SHORTCUTS);
         assert!(!live.warns());
         assert!(live.probe.always_locked());
     }
 
     #[test]
-    fn failing_captures_are_named_and_warned_about() {
+    fn failing_shortcuts_are_named_and_warned_about() {
         let live = live(Platform::MacOs);
         live.probe.inner.set_failing_combos(&[TEXT]);
         let report = live.shortcuts.register();
@@ -688,7 +697,7 @@ mod tests {
                 }
             )
         ));
-        assert_eq!(live.active().len(), 4);
+        assert_eq!(live.active().len(), 5);
         assert!(live.shortcuts.flags.hotkey_failed.contains(CaptureText));
         assert!(!live.shortcuts.flags.hotkey_failed.contains(CaptureArea));
     }
@@ -703,8 +712,8 @@ mod tests {
         assert!(live.warns());
         registrar.set_fail(None);
         for _ in 0..2 {
-            assert_eq!(service.reregister().registered, CAPTURE_SHORTCUTS);
-            assert_eq!(live.active().len(), 5);
+            assert_eq!(service.reregister().registered, REGISTERED_SHORTCUTS);
+            assert_eq!(live.active().len(), 6);
         }
         assert!(!live.warns());
         assert_eq!(registrar.unregister_calls(), 3);
@@ -964,7 +973,7 @@ mod tests {
                 if pick(4) == 0 {
                     live.fail_writes();
                 }
-                let id = CAPTURE_SHORTCUTS[pick(CAPTURE_SHORTCUTS.len())];
+                let id = REGISTERED_SHORTCUTS[pick(REGISTERED_SHORTCUTS.len())];
                 let result = match pick(10) {
                     0 => live.shortcuts.patch(SettingsPatch::ResetShortcuts),
                     1 => {
@@ -982,8 +991,8 @@ mod tests {
     }
 
     #[test]
-    fn reset_registers_five_shortcuts_on_macos_and_one_on_windows() {
-        for (platform, count) in [(Platform::MacOs, 5), (Platform::Windows, 1)] {
+    fn reset_registers_six_shortcuts_on_macos_and_two_on_windows() {
+        for (platform, count) in [(Platform::MacOs, 6), (Platform::Windows, 2)] {
             let live = live(platform);
             live.shortcuts.register();
             live.shortcuts
@@ -1016,7 +1025,7 @@ mod tests {
             .patch(SettingsPatch::RestoreShortcuts(Box::new(previous.clone())))
             .unwrap();
         assert!(live.active().contains(&(CaptureArea, AREA_X.to_owned())));
-        assert_eq!(live.active().len(), 5);
+        assert_eq!(live.active().len(), 6);
         assert_eq!(live.shortcuts.settings.get().shortcuts, previous);
     }
 
@@ -1041,7 +1050,7 @@ mod tests {
             Err(SettingsError::Io(FsError::NoSpace).into())
         );
         assert!(live.probe.inner.calls().is_empty());
-        assert_eq!(live.active().len(), 5);
+        assert_eq!(live.active().len(), 6);
     }
 
     #[test]
@@ -1090,10 +1099,10 @@ mod tests {
             .unwrap()
             .recv_timeout(ENOUGH)
             .unwrap();
-        assert_eq!(report.registered, CAPTURE_SHORTCUTS);
+        assert_eq!(report.registered, REGISTERED_SHORTCUTS);
         assert_eq!(live.stored(CaptureArea).as_deref(), Some("Cmd+Shift+X"));
         assert!(live.active().contains(&(CaptureArea, AREA_X.to_owned())));
-        assert_eq!(live.active().len(), 5);
+        assert_eq!(live.active().len(), 6);
         assert!(live.probe.always_locked());
     }
 

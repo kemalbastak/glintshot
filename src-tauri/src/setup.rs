@@ -98,6 +98,9 @@ pub fn setup<R: Runtime>(app: &mut App<R>, started: Instant) -> anyhow::Result<(
     if let Err(error) = windows.ensure_quick_card() {
         tracing::warn!(code = "quick_card_create_failed", error = %error);
     }
+    if let Err(error) = windows.ensure_shelf() {
+        tracing::warn!(code = "shelf_create_failed", error = %error);
+    }
     if state.platform.permissions.screen_recording() == PermissionState::Granted
         && let Err(error) = windows.ensure_overlays(&state.driver.layout())
     {

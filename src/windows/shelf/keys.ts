@@ -19,6 +19,7 @@ export type ShelfAction =
   | { kind: 'type' }
   | { kind: 'move'; by: 1 | -1 }
   | { kind: 'section'; by: 1 | -1 }
+  | { kind: 'region'; by: 1 | -1 }
   | { kind: 'paste'; plain: boolean }
   | { kind: 'pasteNth'; index: number }
   | { kind: 'pin' }
@@ -26,6 +27,7 @@ export type ShelfAction =
   | { kind: 'reveal' }
   | { kind: 'number' }
   | { kind: 'escape' }
+  | { kind: 'close' }
   | { kind: 'none' };
 
 const NONE: ShelfAction = { kind: 'none' };
@@ -66,6 +68,7 @@ function named(event: KeyFacts, { orientation, focus }: KeyContext): ShelfAction
   if (metaKey || ctrlKey) return null;
   if (key === 'Alt') return shiftKey ? null : { kind: 'reveal' };
   if (altKey) return null;
+  if (key === 'F6') return { kind: 'region', by: shiftKey ? -1 : 1 };
   if (key === 'Tab') return { kind: 'section', by: shiftKey ? -1 : 1 };
   if (key === 'Enter') return focus === 'button' ? null : { kind: 'paste', plain: shiftKey };
   if (!isBare(event)) return null;
