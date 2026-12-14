@@ -514,6 +514,17 @@ fn a_shelf_that_is_closing_opens_again_as_a_new_one() {
 }
 
 #[test]
+fn a_late_hide_of_the_old_shelf_does_not_cut_the_animation_of_the_new_one() {
+    let bed = Bed::open();
+    bed.shelf.close(ShelfClose::Escape);
+    bed.shelf.toggle();
+    bed.shelf.painted(2);
+    bed.shelf.close(ShelfClose::Escape);
+    assert_eq!(bed.calls_of(|shelf| shelf.hidden(1)), []);
+    assert_eq!(bed.calls_of(|shelf| shelf.hidden(2)), [hide(2, false)]);
+}
+
+#[test]
 fn a_toggle_while_the_items_are_read_leaves_nothing_on_the_screen() {
     let bed = Bed::new();
     bed.while_reading(ShelfService::toggle);
