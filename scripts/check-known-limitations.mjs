@@ -39,6 +39,7 @@ const requiredIds = [
   'L-UNSIGNED-WIN',
   'L-MOSAIC-STRENGTH',
   'L-WIN-UNINSTALLER',
+  'L-HIST-UNKNOWN-APP',
 ];
 
 if (!existsSync(file)) {

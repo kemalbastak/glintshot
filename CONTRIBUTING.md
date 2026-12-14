@@ -41,6 +41,17 @@ release, `pnpm release:check` checks the release files. `pnpm test:canvas` needs
 `pnpm exec playwright install webkit` once. The tests marked ignored in `glintshot-platform` need the
 Screen Recording permission and are run by hand.
 
+To type-check the Windows code on a Mac, run `pnpm build` and then:
+
+```sh
+PATH="/opt/homebrew/opt/llvm/bin:$PATH" LIBSQLITE3_SYS_USE_PKG_CONFIG=1 SQLITE3_LIB_DIR=/nonexistent \
+  cargo check --workspace --locked --target x86_64-pc-windows-msvc
+```
+
+The two variables skip the C code of SQLite, which needs Windows headers that a Mac does not have. The
+Homebrew LLVM provides `llvm-rc` for the resource step of the app. The target `x86_64-pc-windows-msvc` must be
+installed. Spike S15 in `docs/performance.md` has the details.
+
 ## Commits
 
 Use Conventional Commits: `type(scope): short summary`, in the present tense, for example

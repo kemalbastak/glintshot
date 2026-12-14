@@ -295,6 +295,7 @@ describe('the committed release files', () => {
     'src-tauri/entitlements.plist',
     'docs/release/OWNER-STEPS.md',
     'docs/release/RELEASE-NOTES-0.3.0.md',
+    'docs/release/RELEASE-NOTES-0.4.0.md',
     ...readdirSync(join(repoRoot, 'packaging'), { recursive: true, withFileTypes: true })
       .filter((entry) => entry.isFile())
       .map((entry) => join(entry.parentPath, entry.name).slice(repoRoot.length + 1)),
@@ -395,6 +396,78 @@ describe('RELEASE-NOTES-0.3.0.md', () => {
   });
 });
 
+describe('RELEASE-NOTES-0.4.0.md', () => {
+  const text = read('docs/release/RELEASE-NOTES-0.4.0.md');
+  const marker = '<!-- checksums -->';
+
+  it('says in its first lines that the history is on by default and how to stop it', () => {
+    const start = text.split('\n').slice(0, 8).join(' ');
+    expect(start).toContain('it is on by default');
+    expect(start).toContain('Save clipboard history');
+    expect(start).toContain('Clear all history');
+  });
+
+  it('has the sections of the requirement', () => {
+    for (const heading of [
+      'What is new',
+      'How to install',
+      'Your data',
+      'Updates and privacy',
+      'Upgrading from 0.2.0',
+      'What was verified',
+      'Known limitations',
+      'Checksums',
+    ]) {
+      expect(text, heading).toMatch(new RegExp(`^## ${heading}$`, 'm'));
+    }
+    expect(text).toContain('0.2.0 has no updater: install 0.4.0 by hand once');
+  });
+
+  it('names the files of this version and the folder of the history', () => {
+    for (const phrase of [
+      'Glintshot_0.4.0_aarch64.dmg',
+      'Glintshot_0.4.0_x64-setup.exe',
+      'app.glintshot.Glintshot/history',
+      'SmartScreen',
+    ]) {
+      expect(text, phrase).toContain(phrase);
+    }
+    expect(text).not.toContain('0.3.0');
+  });
+
+  it('names the limitations that the history adds', () => {
+    const limitations = read('docs/known-limitations.md');
+    for (const id of ['L-HIST-UNKNOWN-APP', 'E14.3-10', 'L-EDIT-ORIGINAL']) {
+      expect(text, id).toContain(id);
+      expect(limitations, id).toContain(`### ${id} `);
+    }
+  });
+
+  it('claims no Windows verification and keeps one placeholder', () => {
+    const claims = sentences(text).filter(
+      (sentence) =>
+        /windows/i.test(sentence) &&
+        /verified/i.test(sentence) &&
+        !/\b(?:not|never|no|un-?verified|pending)\b/i.test(sentence),
+    );
+    expect(claims).toEqual([]);
+    expect(text.match(marker)).toHaveLength(1);
+    expect(text.replace(marker, '')).not.toMatch(
+      /<!--|@[A-Z0-9_]+@|<(?!data>)[a-z][\w-]*>|\bTODO\b|\bTBD\b/,
+    );
+  });
+
+  it('gives the numbers that the performance file records', () => {
+    const performance = read('docs/performance.md');
+    for (const number of ['67 ms', '9.7 ms', '0.060 %']) {
+      expect(performance, number).toContain(number);
+    }
+    for (const number of ['67 ms', '9.7 ms', '0.06 %']) {
+      expect(text, number).toContain(number);
+    }
+  });
+});
+
 const { SECRET_NAMES, VARIABLE_NAMES } = (await import(
   pathToFileURL(join(repoRoot, 'scripts', 'release-names.mjs')).href
 )) as { SECRET_NAMES: string[]; VARIABLE_NAMES: string[] };
@@ -425,6 +498,7 @@ describe('release.yml', () => {
       'scripts/make-latest-json.mjs',
       'packaging/homebrew/glintshot.rb.template',
       'docs/release/RELEASE-NOTES-0.3.0.md',
+      'docs/release/RELEASE-NOTES-0.4.0.md',
       'README.md',
     ];
     for (const path of shipped) {

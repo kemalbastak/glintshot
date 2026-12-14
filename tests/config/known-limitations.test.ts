@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -47,6 +47,7 @@ const requiredIds = [
   'L-UNSIGNED-WIN',
   'L-MOSAIC-STRENGTH',
   'L-WIN-UNINSTALLER',
+  'L-HIST-UNKNOWN-APP',
 ];
 
 let root: string;
@@ -252,5 +253,63 @@ describe('the limitations that version 0.3 adds', () => {
       expect(doc).not.toMatch(/CI (?:workflow )?(?:has )?never run|nothing was pushed/i);
       expect(doc).not.toMatch(/workflow in `\.github\/workflows\/ci\.yml` has never run/);
     }
+  });
+});
+
+describe('the limitations that version 0.4 handles', () => {
+  const text = readFileSync(join(repoRoot, 'docs', 'known-limitations.md'), 'utf8');
+  const performance = readFileSync(join(repoRoot, 'docs', 'performance.md'), 'utf8');
+  const handled = [
+    'E14.4-5',
+    ...Array.from({ length: 21 }, (_, index) => `E14.3-${index + 1}`).filter(
+      (id) => id !== 'E14.3-10',
+    ),
+  ];
+  const entryOf = (id: string): string => {
+    const start = text.indexOf(`### ${id} `);
+    expect(start, id).toBeGreaterThan(-1);
+    const end = text.indexOf('\n### ', start + 1);
+    return text.slice(start, end === -1 ? undefined : end);
+  };
+
+  it('leaves no entry with an open target of 0.4', () => {
+    expect(text).not.toContain('Target: v0.4');
+  });
+
+  it('keeps the copies of background programs as a limitation', () => {
+    expect(entryOf('E14.3-10')).toContain('Target: not scheduled');
+  });
+
+  it.each(handled)('%s is handled and names tests that exist', (id) => {
+    const entry = entryOf(id);
+    expect(entry, id).toMatch(/^Target: handled in 0\.4/m);
+    const line = /^Test: (.+)$/m.exec(entry)?.[1];
+    expect(line, `${id} has a Test line`).toBeDefined();
+    for (const group of (line ?? '').split(';')) {
+      const [path, ...names] = [...group.matchAll(/`([^`]+)`/g)].map((match) => match[1] as string);
+      expect(path, `${id}: ${group}`).toBeDefined();
+      expect(existsSync(join(repoRoot, path as string)), `${id}: ${path}`).toBe(true);
+      const source = readFileSync(join(repoRoot, path as string), 'utf8');
+      expect(names.length, `${id}: ${path}`).toBeGreaterThan(0);
+      for (const name of names) expect(source, `${id}: ${name} in ${path}`).toContain(name);
+    }
+  });
+
+  it('names only manual rows that exist in the lists', () => {
+    const ids = new Set([...text.matchAll(/`(M4-[A-Z0-9-]+)`/g)].map((match) => match[1]));
+    expect(ids.size).toBeGreaterThan(0);
+    for (const id of ids) expect(performance, `${id}`).toContain(`| ${id} `);
+  });
+
+  it('says that the history keeps a capture as it was before the edit', () => {
+    const entry = entryOf('L-EDIT-ORIGINAL').replace(/\s+/g, ' ');
+    expect(entry).toContain('The clipboard history.');
+    expect(entry).toContain('before any edit in the editor');
+  });
+
+  it('names the app that cannot be told and the switch that turns the exclusion off', () => {
+    const entry = entryOf('L-HIST-UNKNOWN-APP').replace(/\s+/g, ' ');
+    expect(entry).toContain('more than 1 second');
+    expect(entry).toContain("Don't save items copied from password managers");
   });
 });

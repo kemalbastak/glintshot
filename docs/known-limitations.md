@@ -1,9 +1,9 @@
 # Known limitations
 
-Things Glintshot 0.3 does not do, or does differently from what you might expect. Each entry names the
+Things Glintshot 0.4 does not do, or does differently from what you might expect. Each entry names the
 version that is planned to deal with it. `pnpm check:docs` fails if an entry is missing.
 
-## What 0.3 does and does not cover
+## What 0.4 does and does not cover
 
 ### L-WIN-RUNTIME — Windows is implemented but unverified
 
@@ -43,6 +43,10 @@ Do not rely on any of them until the Windows lists have been run.
 - The link opener (`M3-LINKS-WIN`, `M3-ABOUT-WIN`): `ShellExecuteW` opens the project pages in the browser,
   and the About tab under WebView2 was never seen.
 - Blur, the arrow styles and the style control under WebView2 (`M3-BLUR-LOOK-WIN`, `M3-ARROW-WIN`).
+- The clipboard history (`M4-CLIP-WIN`, `M4-MARKERS-WIN`, `M4-MANAGERS-WIN`, `M4-SHELF-WIN`,
+  `M4-PASTE-WIN`, `M4-PASTE-ELEVATED-WIN`, `M4-FILES-WIN`, `M4-ACL-WIN`): the clipboard listener, the
+  privacy formats that password managers set, the excluded executables, the shelf next to the taskbar,
+  pasting with `Ctrl+V`, and the access rights of the `history` folder were never run on Windows.
 
 The decisions inside each item are covered by tests that run on the Mac with fixtures and mocks. They show
 that the code is right for the cases that were written down. They do not show that Windows behaves as
@@ -52,9 +56,10 @@ the code assumes.
 
 Target: checked by a person with a Windows PC
 
-Every Windows behaviour that could not be proven on the Mac is a row in one of the two Windows lists in
-`docs/performance.md`: "All manual checks for a Windows PC" (version 0.2 and earlier, `W-` ids) and "Version
-0.3: manual checks for a Windows PC" (`M3-` ids). The most doubtful rows come first. A row stays unverified
+Every Windows behaviour that could not be proven on the Mac is a row in one of the three Windows lists in
+`docs/performance.md`: "All manual checks for a Windows PC" (version 0.2 and earlier, `W-` ids), "Version
+0.3: manual checks for a Windows PC" (`M3-` ids) and "Version 0.4: manual checks for a Windows PC" (`M4-`
+ids). The most doubtful rows come first. A row stays unverified
 until someone has run it on a Windows 10 21H2 or Windows 11 PC and written the result down. Windows on ARM
 is not claimed.
 
@@ -121,6 +126,12 @@ from the editor no longer shows it. Copies that were made before the edit still 
   oldest one is deleted when a fourth capture is made. The app has no button that removes them. To remove
   them yourself, quit Glintshot, delete the PNG files in that folder (in Finder, choose Go › Go to Folder and
   paste the path) and start Glintshot again.
+- The clipboard history. While saving is on and Images is one of the types to save (both are the default),
+  Glintshot adds every capture to its history as you finished it, before any edit in the editor. The item
+  stays in the Screenshots section of the shelf, and pasting it pastes the capture from before the edit,
+  until the retention time ends (30 days by default) or you delete the item. To remove it, delete it in the
+  shelf (⌘⌫), or use Settings, Clipboard, "Clear all history". Switching Images off, or saving off, stops
+  new captures from being added but keeps the ones that are there.
 - The clipboard. With "Copy to clipboard automatically" on, which is the default, or after Copy, the capture
   from before the edit stays on the clipboard until something else is copied. Copy in the editor replaces it
   with the edited image. A clipboard manager, or a clipboard history of the system, can keep the older image
@@ -280,7 +291,7 @@ There is no language setting. Which languages are read depends on the system:
 
 Target: not scheduled
 
-Version 0.2.0 has no updater. Install 0.3.0 by hand once; from then on updates arrive through the app. The
+Version 0.2.0 has no updater. Install 0.4.0 by hand once; from then on updates arrive through the app. The
 release notes say so, and `tests/config/release.test.ts` checks that they do.
 
 ### L-UNSIGNED-WIN — The Windows installer is unsigned until a certificate exists
@@ -356,141 +367,249 @@ installed during a capture, and a quit that cancels a capture installs nothing.
 
 ### E14.4-5 — Low disk space
 
-Target: v0.4
+Target: handled in 0.4
 
-Saving a capture to a full disk shows the save-failed message. Handling low disk space for the image
-history arrives with the history in v0.4.
+When the disk is full, the capture is still saved or shown as before, and the clipboard history stops saving
+images. Text is still saved. Glintshot shows one message ("Disk space is low. New images aren't saved to
+clipboard history. Text still is.") and shows it again only after an image was saved in between. If the disk
+is so full that the history file itself cannot be written, the copied text is not saved either, and the
+log gets one error line without a message on the screen.
+
+Test: `crates/glintshot-core/tests/history_store.rs` `disk_full`; `crates/glintshot-core/tests/history_recorder.rs` `notices_once`, `text_lost_to_a_full_disk_is_logged_as_an_error`.
 
 ## Clipboard history
 
-The clipboard history is not part of 0.1. Each edge case below is handled when the feature is built.
+Each entry below says what the history does in 0.4 and names the test that shows it. Entries that need a
+Windows PC name the row of the Windows list in `docs/performance.md` that has to be run.
 
 ### E14.3-1 — Duplicate clipboard items
 
-Target: v0.4
+Target: handled in 0.4
 
-Detecting the same content copied twice.
+Copying the same content again does not add an item. The item moves to the top of the list and its last-used
+time is updated. Text that differs only in line endings (`\r\n` or `\n`) is one item; a difference in
+capital letters or spaces makes a new item. An image copied as PNG and as TIFF is one item.
+
+Test: `crates/glintshot-core/tests/history_store.rs` `dedup_bumps`; `crates/glintshot-core/tests/history_recorder.rs` `png_and_tiff_of_one_picture_are_one_row`; `crates/glintshot-core/src/history/content.rs` `hash_reads_the_primary_content_only`.
 
 ### E14.3-2 — Rapid clipboard changes
 
-Target: v0.4
+Target: handled in 0.4
 
-Debouncing many clipboard changes in a short time.
+Glintshot reads the clipboard once it has been still for 50 ms, so the last content of a quick series wins.
+A copy that the next one replaces within 50 ms is usually not saved (6 and 7 of 1,200 copies in the
+measurement of NFR-M4-8 in `docs/performance.md`). Copies with a pause between them each give an item.
+
+Test: `crates/glintshot-core/tests/history_recorder.rs` `settle_last_wins`, `ten_changes_ten_passes`, `burst_60s`.
 
 ### E14.3-3 — Text over 1 MB
 
-Target: v0.4
+Target: handled in 0.4
 
-Very large text items.
+Text over 1 MB (1,048,576 bytes) is saved cut at that size, at a whole character. The card says "First 1 MB
+saved", and pasting it shows "Only the first 1 MB was saved" once per paste. The formatted versions (HTML and
+RTF) of a copy are saved only up to 256 KB each; a larger one is left out and the plain text stays.
+
+Test: `crates/glintshot-core/tests/history_store.rs` `limits_flags`; `crates/glintshot-core/tests/history_flow.rs` `a_shortened_text_is_announced_once_per_paste`; `crates/glintshot-core/src/history/classify.rs` `alternates_kept`; `tests/unit/windows/shelf/shelf-card.test.ts` `truncated text`.
 
 ### E14.3-4 — Images over 50 megapixels
 
-Target: v0.4
+Target: handled in 0.4
 
-Very large image items.
+An image over 50 megapixels is saved reduced to 50 megapixels, and the card marks it as reduced. An image of
+more than 200 megapixels, or one that the other app hands over as more than 512 MB of data, is not saved;
+text that was copied with it is. Images count against a budget of 2 GB: when it is full, the oldest unpinned
+images are removed first and text is never removed for it. If pinned images alone fill the budget, new images
+are not saved and Glintshot says so once.
+
+Test: `crates/glintshot-core/tests/history_recorder.rs` `an_image_above_50_megapixels_is_stored_reduced`, `image_limits`, `pinned_images_that_fill_the_budget_are_told_once`; `crates/glintshot-core/tests/history_store.rs` `images_above_50_megapixels_are_reduced`, `image_budget`.
 
 ### E14.3-5 — Copied files that no longer exist
 
-Target: v0.4
+Target: handled in 0.4
 
-A file reference whose file was deleted.
+The history keeps the path of a copied file, not the file. When the file is gone, its card shows "Missing"
+and the item stays until you delete it. Glintshot looks at the first 20 paths of at most 50 visible items.
+What pasting such an item does in other apps is up to the app that receives it.
+
+Test: `src-tauri/tests/commands/shelf.rs` `the_file_status_looks_at_20_paths_of_at_most_50_items`; `tests/unit/windows/shelf/shelf-card.test.ts` `missing file`.
 
 ### E14.3-6 — Several copied files
 
-Target: v0.4
+Target: handled in 0.4
 
-Copying more than one file at once.
+Several files copied at once are one item with all their paths (up to 1,000), and no file content is copied
+into the history. If files and text or an image are copied together, the item is a file item.
+
+Test: `crates/glintshot-core/src/history/classify.rs` `files`; `crates/glintshot-core/tests/history_store.rs` `limits_flags`; `crates/glintshot-core/src/history/content.rs` `file_list`.
 
 ### E14.3-7 — Lazily provided clipboard content
 
-Target: v0.4
+Target: handled in 0.4
 
-Apps that offer content only when it is pasted.
+If an app announces content and then fails to hand it over, Glintshot skips that copy without a message and
+saves the next one. This was tested with mock errors. No app that provides content late was tried.
+
+Test: `crates/glintshot-core/tests/history_recorder.rs` `read_errors`, `a_failed_sample_after_settle_is_retried_once`.
 
 ### E14.3-8 — Glintshot's own clipboard writes
 
-Target: v0.4
+Target: handled in 0.4
 
-Telling Glintshot's own writes apart from other copies.
+What Glintshot writes to the clipboard itself is not saved again: pasting from the shelf, copying text
+recognised from a capture, and copying from the editor leave no new item. A capture that goes to the clipboard
+is saved once, as a screenshot item. Copying the same content in another app counts as a copy and moves the
+item to the top.
+
+Test: `crates/glintshot-core/tests/history_recorder.rs` `own_write_skipped`, `a_capture_copied_to_the_clipboard_is_one_screenshot_row`; `crates/glintshot-core/src/history/own_writes.rs` `own_write_is_known_and_a_copy_of_another_app_is_not`.
 
 ### E14.3-9 — Cleared clipboard
 
-Target: v0.4
+Target: handled in 0.4
 
-The clipboard being emptied by another app.
+A clipboard that another app emptied, or that holds only spaces and line breaks, is not saved and gives no
+message. Items already in the history stay.
+
+Test: `crates/glintshot-core/tests/history_recorder.rs` `nothing_to_store_is_no_row`.
 
 ### E14.3-10 — Copies from background processes
 
-Target: v0.4
+Target: not scheduled
 
-Content copied by an app that is not in front.
+macOS does not say which program wrote to the clipboard. Glintshot notes the app in front around the moment
+of the change and files the copy under it. A copy made by a program in the background is shown with the name
+of the app in front, and the exclusion lists check that app. If the app in front cannot be told, see
+`L-HIST-UNKNOWN-APP`.
+
+Test: `crates/glintshot-core/tests/history_recorder.rs` `trail_three_positions`.
 
 ### E14.3-11 — Windows clipboard lock
 
-Target: v0.4
+Target: handled in 0.4, unverified on Windows (row `M4-CLIP-WIN`)
 
-Another Windows app holding the clipboard open. The writing side exists in 0.2: when the clipboard is
-busy, Glintshot tries again after 10, 20, 40 and 80 ms and then reports that the copy failed. That has not
-run on Windows (see `L-WIN-RUNTIME`). What the history does when the clipboard is busy while it reads is
-part of the history in v0.4.
+When another Windows app holds the clipboard open, Glintshot tries to open it 5 times, waiting 10, 20, 40 and
+80 ms in between. Then it skips that copy without a message and saves the next one. The writing side works
+the same way and then reports that the copy failed. Neither side has run on Windows. **PENDING (Windows)**,
+see also `L-WIN-RUNTIME`.
+
+Test: `crates/glintshot-platform/src/clipboard/win_read.rs` `a_busy_clipboard_is_opened_five_times`; `crates/glintshot-platform/src/clipboard/win_write.rs` `a_clipboard_that_another_app_holds_is_opened_again_and_then_reported_busy`; `crates/glintshot-core/tests/history_recorder.rs` `read_errors`.
 
 ### E14.3-12 — The Windows clipboard history shortcut
 
-Target: v0.4
+Target: handled in 0.4, unverified on Windows (row `M4-SHELF-WIN`)
 
-Interaction with the Windows key and V shortcut.
+The shelf opens with Ctrl+Shift+V on Windows (Command-Shift-V on macOS), not with the Windows key and V.
+Glintshot does not read or change the clipboard history of Windows, and the two run side by side. Windows
+key and V is not on the list of combinations that the Shortcuts tab refuses, so what happens when you assign
+it is not known. **PENDING (Windows)**.
+
+Test: `crates/glintshot-core/src/shortcut.rs` `register_shortcuts_takes_the_assigned_shortcuts`.
 
 ### E14.3-13 — Pasting into elevated or secure-input fields
 
-Target: v0.4
+Target: handled in 0.4, unverified for Windows (row `M4-PASTE-ELEVATED-WIN`)
 
-Fields where the system blocks pasting from another app.
+Glintshot pastes by sending Command-V (Ctrl+V on Windows) to the app that was in front. If macOS has not
+given Accessibility access, a password field has secure input on, the target is an elevated Windows program,
+or the app has quit, no key is sent. The item stays on the clipboard, a message tells you to press ⌘V (Ctrl+V
+on Windows), and you paste yourself. Glintshot asks for Accessibility access once, at the first paste.
+
+Test: `crates/glintshot-core/tests/history_flow.rs` `every_failure_leaves_the_item_on_the_clipboard_or_the_shelf_open`, `no_key_is_pressed_when_the_permission_or_the_app_in_front_is_unknown`, `the_permission_is_asked_for_once_and_offered_in_every_toast`.
 
 ### E14.3-14 — The app you copied from has quit
 
-Target: v0.4
+Target: handled in 0.4
 
-An item whose source app is gone.
+An item keeps the name of the app it came from, so the card still shows it after that app has quit. An item
+without a known app shows only its age. The app that a paste goes to is the one in front when the shelf
+opens, not the source of the item.
+
+Test: `tests/unit/windows/shelf/shelf-card.test.ts` `pinned text of an unknown app`; `crates/glintshot-core/src/history/shelf/tests.rs` `the_target_is_the_app_in_front_but_never_this_app`.
 
 ### E14.3-15 — Damaged history database
 
-Target: v0.4
+Target: handled in 0.4
 
-Recovering when the stored history cannot be read.
+If the history file cannot be read, Glintshot copies the items that are still readable into a new file. If
+that fails, it moves the file to `history.db.corrupt-<time>` in the `history` folder, starts a new history and
+tells you once. Settings, Clipboard, "Clear all history" also deletes the old file. A history written by a
+newer Glintshot is not opened, and the message says to update or to clear it.
+
+Test: `crates/glintshot-core/tests/history_store/recovery.rs` `index_page_damage`, `corrupt_file`, `a_second_damaged_file_does_not_replace_the_first`, `clear_all_modes`; `crates/glintshot-core/tests/history_recorder.rs` `a_reset_or_newer_history_is_told_once`.
 
 ### E14.3-16 — Changing how long history is kept
 
-Target: v0.4
+Target: handled in 0.4
 
-What happens to old items when the retention setting changes.
+Keep history for 1, 7, 30 (default) or 90 days, or forever. Items older than that are deleted when Glintshot
+starts and then every hour; pinned items are never deleted by time. Choosing a shorter time asks first
+("Delete older items?") and then deletes at once. Choosing a longer time deletes nothing.
+
+Test: `crates/glintshot-core/tests/history_store.rs` `retention_options`; `crates/glintshot-core/tests/history_recorder.rs` `cleanup_removes_what_is_older_than_the_retention`; `tests/unit/windows/settings-clipboard.test.ts` `asks before it is shortened`.
 
 ### E14.3-17 — Shelf size limits
 
-Target: v0.4
+Target: handled in 0.4
 
-Keeping the clipboard shelf inside the screen.
+The shelf stays inside the usable area of the screen. At the bottom or top its height is between 220 px and
+60 % of the screen height, at the left or right its width is between 300 px and 50 % of the screen width,
+and both are limited further by a small screen. A size saved on a large screen is reduced on a smaller one.
+The height (bottom, top) and the width (left, right) are saved separately.
+
+Test: `crates/glintshot-core/src/geometry/shelf.rs` `range_limits`, `frame_clamps`; `crates/glintshot-core/src/history/shelf/tests.rs` `a_size_stored_for_a_large_monitor_is_limited_on_a_small_one`.
 
 ### E14.3-18 — Dock or taskbar at a screen edge
 
-Target: v0.4
+Target: handled in 0.4, real Dock and taskbar unchecked (rows `M4-SHELF-DOCKS`, `M4-SHELF-WIN`)
 
-Placing the shelf next to the Dock or taskbar.
+The shelf is placed in the usable area that the system reports for the screen that the cursor is on, which
+leaves out the menu bar, the Dock and the taskbar. The placement is tested with fixed areas for all four positions. The Dock at each
+edge and the Windows taskbar were not tried. **PENDING (Windows)** for the taskbar.
+
+Test: `crates/glintshot-core/src/geometry/shelf.rs` `frame_four_docks`.
 
 ### E14.3-19 — Dock moved while the shelf is open
 
-Target: v0.4
+Target: handled in 0.4, real Dock unchecked (row `M4-SHELF-DOCKS`)
 
-Re-placing the shelf when the Dock changes.
+When the screens change while the shelf is open (display layout, wake), the shelf is placed again in the new
+area, and it closes if its screen is gone. Whether macOS reports a moved or hidden Dock as such a change was
+not checked. If it does not, the shelf keeps its place until you open it again.
+
+Test: `crates/glintshot-core/src/history/shelf/tests.rs` `a_shelf_whose_monitor_is_gone_closes_and_gives_no_focus_away`.
 
 ### E14.3-20 — Very narrow shelf
 
-Target: v0.4
+Target: handled in 0.4
 
-Layout when the shelf is squeezed.
+The shelf cannot be made narrower than its limits (see `E14.3-17`), and on a small screen the limits shrink:
+on a screen 500 px wide, a shelf at the left or right is 250 px wide. Cards and rows are laid out from the
+size they get, and the list draws only the cards that are in view (at most 60 of 5,000).
+
+Test: `crates/glintshot-core/src/geometry/shelf.rs` `range_limits`; `tests/unit/windows/shelf/shelf-list.test.ts` `renders more cards when it becomes wider`.
 
 ### E14.3-21 — Turkish search
 
-Target: v0.4
+Target: handled in 0.4
 
-Searching history with Turkish letters, such as the dotted and dotless i. This entry also covers
-folding similar items together in the list.
+Search ignores capital letters and the difference between `İ`, `I`, `i` and `ı`: `İstanbul`, `istanbul` and
+`ISTANBUL` find each other, and so do `ısparta`, `Isparta` and `ISPARTA`. It looks at the text and at the
+name of the source app. Items are not folded together by spelling: text that differs in capital letters or
+spaces is a separate item (see `E14.3-1`).
+
+Test: `crates/glintshot-core/tests/history_store.rs` `search_turkish`; `crates/glintshot-core/src/history/fold.rs` `fold_turkish`.
+
+### L-HIST-UNKNOWN-APP — Copies from an unknown app are not saved while an exclusion is on
+
+Target: not scheduled
+
+The history skips a copy whose source app Glintshot cannot name, or when the readings of the app in front are
+missing for more than 1 second around the change, as long as password managers are excluded (the default) or
+the list of excluded apps is not empty. The exclusion cannot be checked for such a copy, so it is not
+saved. Turn off "Don't save items copied from password managers" and empty the list to save these copies.
+
+Glintshot reads the app in front on every change and every 5 seconds. If macOS loses the message that another
+app came to the front, the old app can count as the source for up to 5 seconds. A copy in an excluded app
+followed by a switch to another app within one 250 ms poll can then be saved.
+
+Test: `crates/glintshot-core/src/history/filter.rs` `filter_unknown_source`; `crates/glintshot-core/tests/history_recorder.rs` `trail_incomplete`, `a_copy_of_an_excluded_app_during_a_pass_is_never_stored`.

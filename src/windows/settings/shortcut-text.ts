@@ -31,7 +31,7 @@ const TOOL_LABELS = {
 } as const satisfies Record<ToolShortcutName, string>;
 
 const AVAILABLE_FROM: Partial<Record<ShortcutName, string>> = {
-  pasteNextQueued: '0.4',
+  pasteNextQueued: '0.5',
 };
 
 const META: HeldKeys = { meta: true, ctrl: false, alt: false, shift: false };

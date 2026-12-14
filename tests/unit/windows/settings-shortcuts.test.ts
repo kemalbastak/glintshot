@@ -108,7 +108,7 @@ describe('shortcut list', () => {
       null,
       null,
       'Not active yet',
-      'Works from version 0.4',
+      'Works from version 0.5',
     ]);
   });
 

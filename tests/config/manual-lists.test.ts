@@ -388,6 +388,149 @@ describe('the numbers of NFR-M3', () => {
   });
 });
 
+describe('the version 0.4 manual list for macOS', () => {
+  const rows4 = rows(section('Version 0.4: manual checks on macOS'));
+  const ids4 = rows4.map((row) => row.cells[0] as string);
+
+  it('holds a row for each check of the history that a person has to make', () => {
+    expect(ids4).toEqual([
+      'M4-POLL',
+      'M4-MARKERS',
+      'M4-1PASSWORD',
+      'M4-SHELF-HOTKEY',
+      'M4-SHELF-DOCKS',
+      'M4-PASTE-TEXTEDIT',
+      'M4-PASTE-REFUSED',
+      'M4-FOCUS-BACK',
+      'M4-PASTEBOARD-PRIVACY',
+      'M4-FILES-ACCESS',
+      'M4-IDLE-8H',
+      'M4-MEMORY',
+      'M4-COLD-START',
+      'M4-NETWORK',
+    ]);
+    expect(new Set(ids4).size).toBe(ids4.length);
+  });
+
+  it('has an owner, steps and an expected result in every row', () => {
+    for (const row of rows4) {
+      expect(row.cells, row.cells[0]).toHaveLength(4);
+      expect(row.cells[1]).toBe('user');
+      expect(row.cells[2]?.length).toBeGreaterThan(30);
+      expect(row.cells[3]?.length).toBeGreaterThan(20);
+    }
+  });
+
+  it('names the requirement of each row', () => {
+    const named = (id: string): string => rows4.find((row) => row.cells[0] === id)?.cells[2] ?? '';
+    for (const [id, requirement] of [
+      ['M4-POLL', 'FR 1'],
+      ['M4-MARKERS', 'FR 4'],
+      ['M4-1PASSWORD', 'FR 5'],
+      ['M4-SHELF-HOTKEY', 'FR 21'],
+      ['M4-SHELF-DOCKS', 'FR 22'],
+      ['M4-PASTE-TEXTEDIT', 'FR 27'],
+      ['M4-PASTE-REFUSED', 'FR 28'],
+      ['M4-FOCUS-BACK', 'FR 29'],
+      ['M4-PASTEBOARD-PRIVACY', 'FR 37'],
+      ['M4-IDLE-8H', 'NFR-M4-10'],
+      ['M4-MEMORY', 'NFR-M4-5'],
+      ['M4-COLD-START', 'NFR-M4-6'],
+      ['M4-NETWORK', 'NFR-M4-12'],
+    ] as const) {
+      expect(named(id), id).toContain(requirement);
+    }
+  });
+
+  it('does not repeat an id of another list', () => {
+    for (const id of ids4) {
+      expect(macIds).not.toContain(id);
+      expect(windowsIds).not.toContain(id);
+    }
+  });
+});
+
+describe('the version 0.4 manual list for a Windows PC', () => {
+  const rows4 = rows(section('Version 0.4: manual checks for a Windows PC'));
+
+  it('holds a row for each Windows check of the history', () => {
+    expect(rows4.map((row) => row.cells[0])).toEqual([
+      'M4-CLIP-WIN',
+      'M4-MARKERS-WIN',
+      'M4-MANAGERS-WIN',
+      'M4-SHELF-WIN',
+      'M4-PASTE-WIN',
+      'M4-PASTE-ELEVATED-WIN',
+      'M4-FILES-WIN',
+      'M4-ACL-WIN',
+    ]);
+  });
+
+  it('marks every row UNVERIFIED and gives steps and an expected result', () => {
+    for (const row of rows4) {
+      expect(row.cells, row.cells[0]).toHaveLength(5);
+      expect(row.cells[2]?.length).toBeGreaterThan(30);
+      expect(row.cells[3]?.length).toBeGreaterThan(20);
+      expect(row.cells[4]).toBe('UNVERIFIED');
+    }
+  });
+});
+
+describe('the numbers of NFR-M4', () => {
+  const numbers = rows(section('Numbers for NFR-M4'));
+
+  it('gives every requirement a number or a pending marker for each platform', () => {
+    expect(numbers.map((row) => row.cells[0])).toEqual([
+      'NFR-M4-1',
+      'NFR-M4-4',
+      'NFR-M4-5',
+      'NFR-M4-6',
+      'NFR-M4-7',
+      'NFR-M4-8',
+      'NFR-M4-10',
+      'NFR-M4-12',
+      'NFR-M4-13',
+    ]);
+    for (const row of numbers) {
+      expect(row.cells, row.cells[0]).toHaveLength(4);
+      expect(row.cells[2], row.cells[0]).toMatch(/\d|PENDING \((manual|Windows)\)/);
+      expect(row.cells[3], row.cells[0]).toMatch(/PENDING \(Windows\)|not applicable/);
+    }
+  });
+
+  it('names only rows that exist in the lists', () => {
+    const listed = new Set(
+      [
+        ...rows(section('Version 0.4: manual checks on macOS')),
+        ...rows(section('Version 0.4: manual checks for a Windows PC')),
+      ].map((row) => row.cells[0]),
+    );
+    const text = numbers.map((row) => row.cells.join(' ')).join(' ');
+    const named = [...text.matchAll(/row `([^`]+)`/g)].map((match) => match[1]);
+    expect(named.length).toBeGreaterThan(0);
+    for (const id of named) expect(listed.has(id), `${id}`).toBe(true);
+  });
+
+  it('records the search and the benchmark of the history', () => {
+    expect(section('NFR-M4-2: search')).toContain('cargo bench -p glintshot-core --bench history');
+    expect(section('Benchmarks')).toContain('| `history`');
+  });
+});
+
+describe('the check for Windows since version 0.4', () => {
+  it('gives the command with both variables and the LLVM path', () => {
+    const text = section('Spike S15: type check for Windows on the dev Mac');
+    for (const part of [
+      'LIBSQLITE3_SYS_USE_PKG_CONFIG=1',
+      'SQLITE3_LIB_DIR=/nonexistent',
+      'cargo check --workspace --locked --target x86_64-pc-windows-msvc',
+      '/opt/homebrew/opt/llvm/bin',
+    ]) {
+      expect(text, part).toContain(part);
+    }
+  });
+});
+
 describe('what the documents claim', () => {
   const readme = readFileSync(resolve(repoRoot, 'README.md'), 'utf8');
   const limits = readFileSync(resolve(repoRoot, 'docs', 'known-limitations.md'), 'utf8');
