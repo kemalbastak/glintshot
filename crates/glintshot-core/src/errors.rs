@@ -2,11 +2,6 @@
 pub enum PlatformError {
     #[error("{operation} is not supported on this platform")]
     Unsupported { operation: &'static str },
-    #[error("{operation} is not implemented before {milestone}")]
-    NotImplemented {
-        operation: &'static str,
-        milestone: &'static str,
-    },
     #[error("{operation} must run on the main thread")]
     NotMainThread { operation: &'static str },
     #[error("{operation} failed with OS code {code}")]

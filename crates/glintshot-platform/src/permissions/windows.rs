@@ -22,6 +22,18 @@ impl PermissionProbe for WindowsPermissions {
     fn accessibility(&self, _prompt: bool) -> Result<PermissionState, PlatformError> {
         Ok(PermissionState::Granted)
     }
+
+    fn open_accessibility_settings(&self) -> Result<(), PlatformError> {
+        Err(PlatformError::Unsupported {
+            operation: "open_accessibility_settings",
+        })
+    }
+
+    fn open_pasteboard_settings(&self) -> Result<(), PlatformError> {
+        Err(PlatformError::Unsupported {
+            operation: "open_pasteboard_settings",
+        })
+    }
 }
 
 #[cfg(test)]
@@ -36,11 +48,21 @@ mod tests {
         for prompt in [true, false] {
             assert_eq!(WindowsPermissions.accessibility(prompt), Ok(granted));
         }
-        assert_eq!(
-            WindowsPermissions.open_screen_recording_settings(),
-            Err(PlatformError::Unsupported {
-                operation: "open_screen_recording_settings"
-            })
-        );
+        for (opened, operation) in [
+            (
+                WindowsPermissions.open_screen_recording_settings(),
+                "open_screen_recording_settings",
+            ),
+            (
+                WindowsPermissions.open_accessibility_settings(),
+                "open_accessibility_settings",
+            ),
+            (
+                WindowsPermissions.open_pasteboard_settings(),
+                "open_pasteboard_settings",
+            ),
+        ] {
+            assert_eq!(opened, Err(PlatformError::Unsupported { operation }));
+        }
     }
 }

@@ -179,6 +179,8 @@ pub enum PasteError {
     SecureInput,
     #[error("paste target is gone")]
     TargetGone,
+    #[error("paste target runs with higher rights")]
+    TargetElevated,
     #[error(transparent)]
     Platform(#[from] PlatformError),
 }

@@ -1121,6 +1121,7 @@ mod tests {
     use crate::pin::PinEntry;
     use crate::settings::{Platform, SettingsPatch};
     use crate::shots::{EditorId, ShotHolder};
+    use crate::system::AppRef;
     use crate::ui_port::mock::{UiCall, UiMethod};
     use crate::ui_port::{ScheduledEvent, ToastAction};
 
@@ -2061,6 +2062,14 @@ mod tests {
 
         fn own_pid(&self) -> i32 {
             77
+        }
+
+        fn running_apps(&self) -> Result<Vec<AppRef>, PlatformError> {
+            Ok(Vec::new())
+        }
+
+        fn identify(&self, _path: &Path) -> Result<Option<AppRef>, PlatformError> {
+            Ok(None)
         }
     }
 

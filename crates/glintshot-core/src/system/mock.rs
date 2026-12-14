@@ -1,8 +1,11 @@
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use super::{
-    AppIdentity, AppInfoProvider, Autostart, AutostartError, PermissionProbe, PermissionState,
-    SessionState, SoundPlayer, SystemEvent, SystemEventSink, SystemEvents, UrlOpener,
+    AppIdentity, AppInfoProvider, AppRef, Autostart, AutostartError, PermissionProbe,
+    PermissionState, SessionState, SoundPlayer, SystemEvent, SystemEventSink, SystemEvents,
+    UrlOpener,
 };
 use crate::errors::PlatformError;
 use crate::spans::timed_main_thread;
@@ -17,6 +20,9 @@ struct PermissionsState {
     accessibility: Result<PermissionState, PlatformError>,
     requests: u32,
     settings_opened: u32,
+    accessibility_prompts: u32,
+    accessibility_settings_opened: u32,
+    pasteboard_settings_opened: u32,
 }
 
 #[derive(Debug)]
@@ -29,12 +35,12 @@ impl MockPermissions {
         Self {
             state: Mutex::new(PermissionsState {
                 screen_recording,
-                accessibility: Err(PlatformError::NotImplemented {
-                    operation: "accessibility",
-                    milestone: "v0.4",
-                }),
+                accessibility: Ok(PermissionState::NotGranted),
                 requests: 0,
                 settings_opened: 0,
+                accessibility_prompts: 0,
+                accessibility_settings_opened: 0,
+                pasteboard_settings_opened: 0,
             }),
         }
     }
@@ -54,6 +60,18 @@ impl MockPermissions {
     pub fn settings_opened(&self) -> u32 {
         lock(&self.state).settings_opened
     }
+
+    pub fn accessibility_prompts(&self) -> u32 {
+        lock(&self.state).accessibility_prompts
+    }
+
+    pub fn accessibility_settings_opened(&self) -> u32 {
+        lock(&self.state).accessibility_settings_opened
+    }
+
+    pub fn pasteboard_settings_opened(&self) -> u32 {
+        lock(&self.state).pasteboard_settings_opened
+    }
 }
 
 impl PermissionProbe for MockPermissions {
@@ -72,8 +90,20 @@ impl PermissionProbe for MockPermissions {
         Ok(())
     }
 
-    fn accessibility(&self, _prompt: bool) -> Result<PermissionState, PlatformError> {
-        lock(&self.state).accessibility
+    fn accessibility(&self, prompt: bool) -> Result<PermissionState, PlatformError> {
+        let mut state = lock(&self.state);
+        state.accessibility_prompts += u32::from(prompt);
+        state.accessibility
+    }
+
+    fn open_accessibility_settings(&self) -> Result<(), PlatformError> {
+        lock(&self.state).accessibility_settings_opened += 1;
+        Ok(())
+    }
+
+    fn open_pasteboard_settings(&self) -> Result<(), PlatformError> {
+        lock(&self.state).pasteboard_settings_opened += 1;
+        Ok(())
     }
 }
 
@@ -82,6 +112,8 @@ pub struct MockAppInfo {
     own_pid: i32,
     frontmost: Mutex<Result<Option<AppIdentity>, PlatformError>>,
     reactivated: Mutex<Vec<i32>>,
+    running: Mutex<Result<Vec<AppRef>, PlatformError>>,
+    identified: Mutex<HashMap<PathBuf, AppRef>>,
 }
 
 impl MockAppInfo {
@@ -90,7 +122,17 @@ impl MockAppInfo {
             own_pid,
             frontmost: Mutex::new(Ok(None)),
             reactivated: Mutex::new(Vec::new()),
+            running: Mutex::new(Ok(Vec::new())),
+            identified: Mutex::new(HashMap::new()),
         }
+    }
+
+    pub fn set_running(&self, apps: Result<Vec<AppRef>, PlatformError>) {
+        *lock(&self.running) = apps;
+    }
+
+    pub fn set_identified(&self, path: &Path, app: AppRef) {
+        lock(&self.identified).insert(path.to_owned(), app);
     }
 
     pub fn set_frontmost(&self, app: Result<Option<AppIdentity>, PlatformError>) {
@@ -116,6 +158,14 @@ impl AppInfoProvider for MockAppInfo {
 
     fn own_pid(&self) -> i32 {
         self.own_pid
+    }
+
+    fn running_apps(&self) -> Result<Vec<AppRef>, PlatformError> {
+        lock(&self.running).clone()
+    }
+
+    fn identify(&self, path: &Path) -> Result<Option<AppRef>, PlatformError> {
+        Ok(lock(&self.identified).get(path).cloned())
     }
 }
 
@@ -282,12 +332,48 @@ mod tests {
         );
         assert_eq!(probe.open_screen_recording_settings(), Ok(()));
         assert_eq!((mock.requests(), mock.settings_opened()), (1, 1));
+    }
+
+    #[test]
+    fn mock_permissions_count_prompts_and_panes() {
+        let mock = MockPermissions::new(PermissionState::NotGranted);
+        let probe: &dyn PermissionProbe = &mock;
+        assert_eq!(probe.accessibility(false), Ok(PermissionState::NotGranted));
+        assert_eq!(mock.accessibility_prompts(), 0);
+        mock.set_accessibility(Ok(PermissionState::Granted));
+        assert_eq!(probe.accessibility(true), Ok(PermissionState::Granted));
+        assert_eq!(mock.accessibility_prompts(), 1);
+        assert_eq!(probe.open_accessibility_settings(), Ok(()));
         assert_eq!(
-            probe.accessibility(false),
-            Err(PlatformError::NotImplemented {
-                operation: "accessibility",
-                milestone: "v0.4"
-            })
+            (
+                mock.accessibility_settings_opened(),
+                mock.pasteboard_settings_opened()
+            ),
+            (1, 0)
+        );
+        assert_eq!(probe.open_pasteboard_settings(), Ok(()));
+        assert_eq!(mock.pasteboard_settings_opened(), 1);
+        assert_eq!(mock.settings_opened(), 0);
+    }
+
+    #[test]
+    fn mock_app_info_answers_with_the_apps_it_was_given() {
+        let mock = MockAppInfo::new(77);
+        let provider: &dyn AppInfoProvider = &mock;
+        let notes = AppRef {
+            id: "com.example.notes".to_owned(),
+            name: "Notes".to_owned(),
+        };
+        let chosen = Path::new("/Applications/Notes.app");
+        assert_eq!(provider.running_apps(), Ok(Vec::new()));
+        assert_eq!(provider.identify(chosen), Ok(None));
+        mock.set_running(Ok(vec![notes.clone()]));
+        mock.set_identified(chosen, notes.clone());
+        assert_eq!(provider.running_apps(), Ok(vec![notes.clone()]));
+        assert_eq!(provider.identify(chosen), Ok(Some(notes)));
+        assert_eq!(
+            provider.identify(Path::new("/Applications/Other.app")),
+            Ok(None)
         );
     }
 

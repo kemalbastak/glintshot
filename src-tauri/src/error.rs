@@ -271,9 +271,7 @@ impl From<AutostartError> for CommandError {
 impl From<PlatformError> for CommandError {
     fn from(error: PlatformError) -> Self {
         match error {
-            PlatformError::Unsupported { .. } | PlatformError::NotImplemented { .. } => {
-                Self::new(ErrorCode::Unsupported)
-            }
+            PlatformError::Unsupported { .. } => Self::new(ErrorCode::Unsupported),
             other => Self::internal("platform_failed", &other),
         }
     }

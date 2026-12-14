@@ -1576,6 +1576,16 @@
       ]
     },
     {
+      "name": "objc2-application-services",
+      "version": "0.3.2",
+      "license": "Zlib OR Apache-2.0 OR MIT",
+      "kind": "crate",
+      "texts": [
+        24,
+        25
+      ]
+    },
+    {
       "name": "objc2-core-audio",
       "version": "0.3.2",
       "license": "Zlib OR Apache-2.0 OR MIT",

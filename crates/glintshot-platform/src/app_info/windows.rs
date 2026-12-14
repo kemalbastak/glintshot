@@ -1,7 +1,8 @@
 use std::mem::size_of;
+use std::path::Path;
 
 use glintshot_core::errors::PlatformError;
-use glintshot_core::system::{AppIdentity, AppInfoProvider};
+use glintshot_core::system::{AppIdentity, AppInfoProvider, AppRef};
 use windows::Win32::Foundation::{CloseHandle, FALSE, HANDLE, HWND, LPARAM, TRUE};
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
 use windows::Win32::System::Threading::{
@@ -14,7 +15,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{BOOL, PWSTR};
 
 use super::own_pid;
-use super::win_process::{WindowFacts, app_name_from_path, is_main_window};
+use super::picker::{Candidate, pickable};
+use super::win_process::{WindowFacts, app_name_from_path, is_main_window, program_ref};
 use crate::win_error::os_error;
 
 const MAX_PATH_UNITS: usize = 32_768;
@@ -22,13 +24,17 @@ const MAX_PATH_UNITS: usize = 32_768;
 #[derive(Debug, Default, Clone, Copy)]
 pub struct ForegroundAppInfo;
 
-struct Process(HANDLE);
+pub(crate) struct Process(HANDLE);
 
 impl Process {
-    fn open(pid: u32) -> Result<Self, PlatformError> {
+    pub(crate) fn open(pid: u32) -> Result<Self, PlatformError> {
         unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }
             .map(Self)
             .map_err(os_error("open_process"))
+    }
+
+    pub(crate) fn handle(&self) -> HANDLE {
+        self.0
     }
 
     fn path(&self) -> Result<String, PlatformError> {
@@ -130,6 +136,34 @@ fn main_window(pid: u32) -> Option<HWND> {
     search.found
 }
 
+unsafe extern "system" fn collect_main_windows(window: HWND, state: LPARAM) -> BOOL {
+    let pids = unsafe { &mut *(state.0 as *mut Vec<u32>) };
+    if is_main_window(facts(window))
+        && let Some(pid) = pid_of(window)
+        && !pids.contains(&pid)
+    {
+        pids.push(pid);
+    }
+    TRUE
+}
+
+fn pids_with_main_window() -> Result<Vec<u32>, PlatformError> {
+    let mut pids: Vec<u32> = Vec::new();
+    let state = LPARAM(&raw mut pids as isize);
+    unsafe { EnumWindows(Some(collect_main_windows), state) }.map_err(os_error("list_windows"))?;
+    Ok(pids)
+}
+
+fn candidate(pid: u32) -> Option<Candidate> {
+    let id = exe_path(pid);
+    Some(Candidate {
+        pid: i32::try_from(pid).ok()?,
+        regular: true,
+        name: id.as_deref().and_then(app_name_from_path),
+        id,
+    })
+}
+
 impl AppInfoProvider for ForegroundAppInfo {
     fn frontmost_app(&self) -> Result<Option<AppIdentity>, PlatformError> {
         Ok(window_app(unsafe { GetForegroundWindow() }))
@@ -153,5 +187,14 @@ impl AppInfoProvider for ForegroundAppInfo {
 
     fn own_pid(&self) -> i32 {
         own_pid()
+    }
+
+    fn running_apps(&self) -> Result<Vec<AppRef>, PlatformError> {
+        let apps = pids_with_main_window()?.into_iter().filter_map(candidate);
+        Ok(pickable(apps, own_pid()))
+    }
+
+    fn identify(&self, path: &Path) -> Result<Option<AppRef>, PlatformError> {
+        Ok(program_ref(path).filter(|_| path.is_file()))
     }
 }

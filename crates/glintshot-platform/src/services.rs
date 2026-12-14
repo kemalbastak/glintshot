@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use glintshot_core::capture::Capturer;
-use glintshot_core::clipboard::{ClipboardBackend, ClipboardEvents};
+use glintshot_core::clipboard::{ClipboardBackend, ClipboardEvents, PasteInjector};
 use glintshot_core::clock::Clock;
 use glintshot_core::errors::PlatformError;
 use glintshot_core::fs_port::FsPort;
@@ -17,6 +17,7 @@ pub struct PlatformServices {
     pub capturer: Arc<dyn Capturer>,
     pub clipboard: Arc<dyn ClipboardBackend>,
     pub clipboard_events: Arc<dyn ClipboardEvents>,
+    pub paste: Arc<dyn PasteInjector>,
     pub permissions: Arc<dyn PermissionProbe>,
     pub app_info: Arc<dyn AppInfoProvider>,
     pub system_events: Arc<dyn SystemEvents>,
@@ -35,6 +36,7 @@ pub fn services(runner: Arc<dyn MainThreadRunner>) -> Result<PlatformServices, P
             &runner,
         ))),
         clipboard_events: Arc::new(crate::clipboard::PasteboardEvents::new(Arc::clone(&runner))),
+        paste: Arc::new(crate::paste::MacPaste::new(Arc::clone(&runner))),
         permissions: Arc::new(crate::permissions::CgPermissionProbe),
         app_info: Arc::new(crate::app_info::WorkspaceAppInfo::new(Arc::clone(&runner))),
         system_events: Arc::new(crate::system_events::MacSystemEvents::new()),
@@ -52,6 +54,7 @@ pub fn services(_runner: Arc<dyn MainThreadRunner>) -> Result<PlatformServices, 
         capturer: Arc::new(crate::capture::WindowsCapturer::new()),
         clipboard: Arc::new(crate::clipboard::WindowsClipboard),
         clipboard_events: Arc::new(crate::clipboard::WindowsClipboardEvents),
+        paste: Arc::new(crate::paste::WindowsPaste),
         permissions: Arc::new(crate::permissions::WindowsPermissions),
         app_info: Arc::new(crate::app_info::ForegroundAppInfo),
         system_events: Arc::new(crate::system_events::WindowsSystemEvents::new()),
@@ -75,12 +78,10 @@ pub fn current_platform() -> Platform {
 
 #[cfg(test)]
 mod tests {
-    use glintshot_core::clipboard::PasteInjector;
     use glintshot_core::ocr::OCR_TILE_SIDE;
 
     use super::*;
     use crate::main_thread::QueuedRunner;
-    use crate::paste::UnsupportedPaste;
 
     #[test]
     fn current_platform_matches_target() {
@@ -98,10 +99,5 @@ mod tests {
         let services = services(Arc::new(runner)).unwrap();
         let side = services.ocr.max_side().unwrap();
         assert!((1..=OCR_TILE_SIDE).contains(&side));
-    }
-
-    #[test]
-    fn paste_reports_unsupported() {
-        assert!(UnsupportedPaste.is_available().is_err());
     }
 }

@@ -19,7 +19,7 @@ use glintshot_core::capture::controller::{
 use glintshot_core::capture::export::{FinishMeta, FinishSource};
 use glintshot_core::capture::mock::{MockCapturer, layout_of, monitor};
 use glintshot_core::capture::{CaptureError, CaptureId};
-use glintshot_core::clipboard::mock::{MockClipboard, MockClipboardEvents};
+use glintshot_core::clipboard::mock::{MockClipboard, MockClipboardEvents, MockPasteInjector};
 use glintshot_core::clock::{LocalDateTime, MockClock};
 use glintshot_core::drag_out::mock::MockDragSource;
 use glintshot_core::drag_out::{CardTimer, DragEnd};
@@ -72,6 +72,7 @@ fn parts(dir: &Path, ui: Arc<MockUi>, system_locale: Option<&str>) -> StateParts
             capturer: Arc::new(MockCapturer::new(layout)),
             clipboard: Arc::new(MockClipboard::default()),
             clipboard_events: Arc::new(MockClipboardEvents::new(Some(1_000))),
+            paste: Arc::new(MockPasteInjector::new(true)),
             permissions: Arc::new(MockPermissions::new(PermissionState::Granted)),
             app_info: Arc::new(MockAppInfo::new(1)),
             system_events: Arc::new(MockSystemEvents::default()),

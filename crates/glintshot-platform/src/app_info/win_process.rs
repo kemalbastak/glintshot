@@ -1,3 +1,7 @@
+use std::path::Path;
+
+use glintshot_core::system::AppRef;
+
 use crate::window_native::win_policy::{EX_APP_WINDOW, EX_TOOL_WINDOW};
 
 const PROGRAM_SUFFIX: &str = ".exe";
@@ -14,6 +18,16 @@ pub fn app_name_from_path(path: &str) -> Option<String> {
     let file = path.rsplit(['\\', '/']).next()?;
     let name = without_program_suffix(file);
     (!name.is_empty()).then(|| name.to_owned())
+}
+
+pub fn program_ref(path: &Path) -> Option<AppRef> {
+    path.extension()
+        .filter(|extension| extension.eq_ignore_ascii_case("exe"))?;
+    let id = path.to_str()?;
+    Some(AppRef {
+        id: id.to_owned(),
+        name: app_name_from_path(id)?,
+    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,6 +67,24 @@ mod tests {
             ("", None),
         ] {
             assert_eq!(app_name_from_path(path).as_deref(), expected, "{path}");
+        }
+    }
+
+    #[test]
+    fn only_a_program_file_can_be_chosen() {
+        for (path, expected) in [
+            (r"C:\Apps\Notes.exe", Some("Notes")),
+            (r"C:\Apps\Notes.EXE", Some("Notes")),
+            (r"C:\Apps\Notes.txt", None),
+            (r"C:\Apps\exe", None),
+            (r"C:\Apps\.exe", None),
+        ] {
+            let chosen = program_ref(Path::new(path));
+            let expected = expected.map(|name| AppRef {
+                id: path.to_owned(),
+                name: name.to_owned(),
+            });
+            assert_eq!(chosen, expected, "{path}");
         }
     }
 

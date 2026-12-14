@@ -167,6 +167,7 @@ of the licence texts that follow the table.
 | num-traits | 0.2.19 | MIT OR Apache-2.0 | 15, 22 |
 | objc2 | 0.6.5 | MIT | 25, 26 |
 | objc2-app-kit | 0.3.2 | Zlib OR Apache-2.0 OR MIT | 25, 26 |
+| objc2-application-services | 0.3.2 | Zlib OR Apache-2.0 OR MIT | 25, 26 |
 | objc2-core-audio | 0.3.2 | Zlib OR Apache-2.0 OR MIT | 25, 26 |
 | objc2-core-audio-types | 0.3.2 | Zlib OR Apache-2.0 OR MIT | 25, 26 |
 | objc2-core-foundation | 0.3.2 | Zlib OR Apache-2.0 OR MIT | 25, 26 |

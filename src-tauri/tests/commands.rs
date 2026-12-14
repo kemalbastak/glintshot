@@ -33,7 +33,7 @@ use glintshot_core::capture::controller::FinishAction;
 use glintshot_core::capture::controller::{CaptureMode, ControllerEvent, ToastKey};
 use glintshot_core::capture::export::parse_finish_meta;
 use glintshot_core::capture::mock::{MockCapturer, layout_of, monitor};
-use glintshot_core::clipboard::mock::{MockClipboard, MockClipboardEvents};
+use glintshot_core::clipboard::mock::{MockClipboard, MockClipboardEvents, MockPasteInjector};
 use glintshot_core::clipboard::{ClipboardError, ClipboardFormat};
 use glintshot_core::clock::{LocalDateTime, MockClock};
 use glintshot_core::drag_out::mock::MockDragSource;
@@ -470,6 +470,7 @@ fn harness_with_windows(
             capturer: Arc::new(MockCapturer::new(layout)),
             clipboard: clipboard.clone(),
             clipboard_events: Arc::new(MockClipboardEvents::new(Some(1_000))),
+            paste: Arc::new(MockPasteInjector::new(true)),
             permissions: permissions.clone(),
             app_info: Arc::new(MockAppInfo::new(1)),
             system_events: Arc::new(MockSystemEvents::default()),

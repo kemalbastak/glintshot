@@ -31,6 +31,7 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = [
     "std",
     "block2",
     "NSArray",
+    "NSBundle",
     "NSCalendar",
     "NSData",
     "NSDate",
@@ -80,6 +81,11 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = [
     "NSWindow",
     "NSWorkspace",
 ] }
+objc2-application-services = { version = "=0.3.2", default-features = false, features = [
+    "std",
+    "HIServices",
+    "AXUIElement",
+] }
 objc2-core-graphics = { version = "0.3.2", default-features = false, features = [
     "std",
     "CGBase",
@@ -90,10 +96,12 @@ objc2-core-graphics = { version = "0.3.2", default-features = false, features = 
     "CGDirectDisplay",
     "CGDisplayConfiguration",
     "CGError",
+    "CGEvent",
     "CGEventSource",
     "CGEventTypes",
     "CGGeometry",
     "CGImage",
+    "CGRemoteOperation",
     "CGSession",
     "CGWindow",
 ] }
@@ -124,6 +132,7 @@ windows = { version = "=0.62.2", features = [
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",
     "Win32_Media_Audio",
+    "Win32_Security",
     "Win32_Storage_FileSystem",
     "Win32_System_Com",
     "Win32_System_DataExchange",
