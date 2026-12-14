@@ -32,6 +32,13 @@ const requiredIds = [
   'L-KEY-PHYSICAL',
   'L-KEY-COPY-COMBO',
   'L-KEY-AZERTY',
+  'L-CG-OBSOLETE',
+  'L-OCR-ANNOTATIONS',
+  'L-OCR-LANG',
+  'L-UPDATE-FIRST',
+  'L-UNSIGNED-WIN',
+  'L-MOSAIC-STRENGTH',
+  'L-WIN-UNINSTALLER',
 ];
 
 if (!existsSync(file)) {

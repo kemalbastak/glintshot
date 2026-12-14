@@ -22,6 +22,7 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 cargo test --workspace --all-features --locked
 cargo deny check
+cargo audit
 pnpm lint
 pnpm typecheck
 pnpm test
@@ -29,9 +30,14 @@ pnpm test:canvas
 pnpm i18n:check
 pnpm check:arch
 pnpm check:docs
+pnpm check:pins
+pnpm check:licenses
+pnpm check:secrets
 ```
 
-`cargo deny` is installed once with `cargo install cargo-deny --locked`. `pnpm test:canvas` needs
+`cargo deny` and `cargo audit` are installed once with `cargo install cargo-deny cargo-audit --locked`.
+`pnpm check:licenses` needs the crates in the cargo cache: run `cargo fetch --locked` first. Before a
+release, `pnpm release:check` checks the release files. `pnpm test:canvas` needs
 `pnpm exec playwright install webkit` once. The tests marked ignored in `glintshot-platform` need the
 Screen Recording permission and are run by hand.
 
@@ -61,4 +67,4 @@ offered in the language list.
 Dependabot proposes updates once a week for Cargo, npm and GitHub Actions. TypeScript stays on the
 `~6.0.3` line because `typescript-eslint` does not support a newer one yet. Do not add an HTTP client
 crate: only the updater may use the network, and `cargo deny` and `tests/config/manifests.test.ts`
-both check this.
+both check this. The private update key is never committed: `pnpm check:secrets` fails on one in the tree.

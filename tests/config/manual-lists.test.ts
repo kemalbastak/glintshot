@@ -251,13 +251,151 @@ describe('the Windows manual list', () => {
   });
 });
 
+describe('the version 0.3 manual list for macOS', () => {
+  const rows3 = rows(section('Version 0.3: manual checks on macOS'));
+  const ids3 = rows3.map((row) => row.cells[0] as string);
+
+  it('holds every check of the requirement and every row that a task handed over', () => {
+    expect(ids3).toEqual([
+      'M3-OCR',
+      'M3-OCR-BUTTON',
+      'M3-OCR-TURKISH',
+      'M3-MOSAIC',
+      'M3-BLUR-LOOK',
+      'M3-ARROW',
+      'M3-EDITOR-TAB',
+      'M3-ABOUT',
+      'M3-UPDATE-OFFLINE',
+      'M3-UPDATE-DIRTY',
+      'M3-UPDATE-INSTALL',
+      'M3-UPDATE-READONLY',
+      'M3-NETWORK',
+      'M3-UNIVERSAL',
+      'M3-NOTARIZED',
+      'M3-BREW-STYLE',
+      'M3-NFR-TIMING',
+    ]);
+    expect(new Set(ids3).size).toBe(ids3.length);
+  });
+
+  it('has an owner, steps and an expected result in every row', () => {
+    for (const row of rows3) {
+      expect(row.cells, row.cells[0]).toHaveLength(4);
+      expect(row.cells[1]).toBe('user');
+      expect(row.cells[2]?.length).toBeGreaterThan(30);
+      expect(row.cells[3]?.length).toBeGreaterThan(20);
+    }
+  });
+
+  it('puts into the rows what the design added to the requirement', () => {
+    const text = (id: string): string => rows3.find((row) => row.cells[0] === id)?.cells[2] ?? '';
+    expect(text('M3-OCR')).toMatch(
+      /dense 5K[\s\S]*`Esc`[\s\S]*second text capture[\s\S]*second display/,
+    );
+    expect(text('M3-UPDATE-DIRTY')).toMatch(/Dock[\s\S]*capture shortcut[\s\S]*switch/);
+    expect(text('M3-ABOUT')).toContain('ten states');
+  });
+
+  it('does not repeat an id of another list', () => {
+    for (const id of ids3) {
+      expect(macIds).not.toContain(id);
+      expect(windowsIds).not.toContain(id);
+    }
+  });
+});
+
+describe('the version 0.3 manual list for a Windows PC', () => {
+  const rows3 = rows(section('Version 0.3: manual checks for a Windows PC'));
+  const ids3 = rows3.map((row) => row.cells[0] as string);
+
+  it('holds a row for each Windows requirement of the version', () => {
+    expect(ids3).toEqual([
+      'M3-OCR-WIN',
+      'M3-OCR-NOPACK-WIN',
+      'M3-OCR-HOTKEY-WIN',
+      'M3-MOSAIC-OCR-WIN',
+      'M3-BLUR-LOOK-WIN',
+      'M3-ARROW-WIN',
+      'M3-ABOUT-WIN',
+      'M3-LINKS-WIN',
+      'M3-UPDATE-WIN',
+      'M3-UPDATE-FOLDER-WIN',
+      'M3-UPDATE-INSTALLER-WIN',
+      'M3-INSTALLER-WIN',
+      'M3-WINGET-WIN',
+      'M3-NETWORK-WIN',
+      'M3-RELEASE-WIN',
+      'M3-SMOKE-WIN',
+    ]);
+    for (const n of [5, 11, 25, 35, 36, 39, 43]) {
+      expect(
+        rows3.some((row) => row.cells[1]?.includes(`(FR-M3-${n})`)),
+        `FR-M3-${n}`,
+      ).toBe(true);
+    }
+  });
+
+  it('marks every row UNVERIFIED and gives steps and an expected result', () => {
+    for (const row of rows3) {
+      expect(row.cells, row.cells[0]).toHaveLength(5);
+      expect(row.cells[2]?.length).toBeGreaterThan(30);
+      expect(row.cells[3]?.length).toBeGreaterThan(20);
+      expect(row.cells[4]).toBe('UNVERIFIED');
+    }
+  });
+});
+
+describe('the numbers of NFR-M3', () => {
+  const numbers = rows(section('Numbers for NFR-M3').split('\n### ')[0] ?? '');
+
+  it('gives every requirement a number or a pending marker for each platform', () => {
+    const ids = numbers.map((row) => row.cells[0]);
+    expect(ids).toEqual([
+      'NFR-M3-1',
+      'NFR-M3-2',
+      'NFR-M3-3',
+      'NFR-M3-4',
+      'NFR-M3-5',
+      'NFR-M3-6',
+      'NFR-M3-7',
+      'NFR-M3-8',
+      'NFR-M3-9',
+      'NFR-M3-12',
+      'NFR-M3-14',
+      'NFR-M3-15',
+      'NFR-M3-18',
+      'NFR-M3-19',
+      'NFR-M3-21',
+      'NFR-M3-22',
+    ]);
+    for (const row of numbers) {
+      expect(row.cells, row.cells[0]).toHaveLength(4);
+      expect(row.cells[2], row.cells[0]).toMatch(/\d|PENDING \((manual|Windows)\)|`pnpm /);
+      expect(row.cells[3], row.cells[0]).toMatch(/PENDING \(Windows\)|not applicable/);
+    }
+  });
+
+  it('names a row of the lists wherever it says that a person has to measure', () => {
+    const listed = new Set([...macIds, ...windowsIds]);
+    const lists3 = [
+      ...rows(section('Version 0.3: manual checks on macOS')),
+      ...rows(section('Version 0.3: manual checks for a Windows PC')),
+    ].map((row) => row.cells[0]);
+    const text = numbers.map((row) => row.cells.join(' ')).join(' ');
+    for (const [, id] of text.matchAll(/row `([^`]+)`/g)) {
+      const known = listed.has(id as string) || lists3.includes(id);
+      expect(known, `${id}`).toBe(true);
+    }
+  });
+});
+
 describe('what the documents claim', () => {
   const readme = readFileSync(resolve(repoRoot, 'README.md'), 'utf8');
   const limits = readFileSync(resolve(repoRoot, 'docs', 'known-limitations.md'), 'utf8');
 
-  it('says that CI never ran', () => {
-    expect(readme).toMatch(/has never run/);
-    expect(performance).toContain('CI has never run');
+  it('says that the workflow of version 0.2 ran and that the Windows smoke job did not reach the app', () => {
+    expect(readme).toMatch(/ran on 2026-12-13/);
+    expect(performance).toContain('The job did not reach the app on 2026-12-13');
   });
 
   it('describes Windows as implemented but unverified, not as working', () => {

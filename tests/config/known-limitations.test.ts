@@ -7,7 +7,15 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 const script = resolve(import.meta.dirname, '..', '..', 'scripts', 'check-known-limitations.mjs');
 const repoRoot = resolve(import.meta.dirname, '..', '..');
 
-const removedIds = ['E14.1-11', 'E14.1-12', 'E14.2-4', 'E14.2-6', 'L-MENU-EDIT', 'L-EDITOR-V03'];
+const removedIds = [
+  'E14.1-11',
+  'E14.1-12',
+  'E14.2-4',
+  'E14.2-6',
+  'L-MENU-EDIT',
+  'L-EDITOR-V03',
+  'L-OCR-ROW',
+];
 const requiredIds = [
   'E14.1-3',
   ...Array.from({ length: 21 }, (_, index) => `E14.3-${index + 1}`),
@@ -32,6 +40,13 @@ const requiredIds = [
   'L-KEY-PHYSICAL',
   'L-KEY-COPY-COMBO',
   'L-KEY-AZERTY',
+  'L-CG-OBSOLETE',
+  'L-OCR-ANNOTATIONS',
+  'L-OCR-LANG',
+  'L-UPDATE-FIRST',
+  'L-UNSIGNED-WIN',
+  'L-MOSAIC-STRENGTH',
+  'L-WIN-UNINSTALLER',
 ];
 
 let root: string;
@@ -170,5 +185,72 @@ describe('the restart rule for updates', () => {
     const updater = readFileSync(join(repoRoot, 'src-tauri', 'src', 'updater.rs'), 'utf8');
     const isOff = updater.includes('INSTALL_ON_QUIT_VERIFIED: bool = false;');
     expect(rule.includes('is still turned off')).toBe(isOff);
+  });
+});
+
+describe('the limitations that version 0.3 adds', () => {
+  const text = readFileSync(join(repoRoot, 'docs', 'known-limitations.md'), 'utf8');
+  const performance = readFileSync(join(repoRoot, 'docs', 'performance.md'), 'utf8');
+  const entryOf = (id: string): string => {
+    const start = text.indexOf(`### ${id} `);
+    expect(start, id).toBeGreaterThan(-1);
+    const end = text.indexOf('\n### ', start + 1);
+    return text.slice(start, end === -1 ? undefined : end).replace(/\s+/g, ' ');
+  };
+
+  it.each([
+    'L-CG-OBSOLETE',
+    'L-OCR-ANNOTATIONS',
+    'L-OCR-LANG',
+    'L-UPDATE-FIRST',
+    'L-UNSIGNED-WIN',
+    'L-MOSAIC-STRENGTH',
+    'L-WIN-UNINSTALLER',
+  ])('%s names the test or the manual row that backs it', (id) => {
+    const entry = entryOf(id);
+    const rows = [...entry.matchAll(/`((?:M3-[A-Z0-9-]+)|S1 capture half)`/g)].map((m) => m[1]);
+    const tests = [...entry.matchAll(/`((?:tests|crates)\/[^`]+|[a-z_]+_[a-z_]+)`/g)];
+    expect(rows.length + tests.length, id).toBeGreaterThan(0);
+    for (const row of rows) expect(performance, `${id}: ${row}`).toContain(`| ${row} `);
+  });
+
+  it('says what to use for secrets and what a mosaic keeps', () => {
+    const entry = entryOf('L-MOSAIC-STRENGTH');
+    for (const sentence of [
+      'Pixelate and Blur show averaged blocks.',
+      'Large text can stay readable, and short numbers in a known font can be worked out by trying every possibility.',
+      'Solid hides fully. Use it for passwords, numbers and anything secret.',
+    ]) {
+      expect(entry).toContain(sentence);
+    }
+  });
+
+  it('names the language limits of the engines', () => {
+    const entry = entryOf('L-OCR-LANG');
+    for (const phrase of ['Turkish is confirmed on macOS 26 only', 'İstanbul', 'language pack']) {
+      expect(entry).toContain(phrase);
+    }
+  });
+
+  it('extends the Windows entries with the items of 0.3', () => {
+    const runtime = entryOf('L-WIN-RUNTIME');
+    for (const phrase of ['Windows.Media.Ocr', 'The installer', 'The updater', 'link opener']) {
+      expect(runtime).toContain(phrase);
+    }
+    expect(entryOf('L-WIN-UNVERIFIED-LIST')).toContain('M3-');
+  });
+
+  it('names the one copy of a capture that text recognition can leave behind', () => {
+    const entry = entryOf('L-EDIT-ORIGINAL');
+    expect(entry).toContain('held by an engine thread that never returns');
+    expect(entry).toContain('An update archive is not a capture');
+  });
+
+  it('says that continuous integration ran and still verifies nothing on Windows', () => {
+    const readme = readFileSync(join(repoRoot, 'README.md'), 'utf8');
+    for (const doc of [text, performance, readme].map((file) => file.replace(/\s+/g, ' '))) {
+      expect(doc).not.toMatch(/CI (?:workflow )?(?:has )?never run|nothing was pushed/i);
+      expect(doc).not.toMatch(/workflow in `\.github\/workflows\/ci\.yml` has never run/);
+    }
   });
 });

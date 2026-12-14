@@ -1,18 +1,19 @@
 # Known limitations
 
-Things Glintshot 0.2 does not do, or does differently from what you might expect. Each entry names the
+Things Glintshot 0.3 does not do, or does differently from what you might expect. Each entry names the
 version that is planned to deal with it. `pnpm check:docs` fails if an entry is missing.
 
-## What 0.2 does and does not cover
+## What 0.3 does and does not cover
 
 ### L-WIN-RUNTIME — Windows is implemented but unverified
 
-Target: checked by a person with a Windows PC, see the Windows list in `docs/performance.md`
+Target: checked by a person with a Windows PC, see the Windows lists in `docs/performance.md`
 
 The code for Windows is written, and it type-checks for `x86_64-pc-windows-msvc` on the development Mac.
-Nothing of it has ever run on Windows, and the CI workflow that would build and test it on Windows has
-never run either, because nothing was pushed. None of the items below is verified. Do not rely on any of
-them until the Windows list has been run.
+On 2026-12-13 the automated tests of version 0.2 ran on a GitHub-hosted Windows machine, and the app started
+there: the tray was ready after 53 ms and the first page showed after 2.7 s. No person has used Glintshot on
+Windows. The WebDriver smoke script did not reach the app on that run. None of the items below is verified.
+Do not rely on any of them until the Windows lists have been run.
 
 - FR-M2-30, capture of monitors: capture with Windows.Graphics.Capture and a GDI fallback, pixel sizes at
   125, 150 and 175 %, monitors with different scales, a monitor to the left of or above the main one.
@@ -29,19 +30,33 @@ them until the Windows list has been run.
   folder.
 - FR-M2-36, page addresses: frames and shots loaded from `http://glintshot.localhost`.
 - FR-M2-22, drag out of the quick card: see `L-DRAG-OUT-WIN`.
-- FR-M2-37, CI and the WebDriver smoke script: authored, never run.
+- FR-M2-37, CI and the WebDriver smoke script: the tests ran on a GitHub-hosted Windows machine, the smoke
+  script did not reach the app there. A fix for it is in `.github/workflows/ci.yml` and has not run.
+- Text recognition with `Windows.Media.Ocr` (`M3-OCR-WIN`, `M3-MOSAIC-OCR-WIN`): which languages it reads
+  depends on the language packs of the PC, see `L-OCR-LANG`. The same six mosaic sheets that Vision reads
+  as unreadable were never given to this engine.
+- The installer (`M3-INSTALLER-WIN`, `M3-WINGET-WIN`): the per-user installer, the WebView2 bootstrapper,
+  the uninstaller (see `L-WIN-UNINSTALLER`) and the winget files were never built or run on Windows. The
+  release workflow that builds and signs them has not run.
+- The updater on Windows (`M3-UPDATE-WIN`): the passive install of the downloaded installer, the check
+  whether the app can replace itself, and what happens when the installer does not start (`E14.4-3`).
+- The link opener (`M3-LINKS-WIN`, `M3-ABOUT-WIN`): `ShellExecuteW` opens the project pages in the browser,
+  and the About tab under WebView2 was never seen.
+- Blur, the arrow styles and the style control under WebView2 (`M3-BLUR-LOOK-WIN`, `M3-ARROW-WIN`).
 
 The decisions inside each item are covered by tests that run on the Mac with fixtures and mocks. They show
 that the code is right for the cases that were written down. They do not show that Windows behaves as
 the code assumes.
 
-### L-WIN-UNVERIFIED-LIST — The Windows checks are one list
+### L-WIN-UNVERIFIED-LIST — The Windows checks are two lists
 
 Target: checked by a person with a Windows PC
 
-Every Windows behaviour that could not be proven on the Mac is a row in the Windows list in
-`docs/performance.md`, most doubtful rows first. A row stays unverified until someone has run it on a
-Windows 10 21H2 or Windows 11 PC and written the result down. Windows on ARM is not claimed.
+Every Windows behaviour that could not be proven on the Mac is a row in one of the two Windows lists in
+`docs/performance.md`: "All manual checks for a Windows PC" (version 0.2 and earlier, `W-` ids) and "Version
+0.3: manual checks for a Windows PC" (`M3-` ids). The most doubtful rows come first. A row stays unverified
+until someone has run it on a Windows 10 21H2 or Windows 11 PC and written the result down. Windows on ARM
+is not claimed.
 
 ### L-WIN-MODES — No private file modes on Windows
 
@@ -124,6 +139,14 @@ from the editor no longer shows it. Copies that were made before the edit still 
   or the card while the editor is open. Save as writes to the place you choose.
 - The message after a failed save. "Choose folder…" on it saves the capture that failed to save, also when
   you have edited that capture since.
+- Text recognition. Copying the text of a selection keeps no copy of the capture: the engine reads the
+  exported picture, with mosaics applied and never the frame, and no recent capture or stored frame is
+  made for it. The one copy that can outlive the read is the exported picture held by an engine thread
+  that never returns from a piece of the picture. It is freed when that piece ends or when Glintshot
+  quits, and text capture shows "Text recognition is still busy" until then. The test
+  `text_recognition_knows_no_place_that_keeps_a_capture` in `crates/glintshot-core/src/ocr/mod.rs` checks
+  that the recognition code names no store for captures. An update archive is not a capture and holds
+  none.
 
 A mosaic that you draw in the capture overlay, before you finish the capture, is already part of all of
 these.
@@ -218,6 +241,81 @@ folder when it starts and when it quits, and removes each file within a minute a
 anything in it. If the folder is a link (a symbolic link, or a junction on Windows), Glintshot refuses to
 drag instead of following it, and the drag does not start.
 
+### L-CG-OBSOLETE — macOS capture uses an interface that Apple has marked obsolete
+
+Target: after v1, with a ScreenCaptureKit capturer
+
+The macOS capturer is `xcap` 0.9.11, which reads the screen with `CGWindowListCreateImage`. Apple has marked
+that function obsolete and may remove it in a later macOS. The development Mac runs macOS 26.7.3. The manual
+row `S1 capture half` in `docs/performance.md` records the capture on that Mac and is still open.
+
+### L-OCR-ANNOTATIONS — Text recognition also reads what you drew
+
+Target: not scheduled
+
+Copying text reads the picture you see, so it also reads text that you typed with the Text tool in the
+overlay, and it reads text that a mosaic left readable. This is on purpose. The manual row `M3-OCR` in
+`docs/performance.md` covers both.
+
+### L-OCR-LANG — Text recognition picks its languages itself and reads some texts less well
+
+Target: not scheduled
+
+There is no language setting. Which languages are read depends on the system:
+
+- macOS: Vision reads the languages its own list offers for your macOS version, and Turkish is confirmed on
+  macOS 26 only. A capital `İ` or `I` at the start of a word is often misread: `İstanbul` comes out as
+  `Istanbul` and `Isparta` as `isparta`. The check is the manual row `M3-OCR-TURKISH` and the measurement
+  in Spike S16 in `docs/performance.md`.
+- Windows: the languages of your user profile are tried first. A language needs its language pack in
+  Windows settings; without one the toast says that text recognition isn't available. Unverified: row
+  `M3-OCR-WIN`.
+- A selection that is large enough to be read in pieces can lose or double a character where two pieces
+  meet. In 61 of 706 wide Japanese and Chinese lines on 12 generated pages one character was lost or
+  doubled. Right-to-left text is kept in reading order only if the engine returns its words in text
+  order, and lines without words can come out twice. Losing text counts as worse than doubling it, so the
+  merge keeps a line when in doubt. Spike S23 in `docs/performance.md` measures Latin and Turkish pages.
+
+### L-UPDATE-FIRST — 0.2.0 cannot update itself
+
+Target: not scheduled
+
+Version 0.2.0 has no updater. Install 0.3.0 by hand once; from then on updates arrive through the app. The
+release notes say so, and `tests/config/release.test.ts` checks that they do.
+
+### L-UNSIGNED-WIN — The Windows installer is unsigned until a certificate exists
+
+Target: after the owner has a signing service, see `docs/release/OWNER-STEPS.md`, OS-8
+
+Windows shows SmartScreen ("Windows protected your PC") for an installer without a signature: choose
+"More info" and "Run anyway". The release workflow signs the installer only with the secrets of SignPath or
+Azure Trusted Signing, which the owner has not set up. The manual row `M3-INSTALLER-WIN` covers the
+SmartScreen text. Unverified.
+
+### L-MOSAIC-STRENGTH — Pixelate and Blur show averaged blocks, Solid hides fully
+
+Target: not scheduled
+
+Pixelate and Blur show averaged blocks. Large text can stay readable, and short numbers in a known font can
+be worked out by trying every possibility. Solid hides fully. Use it for passwords, numbers and anything
+secret.
+
+What was measured (Spike S17 in `docs/performance.md`): Vision reads no character of 16 px and 24 px text
+under any mode at any intensity from 1 to 10, with cells of 10 to 30 px at scale 1. Larger text is another
+matter: at intensity 1 a whole word is read from 40 px text on, and at the default intensity 6 from 80 px on.
+
+Where several Pixelate mosaics overlap with no Blur or Solid between them, each one takes its averages from
+the original picture (`withoutImages` in `src/annotation/base-layer.ts`). A mosaic with smaller cells drawn
+over one with larger cells therefore shows more than the larger one did. Draw Solid over a secret instead.
+The tests are `tests/unit/annotation/mosaic-sheets.test.ts` and the manual row `M3-MOSAIC`.
+
+### L-WIN-UNINSTALLER — The Windows uninstaller is not signed
+
+Target: checked by a person with a Windows PC
+
+With SignPath the program and the installer are signed and the uninstaller is not. Windows may warn when
+you remove Glintshot. Unverified: row `M3-INSTALLER-WIN`.
+
 ### E14.1-3 — Selection across monitors
 
 Target: after v1
@@ -247,6 +345,9 @@ installed during a capture, and a quit that cancels a capture installs nothing.
 - Quit from the Dock and a log-out end Glintshot without installing. The next start deletes the downloaded
   update and downloads it again. If an editor has unsaved changes, both lead to the quit prompt instead, and
   quitting from there follows the rule for ⌘Q. While an update is being installed, Glintshot refuses both.
+- Glintshot looks for unsaved editor changes before it replaces the app and does not look again. The
+  exchange took 1.1 s in spike S20, and the restart that follows asks nothing. An edit that you start in an
+  editor that was clean within that time is lost.
 - Windows: if the installer does not start, Glintshot ends without a message. The next start offers the
   version again. **PENDING (Windows)**.
 - A crash during an install can leave folders named `tauri_current_app*` and `tauri_updated_app*` in the
