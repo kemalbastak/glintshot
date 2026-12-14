@@ -1,5 +1,8 @@
 #![forbid(unsafe_code)]
 
+#[cfg(test)]
+extern crate self as glintshot_core;
+
 pub mod app_state;
 pub mod capture;
 pub mod clipboard;

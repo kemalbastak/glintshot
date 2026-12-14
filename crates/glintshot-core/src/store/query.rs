@@ -1,0 +1,381 @@
+use std::path::PathBuf;
+
+use rusqlite::types::Type;
+use rusqlite::{Connection, OptionalExtension, Row, named_params, params};
+
+use crate::clipboard::ClipboardKind;
+use crate::geometry::PhysSize;
+use crate::history::{ItemId, decode_files};
+use crate::sensitive::{Finding, SensitiveKind};
+use crate::system::AppIdentity;
+
+use super::model::{Counts, ItemContent, ItemRow, Section};
+
+type Sql<T> = rusqlite::Result<T>;
+
+const ROW_COLUMNS: &str = "items.id, items.kind, items.is_sensitive, items.sensitive_kind, \
+    items.sensitive_tail, items.preview, items.title, items.source_app_name, items.last_used_at, \
+    items.is_pinned, items.truncated, items.downscaled, items.width, items.height, \
+    items.char_count, items.byte_size, items.file_count";
+
+pub(super) struct NewRow<'a> {
+    pub(super) kind: ClipboardKind,
+    pub(super) now: u64,
+    pub(super) source: Option<&'a AppIdentity>,
+    pub(super) hash: &'a str,
+    pub(super) image: Option<ImageColumns>,
+    pub(super) bytes: u64,
+    pub(super) chars: Option<usize>,
+    pub(super) file_count: Option<usize>,
+    pub(super) sensitive: Option<&'a Finding>,
+    pub(super) truncated: bool,
+    pub(super) title: Option<&'a str>,
+    pub(super) preview: Option<&'a str>,
+    pub(super) text: Option<&'a str>,
+    pub(super) html: Option<&'a [u8]>,
+    pub(super) rtf: Option<&'a [u8]>,
+}
+
+pub(super) struct ImageColumns {
+    pub(super) files: ItemFiles,
+    pub(super) size: PhysSize,
+    pub(super) reduced: bool,
+}
+
+pub(super) struct ItemFiles {
+    pub(super) image: Option<String>,
+    pub(super) thumb: Option<String>,
+}
+
+pub(super) struct IndexedText {
+    pub(super) search: Option<String>,
+    pub(super) app: Option<String>,
+}
+
+pub(super) struct StoredImage {
+    pub(super) id: ItemId,
+    pub(super) pinned: bool,
+    pub(super) bytes: u64,
+}
+
+fn to_db(value: u64) -> i64 {
+    i64::try_from(value).unwrap_or(i64::MAX)
+}
+
+fn from_db(row: &Row<'_>, index: usize) -> Sql<u64> {
+    let value: i64 = row.get(index)?;
+    u64::try_from(value).map_err(|_| rusqlite::Error::IntegralValueOutOfRange(index, value))
+}
+
+fn kind_of(row: &Row<'_>, index: usize) -> Sql<ClipboardKind> {
+    let name: String = row.get(index)?;
+    ClipboardKind::from_name(&name)
+        .ok_or_else(|| rusqlite::Error::InvalidColumnType(index, "kind".to_owned(), Type::Text))
+}
+
+fn id_list(ids: &[ItemId]) -> String {
+    let ids: Vec<String> = ids.iter().map(|id| id.0.to_string()).collect();
+    format!("[{}]", ids.join(","))
+}
+
+fn files_of(row: &Row<'_>) -> Sql<ItemFiles> {
+    Ok(ItemFiles {
+        image: row.get(0)?,
+        thumb: row.get(1)?,
+    })
+}
+
+fn section_filter(section: Section) -> &'static str {
+    match section {
+        Section::All => "TRUE",
+        Section::Pinned => "items.is_pinned = 1",
+        Section::Screenshots => "items.kind = 'screenshot'",
+        Section::Links => "items.kind = 'link'",
+        Section::Code => "items.kind = 'code'",
+    }
+}
+
+fn source_and_filter(section: Section, searching: bool) -> String {
+    let filter = section_filter(section);
+    if searching {
+        format!(
+            "items_fts JOIN items ON items.id = items_fts.rowid \
+             WHERE items_fts MATCH :words AND {filter}"
+        )
+    } else {
+        format!("items WHERE {filter}")
+    }
+}
+
+pub(super) fn rows_sql(section: Section, searching: bool) -> String {
+    format!(
+        "SELECT {ROW_COLUMNS} FROM {} AND (items.last_used_at, items.id) < (:used_at, :id) \
+         ORDER BY items.last_used_at DESC, items.id DESC LIMIT :limit",
+        source_and_filter(section, searching)
+    )
+}
+
+pub(super) fn total_sql(section: Section, searching: bool) -> String {
+    format!(
+        "SELECT count(*) FROM {}",
+        source_and_filter(section, searching)
+    )
+}
+
+pub(super) fn rows(
+    db: &Connection,
+    section: Section,
+    words: Option<&str>,
+    after: Option<(u64, ItemId)>,
+    limit: usize,
+) -> Sql<Vec<ItemRow>> {
+    let (used_at, id) = after.map_or((i64::MAX, i64::MAX), |(at, id)| (to_db(at), id.0));
+    let limit = to_db(limit as u64);
+    let mut statement = db.prepare_cached(&rows_sql(section, words.is_some()))?;
+    let found = match words {
+        Some(words) => statement.query(named_params! {
+            ":words": words, ":used_at": used_at, ":id": id, ":limit": limit
+        })?,
+        None => {
+            statement.query(named_params! { ":used_at": used_at, ":id": id, ":limit": limit })?
+        }
+    };
+    found.mapped(item_row).collect()
+}
+
+pub(super) fn total(db: &Connection, section: Section, words: Option<&str>) -> Sql<u64> {
+    let mut statement = db.prepare_cached(&total_sql(section, words.is_some()))?;
+    match words {
+        Some(words) => {
+            statement.query_row(named_params! { ":words": words }, |row| from_db(row, 0))
+        }
+        None => statement.query_row([], |row| from_db(row, 0)),
+    }
+}
+
+fn item_row(row: &Row<'_>) -> Sql<ItemRow> {
+    let kind = kind_of(row, 1)?;
+    let is_sensitive: bool = row.get(2)?;
+    let sensitive_kind: Option<String> = row.get(3)?;
+    let sensitive = is_sensitive.then(|| {
+        sensitive_kind
+            .as_deref()
+            .and_then(SensitiveKind::from_name)
+            .unwrap_or(SensitiveKind::Secret)
+    });
+    Ok(ItemRow {
+        id: ItemId(row.get(0)?),
+        kind,
+        sensitive,
+        tail: row.get(4)?,
+        preview: row.get(5)?,
+        title: row.get(6)?,
+        app: row.get(7)?,
+        used_at: from_db(row, 8)?,
+        pinned: row.get(9)?,
+        truncated: row.get(10)?,
+        reduced: row.get(11)?,
+        width: row.get(12)?,
+        height: row.get(13)?,
+        chars: row.get(14)?,
+        bytes: from_db(row, 15)?,
+        file_count: row.get(16)?,
+        plain: !matches!(kind, ClipboardKind::Image | ClipboardKind::Screenshot),
+    })
+}
+
+pub(super) fn content(db: &Connection, id: ItemId) -> Sql<Option<(ItemContent, Option<String>)>> {
+    db.prepare_cached(
+        "SELECT kind, text, html, rtf, truncated, image_path FROM items WHERE id = ?1",
+    )?
+    .query_row([id.0], |row| {
+        let kind = kind_of(row, 0)?;
+        let text: Option<String> = row.get(1)?;
+        let files = match &text {
+            Some(list) if kind == ClipboardKind::File => decode_files(list),
+            _ => Vec::new(),
+        };
+        let content = ItemContent {
+            kind,
+            text,
+            html: row.get(2)?,
+            rtf: row.get(3)?,
+            png: None,
+            files,
+            truncated: row.get(4)?,
+        };
+        Ok((content, row.get(5)?))
+    })
+    .optional()
+}
+
+pub(super) fn preview(db: &Connection, id: ItemId) -> Sql<Option<String>> {
+    let preview = db
+        .prepare_cached("SELECT preview FROM items WHERE id = ?1")?
+        .query_row([id.0], |row| row.get(0))
+        .optional()?;
+    Ok(preview.flatten())
+}
+
+pub(super) fn file_paths(db: &Connection, ids: &[ItemId]) -> Sql<Vec<(ItemId, Vec<PathBuf>)>> {
+    db.prepare_cached(
+        "SELECT id, text FROM items
+         WHERE kind = 'file' AND text IS NOT NULL AND id IN (SELECT value FROM json_each(?1))",
+    )?
+    .query_map([id_list(ids)], |row| {
+        let list: String = row.get(1)?;
+        Ok((ItemId(row.get(0)?), decode_files(&list)))
+    })?
+    .collect()
+}
+
+pub(super) fn files(db: &Connection, id: ItemId) -> Sql<Option<ItemFiles>> {
+    db.prepare_cached("SELECT image_path, thumb_path FROM items WHERE id = ?1")?
+        .query_row([id.0], files_of)
+        .optional()
+}
+
+pub(super) fn counts(db: &Connection) -> Sql<Counts> {
+    db.prepare_cached(
+        "SELECT (SELECT count(*) FROM items), (SELECT count(*) FROM items WHERE is_pinned = 1)",
+    )?
+    .query_row([], |row| {
+        Ok(Counts {
+            total: from_db(row, 0)?,
+            pinned: from_db(row, 1)?,
+            old_copy: false,
+        })
+    })
+}
+
+pub(super) fn known_and_pinned_bytes(db: &Connection, hash: &str) -> Sql<(bool, u64)> {
+    db.prepare_cached(
+        "SELECT EXISTS (SELECT 1 FROM items WHERE content_hash = ?1),
+            (SELECT coalesce(sum(byte_size), 0) FROM items
+             WHERE is_pinned = 1 AND image_path IS NOT NULL)",
+    )?
+    .query_row([hash], |row| Ok((row.get(0)?, from_db(row, 1)?)))
+}
+
+pub(super) fn bump(tx: &Connection, hash: &str, now: u64) -> Sql<Option<ItemId>> {
+    tx.prepare_cached("UPDATE items SET last_used_at = ?2 WHERE content_hash = ?1 RETURNING id")?
+        .query_row(params![hash, to_db(now)], |row| row.get(0).map(ItemId))
+        .optional()
+}
+
+pub(super) fn touch(tx: &Connection, id: ItemId, now: u64) -> Sql<bool> {
+    let changed = tx
+        .prepare_cached("UPDATE items SET last_used_at = ?2 WHERE id = ?1")?
+        .execute(params![id.0, to_db(now)])?;
+    Ok(changed > 0)
+}
+
+pub(super) fn set_pinned(tx: &Connection, id: ItemId, on: bool) -> Sql<bool> {
+    let changed = tx
+        .prepare_cached("UPDATE items SET is_pinned = ?2 WHERE id = ?1")?
+        .execute(params![id.0, on])?;
+    Ok(changed > 0)
+}
+
+pub(super) fn images_oldest_first(tx: &Connection) -> Sql<Vec<StoredImage>> {
+    tx.prepare_cached(
+        "SELECT id, is_pinned, byte_size FROM items WHERE image_path IS NOT NULL
+         ORDER BY is_pinned, last_used_at",
+    )?
+    .query_map([], |row| {
+        Ok(StoredImage {
+            id: ItemId(row.get(0)?),
+            pinned: row.get(1)?,
+            bytes: from_db(row, 2)?,
+        })
+    })?
+    .collect()
+}
+
+pub(super) fn insert(tx: &Connection, row: &NewRow<'_>) -> Sql<ItemId> {
+    let image = row.image.as_ref();
+    tx.prepare_cached(
+        "INSERT INTO items (kind, created_at, last_used_at, source_app_id, source_app_name,
+            content_hash, image_path, thumb_path, width, height, byte_size, char_count, file_count,
+            downscaled, is_sensitive, sensitive_kind, sensitive_tail, truncated, title, preview,
+            text, html, rtf)
+         VALUES (:kind, :now, :now, :app_id, :app_name, :hash, :image, :thumb, :width, :height,
+            :bytes, :chars, :file_count, :reduced, :is_sensitive, :sensitive_kind, :tail,
+            :truncated, :title, :preview, :text, :html, :rtf)",
+    )?
+    .execute(named_params! {
+        ":kind": row.kind.as_str(),
+        ":now": to_db(row.now),
+        ":app_id": row.source.and_then(|app| app.app_id.as_deref()),
+        ":app_name": row.source.map(|app| app.name.as_str()),
+        ":hash": row.hash,
+        ":image": image.and_then(|image| image.files.image.as_deref()),
+        ":thumb": image.and_then(|image| image.files.thumb.as_deref()),
+        ":width": image.map(|image| image.size.width),
+        ":height": image.map(|image| image.size.height),
+        ":bytes": to_db(row.bytes),
+        ":chars": row.chars.map(|count| to_db(count as u64)),
+        ":file_count": row.file_count.map(|count| to_db(count as u64)),
+        ":reduced": image.is_some_and(|image| image.reduced),
+        ":is_sensitive": row.sensitive.is_some(),
+        ":sensitive_kind": row.sensitive.map(|finding| finding.kind.as_str()),
+        ":tail": row.sensitive.map(|finding| finding.tail.as_str()),
+        ":truncated": row.truncated,
+        ":title": row.title,
+        ":preview": row.preview,
+        ":text": row.text,
+        ":html": row.html,
+        ":rtf": row.rtf,
+    })?;
+    Ok(ItemId(tx.last_insert_rowid()))
+}
+
+pub(super) fn index(tx: &Connection, id: ItemId, words: &IndexedText) -> Sql<()> {
+    tx.prepare_cached(
+        "INSERT INTO items_fts (rowid, search_text, source_app_name) VALUES (?1, ?2, ?3)",
+    )?
+    .execute(params![id.0, words.search, words.app])?;
+    Ok(())
+}
+
+pub(super) fn delete(tx: &Connection, id: ItemId) -> Sql<Option<ItemFiles>> {
+    tx.prepare_cached("DELETE FROM items WHERE id = ?1 RETURNING image_path, thumb_path")?
+        .query_row([id.0], files_of)
+        .optional()
+}
+
+pub(super) fn evict(
+    tx: &Connection,
+    planned: &[ItemId],
+    newest: ItemId,
+    max_items: u32,
+) -> Sql<Vec<ItemFiles>> {
+    tx.prepare_cached(
+        "DELETE FROM items
+         WHERE id IN (SELECT value FROM json_each(?1))
+            OR id IN (
+                SELECT id FROM items
+                WHERE is_pinned = 0 AND id <> ?2 AND id NOT IN (SELECT value FROM json_each(?1))
+                ORDER BY last_used_at, id
+                LIMIT max(0, (SELECT count(*) FROM items) - json_array_length(?1) - ?3))
+         RETURNING image_path, thumb_path",
+    )?
+    .query_map(params![id_list(planned), newest.0, max_items], files_of)?
+    .collect()
+}
+
+pub(super) fn delete_unused_before(
+    tx: &Connection,
+    cutoff: u64,
+    max_rows: usize,
+) -> Sql<Vec<ItemFiles>> {
+    tx.prepare_cached(
+        "DELETE FROM items
+         WHERE id IN (
+            SELECT id FROM items WHERE is_pinned = 0 AND last_used_at < ?1
+            ORDER BY last_used_at, id LIMIT ?2)
+         RETURNING image_path, thumb_path",
+    )?
+    .query_map(params![to_db(cutoff), to_db(max_rows as u64)], files_of)?
+    .collect()
+}

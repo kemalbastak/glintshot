@@ -1,0 +1,245 @@
+#![cfg(unix)]
+
+#[allow(dead_code)]
+#[path = "../../tests/common/test_fs.rs"]
+mod test_fs;
+
+use rusqlite::trace::{TraceEvent, TraceEventCodes};
+
+use super::*;
+use crate::clock::{EPOCH, MockClock};
+use crate::history::{ClipText, Snapshot, classify};
+use test_fs::TestFs;
+
+const NOW: u64 = 1_800_000_000_000;
+
+struct Bed {
+    _root: tempfile::TempDir,
+    store: HistoryStore,
+}
+
+fn bed() -> Bed {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("history");
+    let paths = HistoryPaths {
+        db: dir.join("history.db"),
+        images: dir.join("images"),
+        thumbs: dir.join("thumbs"),
+        dir,
+    };
+    let clock = Arc::new(MockClock::new(0, NOW, EPOCH));
+    Bed {
+        store: HistoryStore::new(paths, Arc::new(TestFs::default()), clock),
+        _root: root,
+    }
+}
+
+fn item(snapshot: Snapshot) -> NewItem {
+    NewItem {
+        item: classify(snapshot, None).unwrap(),
+        source: None,
+        sensitive: None,
+    }
+}
+
+fn text(text: &str) -> NewItem {
+    item(Snapshot {
+        text: Some(ClipText {
+            text: text.to_owned(),
+            full_len: text.len(),
+        }),
+        ..Snapshot::default()
+    })
+}
+
+fn picture(shade: u8) -> NewItem {
+    item(Snapshot {
+        image: Some(ClipImage {
+            rgba: [shade, 1, 2, 255].repeat(64),
+            width: 8,
+            height: 8,
+            png: None,
+        }),
+        ..Snapshot::default()
+    })
+}
+
+fn inserted(recorded: Result<Recorded, HistoryError>) -> ItemId {
+    match recorded {
+        Ok(Recorded::Inserted(id)) => id,
+        other => panic!("not inserted: {other:?}"),
+    }
+}
+
+impl Bed {
+    fn add_rows(&self, count: u32, used_at: u64, image_bytes: Option<u64>) {
+        let opened = self.store.opened().unwrap();
+        let mut writer = lock(&opened.writer);
+        let tx = writer.transaction().unwrap();
+        for n in 0..count {
+            let name = image_bytes.map(|_| format!("{used_at}-{n}.png"));
+            for dir in [&self.store.paths.images, &self.store.paths.thumbs] {
+                if let Some(name) = &name {
+                    std::fs::write(dir.join(name), b"x").unwrap();
+                }
+            }
+            tx.execute(
+                "INSERT INTO items (kind, created_at, last_used_at, content_hash, image_path,
+                    thumb_path, byte_size)
+                 VALUES (iif(?3 IS NULL, 'text', 'image'), ?1, ?1, ?1 || '-' || ?2, ?3, ?3, ?4)",
+                rusqlite::params![used_at as i64, n, name, image_bytes.unwrap_or(1) as i64],
+            )
+            .unwrap();
+        }
+        tx.commit().unwrap();
+    }
+
+    fn traced<T>(&self, run: impl FnOnce() -> T) -> (T, Vec<String>) {
+        let opened = self.store.opened().unwrap();
+        let log = Arc::new(Mutex::new(Vec::new()));
+        for connection in [&opened.writer, &opened.reader] {
+            let log = Arc::clone(&log);
+            lock(connection)
+                .trace_v2(
+                    TraceEventCodes::SQLITE_TRACE_STMT,
+                    Some(move |event: TraceEvent<'_>| {
+                        if let TraceEvent::Stmt(_, sql) = event {
+                            lock(&log).push(sql.to_owned());
+                        }
+                    }),
+                )
+                .unwrap();
+        }
+        let result = run();
+        let statements = std::mem::take(&mut *lock(&log));
+        (result, statements)
+    }
+
+    fn statements<T>(&self, run: impl FnOnce() -> T) -> (T, usize, usize) {
+        let (result, all) = self.traced(run);
+        let commits = all.iter().filter(|sql| *sql == "COMMIT").count();
+        let own = all.iter().filter(|sql| {
+            !sql.starts_with("--")
+                && !sql.contains("'items_fts_")
+                && !sql.starts_with("BEGIN")
+                && *sql != "COMMIT"
+        });
+        (result, own.count(), commits)
+    }
+}
+
+#[test]
+fn statement_budgets() {
+    let bed = bed();
+    bed.add_rows(1, 1, Some(IMAGE_BUDGET_BYTES));
+    let query = |text: &str| ItemQuery {
+        section: Section::All,
+        text: text.to_owned(),
+        after: None,
+        limit: 100,
+    };
+
+    let (recorded, statements, commits) = bed.statements(|| bed.store.record(text("a note")));
+    assert_eq!((statements, commits), (4, 1), "record text");
+    let id = inserted(recorded);
+    let (recorded, statements, commits) = bed.statements(|| bed.store.record(picture(1)));
+    inserted(recorded);
+    assert_eq!((statements, commits), (6, 1), "record image");
+    assert_eq!(bed.store.counts().unwrap().total, 2);
+
+    for typed in ["", "note"] {
+        let (page, statements, _) = bed.statements(|| bed.store.page(&query(typed)));
+        assert!(page.unwrap().total > 0);
+        assert_eq!(statements, 2, "page {typed:?}");
+    }
+    let (pinned, statements, commits) = bed.statements(|| bed.store.set_pinned(id, true));
+    assert_eq!((pinned, statements, commits), (Ok(()), 1, 1), "pin");
+    let (deleted, statements, commits) = bed.statements(|| bed.store.delete(id));
+    assert_eq!((deleted, statements, commits), (Ok(()), 1, 1), "delete");
+}
+
+#[test]
+fn clean_takes_the_lock_once_per_200_rows() {
+    let bed = bed();
+    bed.add_rows(450, 1, Some(10));
+    let (removed, _, commits) = bed.statements(|| bed.store.clean(Some(30)));
+    assert_eq!((removed, commits), (Ok(450), 3));
+}
+
+#[test]
+fn pages_read_their_index_in_order() {
+    let bed = bed();
+    bed.store.counts().unwrap();
+    let opened = bed.store.opened().unwrap();
+    let reader = lock(&opened.reader);
+    for (section, index) in [
+        (Section::All, "idx_items_last_used"),
+        (Section::Pinned, "idx_items_pinned"),
+        (Section::Screenshots, "idx_items_kind"),
+        (Section::Links, "idx_items_kind"),
+        (Section::Code, "idx_items_kind"),
+    ] {
+        let plan: Vec<String> = reader
+            .prepare(&format!(
+                "EXPLAIN QUERY PLAN {}",
+                query::rows_sql(section, false)
+            ))
+            .unwrap()
+            .query_map(
+                rusqlite::named_params! { ":used_at": 1, ":id": 1, ":limit": 1 },
+                |row| row.get(3),
+            )
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(plan.len(), 1, "{section:?} {plan:?}");
+        assert!(plan[0].contains(index), "{section:?} {plan:?}");
+    }
+}
+
+#[test]
+fn connections_are_set_up() {
+    let bed = bed();
+    let opened = bed.store.opened().unwrap();
+    let value = |connection: &Mutex<Connection>, name: &str| -> i64 {
+        lock(connection)
+            .pragma_query_value(None, name, |row| row.get(0))
+            .unwrap()
+    };
+    for (name, expected) in [
+        ("synchronous", 1),
+        ("foreign_keys", 1),
+        ("secure_delete", 1),
+        ("busy_timeout", 2_000),
+        ("cache_size", -2_000),
+    ] {
+        assert_eq!(value(&opened.writer, name), expected, "{name}");
+    }
+    assert_eq!(value(&opened.reader, "busy_timeout"), 2_000);
+    assert_eq!(value(&opened.reader, "cache_size"), -2_000);
+    assert!(lock(&opened.reader).is_readonly("main").unwrap());
+}
+
+#[test]
+fn a_full_database_is_full_for_text_and_low_disk_for_images() {
+    let bed = bed();
+    let kept = inserted(bed.store.record(text("kept")));
+    {
+        let opened = bed.store.opened().unwrap();
+        let writer = lock(&opened.writer);
+        writer.execute_batch("PRAGMA max_page_count = 1;").unwrap();
+    }
+    let long = "word ".repeat(20_000);
+    assert_eq!(bed.store.record(text(&long)), Err(HistoryError::Full));
+    let mut image = picture(1);
+    image.item.title = Some(long);
+    assert_eq!(
+        bed.store.record(image),
+        Ok(Recorded::ImageSkipped(ImageSkip::LowDisk))
+    );
+    for dir in [&bed.store.paths.images, &bed.store.paths.thumbs] {
+        assert_eq!(std::fs::read_dir(dir).unwrap().count(), 0);
+    }
+    assert_eq!(bed.store.counts().unwrap().total, 1);
+    assert!(bed.store.content(kept).is_ok());
+}

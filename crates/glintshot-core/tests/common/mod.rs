@@ -1,5 +1,8 @@
 #![allow(dead_code)]
 
+#[cfg(unix)]
+pub mod test_fs;
+
 use std::collections::BTreeMap;
 use std::fmt::Debug;
 use std::io::{self, Write};
