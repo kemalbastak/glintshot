@@ -714,6 +714,24 @@ mod tests {
     }
 
     #[test]
+    fn a_renewed_window_has_its_policy_so_the_next_open_does_not_apply_it_again() {
+        for (is_second, renewed) in [(false, "shelf-2"), (true, "shelf")] {
+            let bed = Bed::new();
+            bed.shelf.is_second.store(is_second, Ordering::SeqCst);
+            *bed.surface.failing.lock().unwrap() = Some("policy");
+            bed.shelf.show(&open(3), &screen()).unwrap_err();
+            *bed.surface.failing.lock().unwrap() = None;
+
+            bed.shelf.renew(bed.shelf.ticket().unwrap());
+            assert_eq!(bed.shelf.label(), renewed);
+            bed.surface.take();
+
+            bed.shelf.show(&open(4), &screen()).unwrap();
+            assert_eq!(bed.surface.take()[0], "alpha 0", "{renewed}");
+        }
+    }
+
+    #[test]
     fn a_shelf_opened_during_its_renewal_keeps_the_window_it_has() {
         let bed = Bed::with_window();
         bed.shelf.show(&open(3), &screen()).unwrap();

@@ -1428,6 +1428,12 @@ with background throttling off, and the page waits for its two animation frames 
 shelf hidden the new build uses 128.4 MB in total, Rust core 32 MB, one minute after the start, and all its
 processes together 0.07 % CPU over the next 2 minutes.
 
+Opens that the 50 ms limit ended are counted apart. In the three runs of 50 opens, 33 of 150 opens (13, 11 and 9)
+took 50 ms or more from the page's ready to its report that it had painted, so the page reported it without
+having drawn two frames. Their `shelf_open` was 54 to 75 ms, p95 71 ms. The other 117 opens: 36 to 70 ms, p95
+59 ms. All 150 are within the 120 ms target, but the limit ended about one open in five, so the p95 above includes
+them; they are not opens that drew a frame first.
+
 The build measured is the one with the changes, with its own identifier and data folder. The method is that of
 Spike S24: 5,000 stored items, the clipboard, the hotkey and the paste replaced. The display was on and unlocked
 before and after each run.
