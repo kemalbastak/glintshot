@@ -4,6 +4,7 @@ const CARD_DIGITS: RangeInclusive<usize> = 13..=19;
 const PRINTED_CARD_GROUPS: [&[usize]; 4] =
     [&[4, 4, 4, 4, 3], &[4, 4, 4, 4], &[4, 6, 5], &[4, 6, 4]];
 const PHONE_PREFIX: &[u8] = b"00";
+const PHONE_MAX_DIGITS: usize = 15;
 
 const IBAN_LENGTHS: [([u8; 2], usize); 89] = [
     (*b"AD", 24),
@@ -165,18 +166,26 @@ fn card_in(bytes: &[u8], groups: &[Range<usize>]) -> Option<Range<usize>> {
             .find_map(|window| card_number(bytes, window))
     });
     printed.or_else(|| {
-        let digits: usize = groups.iter().map(Range::len).sum();
-        CARD_DIGITS
-            .contains(&digits)
+        (CARD_DIGITS.contains(&digit_count(groups)) && !follows_plus(bytes, groups))
             .then(|| card_number(bytes, groups))?
     })
 }
 
 fn card_number(bytes: &[u8], groups: &[Range<usize>]) -> Option<Range<usize>> {
     let span = groups.first()?.start..groups.last()?.end;
-    let is_phone =
-        bytes[span.clone()].starts_with(PHONE_PREFIX) || bytes[..span.start].ends_with(b"+");
+    let is_phone = bytes[span.clone()].starts_with(PHONE_PREFIX)
+        || (follows_plus(bytes, groups) && digit_count(groups) <= PHONE_MAX_DIGITS);
     (!is_phone && has_luhn_digit(&bytes[span.clone()])).then_some(span)
+}
+
+fn digit_count(groups: &[Range<usize>]) -> usize {
+    groups.iter().map(Range::len).sum()
+}
+
+fn follows_plus(bytes: &[u8], groups: &[Range<usize>]) -> bool {
+    groups
+        .first()
+        .is_some_and(|group| bytes[..group.start].ends_with(b"+"))
 }
 
 fn has_luhn_digit(number: &[u8]) -> bool {
