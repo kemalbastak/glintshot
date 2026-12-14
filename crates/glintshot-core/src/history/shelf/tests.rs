@@ -471,6 +471,7 @@ fn each_reason_to_close_decides_about_the_focus_and_the_animation() {
         (ShelfClose::Blur, 0, true),
         (ShelfClose::Capture, 0, false),
         (ShelfClose::Paste, 0, false),
+        (ShelfClose::Settings, 0, false),
     ] {
         let bed = Bed::open();
         let calls = bed.calls_of(|shelf| shelf.close(why));
