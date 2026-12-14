@@ -17,7 +17,7 @@ impl WorkspaceAppInfo {
     }
 }
 
-fn identity(app: &NSRunningApplication) -> Option<AppIdentity> {
+pub(crate) fn identity(app: &NSRunningApplication) -> Option<AppIdentity> {
     let pid = app.processIdentifier();
     (pid > 0).then(|| AppIdentity {
         pid,

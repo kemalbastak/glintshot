@@ -18,7 +18,7 @@ use glintshot_app::updater_transport::{
 use glintshot_app::{TestDeps, build_app};
 use glintshot_core::capture::controller::{CaptureMode, ControllerEvent};
 use glintshot_core::capture::mock::{MockCapturer, layout_of, monitor};
-use glintshot_core::clipboard::mock::MockClipboard;
+use glintshot_core::clipboard::mock::{MockClipboard, MockClipboardEvents};
 use glintshot_core::clock::{LocalDateTime, MockClock};
 use glintshot_core::drag_out::mock::MockDragSource;
 use glintshot_core::fs_port::{FileStamp, FsError, FsPort};
@@ -262,6 +262,7 @@ impl Rig {
             services: PlatformServices {
                 capturer: Arc::new(MockCapturer::new(layout)),
                 clipboard: Arc::new(MockClipboard::default()),
+                clipboard_events: Arc::new(MockClipboardEvents::new(Some(1_000))),
                 permissions: Arc::new(MockPermissions::new(PermissionState::Granted)),
                 app_info: Arc::new(MockAppInfo::new(1)),
                 system_events: system_events.clone(),

@@ -6,8 +6,12 @@ mod windows;
 
 #[cfg(target_os = "macos")]
 pub use macos::WorkspaceAppInfo;
+#[cfg(target_os = "macos")]
+pub(crate) use macos::identity;
 #[cfg(target_os = "windows")]
 pub use windows::ForegroundAppInfo;
+#[cfg(target_os = "windows")]
+pub(crate) use windows::window_app;
 
 pub(crate) fn own_pid() -> i32 {
     i32::try_from(std::process::id()).unwrap_or(i32::MAX)

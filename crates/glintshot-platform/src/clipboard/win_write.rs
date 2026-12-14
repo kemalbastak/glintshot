@@ -1,34 +1,59 @@
 use std::borrow::Cow;
 
-use glintshot_core::clipboard::{ChangeToken, ClipboardError, ClipboardWrite};
+use glintshot_core::clipboard::{ChangeToken, ClipboardError, ClipboardWrite, PrivacyMarkers};
 use glintshot_core::errors::PlatformError;
 use glintshot_core::image_ops::decode_png;
 use glintshot_core::retry::retry_busy;
 
 use super::dib::dib_v5;
-use super::{EntryType, writable_entries};
+use super::{EntryType, writable_entries, written_files};
 
 pub(crate) const DIB_V5_FORMAT: u32 = 17;
+pub(crate) const FILE_DROP_FORMAT: u32 = 15;
 pub(crate) const UNICODE_TEXT_FORMAT: u32 = 13;
 pub(crate) const OPEN_RETRY_MS: [u64; 4] = [10, 20, 40, 80];
+pub(crate) const PNG_NAME: &str = "PNG";
+pub(crate) const HTML_NAME: &str = "HTML Format";
+pub(crate) const RTF_NAME: &str = "Rich Text Format";
+pub(crate) const EXCLUSION_NAMES: [&str; 3] = [
+    "ExcludeClipboardContentFromMonitorProcessing",
+    "CanIncludeInClipboardHistory",
+    "Clipboard Viewer Ignore",
+];
+pub(crate) const FILE_DROP_HEADER_BYTES: usize = 20;
+pub(crate) const FILE_DROP_WIDE_AT: usize = 16;
 
-pub(crate) trait ClipboardApi {
+const EXCLUDED: [u8; 4] = 0_u32.to_le_bytes();
+const HTML_BEFORE: &str = "<html><body>\r\n<!--StartFragment-->";
+const HTML_AFTER: &str = "<!--EndFragment-->\r\n</body></html>";
+
+pub(crate) struct RegisteredFormats {
+    pub(crate) png: u32,
+    pub(crate) html: u32,
+    pub(crate) rtf: u32,
+    pub(crate) exclusions: [u32; 3],
+}
+
+pub(crate) trait ClipboardGate {
+    fn open(&self) -> Result<(), ClipboardError>;
+    fn close(&self);
+}
+
+pub(crate) trait ClipboardApi: ClipboardGate {
     type Block: Copy;
 
     fn allocate(&self, bytes: &[u8]) -> Result<Self::Block, PlatformError>;
     fn free(&self, block: Self::Block);
-    fn open(&self) -> Result<(), ClipboardError>;
     fn empty(&self) -> Result<(), PlatformError>;
     fn set(&self, format: u32, block: Self::Block) -> Result<(), PlatformError>;
     fn change_count(&self) -> u32;
-    fn close(&self);
 }
 
 pub(crate) type Item<'a> = (u32, Cow<'a, [u8]>);
 
 pub(crate) fn clipboard_items<'a>(
     data: &ClipboardWrite<'a>,
-    png_format: u32,
+    formats: &RegisteredFormats,
 ) -> Result<Vec<Item<'a>>, ClipboardError> {
     let entries = writable_entries(data)?;
     let of_kind = |wanted| {
@@ -42,14 +67,25 @@ pub(crate) fn clipboard_items<'a>(
     }
     if let Some(png) = of_kind(EntryType::Png) {
         let (rgba, width, height) = decode_png(png).map_err(|_| ClipboardError::WriteRejected)?;
-        items.push((png_format, Cow::Borrowed(png)));
+        items.push((formats.png, Cow::Borrowed(png)));
         items.push((DIB_V5_FORMAT, Cow::Owned(dib_v5(&rgba, width, height)?)));
     }
+    if let Some(html) = of_kind(EntryType::Html) {
+        items.push((formats.html, Cow::Owned(html_format(html)?)));
+    }
+    if let Some(rtf) = of_kind(EntryType::Rtf) {
+        items.push((formats.rtf, Cow::Owned(zero_ended(rtf))));
+    }
+    if let Some(files) = of_kind(EntryType::Files).and_then(written_files) {
+        let paths: Vec<&str> = files.iter().filter_map(|file| file.to_str()).collect();
+        items.push((FILE_DROP_FORMAT, Cow::Owned(file_drop(&paths))));
+    }
     if items.is_empty() {
-        return Err(ClipboardError::NotImplemented {
-            operation: "clipboard_write_format",
-            milestone: "v0.4",
-        });
+        return Err(ClipboardError::WriteRejected);
+    }
+    if data.markers != PrivacyMarkers::default() {
+        let excluded = |format| (format, Cow::Owned(EXCLUDED.to_vec()));
+        items.extend(formats.exclusions.map(excluded));
     }
     Ok(items)
 }
@@ -62,6 +98,41 @@ fn unicode_text(text: &[u8]) -> Result<Vec<u8>, ClipboardError> {
         .chain([0])
         .flat_map(u16::to_le_bytes)
         .collect())
+}
+
+fn html_format(html: &[u8]) -> Result<Vec<u8>, ClipboardError> {
+    let html = std::str::from_utf8(html).map_err(|_| ClipboardError::WriteRejected)?;
+    let start = html_header([0; 4]).len();
+    let fragment = start + HTML_BEFORE.len();
+    let fragment_end = fragment + html.len();
+    let end = fragment_end + HTML_AFTER.len();
+    let header = html_header([start, end, fragment, fragment_end]);
+    Ok([&header, HTML_BEFORE, html, HTML_AFTER, "\0"]
+        .concat()
+        .into_bytes())
+}
+
+fn html_header([start, end, fragment, fragment_end]: [usize; 4]) -> String {
+    format!(
+        "Version:0.9\r\nStartHTML:{start:010}\r\nEndHTML:{end:010}\r\n\
+         StartFragment:{fragment:010}\r\nEndFragment:{fragment_end:010}\r\n"
+    )
+}
+
+fn zero_ended(text: &[u8]) -> Vec<u8> {
+    let text = text.strip_suffix(&[0]).unwrap_or(text);
+    [text, &[0]].concat()
+}
+
+pub(crate) fn file_drop(paths: &[&str]) -> Vec<u8> {
+    let mut drop = vec![0; FILE_DROP_HEADER_BYTES];
+    drop[0] = FILE_DROP_HEADER_BYTES as u8;
+    drop[FILE_DROP_WIDE_AT] = 1;
+    for path in paths {
+        drop.extend(path.encode_utf16().chain([0]).flat_map(u16::to_le_bytes));
+    }
+    drop.extend([0; 2]);
+    drop
 }
 
 pub(crate) fn change_token(count: u32) -> Result<ChangeToken, ClipboardError> {
@@ -100,12 +171,20 @@ impl<A: ClipboardApi> Drop for OwnedBlock<'_, A> {
     }
 }
 
-struct OpenedClipboard<'a, A: ClipboardApi>(&'a A);
+pub(crate) struct OpenedClipboard<'a, A: ClipboardGate>(&'a A);
 
-impl<A: ClipboardApi> Drop for OpenedClipboard<'_, A> {
+impl<A: ClipboardGate> Drop for OpenedClipboard<'_, A> {
     fn drop(&mut self) {
         self.0.close();
     }
+}
+
+pub(crate) fn open_clipboard<'a, A: ClipboardGate>(
+    api: &'a A,
+    sleep: &dyn Fn(u64),
+) -> Result<OpenedClipboard<'a, A>, ClipboardError> {
+    retry_busy(sleep, &OPEN_RETRY_MS, || api.open())?;
+    Ok(OpenedClipboard(api))
 }
 
 pub(crate) fn write_items<A: ClipboardApi>(
@@ -117,8 +196,7 @@ pub(crate) fn write_items<A: ClipboardApi>(
         .into_iter()
         .map(|item| OwnedBlock::new(api, item))
         .collect::<Result<Vec<_>, _>>()?;
-    retry_busy(sleep, &OPEN_RETRY_MS, || api.open())?;
-    let _opened = OpenedClipboard(api);
+    let _opened = open_clipboard(api, sleep)?;
     api.empty()?;
     for block in &mut blocks {
         block.hand_over()?;
@@ -131,13 +209,20 @@ mod tests {
     use std::cell::{Cell, RefCell};
     use std::panic::{AssertUnwindSafe, catch_unwind};
 
-    use glintshot_core::clipboard::{ClipboardFormat, PrivacyMarkers};
+    use glintshot_core::clipboard::ClipboardFormat;
+    use glintshot_core::history::{FilterInput, Skip, Sources, filter};
     use glintshot_core::image_ops::{PngSpeed, encode_png};
 
     use super::super::dib::dib_v5;
     use super::*;
 
     const PNG_FORMAT: u32 = 49_999;
+    const FORMATS: RegisteredFormats = RegisteredFormats {
+        png: PNG_FORMAT,
+        html: 50_001,
+        rtf: 50_002,
+        exclusions: [50_003, 50_004, 50_005],
+    };
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     enum Call {
@@ -175,6 +260,21 @@ mod tests {
         }
     }
 
+    impl ClipboardGate for FakeClipboard {
+        fn open(&self) -> Result<(), ClipboardError> {
+            if self.busy_opens.get() > 0 {
+                self.busy_opens.set(self.busy_opens.get() - 1);
+                return Err(ClipboardError::Busy);
+            }
+            self.record(Open);
+            Ok(())
+        }
+
+        fn close(&self) {
+            self.record(Close);
+        }
+    }
+
     impl ClipboardApi for FakeClipboard {
         type Block = usize;
 
@@ -191,15 +291,6 @@ mod tests {
 
         fn free(&self, block: usize) {
             self.record(Free(block));
-        }
-
-        fn open(&self) -> Result<(), ClipboardError> {
-            if self.busy_opens.get() > 0 {
-                self.busy_opens.set(self.busy_opens.get() - 1);
-                return Err(ClipboardError::Busy);
-            }
-            self.record(Open);
-            Ok(())
         }
 
         fn empty(&self) -> Result<(), PlatformError> {
@@ -222,10 +313,6 @@ mod tests {
         fn change_count(&self) -> u32 {
             let open = !self.calls.borrow().contains(&Close);
             if open { 77 } else { 78 }
-        }
-
-        fn close(&self) {
-            self.record(Close);
         }
     }
 
@@ -365,7 +452,7 @@ mod tests {
             (ClipboardFormat::Tiff, &[9, 9]),
             (ClipboardFormat::Png, &png),
         ]);
-        let items = clipboard_items(&data, PNG_FORMAT).unwrap();
+        let items = clipboard_items(&data, &FORMATS).unwrap();
         let dib = dib_v5(&rgba, 2, 1).unwrap();
         assert_eq!(
             items,
@@ -381,16 +468,13 @@ mod tests {
         let not_an_image: &[u8] = b"not an image";
         let broken = entries(vec![(ClipboardFormat::Png, not_an_image)]);
         assert_eq!(
-            clipboard_items(&broken, PNG_FORMAT),
+            clipboard_items(&broken, &FORMATS),
             Err(ClipboardError::WriteRejected)
         );
         let only_tiff = entries(vec![(ClipboardFormat::Tiff, not_an_image)]);
         assert_eq!(
-            clipboard_items(&only_tiff, PNG_FORMAT),
-            Err(ClipboardError::NotImplemented {
-                operation: "clipboard_write_format",
-                milestone: "v0.4"
-            })
+            clipboard_items(&only_tiff, &FORMATS),
+            Err(ClipboardError::WriteRejected)
         );
     }
 
@@ -400,8 +484,120 @@ mod tests {
         let units: [u16; 9] = [0x131, 13, 10, 0xd83d, 0xde00, 13, 10, 98, 0];
         let bytes: Vec<u8> = units.iter().flat_map(|unit| unit.to_le_bytes()).collect();
         assert_eq!(
-            clipboard_items(&data, PNG_FORMAT),
+            clipboard_items(&data, &FORMATS),
             Ok(vec![(UNICODE_TEXT_FORMAT, Cow::Owned(bytes))])
         );
+    }
+
+    #[test]
+    fn html_is_offered_with_byte_offsets_to_its_fragment() {
+        let data = entries(vec![(ClipboardFormat::Html, "<b>ış</b>".as_bytes())]);
+        let expected = "Version:0.9\r\n\
+            StartHTML:0000000105\r\n\
+            EndHTML:0000000184\r\n\
+            StartFragment:0000000139\r\n\
+            EndFragment:0000000150\r\n\
+            <html><body>\r\n<!--StartFragment--><b>ış</b><!--EndFragment-->\r\n</body></html>\0";
+        let items = clipboard_items(&data, &FORMATS).unwrap();
+        let [(format, bytes)] = &items[..] else {
+            panic!("one item: {items:?}");
+        };
+        assert_eq!(*format, FORMATS.html);
+        assert_eq!(std::str::from_utf8(bytes), Ok(expected));
+        assert_eq!(&bytes[139..150], "<b>ış</b>".as_bytes());
+
+        let utf_16 = entries(vec![(ClipboardFormat::Html, &[0xff, 0xfe, 0x3c, 0])]);
+        assert_eq!(
+            clipboard_items(&utf_16, &FORMATS),
+            Err(ClipboardError::WriteRejected)
+        );
+    }
+
+    #[test]
+    fn rich_text_ends_with_one_zero() {
+        for rtf in [&b"{\\rtf1 a}"[..], b"{\\rtf1 a}\0"] {
+            let data = entries(vec![(ClipboardFormat::Rtf, rtf)]);
+            assert_eq!(
+                clipboard_items(&data, &FORMATS),
+                Ok(vec![(FORMATS.rtf, Cow::Owned(b"{\\rtf1 a}\0".to_vec()))])
+            );
+        }
+    }
+
+    #[test]
+    fn files_are_offered_as_a_wide_list_after_the_header() {
+        let mut expected = vec![0_u8; 20];
+        expected[0] = 20;
+        expected[16] = 1;
+        for unit in "C:\\ı\0D:\\b\0\0".encode_utf16() {
+            expected.extend(unit.to_le_bytes());
+        }
+        assert_eq!(file_drop(&["C:\\ı", "D:\\b"]), expected);
+
+        let root = if cfg!(windows) { "C:/" } else { "/" };
+        let list = format!("{root}a\n{root}b");
+        let data = entries(vec![(ClipboardFormat::FileUrls, list.as_bytes())]);
+        let paths = [format!("{root}a"), format!("{root}b")];
+        assert_eq!(
+            clipboard_items(&data, &FORMATS),
+            Ok(vec![(
+                FILE_DROP_FORMAT,
+                Cow::Owned(file_drop(&[&paths[0], &paths[1]]))
+            )])
+        );
+    }
+
+    #[test]
+    fn every_marker_asks_windows_and_other_apps_not_to_keep_the_text() {
+        let marked = |markers| {
+            let data = ClipboardWrite {
+                entries: vec![(ClipboardFormat::PlainText, &b"a"[..])],
+                markers,
+            };
+            clipboard_items(&data, &FORMATS).unwrap().split_off(1)
+        };
+        let off = PrivacyMarkers::default();
+        assert_eq!(marked(off), []);
+        for markers in [
+            PrivacyMarkers {
+                transient: true,
+                ..off
+            },
+            PrivacyMarkers {
+                concealed: true,
+                ..off
+            },
+            PrivacyMarkers {
+                exclude_from_history: true,
+                ..off
+            },
+        ] {
+            let zero = || Cow::Owned(vec![0; 4]);
+            assert_eq!(
+                marked(markers),
+                [(50_003, zero()), (50_004, zero()), (50_005, zero())]
+            );
+        }
+    }
+
+    #[test]
+    fn the_history_skips_a_copy_with_any_of_the_written_marker_names() {
+        let sources = Sources {
+            apps: Vec::new(),
+            complete: true,
+        };
+        for name in EXCLUSION_NAMES {
+            let formats = [ClipboardFormat::Custom(name.to_owned())];
+            let input = FilterInput {
+                enabled: true,
+                sources: &sources,
+                skip_managers: false,
+                excluded: &[],
+                formats: &formats,
+                can_include: None,
+                own_write: false,
+            };
+            assert_eq!(filter(&input), Err(Skip::PrivacyMarker), "{name}");
+        }
     }
 }

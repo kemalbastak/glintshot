@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use glintshot_core::capture::Capturer;
-use glintshot_core::clipboard::ClipboardBackend;
+use glintshot_core::clipboard::{ClipboardBackend, ClipboardEvents};
 use glintshot_core::clock::Clock;
 use glintshot_core::errors::PlatformError;
 use glintshot_core::fs_port::FsPort;
@@ -16,6 +16,7 @@ use crate::main_thread::MainThreadRunner;
 pub struct PlatformServices {
     pub capturer: Arc<dyn Capturer>,
     pub clipboard: Arc<dyn ClipboardBackend>,
+    pub clipboard_events: Arc<dyn ClipboardEvents>,
     pub permissions: Arc<dyn PermissionProbe>,
     pub app_info: Arc<dyn AppInfoProvider>,
     pub system_events: Arc<dyn SystemEvents>,
@@ -33,6 +34,7 @@ pub fn services(runner: Arc<dyn MainThreadRunner>) -> Result<PlatformServices, P
         clipboard: Arc::new(crate::clipboard::PasteboardBackend::new(Arc::clone(
             &runner,
         ))),
+        clipboard_events: Arc::new(crate::clipboard::PasteboardEvents::new(Arc::clone(&runner))),
         permissions: Arc::new(crate::permissions::CgPermissionProbe),
         app_info: Arc::new(crate::app_info::WorkspaceAppInfo::new(Arc::clone(&runner))),
         system_events: Arc::new(crate::system_events::MacSystemEvents::new()),
@@ -49,6 +51,7 @@ pub fn services(_runner: Arc<dyn MainThreadRunner>) -> Result<PlatformServices, 
     Ok(PlatformServices {
         capturer: Arc::new(crate::capture::WindowsCapturer::new()),
         clipboard: Arc::new(crate::clipboard::WindowsClipboard),
+        clipboard_events: Arc::new(crate::clipboard::WindowsClipboardEvents),
         permissions: Arc::new(crate::permissions::WindowsPermissions),
         app_info: Arc::new(crate::app_info::ForegroundAppInfo),
         system_events: Arc::new(crate::system_events::WindowsSystemEvents::new()),

@@ -62,15 +62,24 @@ fn pid_of(window: HWND) -> Option<u32> {
     (thread != 0 && pid != 0).then_some(pid)
 }
 
-fn app_name(pid: u32) -> String {
-    let path = Process::open(pid).and_then(|process| process.path());
-    match path {
-        Ok(path) => app_name_from_path(&path).unwrap_or_default(),
-        Err(error) => {
-            tracing::warn!(code = "app_name_unavailable", error = %error);
-            String::new()
-        }
-    }
+fn exe_path(pid: u32) -> Option<String> {
+    Process::open(pid)
+        .and_then(|process| process.path())
+        .inspect_err(|error| tracing::warn!(code = "app_path_unavailable", error = %error))
+        .ok()
+}
+
+pub(crate) fn window_app(window: HWND) -> Option<AppIdentity> {
+    let pid = pid_of(window)?;
+    let path = exe_path(pid);
+    Some(AppIdentity {
+        pid: i32::try_from(pid).ok()?,
+        name: path
+            .as_deref()
+            .and_then(app_name_from_path)
+            .unwrap_or_default(),
+        app_id: path,
+    })
 }
 
 fn is_cloaked(window: HWND) -> bool {
@@ -123,14 +132,7 @@ fn main_window(pid: u32) -> Option<HWND> {
 
 impl AppInfoProvider for ForegroundAppInfo {
     fn frontmost_app(&self) -> Result<Option<AppIdentity>, PlatformError> {
-        let window = unsafe { GetForegroundWindow() };
-        Ok(pid_of(window).and_then(|pid| {
-            Some(AppIdentity {
-                pid: i32::try_from(pid).ok()?,
-                name: app_name(pid),
-                app_id: None,
-            })
-        }))
+        Ok(window_app(unsafe { GetForegroundWindow() }))
     }
 
     fn reactivate(&self, app: &AppIdentity) -> Result<(), PlatformError> {

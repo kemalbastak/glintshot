@@ -36,6 +36,21 @@ impl fmt::Debug for AppIdentity {
     }
 }
 
+#[derive(Clone, PartialEq, Eq)]
+pub struct AppRef {
+    pub id: String,
+    pub name: String,
+}
+
+impl fmt::Debug for AppRef {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AppRef")
+            .field("id_len", &self.id.len())
+            .field("name_len", &self.name.len())
+            .finish()
+    }
+}
+
 pub trait AppInfoProvider: Send + Sync {
     fn frontmost_app(&self) -> Result<Option<AppIdentity>, PlatformError>;
     fn reactivate(&self, app: &AppIdentity) -> Result<(), PlatformError>;

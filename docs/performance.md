@@ -939,6 +939,52 @@ Command: `GLINTSHOT_S23_FULL=1 cargo test -p glintshot-platform --test ocr_macos
   distorted words, in addition to the two correct lines. The merge keeps it, because it never drops text
   that no other tile explains.
 
+## Spike S26: read a 50 MP TIFF from the pasteboard
+
+Status: **passed, at most 50 ms of 100 ms on the main thread.** Measured on 2026-12-14 on the dev Mac of S1.
+The fallback (PNG first, image reads on the recorder thread) is not needed: every pasteboard call stays on
+the main thread, one job per format.
+
+Question: how long does the main thread stand still while the clipboard history reads a very large image?
+One process put an uncompressed TIFF of 8660 × 5774 pixels with alpha (200 026 970 bytes) on a named
+pasteboard and ended. The general pasteboard was not used.
+
+| Read                                                              | Runs | Time                                        |
+| ----------------------------------------------------------------- | ---- | ------------------------------------------- |
+| Swift program, a new process per run: types, data and one copy    | 7    | 45 to 46 ms, 50 ms with the first type list |
+| `PasteboardBackend::read`, release build, first read in a process | 1    | 31 ms                                       |
+| The same read again, the data is already in the process           | 19   | 3 ms                                        |
+
+The time holds for data that is already on the pasteboard. An app that only promised the image draws it when
+it is asked, and that time comes on top.
+
+The other jobs of the same build, on named pasteboards:
+
+| Job                                                | Runs | Median   | Longest                            |
+| -------------------------------------------------- | ---- | -------- | ---------------------------------- |
+| `clipboard_sample` (change count and app in front) | 100  | 0.003 ms | 0.017 ms, 1.8 ms for the first one |
+| List the formats                                   | 20   | 0.002 ms | 0.007 ms                           |
+| 10 MB of text, first 1 MB kept                     | 20   | 0.04 ms  | 1.4 ms                             |
+| 10 MB of HTML, first 256 KB kept                   | 20   | 0.02 ms  | 0.03 ms                            |
+| Read 1 000 files                                   | 20   | 5.2 ms   | 8.1 ms                             |
+| Write 100 files                                    | 4    | 4.3 ms   | 7.6 ms                             |
+| Write 1 000 files                                  | 5    | 27 ms    | 37 ms                              |
+
+Writing 1 000 files is above the 16 ms of a main-thread job. AppKit spends that time in `writeObjects`;
+one `NSPasteboardItem` per file takes as long.
+
+### Interval of the clipboard ticks
+
+100 ticks of the `clip-tick` thread that read only `changeCount`: mean 249.98 ms, shortest gap 240.4 ms,
+longest 259.4 ms. The limit is 250 ± 25 ms.
+
+### Windows
+
+Status: **PENDING (Windows)**. The listener, the reads and the new formats are type-checked and were never
+run. Proven by tests on macOS (`crates/glintshot-platform/src/clipboard/win_read.rs` and `win_write.rs`): the
+conversions of UTF-16 text, `HTML Format`, `CF_HDROP` and `CF_DIB`, the three exclusion formats, the retries
+of a busy clipboard, and that it is closed after an error or a panic.
+
 ## NFR-M2-2: Windows capture and window list
 
 Status: **UNVERIFIED**. The code is written and type-checked (Spike S15) and was never run. Target: one

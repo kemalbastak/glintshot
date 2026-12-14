@@ -1,18 +1,26 @@
-use glintshot_core::clipboard::{ClipboardError, ClipboardFormat, ClipboardWrite, PrivacyMarkers};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::PathBuf;
+
+use glintshot_core::clipboard::{
+    ClipTick, ClipboardError, ClipboardFormat, ClipboardRead, ClipboardWrite,
+};
+use glintshot_core::history::decode_files;
 
 #[cfg(any(target_os = "windows", test))]
 mod dib;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(any(target_os = "windows", test))]
+mod win_read;
+#[cfg(any(target_os = "windows", test))]
 mod win_write;
 #[cfg(target_os = "windows")]
 mod windows;
 
 #[cfg(target_os = "macos")]
-pub use macos::PasteboardBackend;
+pub use macos::{PasteboardBackend, PasteboardEvents};
 #[cfg(target_os = "windows")]
-pub use windows::WindowsClipboard;
+pub use windows::{WindowsClipboard, WindowsClipboardEvents};
 
 pub const MAX_CLIPBOARD_ENTRY_BYTES: usize = 1 << 30;
 
@@ -21,17 +29,14 @@ pub enum EntryType {
     Png,
     Tiff,
     Text,
+    Html,
+    Rtf,
+    Files,
 }
 
 pub(crate) fn writable_entries<'a>(
     data: &ClipboardWrite<'a>,
 ) -> Result<Vec<(EntryType, &'a [u8])>, ClipboardError> {
-    if data.markers != PrivacyMarkers::default() {
-        return Err(ClipboardError::NotImplemented {
-            operation: "clipboard_privacy_markers",
-            milestone: "v0.4",
-        });
-    }
     if data.entries.is_empty() {
         return Err(ClipboardError::WriteRejected);
     }
@@ -45,12 +50,10 @@ pub(crate) fn writable_entries<'a>(
                     return Err(ClipboardError::WriteRejected);
                 }
                 ClipboardFormat::PlainText => EntryType::Text,
-                _ => {
-                    return Err(ClipboardError::NotImplemented {
-                        operation: "clipboard_write_format",
-                        milestone: "v0.4",
-                    });
-                }
+                ClipboardFormat::Html => EntryType::Html,
+                ClipboardFormat::Rtf => EntryType::Rtf,
+                ClipboardFormat::FileUrls if written_files(bytes).is_some() => EntryType::Files,
+                _ => return Err(ClipboardError::WriteRejected),
             };
             match bytes.len() {
                 0 => Err(ClipboardError::WriteRejected),
@@ -61,9 +64,60 @@ pub(crate) fn writable_entries<'a>(
         .collect()
 }
 
+pub(crate) fn written_files(list: &[u8]) -> Option<Vec<PathBuf>> {
+    let list = std::str::from_utf8(list).ok()?;
+    let files = decode_files(list);
+    let is_writable =
+        !files.is_empty() && !list.contains('\0') && files.iter().all(|file| file.is_absolute());
+    is_writable.then_some(files)
+}
+
+pub(crate) fn run_tick(tick: &ClipTick) {
+    if catch_unwind(AssertUnwindSafe(|| tick())).is_err() {
+        tracing::error!(code = "clip_tick_panicked");
+    }
+}
+
+pub(crate) fn log_read(
+    format: &ClipboardFormat,
+    outcome: &Result<Option<ClipboardRead>, ClipboardError>,
+) {
+    let kind = kind_name(format);
+    match outcome {
+        Ok(read) => tracing::debug!(
+            operation = "clipboard_read",
+            kind,
+            bytes = read.as_ref().map(|read| read.full_len),
+        ),
+        Err(error) => tracing::debug!(
+            operation = "clipboard_read",
+            kind,
+            code = "clipboard_read_failed",
+            error = %error,
+        ),
+    }
+}
+
+fn kind_name(format: &ClipboardFormat) -> &'static str {
+    match format {
+        ClipboardFormat::Png => "png",
+        ClipboardFormat::Tiff => "tiff",
+        ClipboardFormat::PlainText => "text",
+        ClipboardFormat::Html => "html",
+        ClipboardFormat::Rtf => "rtf",
+        ClipboardFormat::FileUrls => "files",
+        _ => "custom",
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
+    use glintshot_core::clipboard::PrivacyMarkers;
+
     use super::*;
+    use crate::trace_capture::capture_trace;
 
     fn write<'a>(entries: Vec<(ClipboardFormat, &'a [u8])>) -> ClipboardWrite<'a> {
         ClipboardWrite {
@@ -116,34 +170,55 @@ mod tests {
     }
 
     #[test]
-    fn other_formats_are_not_implemented_before_v0_4() {
-        let html = b"hello";
+    fn rich_text_and_files_are_written_and_custom_formats_are_not() {
+        let data = write(vec![
+            (ClipboardFormat::Html, b"<b>a</b>"),
+            (ClipboardFormat::Rtf, b"{\\rtf1 a}"),
+            (ClipboardFormat::FileUrls, b"/a\n/b"),
+        ]);
         assert_eq!(
-            writable_entries(&write(vec![(ClipboardFormat::Html, html.as_slice())])),
-            Err(ClipboardError::NotImplemented {
-                operation: "clipboard_write_format",
-                milestone: "v0.4"
-            })
+            writable_entries(&data),
+            Ok(vec![
+                (EntryType::Html, &b"<b>a</b>"[..]),
+                (EntryType::Rtf, &b"{\\rtf1 a}"[..]),
+                (EntryType::Files, &b"/a\n/b"[..]),
+            ])
+        );
+        let custom = ClipboardFormat::Custom("app.private".to_owned());
+        assert_eq!(
+            writable_entries(&write(vec![(custom, b"a")])),
+            Err(ClipboardError::WriteRejected)
         );
     }
 
     #[test]
-    fn privacy_markers_are_not_implemented_before_v0_4() {
-        let png = [1_u8];
-        let data = ClipboardWrite {
-            entries: vec![(ClipboardFormat::Png, png.as_slice())],
-            markers: PrivacyMarkers {
-                concealed: true,
-                ..PrivacyMarkers::default()
-            },
-        };
+    fn a_file_list_is_written_only_with_absolute_paths() {
+        let root = if cfg!(windows) { "C:/" } else { "/" };
+        let list = format!("{root}a b\n{root}\u{e7}");
         assert_eq!(
-            writable_entries(&data),
-            Err(ClipboardError::NotImplemented {
-                operation: "clipboard_privacy_markers",
-                milestone: "v0.4"
-            })
+            written_files(list.as_bytes()),
+            Some(vec![
+                PathBuf::from(format!("{root}a b")),
+                PathBuf::from(format!("{root}\u{e7}"))
+            ])
         );
+        let mixed = format!("{root}a\nb");
+        let zero = format!("{root}a\0b");
+        for broken in [&b""[..], b"\n", mixed.as_bytes(), zero.as_bytes(), &[0xff]] {
+            assert_eq!(written_files(broken), None);
+            assert_eq!(
+                writable_entries(&write(vec![(ClipboardFormat::FileUrls, broken)])),
+                Err(ClipboardError::WriteRejected)
+            );
+        }
+    }
+
+    #[test]
+    fn a_tick_that_panics_does_not_end_the_ticks() {
+        let tick: ClipTick = Arc::new(|| panic!("SENTINEL"));
+        let ((), trace) = capture_trace(|| run_tick(&tick));
+        assert!(trace.contains("clip_tick_panicked"), "{trace}");
+        assert!(!trace.contains("SENTINEL"), "{trace}");
     }
 
     #[test]
