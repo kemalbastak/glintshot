@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::Duration;
 
 use rusqlite::{Connection, OpenFlags, ffi};
@@ -11,7 +12,7 @@ use crate::history::ItemId;
 use super::files::unlink;
 use super::model::{HistoryError, HistoryPaths};
 use super::query;
-use super::{schema, stored_file, transact};
+use super::{lock, schema, stored_file, transact};
 
 const LISTING_ROOM: usize = 10_000;
 const WAL_AND_SHM: [&str; 2] = ["-wal", "-shm"];
@@ -83,7 +84,11 @@ pub(super) fn merge_index(writer: &Connection, pages: i64) -> rusqlite::Result<b
     Ok(writer.total_changes() - before >= 2)
 }
 
-pub(super) fn truncate_wal(writer: &Connection) -> rusqlite::Result<bool> {
+pub(super) fn truncate_wal(
+    writer: &Connection,
+    reader: &Mutex<Connection>,
+) -> rusqlite::Result<bool> {
+    let _idle_reader = lock(reader);
     writer.busy_timeout(Duration::ZERO)?;
     let busy = writer.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0));
     writer.busy_timeout(schema::BUSY_TIMEOUT)?;
@@ -97,9 +102,8 @@ pub(super) fn check(paths: &HistoryPaths) -> Result<(), HistoryError> {
 
 pub(super) fn rebuild_index(writer: &mut Connection) -> Result<(), HistoryError> {
     require_ok(writer, "PRAGMA quick_check(items)")?;
-    transact(writer, |tx| Ok(query::rebuild_index(tx)?)).map_err(|error| {
+    transact(writer, |tx| Ok(query::rebuild_index(tx)?)).inspect_err(|error| {
         tracing::warn!(code = "history_index_rebuild_failed", error = %error);
-        HistoryError::Corrupt
     })?;
     tracing::warn!(code = "history_index_rebuilt");
     Ok(())
@@ -165,6 +169,7 @@ pub(super) fn clear(
     fs: &dyn FsPort,
     paths: &HistoryPaths,
     writer: &mut Connection,
+    reader: &Mutex<Connection>,
     keep_pinned: bool,
 ) -> Result<(), HistoryError> {
     transact(writer, |tx| Ok(query::delete_for_clear(tx, keep_pinned)?))?;
@@ -184,7 +189,7 @@ pub(super) fn clear(
         remove_all(fs, &paths.dir, room, |path| is_old_copy(paths, path)),
     ];
     writer.execute_batch("VACUUM")?;
-    if !truncate_wal(writer)? {
+    if !truncate_wal(writer, reader)? {
         return Err(HistoryError::Db {
             code: ffi::SQLITE_BUSY,
         });

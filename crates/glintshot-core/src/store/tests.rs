@@ -295,3 +295,44 @@ fn a_full_database_is_full_for_text_and_low_disk_for_images() {
     assert_eq!(bed.store.counts().unwrap().total, 1);
     assert!(bed.store.content(kept).is_ok());
 }
+
+#[test]
+fn a_healthy_history_stays_when_its_index_cannot_be_rebuilt_on_a_full_disk() {
+    let bed = bed();
+    for n in 0..200 {
+        let words: Vec<String> = (0..200).map(|w| format!("w{}", n * 200 + w)).collect();
+        inserted(bed.store.record(text(&words.join(" "))));
+    }
+    let image = inserted(bed.store.record(picture(1)));
+    bed.store.set_pinned(image, true).unwrap();
+    {
+        let session = bed.session();
+        let writer = lock(&opened(&session).writer);
+        writer
+            .execute_batch(
+                "UPDATE items_fts_data SET block = x'ffffffffffffffff' WHERE id > 10;
+                 VACUUM; PRAGMA max_page_count = 1;",
+            )
+            .unwrap();
+    }
+    let query = ItemQuery {
+        section: Section::All,
+        text: "w7".to_owned(),
+        after: None,
+        limit: 10,
+    };
+    assert_eq!(bed.store.page(&query), Err(HistoryError::Full));
+    assert_eq!(bed.store.take_notice(), None);
+    let counts = bed.store.counts().unwrap();
+    assert_eq!((counts.total, counts.pinned), (201, 1));
+    assert!(!counts.old_copy);
+    assert!(bed.store.content(image).is_ok());
+    {
+        let session = bed.session();
+        let writer = lock(&opened(&session).writer);
+        writer
+            .execute_batch("PRAGMA max_page_count = 1000000;")
+            .unwrap();
+    }
+    assert!(bed.store.page(&query).unwrap().total > 0);
+}

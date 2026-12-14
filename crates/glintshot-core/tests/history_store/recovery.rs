@@ -662,6 +662,46 @@ fn clear_all_modes() {
 }
 
 #[test]
+fn reads_do_not_wait_for_a_clear() {
+    let (fs, at_stop, go) = stop_at("remove_file", "images");
+    let bed = bed_on(fs);
+    bed.insert(picture(1, 8, 8));
+    let kept = bed.insert(text("kept"));
+    bed.store.set_pinned(kept, true).unwrap();
+    std::thread::scope(|scope| {
+        let clear = scope.spawn(|| bed.store.clear(true));
+        at_stop.recv_timeout(WAIT).unwrap();
+        let (done, finished) = channel();
+        let store = &bed.store;
+        scope.spawn(move || done.send(store.content(kept).map(|_| ())).unwrap());
+        let read = finished.recv_timeout(Duration::from_secs(2));
+        go.send(()).unwrap();
+        assert_eq!(read, Ok(Ok(())));
+        assert_eq!(clear.join().unwrap(), Ok(()));
+    });
+}
+
+#[test]
+fn a_clear_waits_for_an_image_that_is_being_written() {
+    let (fs, at_stop, go) = stop_at("write_new", "thumbs");
+    let bed = bed_on(fs);
+    bed.store.counts().unwrap();
+    std::thread::scope(|scope| {
+        let image = scope.spawn(|| bed.store.record(picture(1, 8, 8)));
+        at_stop.recv_timeout(WAIT).unwrap();
+        let (done, cleared) = channel();
+        let store = &bed.store;
+        scope.spawn(move || done.send(store.clear(false)).unwrap());
+        let early = cleared.recv_timeout(Duration::from_millis(200));
+        go.send(()).unwrap();
+        assert!(early.is_err());
+        assert!(matches!(image.join().unwrap(), Ok(Recorded::Inserted(_))));
+        assert_eq!(cleared.recv_timeout(WAIT).unwrap(), Ok(()));
+    });
+    assert_eq!((bed.total(), bed.files()), (0, (0, 0)));
+}
+
+#[test]
 fn clear_reports_a_file_that_cannot_be_deleted() {
     for stuck in ["images", "thumbs", "history"] {
         let bed = bed_on(TestFs::gated(move |op, path| {

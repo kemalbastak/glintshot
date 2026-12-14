@@ -44,6 +44,7 @@ pub struct HistoryStore {
     paths: HistoryPaths,
     fs: Arc<dyn FsPort>,
     clock: Arc<dyn Clock>,
+    staging: RwLock<()>,
     session: RwLock<Session>,
     repairs: AtomicU64,
     old_copy: AtomicBool,
@@ -70,9 +71,7 @@ impl Opened {
         while recover::merge_index(&lock(&self.writer), recover::MERGE_PAGES)? {
             between_steps();
         }
-        let writer = lock(&self.writer);
-        let _idle_reader = lock(&self.reader);
-        recover::truncate_wal(&writer)
+        recover::truncate_wal(&lock(&self.writer), &self.reader)
     }
 }
 
@@ -134,6 +133,7 @@ impl HistoryStore {
             paths,
             fs,
             clock,
+            staging: RwLock::new(()),
             session: RwLock::new(Session::Closed),
             repairs: AtomicU64::new(0),
             old_copy: AtomicBool::new(false),
@@ -225,6 +225,7 @@ impl HistoryStore {
             reduced: encoded.reduced,
         });
         let fs = self.fs.as_ref();
+        let _staging = self.staging.read().unwrap_or_else(PoisonError::into_inner);
         self.run(|opened| {
             let staged = StagedImage::write(fs, &self.paths, &name, &self.temp_tag(), &encoded)?;
             self.insert_image(opened, &row, staged)
@@ -341,6 +342,7 @@ impl HistoryStore {
     fn store_thumb(&self, id: ItemId, thumb: &str, bytes: &[u8]) -> Result<(), HistoryError> {
         let name = thumb.rsplit('/').next().unwrap_or(thumb);
         let fs = self.fs.as_ref();
+        let _staging = self.staging.read().unwrap_or_else(PoisonError::into_inner);
         self.run(|opened| {
             let mut staged = stage_thumb(fs, &self.paths, name, &self.temp_tag(), bytes)?;
             let writer = lock(&opened.writer);
@@ -406,33 +408,26 @@ impl HistoryStore {
     }
 
     pub fn clear(&self, keep_pinned: bool) -> Result<(), HistoryError> {
-        let mut session = self.exclusive();
-        self.ensure_open(&mut session)?;
-        if matches!(*session, Session::Newer) {
-            if keep_pinned {
-                return Err(HistoryError::Newer);
-            }
-            *session = Session::Closed;
-            recover::wipe(self.fs.as_ref(), &self.paths)?;
-            return self.ensure_open(&mut session);
-        }
-        match self.clear_opened(&session, keep_pinned) {
-            Err(HistoryError::Corrupt) => {
-                self.repair(&mut session)?;
-                self.clear_opened(&session, keep_pinned)
-            }
+        let _nothing_staged = self.staging.write().unwrap_or_else(PoisonError::into_inner);
+        match self.run(|opened| self.clear_opened(opened, keep_pinned)) {
+            Err(HistoryError::Newer) if !keep_pinned => self.clear_newer(),
             cleared => cleared,
         }
     }
 
-    fn clear_opened(&self, session: &Session, keep_pinned: bool) -> Result<(), HistoryError> {
-        let Session::Open(opened) = session else {
-            return Err(HistoryError::Open);
-        };
+    fn clear_opened(&self, opened: &Opened, keep_pinned: bool) -> Result<(), HistoryError> {
+        let fs = self.fs.as_ref();
         let mut writer = lock(&opened.writer);
-        let cleared = recover::clear(self.fs.as_ref(), &self.paths, &mut writer, keep_pinned);
+        let cleared = recover::clear(fs, &self.paths, &mut writer, &opened.reader, keep_pinned);
         self.look_for_old_copy();
         cleared
+    }
+
+    fn clear_newer(&self) -> Result<(), HistoryError> {
+        let mut session = self.exclusive();
+        *session = Session::Closed;
+        recover::wipe(self.fs.as_ref(), &self.paths)?;
+        self.ensure_open(&mut session)
     }
 
     pub fn scrub(&self) -> Result<bool, HistoryError> {
@@ -535,11 +530,12 @@ impl HistoryStore {
     fn repair(&self, session: &mut Session) -> Result<(), HistoryError> {
         if let Session::Open(opened) = session {
             match recover::rebuild_index(&mut lock(&opened.writer)) {
-                Err(HistoryError::Corrupt) => {}
-                rebuilt => {
+                Ok(()) => {
                     self.repairs.fetch_add(1, Ordering::Relaxed);
-                    return rebuilt;
+                    return Ok(());
                 }
+                Err(HistoryError::Corrupt) => {}
+                Err(error) => return Err(error),
             }
             *session = Session::Closed;
             self.set_aside()?;
