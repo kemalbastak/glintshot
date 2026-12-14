@@ -236,7 +236,7 @@ export function useShelf(panel: Readonly<ShallowRef<Element | null>>) {
 
   function apply(view: ShelfView | null): void {
     if (view === null) {
-      end();
+      if (leaving.value === null) end();
       return;
     }
     const { generation, position, size, min, max, savingAny, savingImages, page } = view;

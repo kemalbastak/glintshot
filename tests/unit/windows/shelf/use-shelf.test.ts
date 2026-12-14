@@ -220,6 +220,19 @@ describe('searching', () => {
     expect(shelf.options()).toEqual([5]);
   });
 
+  it('drops an answer that comes after the shelf was hidden and opened again', async () => {
+    await shelf.open();
+    const late = held<ShelfPage>();
+    shelf.responses.shelf_items = () => late.promise;
+    await shelf.type('a');
+    await shelf.hide(1);
+    shelf.responses.shelf_ready = () => shelfView({ generation: 2 });
+    await shelf.show(2);
+    await late.answer(shelfPage(shelfItems(1, 70)));
+    expect(shelf.options()).toEqual([1, 2, 3]);
+    expect(shelf.queries()).toHaveLength(1);
+  });
+
   it('turns the sections in a circle, keeps the text and selects the first result', async () => {
     await shelf.open();
     shelf.responses.shelf_items = () => shelfPage(shelfItems(3, 10));

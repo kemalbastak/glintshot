@@ -383,6 +383,20 @@ describe('motion', () => {
     expect(shelf.callsTo('shelf_hidden')).toEqual([{ generation: 1 }]);
   });
 
+  it('still reports the hide when the answer says meanwhile that it is closed', async () => {
+    await shelf.start();
+    const ready = held<ShelfView | null>();
+    shelf.responses.shelf_ready = () => ready.promise;
+    await shelf.show(1);
+    const motion = playMotions();
+    await shelf.hide(1);
+    await ready.answer(null);
+    expect(panelClass()).toContain('shelf__panel--out');
+    await motion.answer();
+    expect(isShown()).toBe(false);
+    expect(shelf.callsTo('shelf_hidden')).toEqual([{ generation: 1 }]);
+  });
+
   it('opens again while it leaves and forgets the old hide', async () => {
     await shelf.open();
     await frames();
