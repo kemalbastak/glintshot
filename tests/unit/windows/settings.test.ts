@@ -371,12 +371,13 @@ describe('settings window', () => {
       .findAll('nav button')
       .map((item) => [item.text(), item.attributes('aria-current') ?? null]);
 
-  it('has four sections and marks the one that is shown', async () => {
+  it('has five sections and marks the one that is shown', async () => {
     await open();
     expect(sections()).toEqual([
       ['General', 'page'],
       ['Shortcuts', null],
       ['Editor', null],
+      ['Clipboard', null],
       ['About', null],
     ]);
     expect(wrapper.findAll('nav a')).toHaveLength(0);
@@ -385,6 +386,7 @@ describe('settings window', () => {
       ['General', null],
       ['Shortcuts', null],
       ['Editor', 'page'],
+      ['Clipboard', null],
       ['About', null],
     ]);
     expect(wrapper.findAll('h2').map((heading) => heading.text())).toEqual([
@@ -399,9 +401,10 @@ describe('settings window', () => {
   it.each([
     ['#shortcuts', 'Shortcuts'],
     ['#editor', 'Editor'],
+    ['#clipboard', 'Clipboard'],
     ['#about', 'About'],
     ['', 'General'],
-    ['#clipboard', 'General'],
+    ['#history', 'General'],
   ])('opens on the section of its address: "%s"', async (hash, name) => {
     window.location.hash = hash;
     await open();

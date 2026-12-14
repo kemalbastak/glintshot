@@ -288,7 +288,7 @@ export interface AppRefView {
   name: string;
 }
 export type FontSizePt = 14 | 18 | 24 | 32;
-export type SettingsTab = 'general' | 'shortcuts' | 'editor' | 'about';
+export type SettingsTab = 'general' | 'shortcuts' | 'editor' | 'clipboard' | 'about';
 export interface SettingsShowTabEvent {
   tab: SettingsTab;
 }

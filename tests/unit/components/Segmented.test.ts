@@ -46,4 +46,24 @@ describe('Segmented', () => {
       ['true', 'hint'],
     ]);
   });
+
+  it('draws the icon of an option before its label and leaves the others as they are', () => {
+    const wrapper = mount(Segmented, {
+      props: {
+        label: 'Choice',
+        options: [
+          { value: 'a', label: 'First', icon: 'dockLeft' as const },
+          { value: 'b', label: 'Second' },
+        ],
+        modelValue: 'b',
+      },
+    });
+    const [first, second] = wrapper.findAll('button');
+    expect(first?.get('svg').attributes('width')).toBe('14');
+    expect(first?.element.lastChild?.textContent?.trim()).toBe('First');
+    expect(first?.text()).toBe('First');
+    expect(second?.element.textContent).toBe('Second');
+    expect(second?.find('svg').exists()).toBe(false);
+    expect(second?.classes()).toEqual(['segmented__option']);
+  });
 });

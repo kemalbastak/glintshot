@@ -163,17 +163,16 @@ describe('changing settings', () => {
     await flush();
     expect(store.view).toEqual(settingsView({ clipboard: { excludedApps: [vault], ...shown } }));
     waiting[0]?.refuse('internal');
-    await outcome;
+    expect(await outcome).toMatchObject({ code: 'internal' });
     expect(store.view).toEqual(before);
-    expect(store.error).toMatchObject({ code: 'internal' });
   });
 
-  it('a full list of excluded apps is shown and not reported as a fault', async () => {
+  it('a full list of excluded apps is left to the dialog and not reported as a fault', async () => {
     const outcome = store.apply({ op: 'addExcludedApp', value: notes });
     await flush();
     waiting[0]?.refuse('limit-reached');
-    await outcome;
-    expect(store.error).toMatchObject({ code: 'limit-reached' });
+    expect(await outcome).toMatchObject({ code: 'limit-reached' });
+    expect(store.error).toBeNull();
     expect(reported).toEqual([]);
   });
 

@@ -851,9 +851,10 @@ pub(crate) fn sync_dock<R: Runtime>(app: &AppHandle<R>, closing: &str) {
 fn settings_url(tab: SettingsTab) -> String {
     match tab {
         SettingsTab::General => SETTINGS_WINDOW.url.to_owned(),
-        SettingsTab::Shortcuts | SettingsTab::Editor | SettingsTab::About => {
-            format!("{}#{}", SETTINGS_WINDOW.url, tab.as_str())
-        }
+        SettingsTab::Shortcuts
+        | SettingsTab::Editor
+        | SettingsTab::Clipboard
+        | SettingsTab::About => format!("{}#{}", SETTINGS_WINDOW.url, tab.as_str()),
     }
 }
 
@@ -1334,6 +1335,10 @@ mod tests {
                 "windows/settings/index.html#shortcuts",
             ),
             (SettingsTab::Editor, "windows/settings/index.html#editor"),
+            (
+                SettingsTab::Clipboard,
+                "windows/settings/index.html#clipboard",
+            ),
             (SettingsTab::About, "windows/settings/index.html#about"),
         ] {
             assert_eq!(settings_url(tab), url);

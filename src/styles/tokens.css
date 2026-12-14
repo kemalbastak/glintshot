@@ -1,4 +1,5 @@
-:root {
+:root,
+::backdrop {
   color-scheme: dark;
 
   --accent: #f2b544;

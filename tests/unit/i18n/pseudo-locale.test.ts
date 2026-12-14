@@ -18,13 +18,14 @@ import { idleView } from '../../../src/windows/overlay/session';
 import PinApp from '../../../src/windows/pin/PinApp.vue';
 import { providePlatform } from '../../../src/windows/platform';
 import AboutTab from '../../../src/windows/settings/components/AboutTab.vue';
+import ClipboardTab from '../../../src/windows/settings/components/ClipboardTab.vue';
 import EditorTab from '../../../src/windows/settings/components/EditorTab.vue';
 import GeneralTab from '../../../src/windows/settings/components/GeneralTab.vue';
 import SettingsNav from '../../../src/windows/settings/components/SettingsNav.vue';
 import ShortcutsTab from '../../../src/windows/settings/components/ShortcutsTab.vue';
 import { mountInBrowser } from '../../setup/browser-mount';
 import { editorView, makeEditor, onImage, serveShot } from '../../setup/editor';
-import { settingsView } from '../../setup/settings';
+import { clipboardOverview, settingsView } from '../../setup/settings';
 import { routeTauriEvents } from '../../setup/tauri-events';
 import { appInfo, updaterView } from '../../setup/updater';
 
@@ -162,6 +163,57 @@ describe('pseudo-locale-40pct-no-clip', () => {
     for (const label of content.querySelectorAll('.row__label')) {
       expect(label.getBoundingClientRect().width).toBeGreaterThan(50);
     }
+  });
+
+  it('settings clipboard tab with every notice and its dialogs', async () => {
+    const content = settingsContent();
+    const answers: Record<string, () => unknown> = {
+      clipboard_overview: () => clipboardOverview({ oldCopy: true, readDenied: true }),
+      running_apps: () => [{ id: 'app.notes', name: 'Notes' }],
+    };
+    routeTauriEvents('settings', (name) => answers[name]?.() ?? null);
+    const view = settingsView({
+      clipboard: {
+        enabled: false,
+        types: { text: false, image: false, link: false, file: false, color: false },
+        excludedApps: [{ id: 'app.notes', name: 'Notes' }],
+      },
+    });
+    const plugins = [createPinia(), pseudoI18n(), providePlatform('windows')];
+    mountInBrowser(ClipboardTab, { view }, plugins, content);
+    await expect.poll(() => content.textContent).toContain('blockingéé');
+    expect(content.textContent).toContain('saved.éé');
+    expect(content.textContent).toContain('nothingéé');
+    expect(content.querySelectorAll('[data-test="row"]')).toHaveLength(7);
+    expect(clipped(content)).toEqual([]);
+    for (const label of content.querySelectorAll('.row__label')) {
+      expect(label.getBoundingClientRect().width).toBeGreaterThan(50);
+    }
+
+    const buttons = () => [...content.querySelectorAll('button')];
+    const press = (text: string): void =>
+      buttons()
+        .find((button) => button.textContent?.trim().startsWith(text))
+        ?.click();
+    const dialog = () => content.querySelector('dialog') as HTMLElement;
+    const keep = content.querySelector('select') as HTMLSelectElement;
+    keep.value = '7';
+    keep.dispatchEvent(new Event('change'));
+    for (const [opener, text] of [
+      ['', 'olderéé'],
+      ['Addéé', 'Addedéé'],
+      ['Clearéé', 'pinnedéé'],
+    ] as const) {
+      if (opener) press(opener);
+      await expect.poll(() => dialog()?.textContent).toContain(text);
+      expect(clipped(dialog())).toEqual([]);
+      const cancel = [...dialog().querySelectorAll('button')].find((button) =>
+        button.textContent?.trim().startsWith('Cancel'),
+      );
+      cancel?.click();
+      await expect.poll(dialog).toBeNull();
+    }
+    clearMocks();
   });
 
   const version = '10.20.30';

@@ -64,6 +64,7 @@ const MAX_EXPORT_DIM = 16_384;
 const MAX_WINDOWS = 256;
 const MAX_SHELF_PAGE = 100;
 const MAX_RUNNING_APPS = 10_000;
+export const MAX_EXCLUDED_APPS = 500;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -481,7 +482,7 @@ export const isSettingsJsonV1 = open<Settings>({
     ocrImages: isBool,
     maskSensitive: isBool,
     skipPasswordManagers: isBool,
-    excludedApps: arrayOf(open<AppRefView>(appRefShape), 500),
+    excludedApps: arrayOf(open<AppRefView>(appRefShape), MAX_EXCLUDED_APPS),
   }),
   updates: open<Settings['updates']>({ autoCheck: isBool, autoDownload: isBool }),
 });
@@ -496,7 +497,7 @@ export const isSettingsView = exact<SettingsView>({
   launchError: nullable(isCommandErrorView),
 });
 export const isSettingsShowTabEvent = exact<SettingsShowTabEvent>({
-  tab: literal('general', 'shortcuts', 'editor', 'about'),
+  tab: literal('general', 'shortcuts', 'editor', 'clipboard', 'about'),
 });
 export const isShortcutPressedEvent = exact<ShortcutPressedEvent>({
   id: literal(

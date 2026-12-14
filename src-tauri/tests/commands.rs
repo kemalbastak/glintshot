@@ -3387,6 +3387,7 @@ fn an_open_settings_window_is_told_which_tab_to_show() {
     for tab in [
         SettingsTab::Shortcuts,
         SettingsTab::Editor,
+        SettingsTab::Clipboard,
         SettingsTab::About,
         SettingsTab::General,
     ] {
@@ -3394,7 +3395,7 @@ fn an_open_settings_window_is_told_which_tab_to_show() {
     }
     assert_eq!(
         *shown.lock().unwrap(),
-        ["shortcuts", "editor", "about", "general"].map(|tab| json!({ "tab": tab }))
+        ["shortcuts", "editor", "clipboard", "about", "general"].map(|tab| json!({ "tab": tab }))
     );
     assert!(elsewhere.lock().unwrap().is_empty());
 }

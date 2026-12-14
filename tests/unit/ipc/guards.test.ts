@@ -381,8 +381,8 @@ describe('event guards', () => {
 
   it('settings:show-tab and shortcut:pressed accept known names only', () => {
     const showTab = eventGuards['settings:show-tab'];
-    const tabs = ['general', 'shortcuts', 'editor', 'about', 'clipboard'];
-    expect(tabs.map((tab) => showTab({ tab }))).toEqual([true, true, true, true, false]);
+    const tabs = ['general', 'shortcuts', 'editor', 'clipboard', 'about', 'history'];
+    expect(tabs.map((tab) => showTab({ tab }))).toEqual([true, true, true, true, true, false]);
     expect(eventGuards['shortcut:pressed']({ id: 'captureMoon' })).toBe(false);
   });
 

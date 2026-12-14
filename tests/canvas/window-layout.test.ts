@@ -4,9 +4,10 @@ import { page, userEvent } from 'vitest/browser';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import '../../src/styles/base.css';
 import { createAppI18n, type AppLocale } from '../../src/i18n';
-import type { PermissionView, ToastView } from '../../src/ipc/types';
+import type { PermissionView, SettingsView, ToastView } from '../../src/ipc/types';
 import OnboardingApp from '../../src/windows/onboarding/OnboardingApp.vue';
 import { providePlatform } from '../../src/windows/platform';
+import ClipboardTab from '../../src/windows/settings/components/ClipboardTab.vue';
 import EditorTab from '../../src/windows/settings/components/EditorTab.vue';
 import GeneralTab from '../../src/windows/settings/components/GeneralTab.vue';
 import SettingsNav from '../../src/windows/settings/components/SettingsNav.vue';
@@ -15,7 +16,7 @@ import QuickCard from '../../src/windows/quick-card/components/QuickCard.vue';
 import ToastStack from '../../src/windows/quick-card/components/ToastStack.vue';
 import { accessibleName } from '../setup/a11y';
 import { mountInBrowser } from '../setup/browser-mount';
-import { settingsView } from '../setup/settings';
+import { clipboardOverview, settingsView } from '../setup/settings';
 import { routeTauriEvents } from '../setup/tauri-events';
 
 const MIN_TARGET = 36;
@@ -55,20 +56,26 @@ function settings(screenRecording: PermissionView['screenRecording'] = 'notGrant
 }
 
 function settingsTab(
-  tab: typeof ShortcutsTab | typeof EditorTab,
+  tab: typeof ShortcutsTab | typeof EditorTab | typeof ClipboardTab,
   locale: AppLocale = 'en',
+  view: SettingsView = settingsView(),
 ): HTMLElement {
   const content = document.createElement('div');
   content.style.width = '456px';
   document.body.append(content);
-  routeTauriEvents('settings');
-  mountInBrowser(tab, { view: settingsView() }, plugins(locale), content);
+  const answers: Record<string, unknown> = {
+    clipboard_overview: clipboardOverview({ readDenied: true }),
+    running_apps: Array.from({ length: 30 }, (_, n) => ({ id: `app.${n}`, name: `App ${n}` })),
+  };
+  routeTauriEvents('settings', (name) => answers[name] ?? null);
+  mountInBrowser(tab, { view }, plugins(locale), content);
   return content;
 }
 
 const tabs = [
   ['shortcuts', ShortcutsTab, 20],
   ['editor', EditorTab, 9],
+  ['clipboard', ClipboardTab, 7],
 ] as const;
 
 async function tabThrough(count: number): Promise<{ reached: string[]; withoutRing: string[] }> {
@@ -132,11 +139,12 @@ describe('settings layout', () => {
 
   it('tab-order-focus-visible', async () => {
     settings();
-    const { reached, withoutRing } = await tabThrough(13);
+    const { reached, withoutRing } = await tabThrough(14);
     expect(reached).toEqual([
       'General',
       'Shortcuts',
       'Editor',
+      'Clipboard',
       'About',
       'Copy to clipboard automatically',
       'Show preview card',
@@ -152,7 +160,7 @@ describe('settings layout', () => {
   });
 });
 
-describe('shortcuts and editor tab layout', () => {
+describe('shortcuts, editor and clipboard tab layout', () => {
   afterEach(clearMocks);
 
   it.each(tabs.flatMap((tab) => [[...tab, 'en'] as const, [...tab, 'tr'] as const]))(
@@ -224,6 +232,105 @@ describe('shortcuts and editor tab layout', () => {
       'Save at 2× on Retina displays',
     ]);
     expect(withoutRing).toEqual([]);
+  });
+});
+
+describe('clipboard tab in a real page', () => {
+  const excludedApps = Array.from({ length: 8 }, (_, n) => ({
+    id: `/Applications/Long/${n}.app`,
+    name: `${'A very long app name '.repeat(6)}${n}`,
+  }));
+
+  afterEach(clearMocks);
+
+  const named = (root: Element, name: string): HTMLElement => {
+    const found = [...root.querySelectorAll<HTMLElement>('button')].find(
+      (button) => accessibleName(button) === name,
+    );
+    if (!found) throw new Error(`no button named ${name}`);
+    return found;
+  };
+  const ready = (content: Element) =>
+    expect.poll(() => content.textContent).toContain('macOS is blocking');
+  const dialog = () => document.querySelector('dialog') as HTMLDialogElement;
+
+  it('every control is reached in order with a visible focus', async () => {
+    const content = settingsTab(
+      ClipboardTab,
+      'en',
+      settingsView({ clipboard: { excludedApps: [{ id: 'app.notes', name: 'Notes' }] } }),
+    );
+    await ready(content);
+    const { reached, withoutRing } = await tabThrough(18);
+    expect(reached).toEqual([
+      'Bottom',
+      'Top',
+      'Left',
+      'Right',
+      'Panel size',
+      'Save clipboard history',
+      'Open System Settings',
+      'Keep history',
+      'Text',
+      'Images',
+      'Links',
+      'Files',
+      'Colors',
+      'Hide card numbers, IBANs and access keys',
+      "Don't save items copied from password managers",
+      'Remove Notes',
+      'Add app…',
+      'Clear all history…',
+    ]);
+    expect(withoutRing).toEqual([]);
+  });
+
+  it('shows five excluded apps and scrolls to the others', async () => {
+    const content = settingsTab(ClipboardTab, 'en', settingsView({ clipboard: { excludedApps } }));
+    await ready(content);
+    const list = content.querySelector('[data-test="excluded"]') as HTMLElement;
+    const heights = [...list.children].map((row) => row.getBoundingClientRect().height);
+    expect(heights).toEqual(Array.from({ length: 8 }, () => 40));
+    expect(list.clientHeight).toBe(200);
+    expect(list.scrollWidth).toBeLessThanOrEqual(list.clientWidth);
+    expect(smallTargets(list)).toEqual([]);
+    expect(content.scrollWidth).toBeLessThanOrEqual(content.clientWidth);
+  });
+
+  it.each([
+    ['Clear all history…', 'Cancel', 3],
+    ['Add app…', 'Choose another app…', 32],
+  ])('%s keeps the focus in its dialog and gives it back', async (opener, first, controls) => {
+    const content = settingsTab(ClipboardTab);
+    await ready(content);
+    named(content, opener).focus();
+    await userEvent.keyboard('{Enter}');
+    await expect.poll(() => dialog()?.matches(':modal')).toBe(true);
+    expect(accessibleName(document.activeElement as Element)).toBe(first);
+    const enabled = () => dialog().querySelectorAll('button, input').length;
+    await expect.poll(enabled).toBe(controls);
+    expect(smallTargets(dialog())).toEqual([]);
+    const { left, right, bottom } = dialog().getBoundingClientRect();
+    expect([left >= 16, right <= window.innerWidth - 16, bottom <= window.innerHeight]).toEqual([
+      true,
+      true,
+      true,
+    ]);
+    const outside: string[] = [];
+    for (let step = 0; step <= controls; step += 1) {
+      await userEvent.tab();
+      const focused = document.activeElement as Element;
+      if (!dialog().contains(focused)) outside.push(accessibleName(focused) || focused.tagName);
+    }
+    for (let step = 0; step <= controls; step += 1) {
+      await userEvent.tab({ shift: true });
+      const focused = document.activeElement as Element;
+      if (!dialog().contains(focused)) outside.push(accessibleName(focused) || focused.tagName);
+    }
+    expect(outside).toEqual([]);
+    await userEvent.keyboard('{Escape}');
+    await expect.poll(dialog).toBeNull();
+    expect(accessibleName(document.activeElement as Element)).toBe(opener);
   });
 });
 

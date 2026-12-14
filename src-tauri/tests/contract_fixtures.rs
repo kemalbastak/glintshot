@@ -814,6 +814,7 @@ fn fixtures() -> BTreeMap<&'static str, Value> {
                     SettingsTab::General,
                     SettingsTab::Shortcuts,
                     SettingsTab::Editor,
+                    SettingsTab::Clipboard,
                     SettingsTab::About,
                 ]
                 .map(|tab| ShowTabEvent { tab: tab.as_str() }),

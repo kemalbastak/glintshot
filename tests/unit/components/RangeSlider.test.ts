@@ -54,4 +54,17 @@ describe('RangeSlider', () => {
     expect(wrapper.get('input').element.value).toBe('9');
     expect(wrapper.get('output').text()).toBe('9');
   });
+
+  it('says the unit after the number, also while it moves, and only if it has one', async () => {
+    const wrapper = slider();
+    const input = wrapper.get('input');
+    expect(input.attributes('aria-valuetext')).toBeUndefined();
+    await wrapper.setProps({ suffix: 'px' });
+    expect(wrapper.get('output').text()).toBe('4 px');
+    expect(input.attributes('aria-valuetext')).toBe('4 px');
+    input.element.value = '7';
+    await input.trigger('input');
+    expect(wrapper.get('output').text()).toBe('7 px');
+    expect(input.attributes('aria-valuetext')).toBe('7 px');
+  });
 });

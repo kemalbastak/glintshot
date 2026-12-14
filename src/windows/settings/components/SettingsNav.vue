@@ -1,7 +1,13 @@
 <script lang="ts">
 import type { SettingsTab } from '../../../ipc/types';
 
-export const SETTINGS_TABS: readonly SettingsTab[] = ['general', 'shortcuts', 'editor', 'about'];
+export const SETTINGS_TABS: readonly SettingsTab[] = [
+  'general',
+  'shortcuts',
+  'editor',
+  'clipboard',
+  'about',
+];
 </script>
 
 <script setup lang="ts">
@@ -15,6 +21,7 @@ const LABELS = {
   general: 'settings.general',
   shortcuts: 'settings.shortcuts',
   editor: 'settings.editor',
+  clipboard: 'settings.clipboard',
   about: 'settings.nav.about',
 } as const satisfies Record<SettingsTab, string>;
 

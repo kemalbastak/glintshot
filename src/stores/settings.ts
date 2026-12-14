@@ -24,7 +24,9 @@ const USER_OUTCOMES: ReadonlySet<ErrorCode> = new Set([
 const EXPLAINED_IN_PLACE: ReadonlySet<SettingsPatchView['op']> = new Set([
   'setShortcut',
   'setToolKey',
+  'addExcludedApp',
 ]);
+const PICK_OUTCOMES: ReadonlySet<ErrorCode> = new Set([...USER_OUTCOMES, 'invalid-input']);
 
 const failure = (e: unknown): CommandErrorView => shownError('settings', e, USER_OUTCOMES);
 
@@ -177,12 +179,24 @@ export const useSettingsStore = defineStore('settings', () => {
     }
   }
 
-  async function openSystemSettings(): Promise<void> {
+  async function openSystemSettings(
+    command: 'open_screen_recording_settings' | 'open_pasteboard_settings',
+  ): Promise<void> {
     try {
-      await invokeCommand('open_screen_recording_settings', {});
+      await invokeCommand(command, {});
       error.value = null;
     } catch (e) {
       error.value = failure(e);
+    }
+  }
+
+  async function pickExcludedApp(): Promise<CommandErrorView | null> {
+    try {
+      view.value = await invokeCommand('pick_excluded_app', {});
+      error.value = null;
+      return null;
+    } catch (e) {
+      return shownError('settings', e, PICK_OUTCOMES);
     }
   }
 
@@ -195,5 +209,6 @@ export const useSettingsStore = defineStore('settings', () => {
     pickFolder,
     refreshPermission,
     openSystemSettings,
+    pickExcludedApp,
   };
 });

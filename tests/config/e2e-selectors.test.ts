@@ -94,7 +94,9 @@ describe('the selectors of the script', () => {
   it('find the tabs of the navigation', () => {
     expect(smoke.selectors.tab).toBe('.nav__item');
     expect(settings).toContain('class="nav__item"');
-    expect(settings).toContain("['general', 'shortcuts', 'editor', 'about']");
+    expect(settings).toMatch(
+      /\[\s*'general',\s*'shortcuts',\s*'editor',\s*'clipboard',\s*'about',?\s*\]/,
+    );
   });
 
   it('find the shortcut caps and their key text on the Shortcuts tab', () => {

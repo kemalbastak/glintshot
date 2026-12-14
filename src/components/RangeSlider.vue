@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { shallowRef, watch } from 'vue';
+import { computed, shallowRef, watch } from 'vue';
 
 const props = withDefaults(
   defineProps<{
@@ -9,8 +9,9 @@ const props = withDefaults(
     max: number;
     step?: number;
     disabled?: boolean;
+    suffix?: string;
   }>(),
-  { step: 1, disabled: false },
+  { step: 1, disabled: false, suffix: undefined },
 );
 
 const emit = defineEmits<{ change: [value: number] }>();
@@ -23,6 +24,8 @@ watch(
     draft.value = value;
   },
 );
+
+const withUnit = computed(() => (props.suffix ? `${draft.value} ${props.suffix}` : undefined));
 
 const valueOf = (event: Event): number => (event.target as HTMLInputElement).valueAsNumber;
 
@@ -39,6 +42,7 @@ function commit(event: Event): void {
       tabindex="0"
       class="range__input"
       :aria-label="label"
+      :aria-valuetext="withUnit"
       :min="min"
       :max="max"
       :step="step"
@@ -48,7 +52,7 @@ function commit(event: Event): void {
       @input="draft = valueOf($event)"
       @change="commit"
     />
-    <output class="range__value">{{ draft }}</output>
+    <output class="range__value">{{ withUnit ?? draft }}</output>
   </span>
 </template>
 
@@ -84,5 +88,6 @@ function commit(event: Event): void {
   font-size: 13px;
   font-variant-numeric: tabular-nums;
   text-align: end;
+  white-space: nowrap;
 }
 </style>

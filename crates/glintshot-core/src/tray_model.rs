@@ -52,6 +52,7 @@ pub enum SettingsTab {
     General,
     Shortcuts,
     Editor,
+    Clipboard,
     About,
 }
 
@@ -59,6 +60,7 @@ named_enum!(SettingsTab {
     General => "general",
     Shortcuts => "shortcuts",
     Editor => "editor",
+    Clipboard => "clipboard",
     About => "about",
 });
 

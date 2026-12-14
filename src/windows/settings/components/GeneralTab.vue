@@ -138,7 +138,7 @@ async function chooseFolder(): Promise<void> {
       <SettingsRow :label="t('settings.general.screenRecording')">
         <PermissionStatus
           :permission="view.permission"
-          @open-settings="store.openSystemSettings()"
+          @open-settings="store.openSystemSettings('open_screen_recording_settings')"
         />
       </SettingsRow>
     </SettingsSection>

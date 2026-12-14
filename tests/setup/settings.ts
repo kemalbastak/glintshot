@@ -1,4 +1,4 @@
-import type { SettingsJsonV1, SettingsView } from '../../src/ipc/types';
+import type { ClipboardOverview, SettingsJsonV1, SettingsView } from '../../src/ipc/types';
 
 type General = SettingsJsonV1['general'];
 type Shortcuts = SettingsJsonV1['shortcuts'];
@@ -95,3 +95,13 @@ export function settingsView(
     ...view,
   };
 }
+
+export const clipboardOverview = (over: Partial<ClipboardOverview> = {}): ClipboardOverview => ({
+  total: 12,
+  pinned: 2,
+  oldCopy: false,
+  readDenied: false,
+  horizontal: { min: 220, max: 640 },
+  vertical: { min: 300, max: 860 },
+  ...over,
+});

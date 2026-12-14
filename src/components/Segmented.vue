@@ -1,7 +1,11 @@
 <script setup lang="ts" generic="T extends string">
+import Icon from './Icon.vue';
+import type { IconName } from './icons';
+
 interface Option {
   value: T;
   label: string;
+  icon?: IconName;
   disabled?: boolean;
 }
 
@@ -22,12 +26,13 @@ function choose(option: Option): void {
       type="button"
       tabindex="0"
       class="segmented__option"
+      :class="{ 'segmented__option--icon': option.icon }"
       :aria-pressed="option.value === value"
       :aria-disabled="option.disabled || undefined"
       :aria-describedby="option.disabled ? hintId : undefined"
       @click="choose(option)"
     >
-      {{ option.label }}
+      <Icon v-if="option.icon" :name="option.icon" :size="14" />{{ option.label }}
     </button>
   </div>
 </template>
@@ -57,6 +62,13 @@ function choose(option: Option): void {
   color: var(--text-secondary);
   font-size: 13px;
   cursor: pointer;
+}
+
+.segmented__option--icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
 }
 
 .segmented__option[aria-disabled='true'] {

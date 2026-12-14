@@ -6,14 +6,22 @@ withDefaults(
     error?: string;
     helpId?: string;
     errorId?: string;
+    wraps?: boolean;
   }>(),
-  { label: undefined, help: undefined, error: undefined, helpId: undefined, errorId: undefined },
+  {
+    label: undefined,
+    help: undefined,
+    error: undefined,
+    helpId: undefined,
+    errorId: undefined,
+    wraps: false,
+  },
 );
 </script>
 
 <template>
   <div class="row" data-test="row">
-    <div class="row__line">
+    <div class="row__line" :class="{ 'row__line--wraps': wraps }">
       <span v-if="label" class="row__label">{{ label }}</span>
       <slot />
     </div>
@@ -41,6 +49,14 @@ withDefaults(
   flex: 1 1 0;
   min-inline-size: 0;
   overflow-wrap: anywhere;
+}
+
+.row__line--wraps {
+  flex-wrap: wrap;
+}
+
+.row__line--wraps .row__label {
+  flex: 1 1 auto;
 }
 
 .row__help,

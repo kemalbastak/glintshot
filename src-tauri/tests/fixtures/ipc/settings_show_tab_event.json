@@ -9,6 +9,9 @@
     "tab": "editor"
   },
   {
+    "tab": "clipboard"
+  },
+  {
     "tab": "about"
   }
 ]
