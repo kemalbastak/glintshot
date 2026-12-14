@@ -128,13 +128,13 @@ jobs:
       - name: Pack the program and write down its hash
         id: pack
         run: |
-          tar -cf program.tar -C target/universal-apple-darwin/release glintshot-app
-          hash=$(shasum -a 256 program.tar | cut -d ' ' -f 1)
+          tar -cf program-macos.tar -C target/universal-apple-darwin/release glintshot-app
+          hash=$(shasum -a 256 program-macos.tar | cut -d ' ' -f 1)
           echo "sha256=$hash" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
-          name: program-macos
-          path: program.tar
+          path: program-macos.tar
+          archive: false
           if-no-files-found: error
           retention-days: 7
   compile-windows:
@@ -161,13 +161,13 @@ jobs:
       - name: Pack the program and write down its hash
         id: pack
         run: |
-          tar -cf program.tar -C target/release glintshot-app.exe
-          hash=$(sha256sum program.tar | cut -d ' ' -f 1)
+          tar -cf program-windows.tar -C target/release glintshot-app.exe
+          hash=$(sha256sum program-windows.tar | cut -d ' ' -f 1)
           echo "sha256=$hash" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
-          name: program-windows
-          path: program.tar
+          path: program-windows.tar
+          archive: false
           if-no-files-found: error
           retention-days: 7
   sign-macos:
@@ -176,7 +176,7 @@ jobs:
     timeout-minutes: 120
     environment: ${{ inputs.dry_run && 'release-dry-run' || 'release' }}
     outputs:
-      sha256: ${{ steps.files.outputs.sha256 }}
+      sha256: ${{ steps.pack.outputs.sha256 }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -188,23 +188,30 @@ jobs:
           package-manager-cache: false
       - run: rustup show active-toolchain || rustup toolchain install
       - run: pnpm install --frozen-lockfile --ignore-scripts
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
-          name: program-macos
+          name: program-macos.tar
           path: ${{ runner.temp }}/program
+          skip-decompress: true
       - name: Compare the hash and unpack the program
         env:
           EXPECTED: ${{ needs.compile-macos.outputs.sha256 }}
         run: |
           cd "$RUNNER_TEMP/program"
           test -n "$EXPECTED"
-          test ! -L program.tar
-          echo "$EXPECTED  program.tar" | shasum -a 256 --check --strict -
-          tar -xf program.tar glintshot-app
-          test -f glintshot-app
-          test ! -L glintshot-app
+          shopt -s dotglob nullglob
+          files=(./*)
+          test "${#files[@]}" -eq 1
+          test -f "${files[0]}"
+          test ! -L "${files[0]}"
+          hash=$(shasum -a 256 < "${files[0]}" | cut -d ' ' -f 1)
+          test "$hash" = "$EXPECTED"
+          mkdir unpacked
+          tar -xf "${files[0]}" -C unpacked glintshot-app
+          test -f unpacked/glintshot-app
+          test ! -L unpacked/glintshot-app
           mkdir -p "$GITHUB_WORKSPACE/target/universal-apple-darwin/release"
-          cp glintshot-app "$GITHUB_WORKSPACE/target/universal-apple-darwin/release/"
+          cp unpacked/glintshot-app "$GITHUB_WORKSPACE/target/universal-apple-darwin/release/"
       - name: Bundle without a key
         if: ${{ inputs.dry_run }}
         run: node node_modules/@tauri-apps/cli/tauri.js bundle --bundles app,dmg --target universal-apple-darwin --config src-tauri/tauri.release.conf.json --config '{"bundle":{"createUpdaterArtifacts":false}}'
@@ -275,17 +282,27 @@ jobs:
       - name: Collect the update archive and its signature
         if: ${{ !inputs.dry_run }}
         run: cp target/universal-apple-darwin/release/bundle/macos/*.app.tar.gz target/universal-apple-darwin/release/bundle/macos/*.app.tar.gz.sig release-files/
-      - name: Write down the hash of the list of files
-        id: files
+      - name: Pack the files and write down their hash
+        id: pack
         run: |
           cd release-files
-          LC_ALL=C
-          hash=$(shasum -a 256 -- * | sed 's/ \*/  /' | shasum -a 256 | cut -d ' ' -f 1)
+          COPYFILE_DISABLE=1 tar -cf ../release-macos.tar -- *
+          hash=$(shasum -a 256 ../release-macos.tar | cut -d ' ' -f 1)
           echo "sha256=$hash" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@v4
+      - name: Keep the unsigned files of a dry run
+        if: ${{ inputs.dry_run }}
+        uses: actions/upload-artifact@v4
         with:
-          name: ${{ inputs.dry_run && 'dry-run' || 'release' }}-macos
+          name: dry-run-macos
           path: release-files/*
+          if-no-files-found: error
+          retention-days: 7
+      - name: Hand the files over to publish
+        if: ${{ !inputs.dry_run }}
+        uses: actions/upload-artifact@v7
+        with:
+          path: release-macos.tar
+          archive: false
           if-no-files-found: error
           retention-days: 7
   sign-windows:
@@ -294,7 +311,7 @@ jobs:
     timeout-minutes: 180
     environment: ${{ inputs.dry_run && 'release-dry-run' || 'release' }}
     outputs:
-      sha256: ${{ steps.files.outputs.sha256 }}
+      sha256: ${{ steps.pack.outputs.sha256 }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -306,23 +323,30 @@ jobs:
           package-manager-cache: false
       - run: rustup show active-toolchain || rustup toolchain install
       - run: pnpm install --frozen-lockfile --ignore-scripts
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
-          name: program-windows
+          name: program-windows.tar
           path: ${{ runner.temp }}/program
+          skip-decompress: true
       - name: Compare the hash and unpack the program
         env:
           EXPECTED: ${{ needs.compile-windows.outputs.sha256 }}
         run: |
           cd "$RUNNER_TEMP/program"
           test -n "$EXPECTED"
-          test ! -L program.tar
-          echo "$EXPECTED  program.tar" | sha256sum --check --strict -
-          tar -xf program.tar glintshot-app.exe
-          test -f glintshot-app.exe
-          test ! -L glintshot-app.exe
+          shopt -s dotglob nullglob
+          files=(./*)
+          test "${#files[@]}" -eq 1
+          test -f "${files[0]}"
+          test ! -L "${files[0]}"
+          hash=$(sha256sum < "${files[0]}" | cut -d ' ' -f 1)
+          test "$hash" = "$EXPECTED"
+          mkdir unpacked
+          tar -xf "${files[0]}" -C unpacked glintshot-app.exe
+          test -f unpacked/glintshot-app.exe
+          test ! -L unpacked/glintshot-app.exe
           mkdir -p "$GITHUB_WORKSPACE/target/release"
-          cp glintshot-app.exe "$GITHUB_WORKSPACE/target/release/"
+          cp unpacked/glintshot-app.exe "$GITHUB_WORKSPACE/target/release/"
       - name: Bundle without Authenticode
         if: ${{ needs.preflight.outputs.windows_signing == 'none' }}
         run: node node_modules/@tauri-apps/cli/tauri.js bundle --bundles nsis --config src-tauri/tauri.release.conf.json --config '{"bundle":{"createUpdaterArtifacts":false}}'
@@ -438,17 +462,27 @@ jobs:
       - name: Collect the signature for the updater
         if: ${{ !inputs.dry_run }}
         run: cp target/release/bundle/nsis/*-setup.exe.sig release-files/
-      - name: Write down the hash of the list of files
-        id: files
+      - name: Pack the files and write down their hash
+        id: pack
         run: |
           cd release-files
-          LC_ALL=C
-          hash=$(sha256sum -- * | sed 's/ \*/  /' | sha256sum | cut -d ' ' -f 1)
+          tar -cf ../release-windows.tar -- *
+          hash=$(sha256sum ../release-windows.tar | cut -d ' ' -f 1)
           echo "sha256=$hash" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@v4
+      - name: Keep the unsigned files of a dry run
+        if: ${{ inputs.dry_run }}
+        uses: actions/upload-artifact@v4
         with:
-          name: ${{ inputs.dry_run && 'dry-run' || 'release' }}-windows
+          name: dry-run-windows
           path: release-files/*
+          if-no-files-found: error
+          retention-days: 7
+      - name: Hand the files over to publish
+        if: ${{ !inputs.dry_run }}
+        uses: actions/upload-artifact@v7
+        with:
+          path: release-windows.tar
+          archive: false
           if-no-files-found: error
           retention-days: 7
   publish:
@@ -466,34 +500,58 @@ jobs:
         with:
           node-version-file: .node-version
           package-manager-cache: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
-          name: release-macos
+          name: release-macos.tar
           path: ${{ runner.temp }}/release-macos
+          skip-decompress: true
       - name: Compare the hash and take the macOS files
         env:
           EXPECTED: ${{ needs.sign-macos.outputs.sha256 }}
         run: |
           cd "$RUNNER_TEMP/release-macos"
-          LC_ALL=C
-          hash=$(sha256sum -- * | sed 's/ \*/  /' | sha256sum | cut -d ' ' -f 1)
+          test -n "$EXPECTED"
+          shopt -s dotglob nullglob
+          files=(./*)
+          test "${#files[@]}" -eq 1
+          test -f "${files[0]}"
+          test ! -L "${files[0]}"
+          hash=$(sha256sum < "${files[0]}" | cut -d ' ' -f 1)
           test "$hash" = "$EXPECTED"
+          mkdir unpacked
+          tar -xf "${files[0]}" -C unpacked
           mkdir -p "$GITHUB_WORKSPACE/release-files"
-          cp -- * "$GITHUB_WORKSPACE/release-files/"
-      - uses: actions/download-artifact@v4
+          for file in unpacked/*; do
+            test -f "$file"
+            test ! -L "$file"
+            cp -- "$file" "$GITHUB_WORKSPACE/release-files/"
+          done
+      - uses: actions/download-artifact@v8
         with:
-          name: release-windows
+          name: release-windows.tar
           path: ${{ runner.temp }}/release-windows
+          skip-decompress: true
       - name: Compare the hash and take the Windows files
         env:
           EXPECTED: ${{ needs.sign-windows.outputs.sha256 }}
         run: |
           cd "$RUNNER_TEMP/release-windows"
-          LC_ALL=C
-          hash=$(sha256sum -- * | sed 's/ \*/  /' | sha256sum | cut -d ' ' -f 1)
+          test -n "$EXPECTED"
+          shopt -s dotglob nullglob
+          files=(./*)
+          test "${#files[@]}" -eq 1
+          test -f "${files[0]}"
+          test ! -L "${files[0]}"
+          hash=$(sha256sum < "${files[0]}" | cut -d ' ' -f 1)
           test "$hash" = "$EXPECTED"
+          mkdir unpacked
+          tar -xf "${files[0]}" -C unpacked
           mkdir -p "$GITHUB_WORKSPACE/release-files"
-          cp -- * "$GITHUB_WORKSPACE/release-files/"
+          for file in unpacked/*; do
+            test -f "$file"
+            test ! -L "$file"
+            cp -- "$file" "$GITHUB_WORKSPACE/release-files/"
+          done
       - name: Write the checksums, the notes and the update file
         env:
           VERSION: ${{ needs.preflight.outputs.version }}

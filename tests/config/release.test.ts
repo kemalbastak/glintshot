@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ScriptTree } from '../setup/script-tree';
-import { brokenRules, hasKey, releaseRules } from './helpers/release-rules';
+import { brokenRules, hasKey, releaseRules, trustedCommits } from './helpers/release-rules';
 import { parseWorkflow, runs, workflowSource, type Step, type Workflow } from './helpers/workflow';
 
 const repoRoot = resolve(import.meta.dirname, '..', '..');
@@ -463,6 +463,19 @@ describe('release.yml', () => {
     expect(brokenRules(release)).toEqual([]);
   });
 
+  it('breaks no rule when the handover actions are pinned to a commit that was read', () => {
+    const pinned = structuredClone(release);
+    for (const { steps } of Object.values(pinned.jobs)) {
+      for (const step of steps) {
+        step.uses = step.uses
+          ?.replace(/(download-artifact)@v8$/, `$1@${trustedCommits.download}`)
+          .replace(/(upload-artifact)@v7$/, `$1@${trustedCommits.upload}`);
+      }
+    }
+    expect(pinned).not.toEqual(release);
+    expect(brokenRules(pinned)).toEqual([]);
+  });
+
   it.each<[string, (workflow: Workflow) => void]>([
     ['a signing job runs no build code', runIn('sign-macos', 'cargo build --locked')],
     ['a signing job runs no build code', runIn('sign-macos', 'node x/tauri.js build -- --locked')],
@@ -524,6 +537,34 @@ describe('release.yml', () => {
     ['a download names one artifact', changeDownload('publish', { pattern: 'release-*' })],
     ['a download names one artifact', changeDownload('publish', { name: 'release-*' })],
     ['a download names one artifact', changeDownload('sign-macos', { name: undefined })],
+    ['a download names one artifact', changeDownload('publish', { 'digest-mismatch': 'warn' })],
+    ['a download stays packed', changeDownload('sign-macos', { 'skip-decompress': undefined })],
+    ['a download stays packed', changeDownload('publish', { 'skip-decompress': false })],
+    ['a download stays packed', changeAction('sign-windows', 'actions/download-artifact', 'v4')],
+    ['a download stays packed', changeAction('publish', 'actions/download-artifact', 'v7')],
+    [
+      'a download stays packed',
+      changeAction(
+        'sign-macos',
+        'actions/download-artifact',
+        'd3f86a106a0bac45b974a628896c90dbdf5c8093',
+      ),
+    ],
+    ['a handover is uploaded as one tar', changeUpload('compile-macos', { archive: undefined })],
+    ['a handover is uploaded as one tar', changeUpload('compile-windows', { archive: true })],
+    ['a handover is uploaded as one tar', changeUpload('sign-macos', { path: 'release-files/*' })],
+    [
+      'a handover is uploaded as one tar',
+      changeAction('compile-macos', 'actions/upload-artifact', 'v4'),
+    ],
+    [
+      'a handover is uploaded as one tar',
+      (workflow) =>
+        Object.assign(
+          stepWith(workflow, 'sign-windows', (step) => step.if === '${{ inputs.dry_run }}'),
+          { if: undefined },
+        ),
+    ],
     [
       'a download is compared before anything else runs',
       (workflow) =>
@@ -538,13 +579,18 @@ describe('release.yml', () => {
       'a download is compared before anything else runs',
       changeCompare({ env: { EXPECTED: '${{ needs.sign-windows.outputs.sha256 }}' } }),
     ],
+    ['a download is compared before anything else runs', changeCompare({ shell: 'bash {0}' })],
     [
       'a download is compared before anything else runs',
-      changeCompare({ run: 'hash=x\ntest "$hash" = "$EXPECTED"' }),
+      changeCompareText('\nhash=', '\ntar -xf "${files[0]}"\nhash='),
     ],
     [
       'a download is compared before anything else runs',
-      changeCompare({ run: 'cd "$RUNNER_TEMP/release-macos"\ntest "$hash" = "$EXPECTED" || true' }),
+      changeCompareText('= "$EXPECTED"\n', '= "$EXPECTED" || true\n'),
+    ],
+    [
+      'a download is compared before anything else runs',
+      changeCompareText('test -n "$EXPECTED"\n', ''),
     ],
     [
       'no step with a key runs after a failure',
@@ -624,19 +670,6 @@ describe('release.yml', () => {
     for (const command of commands) {
       expect(command).toContain('--config src-tauri/tauri.release.conf.json');
     }
-  });
-
-  it.each(['macos', 'windows'])('hands the %s program over with its hash', (system) => {
-    const compile = release.jobs[`compile-${system}`];
-    expect(compile?.outputs).toEqual({ sha256: '${{ steps.pack.outputs.sha256 }}' });
-    const uploads = stepsOf(`compile-${system}`).filter((step) =>
-      step.uses?.startsWith('actions/upload-artifact@'),
-    );
-    expect(uploads.map((step) => step.with?.path)).toEqual(['program.tar']);
-    const compare = stepsOf(`sign-${system}`).find((step) => step.env?.EXPECTED);
-    expect(compare?.env).toEqual({
-      EXPECTED: `\${{ needs.compile-${system}.outputs.sha256 }}`,
-    });
   });
 
   it('keeps the key file of the notary service only while it is needed', () => {
@@ -721,19 +754,22 @@ describe('release.yml', () => {
   });
 
   it('publishes the release files only and keeps unsigned ones apart', () => {
-    const uploads = ['sign-macos', 'sign-windows'].map((job) =>
-      stepsOf(job)
+    for (const system of ['macos', 'windows']) {
+      const uploads = stepsOf(`sign-${system}`)
         .filter((step) => step.uses?.startsWith('actions/upload-artifact@'))
-        .at(-1),
-    );
-    expect(uploads.map((step) => step?.with?.name)).toEqual([
-      "${{ inputs.dry_run && 'dry-run' || 'release' }}-macos",
-      "${{ inputs.dry_run && 'dry-run' || 'release' }}-windows",
-    ]);
+        .slice(-2);
+      expect(uploads.map((step) => [step.if, step.with?.name, step.with?.path])).toEqual([
+        ['${{ inputs.dry_run }}', `dry-run-${system}`, 'release-files/*'],
+        [dryRunOff, undefined, `release-${system}.tar`],
+      ]);
+    }
     const downloads = stepsOf('publish').filter((step) =>
       step.uses?.startsWith('actions/download-artifact@'),
     );
-    expect(downloads.map((step) => step.with?.name)).toEqual(['release-macos', 'release-windows']);
+    expect(downloads.map((step) => step.with?.name)).toEqual([
+      'release-macos.tar',
+      'release-windows.tar',
+    ]);
     expect(stepsOf('publish').at(-1)?.run).toMatch(
       /--notes-file notes\.md release-files\/\* latest\.json SHA256SUMS$/,
     );
@@ -760,28 +796,63 @@ function changeHashStep(change: Partial<Step>): (workflow: Workflow) => void {
   };
 }
 
-function downloadIn(workflow: Workflow, job: string): number {
-  const index = jobIn(workflow, job).steps.findIndex((step) =>
-    step.uses?.startsWith('actions/download-artifact@'),
-  );
-  if (index === -1) throw new Error(`no download in ${job}`);
-  return index;
+function stepWith(workflow: Workflow, job: string, wanted: (step: Step) => boolean): Step {
+  const step = jobIn(workflow, job).steps.find(wanted);
+  if (step === undefined) throw new Error(`no such step in ${job}`);
+  return step;
 }
 
-function changeDownload(
-  job: string,
-  change: Record<string, string | undefined>,
-): (workflow: Workflow) => void {
+const usesAction =
+  (action: string) =>
+  (step: Step): boolean =>
+    step.uses?.startsWith(`${action}@`) === true;
+
+function downloadIn(workflow: Workflow, job: string): number {
+  const { steps } = jobIn(workflow, job);
+  return steps.indexOf(stepWith(workflow, job, usesAction('actions/download-artifact')));
+}
+
+function changeAction(job: string, action: string, version: string): (workflow: Workflow) => void {
   return (workflow) => {
-    const step = jobIn(workflow, job).steps[downloadIn(workflow, job)] as Step;
-    step.with = JSON.parse(JSON.stringify({ ...step.with, ...change })) as Record<string, string>;
+    stepWith(workflow, job, usesAction(action)).uses = `${action}@${version}`;
   };
 }
 
-function changeCompare(change: Partial<Step>): (workflow: Workflow) => void {
+function changeInputs(
+  job: string,
+  wanted: (step: Step) => boolean,
+  change: Record<string, string | boolean | undefined>,
+): (workflow: Workflow) => void {
   return (workflow) => {
-    const { steps } = jobIn(workflow, 'publish');
-    Object.assign(steps[downloadIn(workflow, 'publish') + 1] as Step, change);
+    const step = stepWith(workflow, job, wanted);
+    step.with = JSON.parse(JSON.stringify({ ...step.with, ...change })) as Step['with'];
+  };
+}
+
+const changeDownload = (
+  job: string,
+  change: Record<string, string | boolean | undefined>,
+): ((workflow: Workflow) => void) =>
+  changeInputs(job, usesAction('actions/download-artifact'), change);
+
+const changeUpload = (
+  job: string,
+  change: Record<string, string | boolean | undefined>,
+): ((workflow: Workflow) => void) =>
+  changeInputs(job, (step) => step.with?.archive === false, change);
+
+const compareIn = (workflow: Workflow): Step =>
+  jobIn(workflow, 'publish').steps[downloadIn(workflow, 'publish') + 1] as Step;
+
+function changeCompare(change: Partial<Step>): (workflow: Workflow) => void {
+  return (workflow) => void Object.assign(compareIn(workflow), change);
+}
+
+function changeCompareText(from: string, to: string): (workflow: Workflow) => void {
+  return (workflow) => {
+    const step = compareIn(workflow);
+    if (!step.run?.includes(from)) throw new Error(`the comparison has no ${from}`);
+    step.run = step.run.replace(from, () => to);
   };
 }
 

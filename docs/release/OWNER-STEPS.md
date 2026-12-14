@@ -129,6 +129,8 @@ Needs: a GitHub account and a Windows PC for the validation. Send back: the vali
 
 What: pin every action in `release.yml` by its commit SHA, and review Dependabot pull requests. A signing job
 trusts the actions it runs; a tag that moves can reach a key. Do this before the first key is stored.
+`actions/download-artifact` and the `actions/upload-artifact` steps with `archive: false` may only use the
+commits in `trustedCommits` of `tests/config/helpers/release-rules.ts`; read a newer commit before you list it.
 
 Expected: no `uses:` line with a tag only.
 

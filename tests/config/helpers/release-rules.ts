@@ -35,18 +35,47 @@ const isStepEnv = ([jobs, , steps, , env, name]: string[]): boolean =>
 export const hasKey = (step: Step): boolean =>
   strings(step).some(({ text }) => secret.test(text) && !presenceOnly.test(text));
 
+const compareLines = [
+  'test -n "$EXPECTED"',
+  'shopt -s dotglob nullglob',
+  'files=(./*)',
+  'test "${#files[@]}" -eq 1',
+  'test -f "${files[0]}"',
+  'test ! -L "${files[0]}"',
+  `hash=$(HASH < "\${files[0]}" | cut -d ' ' -f 1)`,
+  'test "$hash" = "$EXPECTED"',
+];
+
+function comparedFolder(step: Step): string | undefined {
+  const [first = '', ...rest] = (step.run ?? '').split('\n');
+  const compared = compareLines.every(
+    (line, index) => rest[index]?.replace(/\((?:shasum -a 256|sha256sum) </, '(HASH <') === line,
+  );
+  return compared ? /^cd "\$RUNNER_TEMP\/([\w-]+)"$/.exec(first)?.[1] : undefined;
+}
+
 const comparesHash = (step: Step): boolean =>
   step.if === undefined &&
+  step.shell === undefined &&
   step['continue-on-error'] !== true &&
   (compileHash.test(step.env?.EXPECTED ?? '') || signedHash.test(step.env?.EXPECTED ?? '')) &&
-  (/^echo "\$EXPECTED {2}[\w.]+" \| (?:shasum -a 256|sha256sum) --check --strict -$/m.test(
-    step.run ?? '',
-  ) ||
-    /^test "\$hash" = "\$EXPECTED"$/m.test(step.run ?? ''));
+  comparedFolder(step) !== undefined;
 
-const downloads = ({ uses = '' }: Step): boolean => /download-artifact@/.test(uses);
+export const trustedCommits = {
+  download: '9000827ccba6bdab643e8b6fd33ac0654aef8333',
+  upload: 'cf430e030ddbb5b0abf93d22962f4752f3646cd9',
+};
+const rawDownload = ['v8', trustedCommits.download].map(
+  (version) => `actions/download-artifact@${version}`,
+);
+const rawUpload = ['v7', trustedCommits.upload].map(
+  (version) => `actions/upload-artifact@${version}`,
+);
+
+const downloads = ({ uses = '' }: Step): boolean => /download-artifact/i.test(uses);
+const uploads = ({ uses = '' }: Step): boolean => /upload-artifact/i.test(uses);
 const landing = /^\$\{\{ runner\.temp \}\}\/([\w-]+)$/;
-const handedOver = /^(program|release)-(macos|windows)$/;
+const handedOver = /^(program|release)-(macos|windows)\.tar$/;
 
 function comparesDownload({ with: inputs = {} }: Step, next: Step | undefined): boolean {
   const [, folder] = landing.exec(String(inputs.path)) ?? [];
@@ -58,9 +87,16 @@ function comparesDownload({ with: inputs = {} }: Step, next: Step | undefined): 
     next !== undefined &&
     comparesHash(next) &&
     next.env?.EXPECTED === `\${{ needs.${maker}.outputs.sha256 }}` &&
-    (next.run ?? '').startsWith(`cd "$RUNNER_TEMP/${folder}"\n`)
+    comparedFolder(next) === folder
   );
 }
+
+const staysOutOfHandover = ({ if: condition, with: { name = '' } = {} }: Step): boolean =>
+  /^signpath-(?:program|installer)$/.test(String(name)) ||
+  (condition === '${{ inputs.dry_run }}' && /^dry-run-(?:macos|windows)$/.test(String(name)));
+
+const uploadsTar = ({ uses = '', with: inputs = {} }: Step): boolean =>
+  rawUpload.includes(uses) && inputs.archive === false && handedOver.test(String(inputs.path));
 
 const inSteps = (
   jobs: [string, Job][],
@@ -116,8 +152,22 @@ export const releaseRules: Record<string, Rule> = {
         downloads(step) &&
         !(
           handedOver.test(String(step.with?.name)) &&
-          Object.keys(step.with ?? {}).every((input) => input === 'name' || input === 'path')
+          Object.keys(step.with ?? {}).every((input) =>
+            ['name', 'path', 'skip-decompress'].includes(input),
+          )
         ),
+    ),
+  'a download stays packed': (workflow) =>
+    inSteps(
+      jobsOf(workflow),
+      (step) =>
+        downloads(step) &&
+        !(rawDownload.includes(step.uses ?? '') && step.with?.['skip-decompress'] === true),
+    ),
+  'a handover is uploaded as one tar': (workflow) =>
+    inSteps(
+      jobsOf(workflow),
+      (step) => uploads(step) && !staysOutOfHandover(step) && !uploadsTar(step),
     ),
   'a download is compared before anything else runs': (workflow) =>
     inSteps(
