@@ -157,7 +157,7 @@ describe('the packaging templates', () => {
     tree.put('src-tauri/tauri.conf.json', read('src-tauri/tauri.conf.json'));
     tree.put('package.json', JSON.stringify({ license: 'MIT' }));
     tree.put('Cargo.toml', '[workspace.package]\nlicense = "MIT"\n');
-    tree.put('Glintshot_0.3.0_universal.dmg', 'dmg bytes');
+    tree.put('Glintshot_0.3.0_aarch64.dmg', 'dmg bytes');
     tree.put('Glintshot_0.3.0_x64-setup.exe', 'exe bytes');
   });
 
@@ -168,7 +168,7 @@ describe('the packaging templates', () => {
   function render(): Record<string, string> {
     const { code, output } = tree.run('render-packaging.mjs', [
       ...['--version', '0.3.0', '--owner', 'owner', '--repo', 'glintshot'],
-      ...['--dmg', tree.path('Glintshot_0.3.0_universal.dmg')],
+      ...['--dmg', tree.path('Glintshot_0.3.0_aarch64.dmg')],
       ...['--exe', tree.path('Glintshot_0.3.0_x64-setup.exe')],
       ...['--out', tree.path('out')],
     ]);
@@ -231,6 +231,7 @@ describe('the packaging templates', () => {
     const cask = files['glintshot.rb'] as string;
     for (const line of [
       'depends_on macos: ">= :ventura"',
+      'depends_on arch: :arm64',
       'auto_updates true',
       `app "${committed.productName}.app"`,
       `"~/Library/Application Support/${committed.identifier}"`,
@@ -416,6 +417,29 @@ function namesIn(source: string, context: 'secrets' | 'vars'): string[] {
 }
 
 describe('release.yml', () => {
+  it('builds and names Apple silicon files only', () => {
+    const shipped = [
+      '.github/workflows/ci.yml',
+      '.github/workflows/release.yml',
+      'scripts/release-check.mjs',
+      'scripts/make-latest-json.mjs',
+      'packaging/homebrew/glintshot.rb.template',
+      'docs/release/RELEASE-NOTES-0.3.0.md',
+      'README.md',
+    ];
+    for (const path of shipped) {
+      expect(read(path), path).not.toMatch(
+        /universal|x86_64-apple-darwin|darwin-x86_64|rustup target add/i,
+      );
+    }
+    const builds = Object.values(release.jobs)
+      .flatMap((job) => runs(job))
+      .flatMap((run) => run.split('\n'))
+      .filter((line) => /tauri\.js (?:build|bundle)\b/.test(line) && line.includes('app,dmg'));
+    expect(builds.length).toBeGreaterThan(0);
+    for (const build of builds) expect(build).toContain('--target aarch64-apple-darwin');
+  });
+
   it('starts for a version tag or by hand, by hand as a dry run unless told otherwise', () => {
     expect(release.on).toEqual({
       push: { tags: ['v[0-9]+.[0-9]+.[0-9]+'] },
@@ -649,7 +673,7 @@ describe('release.yml', () => {
   it('verifies with every check of ci.yml on macOS and the release check', () => {
     const ci = runs(parseWorkflow(workflowSource('ci.yml')).jobs.macos);
     const builtLater = [
-      'pnpm tauri build --target universal-apple-darwin --bundles app,dmg',
+      'pnpm tauri build --target aarch64-apple-darwin --bundles app,dmg',
       'pnpm check:dist && pnpm check:size',
     ];
     const expected = ci.filter((command) => !builtLater.includes(command));

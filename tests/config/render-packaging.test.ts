@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ScriptTree } from '../setup/script-tree';
 
 const script = 'render-packaging.mjs';
-const dmg = 'Glintshot 0.3.0_universal.dmg';
+const dmg = 'Glintshot 0.3.0_aarch64.dmg';
 const exe = 'Glintshot_0.3.0_x64-setup.exe';
 const cask = 'packaging/homebrew/glintshot.rb.template';
 const installer = 'packaging/winget/installer.yaml.template';
@@ -16,7 +16,7 @@ const templates: Record<string, string> = {
     'cask "glintshot" do',
     '  version "@VERSION@"',
     '  sha256 "@SHA256@"',
-    `  url "${download}/v#{version}/Glintshot%20#{version}_universal.dmg"`,
+    `  url "${download}/v#{version}/Glintshot%20#{version}_aarch64.dmg"`,
     '  homepage "https://github.com/@OWNER@/@REPO@"',
     '  zap trash: ["~/Library/Application Support/app.glintshot.Glintshot"]',
     'end',

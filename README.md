@@ -22,9 +22,10 @@ of Settings.
 Releases are on https://github.com/kemalbastak/glintshot/releases. Version 0.3.0 is not published yet: the
 owner signs and publishes it, see `docs/release/OWNER-STEPS.md`. Until then, build it from source (below).
 
-- macOS, dmg: open `Glintshot_0.3.0_universal.dmg` and drag Glintshot to Applications. It is built for macOS 13
-  or later, with Apple Silicon and Intel code in one app. Nobody has run it on an Intel Mac yet. A build that is not notarized is blocked the first time: open
-  System Settings, Privacy & Security, and choose "Open Anyway".
+- macOS, dmg: open `Glintshot_0.3.0_aarch64.dmg` and drag Glintshot to Applications. It is built for macOS 13
+  or later and for Apple silicon (M1 and newer) only. Intel Macs are not supported: there is no Intel build.
+  A build that is not notarized is blocked the first time: open System Settings,
+  Privacy & Security, and choose "Open Anyway".
 - macOS, Homebrew: `brew install --cask kemalbastak/glintshot/glintshot`, once the owner has published the
   tap `kemalbastak/homebrew-glintshot`.
 - Windows, installer: run `Glintshot_0.3.0_x64-setup.exe`. It installs for the current user and needs no
@@ -42,7 +43,7 @@ Version 0.2.0 has no updater. Install 0.3.0 by hand once; later versions arrive 
 
 | Platform | State                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| macOS    | Built and tested on one Mac (Apple Silicon, macOS 26). The automated tests pass. The checks that need a person, the Screen Recording permission or other hardware are listed in `docs/performance.md` and have not been run. Dragging a capture out of the card (S9) is implemented and waiting for its manual check, as are the install at a quit (S20) and the universal dmg.                                                                  |
+| macOS    | Built and tested on one Mac (Apple Silicon, macOS 26). The automated tests pass. The checks that need a person, the Screen Recording permission or other hardware are listed in `docs/performance.md` and have not been run. Dragging a capture out of the card (S9) is implemented and waiting for its manual check, as are the install at a quit (S20).                                                                                        |
 | Windows  | Implemented, not verified. The code type-checks for `x86_64-pc-windows-msvc` on the Mac, its decisions are covered by tests that run on the Mac, and the automated tests ran on a GitHub-hosted Windows machine. The app started there. Nobody has used it on Windows, and text capture, the installer, updates and the link opener were never run. The lists for a person with a Windows 10 21H2 or Windows 11 PC are in `docs/performance.md`. |
 
 The CI workflow in `.github/workflows/ci.yml` ran on 2026-12-13 for the code of version 0.2: every step was

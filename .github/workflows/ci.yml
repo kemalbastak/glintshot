@@ -32,7 +32,7 @@ jobs:
           node-version-file: .node-version
           cache: pnpm
       - run: rustup show active-toolchain || rustup toolchain install
-      - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin && rustup component add llvm-tools-preview
+      - run: rustup component add llvm-tools-preview
       - uses: Swatinem/rust-cache@v2
       - uses: taiki-e/install-action@v2
         with:
@@ -79,15 +79,15 @@ jobs:
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
       - run: pnpm check:secrets
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-      - run: pnpm tauri build --target universal-apple-darwin --bundles app,dmg
+      - run: pnpm tauri build --target aarch64-apple-darwin --bundles app,dmg
         id: bundle
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
       - run: pnpm check:dist && pnpm check:size
         if: ${{ !cancelled() && steps.bundle.outcome == 'success' }}
       - uses: actions/upload-artifact@v4
         with:
-          name: glintshot-macos-universal
-          path: target/universal-apple-darwin/release/bundle/dmg/*.dmg
+          name: glintshot-macos-aarch64
+          path: target/aarch64-apple-darwin/release/bundle/dmg/*.dmg
           retention-days: 7
   windows:
     needs: toolchain-check

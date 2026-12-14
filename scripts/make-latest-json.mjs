@@ -7,7 +7,6 @@ const MAX_VERSION_LENGTH = 32;
 const PREHASHED = 'ED';
 const artifactOf = {
   'darwin-aarch64': '.app.tar.gz',
-  'darwin-x86_64': '.app.tar.gz',
   'windows-x86_64': '-setup.exe',
 };
 const rfc3339 = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;

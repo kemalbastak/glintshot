@@ -2,7 +2,7 @@ cask "glintshot" do
   version "@VERSION@"
   sha256 "@SHA256@"
 
-  url "https://github.com/@OWNER@/@REPO@/releases/download/v#{version}/Glintshot_#{version}_universal.dmg"
+  url "https://github.com/@OWNER@/@REPO@/releases/download/v#{version}/Glintshot_#{version}_aarch64.dmg"
   name "Glintshot"
   desc "Screenshot tool with annotation, redaction and text recognition"
   homepage "https://github.com/@OWNER@/@REPO@"
@@ -13,6 +13,7 @@ cask "glintshot" do
   end
 
   auto_updates true
+  depends_on arch: :arm64
   depends_on macos: ">= :ventura"
 
   app "Glintshot.app"

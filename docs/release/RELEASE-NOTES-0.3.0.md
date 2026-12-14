@@ -11,14 +11,15 @@
   state of updates.
 - Updates: Glintshot checks for a new version, downloads it and installs it only after "Restart to update".
   Installing at a quit is built in but still turned off, see E14.4-3 below.
-- Installers: a dmg for macOS (Apple Silicon and Intel in one app), a per-user installer for
+- Installers: a dmg for macOS on Apple silicon (Intel Macs are not supported), a per-user installer for
   Windows, a Homebrew cask and a winget manifest.
 
 ## How to install
 
-- macOS, dmg: open `Glintshot_0.3.0_universal.dmg` and drag Glintshot to Applications. It needs macOS 13 or
-  later and holds code for Apple Silicon and for Intel; nobody has run it on an Intel Mac. macOS blocks a build that is not notarized the first time:
-  open System Settings, Privacy & Security, and choose "Open Anyway".
+- macOS, dmg: open `Glintshot_0.3.0_aarch64.dmg` and drag Glintshot to Applications. It needs macOS 13 or
+  later on an Apple silicon Mac (M1 or newer). There is no Intel build. macOS blocks a
+  build that is not notarized the first time: open System Settings, Privacy & Security, and choose "Open
+  Anyway".
 - macOS, Homebrew: `brew install --cask kemalbastak/glintshot/glintshot`, from the tap of the project.
 - Windows, installer: run `Glintshot_0.3.0_x64-setup.exe`. It installs for the current user and needs no
   administrator rights. If the installer is not signed, SmartScreen shows "Windows protected your PC": choose
@@ -52,7 +53,7 @@ on, updates arrive through the app.
   styles, the update schedule and its rules, the configuration of the installers, the update file, the cask
   and winget files, and the checks for secrets, licences and network use.
 - Not run by a person on macOS: the real hotkey and tray paths of text capture, the install at a quit, an
-  update from a disk image and from a read-only folder, the universal dmg on an Intel Mac, and notarization.
+  update from a disk image and from a read-only folder, and notarization.
   They are rows in `docs/performance.md`.
 - Not run on Windows: text recognition, the installer, the update on Windows, the link opener and winget
   validation are not verified. They are listed for a person with a Windows PC. The automated tests of

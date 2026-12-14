@@ -71,7 +71,7 @@ user, SYSTEM and Administrators), and it does not change them. Unverified on Win
 Target: checked by the project owner by hand, see the manual checks in `docs/performance.md`
 
 Several monitors, mixed screen scales, a monitor to the left of the main one, unplugging a monitor
-during a capture, 5K and 3x4K displays, Intel Macs and macOS 13 to 15 were checked with fixtures and
+during a capture, 5K and 3x4K displays and macOS 13 to 15 were checked with fixtures and
 a build, not on real hardware. The development Mac runs macOS 26 on Apple Silicon with one built-in
 display and one extra display.
 

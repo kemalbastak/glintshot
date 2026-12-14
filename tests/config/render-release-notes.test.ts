@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ScriptTree, type ScriptRun } from '../setup/script-tree';
 
 const marker = '<!-- checksums -->';
-const sum = `${'0a'.repeat(32)}  Glintshot_0.3.0_universal.dmg`;
+const sum = `${'0a'.repeat(32)}  Glintshot_0.3.0_aarch64.dmg`;
 
 let tree: ScriptTree;
 

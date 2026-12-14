@@ -94,7 +94,7 @@ Design copy is in Turkish; the shipped app MUST be fully localized (English is t
 
 | Platform | v1 support | Minimum version | Notes |
 |---|---|---|---|
-| macOS (Apple Silicon + Intel) | ✅ Primary | macOS 13 Ventura | Universal binary. ScreenCaptureKit-capable OS. |
+| macOS (Apple silicon only) | ✅ Primary | macOS 13 Ventura | `aarch64-apple-darwin` build, no Intel and no universal build. ScreenCaptureKit-capable OS. |
 | Windows 10/11 x64 | ✅ | Windows 10 21H2 | WebView2 runtime (bootstrapper in installer). |
 | Windows on ARM64 | SHOULD | Windows 11 | Build if CI cost is low. |
 | Linux (X11/Wayland) | ❌ Deferred | — | Keep platform code isolated so Linux = new module. |
@@ -150,7 +150,7 @@ Rationale (cost & fit, not familiarity):
 Package manager: **pnpm**. Rust toolchain: stable, pinned via `rust-toolchain.toml`.
 
 ### 5.4 Tooling & CI
-- GitHub Actions matrix: `macos-latest` (universal), `windows-latest` (x64).
+- GitHub Actions matrix: `macos-latest` (`aarch64-apple-darwin`), `windows-latest` (x64).
 - `tauri-apps/tauri-action` for build + release artifacts.
 - `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`, `cargo deny check`, `cargo audit`, `pnpm lint`, `pnpm typecheck`, `pnpm test`.
 - Conventional Commits + `release-please` for changelog and versioning.
@@ -662,7 +662,7 @@ Detectors in `glintshot-core::sensitive` (pure functions, unit-tested with posit
 | Idle CPU | ~0% (polling ≤ 0.1% on macOS) |
 | Idle RAM (all hidden windows, history of 5k items) | ≤ 150 MB total incl. WebView processes; Rust core ≤ 40 MB |
 | Cold start to tray ready | ≤ 1 s |
-| Installer size | ≤ 15 MB (macOS universal ≤ 25 MB) |
+| Installer size | ≤ 15 MB |
 
 Implementation rules:
 - Never send large images as JSON/base64 over IPC. Use the custom protocol for Rust → webview and raw binary IPC for webview → Rust.

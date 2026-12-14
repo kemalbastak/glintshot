@@ -21,7 +21,7 @@ const SHORT = minutes(2);
 const LONG = minutes(10);
 const BUILD = minutes(50);
 const OUTPUT_LINES = 15;
-const SIZE_LIMIT_MB = 25;
+const SIZE_LIMIT_MB = 15;
 const hidden = new Set([...SECRET_NAMES, ...VARIABLE_NAMES]);
 const overlayPath = 'src-tauri/tauri.release.conf.json';
 const noUpdaterArtifacts = JSON.stringify({ bundle: { createUpdaterArtifacts: false } });
@@ -32,9 +32,7 @@ const unreachableProxy = Object.fromEntries(
   ),
 );
 const archsOf = {
-  'universal-apple-darwin': ['arm64', 'x86_64'],
   'aarch64-apple-darwin': ['arm64'],
-  'x86_64-apple-darwin': ['x86_64'],
 };
 
 function childEnvironment(changes) {
@@ -105,7 +103,7 @@ function fixtures({ root, work }) {
       join(folder, 'src-tauri/tauri.conf.json'),
       readFileSync(join(root, 'src-tauri/tauri.conf.json')),
     );
-    put(join(folder, `${productName}_${version}_universal.dmg`), 'fixture dmg');
+    put(join(folder, `${productName}_${version}_aarch64.dmg`), 'fixture dmg');
     put(join(folder, `${productName}_${version}_x64-setup.exe`), 'fixture exe');
     put(join(folder, 'notes.md'), 'Fixture notes\n');
     for (const name of [`${productName}.app.tar.gz`, `${productName}_${version}_x64-setup.exe`]) {
@@ -124,7 +122,7 @@ function renderedCask(context) {
     must(
       node('render-packaging.mjs', [
         ...['--root', folder, '--version', version, '--owner', 'owner', '--repo', 'repo'],
-        ...['--dmg', join(folder, `${productName}_${version}_universal.dmg`)],
+        ...['--dmg', join(folder, `${productName}_${version}_aarch64.dmg`)],
         ...['--exe', join(folder, `${productName}_${version}_x64-setup.exe`)],
         ...['--templates', join(context.root, 'packaging'), '--out', out],
       ]),
@@ -189,7 +187,7 @@ const checks = [
         'make-latest-json',
       );
       const platforms = Object.keys(readJson(out).platforms).sort();
-      const expected = ['darwin-aarch64', 'darwin-x86_64', 'windows-x86_64'];
+      const expected = ['darwin-aarch64', 'windows-x86_64'];
       if (platforms.join() !== expected.join()) {
         throw new CheckFailure(
           `latest.json has ${platforms.join(', ')}, not ${expected.join(', ')}`,
@@ -397,8 +395,11 @@ function execute(check, context) {
 
 function main() {
   const options = readOptions([], ['target', 'only'], ['build']);
-  const target = options.target ?? 'universal-apple-darwin';
-  if (!archsOf[target]) throw new CheckFailure(`--target ${target} is not a macOS target`);
+  const target = options.target ?? 'aarch64-apple-darwin';
+  if (!archsOf[target])
+    throw new CheckFailure(
+      `--target ${target} is not supported, only aarch64-apple-darwin is built`,
+    );
   const selected = select(options.only, options.build === true);
   const work = mkdtempSync(join(tmpdir(), 'glintshot release-check '));
   const context = { root: options.root, target, work };

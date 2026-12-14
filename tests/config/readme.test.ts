@@ -63,7 +63,9 @@ describe('the statements of the documents', () => {
   it('gives the install steps and the notes about SmartScreen and the bootstrapper', () => {
     const install = section(readme, '## Install').replace(/\s+/g, ' ');
     for (const phrase of [
-      'Glintshot_0.3.0_universal.dmg',
+      'Glintshot_0.3.0_aarch64.dmg',
+      'Apple silicon',
+      'Intel Macs are not supported',
       'brew install --cask kemalbastak/glintshot/glintshot',
       'winget install Glintshot.Glintshot',
       'SmartScreen',

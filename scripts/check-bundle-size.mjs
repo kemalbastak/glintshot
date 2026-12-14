@@ -7,7 +7,7 @@ const root = resolve(
   rootFlag >= 0 ? process.argv[rootFlag + 1] : join(dirname(fileURLToPath(import.meta.url)), '..'),
 );
 const target = join(root, 'target');
-const limitBytes = 25_000_000;
+const limitBytes = 15_000_000;
 
 function dmgDirectories() {
   if (!existsSync(target)) return [];
@@ -35,10 +35,10 @@ for (const dmg of dmgs) {
   const shown = relative(root, dmg);
   const megabytes = (size / 1_000_000).toFixed(2);
   if (size > limitBytes) {
-    console.error(`error: ${shown} is ${megabytes} MB, above the 25 MB limit`);
+    console.error(`error: ${shown} is ${megabytes} MB, above the 15 MB limit`);
     failed = true;
   } else {
-    console.log(`check-bundle-size: ${shown} is ${megabytes} MB (limit 25 MB)`);
+    console.log(`check-bundle-size: ${shown} is ${megabytes} MB (limit 15 MB)`);
   }
 }
 if (failed) process.exit(1);

@@ -5,7 +5,7 @@ import { dirname, join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 const script = resolve(import.meta.dirname, '..', '..', 'scripts', 'check-bundle-size.mjs');
-const limit = 25_000_000;
+const limit = 15_000_000;
 
 let root: string;
 
@@ -49,14 +49,14 @@ describe('check-bundle-size', () => {
     expect(result.out).toContain('a.dmg');
   });
 
-  it('finds the universal build output', () => {
-    putDmg('target/universal-apple-darwin/release/bundle/dmg/u.dmg', limit + 1);
+  it('finds the output of a build for one target', () => {
+    putDmg('target/aarch64-apple-darwin/release/bundle/dmg/u.dmg', limit + 1);
     expect(run().status).toBe(1);
   });
 
   it('fails when any dmg is over the limit', () => {
     putDmg('target/release/bundle/dmg/small.dmg', 1000);
-    putDmg('target/universal-apple-darwin/release/bundle/dmg/big.dmg', limit + 1);
+    putDmg('target/aarch64-apple-darwin/release/bundle/dmg/big.dmg', limit + 1);
     expect(run().status).toBe(1);
   });
 

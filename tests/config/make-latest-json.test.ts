@@ -62,7 +62,7 @@ function run(overrides: Record<string, string> = {}): { code: number | null; out
 const written = (): Latest => JSON.parse(readFileSync(tree.path('latest.json'), 'utf8')) as Latest;
 
 describe('make-latest-json', () => {
-  it('describes both macOS targets with one archive and Windows with the installer', () => {
+  it('describes the Apple silicon target with its archive and Windows with the installer', () => {
     expect(run().code).toBe(0);
     const mac = { url: `${base}/${archive}`, signature: signature() };
     expect(written()).toEqual({
@@ -71,7 +71,6 @@ describe('make-latest-json', () => {
       pub_date: '2026-12-14T10:00:00Z',
       platforms: {
         'darwin-aarch64': mac,
-        'darwin-x86_64': mac,
         'windows-x86_64': {
           url: `${base}/Glintshot%200.3.0_x64-setup.exe`,
           signature: signature(),

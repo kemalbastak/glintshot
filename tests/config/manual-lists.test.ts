@@ -270,7 +270,6 @@ describe('the version 0.3 manual list for macOS', () => {
       'M3-UPDATE-INSTALL',
       'M3-UPDATE-READONLY',
       'M3-NETWORK',
-      'M3-UNIVERSAL',
       'M3-NOTARIZED',
       'M3-BREW-STYLE',
       'M3-NFR-TIMING',

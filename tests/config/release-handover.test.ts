@@ -23,14 +23,14 @@ function stepOf(job: string, wanted: (step: Step) => boolean): Step {
   return step;
 }
 
-const macosFiles = ['Glintshot.app.tar.gz', 'Glintshot.app.tar.gz.sig', 'Glintshot_universal.dmg'];
+const macosFiles = ['Glintshot.app.tar.gz', 'Glintshot.app.tar.gz.sig', 'Glintshot_aarch64.dmg'];
 const windowsFiles = ['Glintshot_x64-setup.exe', 'Glintshot_x64-setup.exe.sig'];
 const handovers = [
   {
     name: 'program-macos.tar',
     maker: 'compile-macos',
     taker: 'sign-macos',
-    files: ['target/universal-apple-darwin/release/glintshot-app'],
+    files: ['target/aarch64-apple-darwin/release/glintshot-app'],
   },
   {
     name: 'program-windows.tar',

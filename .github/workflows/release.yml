@@ -75,7 +75,7 @@ jobs:
           node-version-file: .node-version
           cache: pnpm
       - run: rustup show active-toolchain || rustup toolchain install
-      - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin && rustup component add llvm-tools-preview
+      - run: rustup component add llvm-tools-preview
       - uses: Swatinem/rust-cache@v2
       - uses: taiki-e/install-action@v2
         with:
@@ -119,16 +119,15 @@ jobs:
           node-version-file: .node-version
           package-manager-cache: false
       - run: rustup show active-toolchain || rustup toolchain install
-      - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
       - run: pnpm install --frozen-lockfile
       - run: cargo fetch --locked
       - run: pnpm check:licenses
       - run: pnpm check:secrets
-      - run: node node_modules/@tauri-apps/cli/tauri.js build --no-bundle --target universal-apple-darwin --config src-tauri/tauri.release.conf.json -- --locked
+      - run: node node_modules/@tauri-apps/cli/tauri.js build --no-bundle --target aarch64-apple-darwin --config src-tauri/tauri.release.conf.json -- --locked
       - name: Pack the program and write down its hash
         id: pack
         run: |
-          tar -cf program-macos.tar -C target/universal-apple-darwin/release glintshot-app
+          tar -cf program-macos.tar -C target/aarch64-apple-darwin/release glintshot-app
           hash=$(shasum -a 256 program-macos.tar | cut -d ' ' -f 1)
           echo "sha256=$hash" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v7
@@ -210,11 +209,11 @@ jobs:
           tar -xf "${files[0]}" -C unpacked glintshot-app
           test -f unpacked/glintshot-app
           test ! -L unpacked/glintshot-app
-          mkdir -p "$GITHUB_WORKSPACE/target/universal-apple-darwin/release"
-          cp unpacked/glintshot-app "$GITHUB_WORKSPACE/target/universal-apple-darwin/release/"
+          mkdir -p "$GITHUB_WORKSPACE/target/aarch64-apple-darwin/release"
+          cp unpacked/glintshot-app "$GITHUB_WORKSPACE/target/aarch64-apple-darwin/release/"
       - name: Bundle without a key
         if: ${{ inputs.dry_run }}
-        run: node node_modules/@tauri-apps/cli/tauri.js bundle --bundles app,dmg --target universal-apple-darwin --config src-tauri/tauri.release.conf.json --config '{"bundle":{"createUpdaterArtifacts":false}}'
+        run: node node_modules/@tauri-apps/cli/tauri.js bundle --bundles app,dmg --target aarch64-apple-darwin --config src-tauri/tauri.release.conf.json --config '{"bundle":{"createUpdaterArtifacts":false}}'
       - name: Write the key file of the notary service
         if: ${{ !inputs.dry_run }}
         env:
@@ -238,7 +237,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           if [ -z "$APPLE_ID" ] || [ -z "$APPLE_PASSWORD" ]; then unset APPLE_ID APPLE_PASSWORD; fi
-          node node_modules/@tauri-apps/cli/tauri.js bundle --bundles app,dmg --target universal-apple-darwin --config src-tauri/tauri.release.conf.json
+          node node_modules/@tauri-apps/cli/tauri.js bundle --bundles app,dmg --target aarch64-apple-darwin --config src-tauri/tauri.release.conf.json
       - name: Notarize and staple the disk image
         if: ${{ !inputs.dry_run }}
         env:
@@ -248,7 +247,7 @@ jobs:
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
           APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
         run: |
-          dmg=(target/universal-apple-darwin/release/bundle/dmg/*.dmg)
+          dmg=(target/aarch64-apple-darwin/release/bundle/dmg/*.dmg)
           if [ -z "$APPLE_ID" ] || [ -z "$APPLE_PASSWORD" ]; then
             credentials=(--key "$RUNNER_TEMP/notary-key.p8" --key-id "$APPLE_API_KEY" --issuer "$APPLE_API_ISSUER")
           else
@@ -262,7 +261,7 @@ jobs:
       - name: Check the signatures and the tickets
         if: ${{ !inputs.dry_run }}
         run: |
-          bundle=target/universal-apple-darwin/release/bundle
+          bundle=target/aarch64-apple-darwin/release/bundle
           dmg=("$bundle"/dmg/*.dmg)
           mkdir -p "$RUNNER_TEMP/archive"
           tar -xzf "$bundle"/macos/*.app.tar.gz -C "$RUNNER_TEMP/archive"
@@ -278,10 +277,10 @@ jobs:
       - name: Collect the disk image
         run: |
           mkdir release-files
-          cp target/universal-apple-darwin/release/bundle/dmg/*.dmg release-files/
+          cp target/aarch64-apple-darwin/release/bundle/dmg/*.dmg release-files/
       - name: Collect the update archive and its signature
         if: ${{ !inputs.dry_run }}
-        run: cp target/universal-apple-darwin/release/bundle/macos/*.app.tar.gz target/universal-apple-darwin/release/bundle/macos/*.app.tar.gz.sig release-files/
+        run: cp target/aarch64-apple-darwin/release/bundle/macos/*.app.tar.gz target/aarch64-apple-darwin/release/bundle/macos/*.app.tar.gz.sig release-files/
       - name: Pack the files and write down their hash
         id: pack
         run: |

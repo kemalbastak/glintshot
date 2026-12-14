@@ -60,6 +60,18 @@ describe('release-check', () => {
     expect(lines(output)).toEqual(['ok check:secrets', 'FAIL check:licenses']);
   });
 
+  it.each(['universal-apple-darwin', 'x86_64-apple-darwin'])(
+    'refuses the build target %s',
+    (target) => {
+      const { code, output } = tree.run(script, ['--target', target]);
+      expect(code).toBe(1);
+      expect(output).toContain(
+        `--target ${target} is not supported, only aarch64-apple-darwin is built`,
+      );
+      expect(lines(output)).toEqual([]);
+    },
+  );
+
   it('says "not installed" for a missing tool and does not fail', () => {
     plant(...copied);
     const { code, output } = tree.run(script, ['--only', 'brew-style,actionlint'], { PATH: bin });

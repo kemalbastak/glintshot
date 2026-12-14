@@ -8,12 +8,12 @@ const workflow = parseWorkflow(source);
 const jobs = workflow.jobs;
 
 const macosOnly = new Set([
-  'rustup target add aarch64-apple-darwin x86_64-apple-darwin && rustup component add llvm-tools-preview',
+  'rustup component add llvm-tools-preview',
   'cargo llvm-cov -p glintshot-core --all-features --locked --fail-under-lines 80',
   'pnpm test:coverage',
   'pnpm exec playwright install webkit',
   'pnpm test:canvas',
-  'pnpm tauri build --target universal-apple-darwin --bundles app,dmg',
+  'pnpm tauri build --target aarch64-apple-darwin --bundles app,dmg',
   'pnpm check:dist && pnpm check:size',
 ]);
 const windowsOnly = new Set(['cargo build --workspace --locked']);
