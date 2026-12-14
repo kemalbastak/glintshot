@@ -151,7 +151,7 @@ fn fixture(name: &str) -> Picture {
 }
 
 fn picture_at(file: &Path) -> Picture {
-    let (pixels, width, height) = decode_png(&std::fs::read(file).unwrap()).unwrap();
+    let (pixels, width, height) = decode_png(std::fs::read(file).unwrap()).unwrap();
     Picture {
         pixels: Arc::new(pixels),
         width,

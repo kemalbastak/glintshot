@@ -15,8 +15,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::core::{Error, Owned};
 
-use super::win_keys::{KeyStroke, MODIFIERS, check_integrity, paste_keys};
-use crate::app_info::Process;
+use super::win_keys::{KeyStroke, MODIFIERS, check_front, check_integrity, paste_keys};
+use crate::app_info::{Process, front_pid};
 use crate::win_error::os_error;
 
 const LABEL_WORDS: usize = 16;
@@ -112,6 +112,8 @@ impl PasteInjector for WindowsPaste {
             .into_iter()
             .filter(|key| unsafe { GetAsyncKeyState(i32::from(*key)) } < 0)
             .collect();
-        Ok(send(&paste_keys(&held))?)
+        let keys = paste_keys(&held);
+        check_front(front_pid(), pid)?;
+        Ok(send(&keys)?)
     }
 }

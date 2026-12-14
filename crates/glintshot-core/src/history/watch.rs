@@ -130,6 +130,7 @@ impl SourceTrail {
             .change
             .as_ref()
             .filter(|change| change.token == sample.token)?;
+        let is_source_seen = !change.detected.is_empty() && !sample.apps.is_empty();
         let apps = [&change.before, &change.detected, &sample.apps]
             .into_iter()
             .flatten()
@@ -137,7 +138,7 @@ impl SourceTrail {
             .collect();
         Some(Sources {
             apps,
-            complete: change.complete,
+            complete: change.complete && is_source_seen,
         })
     }
 
@@ -310,6 +311,24 @@ mod tests {
             trail.observe(&sample(1, &["b"]), 5 + gap);
             let sources = trail.settled(&sample(1, &["c"])).unwrap();
             assert_eq!(sources.complete, complete, "{max_gap:?} {gap}");
+        }
+    }
+
+    #[test]
+    fn trail_without_an_app_at_the_copy_is_incomplete() {
+        for (before, detecting, after, complete) in [
+            (&["a"][..], &[][..], &["c"][..], false),
+            (&["a"], &["b"], &[], false),
+            (&[], &["b"], &["c"], true),
+        ] {
+            let mut trail = SourceTrail::new(Some(1_000));
+            trail.observe(&sample(0, before), 0);
+            trail.observe(&sample(1, detecting), 250);
+            let sources = trail.settled(&sample(1, after)).unwrap();
+            assert_eq!(
+                sources.complete, complete,
+                "{before:?} {detecting:?} {after:?}"
+            );
         }
     }
 

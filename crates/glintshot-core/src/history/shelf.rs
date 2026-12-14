@@ -138,6 +138,22 @@ impl ShelfService {
         self.machine().take_target()
     }
 
+    pub(super) fn generation(&self) -> Option<u64> {
+        self.machine().generation()
+    }
+
+    pub(super) fn leave_to_paste(&self, generation: Option<u64>) -> Option<AppIdentity> {
+        let target = {
+            let mut machine = self.machine();
+            if machine.generation() != generation {
+                return None;
+            }
+            machine.take_target()
+        };
+        self.close(ShelfClose::Paste);
+        target
+    }
+
     pub fn resize(&self, size: f64, commit: bool) -> Result<ShelfFrame, ShelfError> {
         if !size.is_finite() {
             return Err(ShelfError::Settings(SettingsError::Invalid {

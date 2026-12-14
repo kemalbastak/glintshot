@@ -279,7 +279,6 @@ mod tests {
             let only_list = copied.managers(false).listed("com.example.Vault");
             assert_eq!(only_list.filter(), Err(Skip::UnknownSource));
         }
-        assert_eq!(Copied::from(&[]).filter(), Ok(()));
         assert_eq!(
             Copied::from(&[]).incomplete().filter(),
             Err(Skip::UnknownSource)

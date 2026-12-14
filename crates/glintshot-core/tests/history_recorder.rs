@@ -245,6 +245,20 @@ fn a_change_during_the_read_restarts() {
 }
 
 #[test]
+fn a_privacy_marker_added_during_the_read_is_respected() {
+    let bed = Bed::watching();
+    bed.copy(text(SENTINEL), &app(EDITOR));
+    bed.events.tick();
+    let mock = bed.mock.clone();
+    bed.probe.after_next_read(move || {
+        mock.add_format("org.nspasteboard.ConcealedType");
+    });
+    bed.drain();
+    assert_eq!(bed.probe.read_formats(), [ClipboardFormat::PlainText]);
+    assert_eq!(bed.total(), 0);
+}
+
+#[test]
 fn skipped_copy_leaves_nothing() {
     type Arrange = fn(&Bed);
     let cases: [(&str, Arrange); 5] = [

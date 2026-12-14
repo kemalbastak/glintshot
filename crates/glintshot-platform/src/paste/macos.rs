@@ -3,7 +3,7 @@ use std::sync::Arc;
 use glintshot_core::clipboard::{PasteError, PasteInjector, PasteMode};
 use glintshot_core::errors::PlatformError;
 use glintshot_core::system::AppIdentity;
-use objc2_app_kit::NSRunningApplication;
+use objc2_app_kit::{NSRunningApplication, NSWorkspace};
 use objc2_core_foundation::CFRetained;
 use objc2_core_graphics::{
     CGEvent, CGEventFlags, CGEventSource, CGEventSourceStateID, CGEventTapLocation, CGKeyCode,
@@ -44,6 +44,7 @@ trait PasteHost {
     fn has_secure_input(&self) -> bool;
     fn is_trusted(&self) -> bool;
     fn is_running(&self, pid: i32) -> bool;
+    fn front_pid(&self) -> Option<i32>;
     fn post(&self, keys: &[KeyStroke]) -> Result<(), PlatformError>;
 }
 
@@ -54,7 +55,7 @@ fn press_paste(host: &impl PasteHost, pid: i32) -> Result<(), PasteError> {
     if !host.is_trusted() {
         return Err(PasteError::AccessibilityDenied);
     }
-    if !host.is_running(pid) {
+    if !host.is_running(pid) || host.front_pid() != Some(pid) {
         return Err(PasteError::TargetGone);
     }
     Ok(host.post(&PASTE_KEYS)?)
@@ -85,6 +86,12 @@ impl PasteHost for System {
     fn is_running(&self, pid: i32) -> bool {
         NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
             .is_some_and(|app| !app.isTerminated())
+    }
+
+    fn front_pid(&self) -> Option<i32> {
+        NSWorkspace::sharedWorkspace()
+            .frontmostApplication()
+            .map(|app| app.processIdentifier())
     }
 
     fn post(&self, keys: &[KeyStroke]) -> Result<(), PlatformError> {
@@ -133,6 +140,7 @@ mod tests {
         secure: bool,
         trusted: bool,
         running: bool,
+        front: Option<i32>,
         posted: RefCell<Vec<KeyStroke>>,
     }
 
@@ -149,6 +157,10 @@ mod tests {
             self.running && pid == PID
         }
 
+        fn front_pid(&self) -> Option<i32> {
+            self.front
+        }
+
         fn post(&self, keys: &[KeyStroke]) -> Result<(), PlatformError> {
             self.posted.borrow_mut().extend_from_slice(keys);
             Ok(())
@@ -160,6 +172,7 @@ mod tests {
             secure: false,
             trusted: true,
             running: true,
+            front: Some(PID),
             posted: RefCell::default(),
         }
     }
@@ -209,6 +222,20 @@ mod tests {
             (
                 Recorder {
                     running: false,
+                    ..ready()
+                },
+                PasteError::TargetGone,
+            ),
+            (
+                Recorder {
+                    front: Some(PID + 1),
+                    ..ready()
+                },
+                PasteError::TargetGone,
+            ),
+            (
+                Recorder {
+                    front: None,
                     ..ready()
                 },
                 PasteError::TargetGone,

@@ -68,6 +68,10 @@ fn pid_of(window: HWND) -> Option<u32> {
     (thread != 0 && pid != 0).then_some(pid)
 }
 
+pub(crate) fn front_pid() -> Option<u32> {
+    pid_of(unsafe { GetForegroundWindow() })
+}
+
 fn exe_path(pid: u32) -> Option<String> {
     Process::open(pid)
         .and_then(|process| process.path())
@@ -174,7 +178,7 @@ impl AppInfoProvider for ForegroundAppInfo {
             operation: "reactivate",
         };
         let pid = u32::try_from(app.pid).map_err(|_| gone)?;
-        if pid_of(unsafe { GetForegroundWindow() }) == Some(pid) {
+        if front_pid() == Some(pid) {
             return Ok(());
         }
         let window = main_window(pid).ok_or(gone)?;

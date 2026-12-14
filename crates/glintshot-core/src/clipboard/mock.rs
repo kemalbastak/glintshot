@@ -80,6 +80,11 @@ impl MockClipboard {
         ChangeToken(state.token)
     }
 
+    pub fn add_format(&self, name: &str) {
+        let format = ClipboardFormat::Custom(name.to_owned());
+        lock(&self.state).content.push((format, Vec::new()));
+    }
+
     pub fn writes(&self) -> Vec<ClipboardRecord> {
         lock(&self.state).writes.clone()
     }

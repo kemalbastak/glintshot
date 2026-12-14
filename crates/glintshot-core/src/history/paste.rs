@@ -4,8 +4,8 @@ use std::sync::TryLockError;
 
 use crate::capture::controller::ToastKey;
 use crate::clipboard::{
-    ClipboardBackend, ClipboardError, ClipboardFormat, ClipboardKind, ClipboardWrite, PasteError,
-    PasteMode, PrivacyMarkers,
+    ChangeToken, ClipboardBackend, ClipboardError, ClipboardFormat, ClipboardKind, ClipboardWrite,
+    PasteError, PasteMode, PrivacyMarkers,
 };
 use crate::image_ops::{decode_png, encode_tiff};
 use crate::settings::Platform;
@@ -15,7 +15,7 @@ use crate::ui_port::ToastAction;
 
 use super::ItemId;
 use super::content::encode_files;
-use super::shelf::{ShelfClose, ShelfService};
+use super::shelf::ShelfService;
 
 const FOCUS_WAIT_MS: u64 = 60;
 
@@ -46,6 +46,23 @@ pub enum PasteFailed {
     Clipboard(#[from] ClipboardError),
     #[error(transparent)]
     History(HistoryError),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+enum NotPressed {
+    #[error(transparent)]
+    Refused(#[from] PasteError),
+    #[error("another app changed the clipboard")]
+    ClipboardTaken,
+}
+
+impl NotPressed {
+    fn cause(self) -> CopyOnlyCause {
+        match self {
+            Self::Refused(error) => error.into(),
+            Self::ClipboardTaken => CopyOnlyCause::Failed,
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -89,27 +106,30 @@ impl ShelfService {
             Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
             Err(TryLockError::WouldBlock) => return Err(PasteFailed::Busy),
         };
+        let generation = self.generation();
         let content = self.deps.store.content(id)?;
         let is_truncated = content.truncated;
-        self.put_on_clipboard(content, mode)?;
-        let target = self.take_target();
-        self.close(ShelfClose::Paste);
-        let outcome = match self.press_paste(target, mode, &mut session) {
-            Ok(()) => PasteOutcome::Pasted,
-            Err(error) => {
-                tracing::warn!(code = "shelf_paste_not_sent", error = %error);
-                PasteOutcome::CopiedOnly(error.into())
-            }
-        };
+        let pasted = self.put_on_clipboard(content, mode)?;
+        let target = self.leave_to_paste(generation);
+        let not_pressed = self
+            .press_paste(target, pasted, mode, &mut session)
+            .inspect_err(|error| tracing::warn!(code = "shelf_paste_not_sent", error = %error))
+            .err();
         drop(session);
-        self.announce(outcome, is_truncated);
+        self.announce(not_pressed, is_truncated);
         if let Err(error) = self.deps.store.touch(id) {
             tracing::warn!(code = "paste_not_noted", error = %error);
         }
-        Ok(outcome)
+        Ok(not_pressed.map_or(PasteOutcome::Pasted, |why| {
+            PasteOutcome::CopiedOnly(why.cause())
+        }))
     }
 
-    fn put_on_clipboard(&self, content: ItemContent, mode: PasteMode) -> Result<(), PasteFailed> {
+    fn put_on_clipboard(
+        &self,
+        content: ItemContent,
+        mode: PasteMode,
+    ) -> Result<ChangeToken, PasteFailed> {
         let (entries, markers) = written(content, mode)?;
         self.deps.clipboard.write(&ClipboardWrite {
             entries: entries
@@ -118,15 +138,16 @@ impl ShelfService {
                 .collect(),
             markers,
         })?;
-        Ok(())
+        Ok(self.deps.clipboard.change_token()?)
     }
 
     fn press_paste(
         &self,
         target: Option<AppIdentity>,
+        pasted: ChangeToken,
         mode: PasteMode,
         session: &mut PasteSession,
-    ) -> Result<(), PasteError> {
+    ) -> Result<(), NotPressed> {
         let target = target.ok_or(PasteError::TargetGone)?;
         let is_first = !mem::replace(&mut session.is_permission_asked, true);
         let permission = self.deps.permissions.accessibility(is_first);
@@ -134,33 +155,43 @@ impl ShelfService {
         if let Err(error) = app_info.reactivate(&target) {
             tracing::warn!(code = "shelf_reactivate_failed", error = %error);
         }
-        if permission? == PermissionState::NotGranted {
-            return Err(PasteError::AccessibilityDenied);
+        if permission.map_err(PasteError::from)? == PermissionState::NotGranted {
+            return Err(PasteError::AccessibilityDenied.into());
         }
         (self.deps.sleep)(FOCUS_WAIT_MS);
-        let in_front = app_info.frontmost_app()?;
+        let in_front = app_info.frontmost_app().map_err(PasteError::from)?;
         if in_front.is_none_or(|app| app.pid != target.pid) {
-            return Err(PasteError::TargetGone);
+            return Err(PasteError::TargetGone.into());
         }
-        self.deps.paste.paste(&target, mode)
+        if self.deps.clipboard.change_token() != Ok(pasted) {
+            return Err(NotPressed::ClipboardTaken);
+        }
+        Ok(self.deps.paste.paste(&target, mode)?)
     }
 
-    fn announce(&self, outcome: PasteOutcome, is_truncated: bool) {
+    fn announce(&self, not_pressed: Option<NotPressed>, is_truncated: bool) {
         let toasts = &self.deps.toasts;
         let monitor = toasts.cursor_monitor();
-        if let PasteOutcome::CopiedOnly(cause) = outcome {
-            let platform = self.deps.platform;
-            let key = match platform {
-                Platform::MacOs => "⌘V",
-                Platform::Windows => "Ctrl+V",
-            };
-            let can_grant = cause == CopyOnlyCause::Accessibility && platform == Platform::MacOs;
-            toasts.show(
-                ToastKey::CopiedPressPaste,
-                BTreeMap::from([("key", key.to_owned())]),
-                can_grant.then_some(ToastAction::OpenAccessibility),
-                monitor,
-            );
+        match not_pressed {
+            None => {}
+            Some(NotPressed::ClipboardTaken) => {
+                toasts.show(ToastKey::ActionFailed, BTreeMap::new(), None, monitor);
+            }
+            Some(NotPressed::Refused(error)) => {
+                let platform = self.deps.platform;
+                let key = match platform {
+                    Platform::MacOs => "⌘V",
+                    Platform::Windows => "Ctrl+V",
+                };
+                let can_grant =
+                    error == PasteError::AccessibilityDenied && platform == Platform::MacOs;
+                toasts.show(
+                    ToastKey::CopiedPressPaste,
+                    BTreeMap::from([("key", key.to_owned())]),
+                    can_grant.then_some(ToastAction::OpenAccessibility),
+                    monitor,
+                );
+            }
         }
         if is_truncated {
             toasts.show(ToastKey::PasteTruncated, BTreeMap::new(), None, monitor);

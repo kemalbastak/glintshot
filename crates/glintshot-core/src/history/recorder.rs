@@ -11,7 +11,7 @@ use super::classify::{allowed, classify, image_wins};
 use super::content::{Body, ClipImage, ClipText, Snapshot, decode_files};
 use super::filter::{FilterInput, Skip, Sources, filter};
 use super::limits::{ALTERNATE_MAX_BYTES, IMAGE_MAX_LEN, TEXT_MAX_BYTES};
-use super::markers::can_include_format;
+use super::markers::{can_include_format, is_private};
 use super::own_writes::TrackedClipboard;
 
 const MARKER_LEN: usize = 4;
@@ -55,8 +55,12 @@ pub(super) fn capture(
         return Ok(Capture::Filtered(skip));
     }
     let snapshot = read_snapshot(clipboard, &formats)?;
+    let formats = clipboard.available_formats()?;
     if clipboard.change_token()? != copied.token {
         return Ok(Capture::Changed);
+    }
+    if is_private(&formats, can_include.as_deref()) {
+        return Ok(Capture::Filtered(Skip::PrivacyMarker));
     }
     let Some(item) = classify(snapshot, copied.source) else {
         return Ok(Capture::Unstorable("nothing_to_store"));
@@ -104,7 +108,7 @@ fn read_snapshot(
         if let Some(format) = format {
             snapshot.image = clipboard
                 .read(&format, IMAGE_MAX_LEN)?
-                .and_then(|image| decoded(&format, &image));
+                .and_then(|image| decoded(&format, image));
         }
     }
     if snapshot.text.is_some() && snapshot.image.is_none() {
@@ -118,14 +122,14 @@ fn whole(read: ClipboardRead) -> Option<Vec<u8>> {
     (read.full_len <= read.bytes.len()).then_some(read.bytes)
 }
 
-fn decoded(format: &ClipboardFormat, image: &ClipboardRead) -> Option<ClipImage> {
+fn decoded(format: &ClipboardFormat, image: ClipboardRead) -> Option<ClipImage> {
     if image.full_len > image.bytes.len() {
         tracing::debug!(code = "history_image_too_long", bytes = image.full_len);
         return None;
     }
     let pixels = match format {
-        ClipboardFormat::Tiff => decode_tiff(&image.bytes),
-        _ => decode_png(&image.bytes),
+        ClipboardFormat::Tiff => decode_tiff(image.bytes),
+        _ => decode_png(image.bytes),
     };
     match pixels {
         Ok((rgba, width, height)) => Some(ClipImage {

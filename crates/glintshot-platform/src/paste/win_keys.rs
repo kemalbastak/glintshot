@@ -63,6 +63,12 @@ pub fn check_integrity(own: u32, target: Result<u32, PlatformError>) -> Result<(
     }
 }
 
+pub fn check_front(front: Option<u32>, target: u32) -> Result<(), PasteError> {
+    (front == Some(target))
+        .then_some(())
+        .ok_or(PasteError::TargetGone)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -94,6 +100,17 @@ mod tests {
             ([0xa1, 0xa5], [plain(0xa1, false), right_alt]),
         ] {
             assert_eq!(paste_keys(&held), [&released[..], &paste].concat());
+        }
+    }
+
+    #[test]
+    fn a_target_that_is_not_in_front_is_refused() {
+        for (front, expected) in [
+            (Some(412), Ok(())),
+            (Some(413), Err(PasteError::TargetGone)),
+            (None, Err(PasteError::TargetGone)),
+        ] {
+            assert_eq!(check_front(front, 412), expected, "{front:?}");
         }
     }
 

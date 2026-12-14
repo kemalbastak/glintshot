@@ -72,7 +72,11 @@ impl Opened {
         while recover::merge_index(&lock(&self.writer), recover::MERGE_PAGES)? {
             between_steps();
         }
-        recover::truncate_wal(&lock(&self.writer), &self.reader)
+        let is_truncated = recover::truncate_wal(&lock(&self.writer), &self.reader)?;
+        for connection in [&self.writer, &self.reader] {
+            lock(connection).release_memory()?;
+        }
+        Ok(is_truncated)
     }
 }
 

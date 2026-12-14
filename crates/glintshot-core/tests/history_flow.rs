@@ -8,12 +8,14 @@ mod history_bed;
 
 use std::sync::{Arc, Mutex};
 
-use glintshot_core::capture::controller::ToastKey::{CopiedPressPaste, PasteTruncated};
+use glintshot_core::capture::controller::ToastKey::{
+    ActionFailed, CopiedPressPaste, PasteTruncated,
+};
 use glintshot_core::clipboard::{ClipboardFormat, PasteMode};
 use glintshot_core::clock::Clock;
 use glintshot_core::errors::PlatformError;
 use glintshot_core::history::limits::TEXT_MAX_BYTES;
-use glintshot_core::history::{CopyOnlyCause, PasteFailed, PasteOutcome};
+use glintshot_core::history::{CopyOnlyCause, PasteFailed, PasteOutcome, ShelfClose};
 use glintshot_core::image_ops::{PngSpeed, encode_png};
 use glintshot_core::settings::Platform;
 use glintshot_core::store::{ItemQuery, Section};
@@ -273,6 +275,46 @@ fn a_second_paste_during_the_first_is_refused() {
     assert_eq!(flow.injector.pastes().len(), 1);
 
     assert_eq!(flow.open_and_paste(id), Ok(PasteOutcome::Pasted));
+}
+
+#[test]
+fn a_shelf_reopened_over_another_app_during_the_write_gets_no_paste() {
+    let other = TARGET + 1;
+    let flow = Flow::new();
+    let id = flow.record(text("alpha"));
+    flow.open_over(TARGET);
+    flow.comes_to_the_front(Ok(Some(process(other))));
+    let (shelf, front) = (Arc::clone(&flow.shelf), Arc::clone(&flow.front));
+    flow.once_at("clipboard_write", move || {
+        shelf.close(ShelfClose::Escape);
+        shelf.hidden(1);
+        front.set_frontmost(Ok(Some(process(other))));
+        shelf.toggle();
+        shelf.painted(2);
+    });
+
+    assert_eq!(flow.paste(id), TARGET_GONE);
+    assert_eq!(flow.injector.pastes(), []);
+    assert_eq!(flow.told(), [(CopiedPressPaste, mac_key(), None)]);
+    let open = flow.shelf.current().map(|open| open.generation);
+    assert_eq!(open, Some(2));
+    assert_eq!(flow.shelf.take_target(), Some(process(other)));
+}
+
+#[test]
+fn no_key_is_pressed_when_another_app_took_the_clipboard() {
+    let flow = Flow::new();
+    let id = flow.record(text("alpha"));
+    flow.open_over(TARGET);
+    let mock = Arc::clone(&flow.bed.mock);
+    flow.once_at("frontmost_app", move || {
+        mock.copy(text("theirs"));
+    });
+
+    let failed = Ok(PasteOutcome::CopiedOnly(CopyOnlyCause::Failed));
+    assert_eq!(flow.paste(id), failed);
+    assert_eq!(flow.injector.pastes(), []);
+    assert_eq!(flow.told(), [(ActionFailed, None, None)]);
 }
 
 #[test]

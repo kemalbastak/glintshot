@@ -99,7 +99,7 @@ impl Shot {
     pub fn pixels(&self) -> Result<Cow<'_, [u8]>, ImageOpsError> {
         match &self.rgba {
             Some(rgba) => Ok(Cow::Borrowed(rgba)),
-            None => decode_png(&self.png).map(|(rgba, _, _)| Cow::Owned(rgba)),
+            None => decode_png(self.png.as_slice()).map(|(rgba, _, _)| Cow::Owned(rgba)),
         }
     }
 

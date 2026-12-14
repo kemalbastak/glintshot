@@ -385,6 +385,16 @@ impl Machine {
         }
     }
 
+    pub fn generation(&self) -> Option<u64> {
+        match &self.phase {
+            Phase::Closed => None,
+            Phase::Opening(session) | Phase::Open(session) => Some(session.open.generation),
+            Phase::Preparing { generation, .. } | Phase::Closing { generation, .. } => {
+                Some(*generation)
+            }
+        }
+    }
+
     pub fn take_target(&mut self) -> Option<AppIdentity> {
         match &mut self.phase {
             Phase::Closed => None,
