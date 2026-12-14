@@ -47,6 +47,7 @@ pub struct HistoryStore {
     staging: RwLock<()>,
     session: RwLock<Session>,
     repairs: AtomicU64,
+    set_asides: AtomicU64,
     old_copy: AtomicBool,
     notices: Mutex<Notices>,
     temp_counter: AtomicU64,
@@ -136,6 +137,7 @@ impl HistoryStore {
             staging: RwLock::new(()),
             session: RwLock::new(Session::Closed),
             repairs: AtomicU64::new(0),
+            set_asides: AtomicU64::new(0),
             old_copy: AtomicBool::new(false),
             notices: Mutex::default(),
             temp_counter: AtomicU64::new(0),
@@ -409,7 +411,17 @@ impl HistoryStore {
 
     pub fn clear(&self, keep_pinned: bool) -> Result<(), HistoryError> {
         let _nothing_staged = self.staging.write().unwrap_or_else(PoisonError::into_inner);
-        match self.run(|opened| self.clear_opened(opened, keep_pinned)) {
+        let set_asides = self.set_asides.load(Ordering::Relaxed);
+        let pins_set_aside =
+            || keep_pinned && self.set_asides.load(Ordering::Relaxed) != set_asides;
+        let cleared = self.run(|opened| {
+            if pins_set_aside() {
+                return Ok(());
+            }
+            self.clear_opened(opened, keep_pinned)
+        });
+        match cleared {
+            _ if pins_set_aside() => Err(HistoryError::Corrupt),
             Err(HistoryError::Newer) if !keep_pinned => self.clear_newer(),
             cleared => cleared,
         }
@@ -546,6 +558,7 @@ impl HistoryStore {
 
     fn set_aside(&self) -> Result<(), HistoryError> {
         recover::set_aside(self.fs.as_ref(), &self.paths, self.clock.unix_ms())?;
+        self.set_asides.fetch_add(1, Ordering::Relaxed);
         self.old_copy.store(true, Ordering::Relaxed);
         lock(&self.notices).raise(StoreNotice::Reset);
         Ok(())

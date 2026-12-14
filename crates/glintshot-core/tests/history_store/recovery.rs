@@ -662,6 +662,46 @@ fn clear_all_modes() {
 }
 
 #[test]
+fn clear_that_keeps_pins_keeps_the_only_copy_of_a_damaged_file() {
+    for damaged_at in ["clear", "open"] {
+        let mut bed = bed();
+        let pin = bed.insert(text("pinned"));
+        bed.store.set_pinned(pin, true).unwrap();
+        damage_items(&bed);
+        if damaged_at == "open" {
+            bed.restart(TestFs::default());
+        }
+
+        let cleared = bed.store.clear(true);
+        assert_eq!(cleared, Err(HistoryError::Corrupt), "{damaged_at}");
+        let copies = bed.old_files();
+        let side_file = |name: &&String| name.ends_with("-wal") || name.ends_with("-shm");
+        let main_files = copies.iter().filter(|name| !side_file(name)).count();
+        assert_eq!(main_files, 1, "{damaged_at} {copies:?}");
+        assert!(bed.old_copy(), "{damaged_at}");
+        let notice = bed.store.take_notice();
+        assert_eq!(notice, Some(StoreNotice::Reset), "{damaged_at}");
+
+        assert_eq!(bed.store.clear(true), Ok(()), "{damaged_at}");
+        assert_eq!(bed.old_files(), [""; 0], "{damaged_at}");
+        assert!(!bed.old_copy(), "{damaged_at}");
+    }
+}
+
+#[test]
+fn clear_that_keeps_pins_repairs_a_damaged_index() {
+    let bed = bed();
+    let pin = bed.insert(text("pinned"));
+    bed.store.set_pinned(pin, true).unwrap();
+    bed.insert(text("other"));
+    damage_index(&bed);
+    assert_eq!(bed.store.clear(true), Ok(()));
+    assert_eq!(bed.ids(Section::All, ""), [pin]);
+    assert_eq!(bed.ids(Section::All, "pinned"), [pin]);
+    assert_eq!(bed.store.take_notice(), None);
+}
+
+#[test]
 fn reads_do_not_wait_for_a_clear() {
     let (fs, at_stop, go) = stop_at("remove_file", "images");
     let bed = bed_on(fs);
