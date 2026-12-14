@@ -511,6 +511,41 @@ describe('release.yml', () => {
     ],
     ['the hash is compared before the first key', changeHashStep({ if: '${{ inputs.dry_run }}' })],
     ['the hash is compared before the first key', changeHashStep({ 'continue-on-error': true })],
+    ['a download lands outside the checkout', changeDownload('sign-macos', { path: undefined })],
+    ['a download lands outside the checkout', changeDownload('sign-windows', { path: 'program' })],
+    [
+      'a download lands outside the checkout',
+      changeDownload('sign-macos', { path: '${{ runner.temp }}' }),
+    ],
+    [
+      'a download lands outside the checkout',
+      changeDownload('sign-macos', { path: '${{ runner.temp }}/../glintshot' }),
+    ],
+    ['a download names one artifact', changeDownload('publish', { pattern: 'release-*' })],
+    ['a download names one artifact', changeDownload('publish', { name: 'release-*' })],
+    ['a download names one artifact', changeDownload('sign-macos', { name: undefined })],
+    [
+      'a download is compared before anything else runs',
+      (workflow) =>
+        void jobIn(workflow, 'publish').steps.splice(downloadIn(workflow, 'publish') + 1, 1),
+    ],
+    ['a download is compared before anything else runs', changeCompare({ if: dryRunOff })],
+    [
+      'a download is compared before anything else runs',
+      changeCompare({ 'continue-on-error': true }),
+    ],
+    [
+      'a download is compared before anything else runs',
+      changeCompare({ env: { EXPECTED: '${{ needs.sign-windows.outputs.sha256 }}' } }),
+    ],
+    [
+      'a download is compared before anything else runs',
+      changeCompare({ run: 'hash=x\ntest "$hash" = "$EXPECTED"' }),
+    ],
+    [
+      'a download is compared before anything else runs',
+      changeCompare({ run: 'cd "$RUNNER_TEMP/release-macos"\ntest "$hash" = "$EXPECTED" || true' }),
+    ],
     [
       'no step with a key runs after a failure',
       add('sign-macos', { if: 'always()', run: 'true', env: { A: '${{ secrets.A }}' } }),
@@ -695,14 +730,10 @@ describe('release.yml', () => {
       "${{ inputs.dry_run && 'dry-run' || 'release' }}-macos",
       "${{ inputs.dry_run && 'dry-run' || 'release' }}-windows",
     ]);
-    const download = stepsOf('publish').find((step) =>
+    const downloads = stepsOf('publish').filter((step) =>
       step.uses?.startsWith('actions/download-artifact@'),
     );
-    expect(download?.with).toEqual({
-      pattern: 'release-*',
-      path: 'release-files',
-      'merge-multiple': true,
-    });
+    expect(downloads.map((step) => step.with?.name)).toEqual(['release-macos', 'release-windows']);
     expect(stepsOf('publish').at(-1)?.run).toMatch(
       /--notes-file notes\.md release-files\/\* latest\.json SHA256SUMS$/,
     );
@@ -726,6 +757,31 @@ function changeHashStep(change: Partial<Step>): (workflow: Workflow) => void {
     if (compare === undefined) throw new Error('no step compares the hash');
     Object.assign(compare, change);
     steps.splice(steps.findIndex(hasKey) + 1, steps.length);
+  };
+}
+
+function downloadIn(workflow: Workflow, job: string): number {
+  const index = jobIn(workflow, job).steps.findIndex((step) =>
+    step.uses?.startsWith('actions/download-artifact@'),
+  );
+  if (index === -1) throw new Error(`no download in ${job}`);
+  return index;
+}
+
+function changeDownload(
+  job: string,
+  change: Record<string, string | undefined>,
+): (workflow: Workflow) => void {
+  return (workflow) => {
+    const step = jobIn(workflow, job).steps[downloadIn(workflow, job)] as Step;
+    step.with = JSON.parse(JSON.stringify({ ...step.with, ...change })) as Record<string, string>;
+  };
+}
+
+function changeCompare(change: Partial<Step>): (workflow: Workflow) => void {
+  return (workflow) => {
+    const { steps } = jobIn(workflow, 'publish');
+    Object.assign(steps[downloadIn(workflow, 'publish') + 1] as Step, change);
   };
 }
 

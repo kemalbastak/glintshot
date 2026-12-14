@@ -175,6 +175,8 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 120
     environment: ${{ inputs.dry_run && 'release-dry-run' || 'release' }}
+    outputs:
+      sha256: ${{ steps.files.outputs.sha256 }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -189,14 +191,20 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: program-macos
+          path: ${{ runner.temp }}/program
       - name: Compare the hash and unpack the program
         env:
           EXPECTED: ${{ needs.compile-macos.outputs.sha256 }}
         run: |
+          cd "$RUNNER_TEMP/program"
           test -n "$EXPECTED"
+          test ! -L program.tar
           echo "$EXPECTED  program.tar" | shasum -a 256 --check --strict -
-          mkdir -p target/universal-apple-darwin/release
-          tar -xf program.tar -C target/universal-apple-darwin/release glintshot-app
+          tar -xf program.tar glintshot-app
+          test -f glintshot-app
+          test ! -L glintshot-app
+          mkdir -p "$GITHUB_WORKSPACE/target/universal-apple-darwin/release"
+          cp glintshot-app "$GITHUB_WORKSPACE/target/universal-apple-darwin/release/"
       - name: Bundle without a key
         if: ${{ inputs.dry_run }}
         run: node node_modules/@tauri-apps/cli/tauri.js bundle --bundles app,dmg --target universal-apple-darwin --config src-tauri/tauri.release.conf.json --config '{"bundle":{"createUpdaterArtifacts":false}}'
@@ -267,6 +275,13 @@ jobs:
       - name: Collect the update archive and its signature
         if: ${{ !inputs.dry_run }}
         run: cp target/universal-apple-darwin/release/bundle/macos/*.app.tar.gz target/universal-apple-darwin/release/bundle/macos/*.app.tar.gz.sig release-files/
+      - name: Write down the hash of the list of files
+        id: files
+        run: |
+          cd release-files
+          LC_ALL=C
+          hash=$(shasum -a 256 -- * | sed 's/ \*/  /' | shasum -a 256 | cut -d ' ' -f 1)
+          echo "sha256=$hash" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ inputs.dry_run && 'dry-run' || 'release' }}-macos
@@ -278,6 +293,8 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 180
     environment: ${{ inputs.dry_run && 'release-dry-run' || 'release' }}
+    outputs:
+      sha256: ${{ steps.files.outputs.sha256 }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -292,14 +309,20 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: program-windows
+          path: ${{ runner.temp }}/program
       - name: Compare the hash and unpack the program
         env:
           EXPECTED: ${{ needs.compile-windows.outputs.sha256 }}
         run: |
+          cd "$RUNNER_TEMP/program"
           test -n "$EXPECTED"
+          test ! -L program.tar
           echo "$EXPECTED  program.tar" | sha256sum --check --strict -
-          mkdir -p target/release
-          tar -xf program.tar -C target/release glintshot-app.exe
+          tar -xf program.tar glintshot-app.exe
+          test -f glintshot-app.exe
+          test ! -L glintshot-app.exe
+          mkdir -p "$GITHUB_WORKSPACE/target/release"
+          cp glintshot-app.exe "$GITHUB_WORKSPACE/target/release/"
       - name: Bundle without Authenticode
         if: ${{ needs.preflight.outputs.windows_signing == 'none' }}
         run: node node_modules/@tauri-apps/cli/tauri.js bundle --bundles nsis --config src-tauri/tauri.release.conf.json --config '{"bundle":{"createUpdaterArtifacts":false}}'
@@ -415,6 +438,13 @@ jobs:
       - name: Collect the signature for the updater
         if: ${{ !inputs.dry_run }}
         run: cp target/release/bundle/nsis/*-setup.exe.sig release-files/
+      - name: Write down the hash of the list of files
+        id: files
+        run: |
+          cd release-files
+          LC_ALL=C
+          hash=$(sha256sum -- * | sed 's/ \*/  /' | sha256sum | cut -d ' ' -f 1)
+          echo "sha256=$hash" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ inputs.dry_run && 'dry-run' || 'release' }}-windows
@@ -438,9 +468,32 @@ jobs:
           package-manager-cache: false
       - uses: actions/download-artifact@v4
         with:
-          pattern: release-*
-          path: release-files
-          merge-multiple: true
+          name: release-macos
+          path: ${{ runner.temp }}/release-macos
+      - name: Compare the hash and take the macOS files
+        env:
+          EXPECTED: ${{ needs.sign-macos.outputs.sha256 }}
+        run: |
+          cd "$RUNNER_TEMP/release-macos"
+          LC_ALL=C
+          hash=$(sha256sum -- * | sed 's/ \*/  /' | sha256sum | cut -d ' ' -f 1)
+          test "$hash" = "$EXPECTED"
+          mkdir -p "$GITHUB_WORKSPACE/release-files"
+          cp -- * "$GITHUB_WORKSPACE/release-files/"
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-windows
+          path: ${{ runner.temp }}/release-windows
+      - name: Compare the hash and take the Windows files
+        env:
+          EXPECTED: ${{ needs.sign-windows.outputs.sha256 }}
+        run: |
+          cd "$RUNNER_TEMP/release-windows"
+          LC_ALL=C
+          hash=$(sha256sum -- * | sed 's/ \*/  /' | sha256sum | cut -d ' ' -f 1)
+          test "$hash" = "$EXPECTED"
+          mkdir -p "$GITHUB_WORKSPACE/release-files"
+          cp -- * "$GITHUB_WORKSPACE/release-files/"
       - name: Write the checksums, the notes and the update file
         env:
           VERSION: ${{ needs.preflight.outputs.version }}

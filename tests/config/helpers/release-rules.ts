@@ -6,6 +6,7 @@ const dryRunOff = '${{ !inputs.dry_run }}';
 const providerChosen =
   /^\$\{\{ needs\.preflight\.outputs\.windows_signing == '(?:azure|signpath)' \}\}$/;
 const compileHash = /^\$\{\{ needs\.compile-\w+\.outputs\.sha256 \}\}$/;
+const signedHash = /^\$\{\{ needs\.sign-\w+\.outputs\.sha256 \}\}$/;
 
 const buildCode: [string, RegExp][] = [
   ['cargo', /\bcargo\b/],
@@ -37,8 +38,29 @@ export const hasKey = (step: Step): boolean =>
 const comparesHash = (step: Step): boolean =>
   step.if === undefined &&
   step['continue-on-error'] !== true &&
-  compileHash.test(step.env?.EXPECTED ?? '') &&
-  /\$EXPECTED\b[^\n]*\| (?:shasum -a 256|sha256sum) --check --strict\b/.test(step.run ?? '');
+  (compileHash.test(step.env?.EXPECTED ?? '') || signedHash.test(step.env?.EXPECTED ?? '')) &&
+  (/^echo "\$EXPECTED {2}[\w.]+" \| (?:shasum -a 256|sha256sum) --check --strict -$/m.test(
+    step.run ?? '',
+  ) ||
+    /^test "\$hash" = "\$EXPECTED"$/m.test(step.run ?? ''));
+
+const downloads = ({ uses = '' }: Step): boolean => /download-artifact@/.test(uses);
+const landing = /^\$\{\{ runner\.temp \}\}\/([\w-]+)$/;
+const handedOver = /^(program|release)-(macos|windows)$/;
+
+function comparesDownload({ with: inputs = {} }: Step, next: Step | undefined): boolean {
+  const [, folder] = landing.exec(String(inputs.path)) ?? [];
+  const [, kind, system] = handedOver.exec(String(inputs.name)) ?? [];
+  const maker = `${kind === 'program' ? 'compile' : 'sign'}-${system}`;
+  return (
+    folder !== undefined &&
+    system !== undefined &&
+    next !== undefined &&
+    comparesHash(next) &&
+    next.env?.EXPECTED === `\${{ needs.${maker}.outputs.sha256 }}` &&
+    (next.run ?? '').startsWith(`cd "$RUNNER_TEMP/${folder}"\n`)
+  );
+}
 
 const inSteps = (
   jobs: [string, Job][],
@@ -84,6 +106,23 @@ export const releaseRules: Record<string, Rule> = {
     inSteps(
       signingJobs(workflow),
       (step, index, job) => hasKey(step) && !job.steps.slice(0, index).some(comparesHash),
+    ),
+  'a download lands outside the checkout': (workflow) =>
+    inSteps(jobsOf(workflow), (step) => downloads(step) && !landing.test(String(step.with?.path))),
+  'a download names one artifact': (workflow) =>
+    inSteps(
+      jobsOf(workflow),
+      (step) =>
+        downloads(step) &&
+        !(
+          handedOver.test(String(step.with?.name)) &&
+          Object.keys(step.with ?? {}).every((input) => input === 'name' || input === 'path')
+        ),
+    ),
+  'a download is compared before anything else runs': (workflow) =>
+    inSteps(
+      jobsOf(workflow),
+      (step, index, job) => downloads(step) && !comparesDownload(step, job.steps[index + 1]),
     ),
   'no step with a key runs after a failure': (workflow) =>
     inSteps(
