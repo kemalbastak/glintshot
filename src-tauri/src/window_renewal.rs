@@ -8,25 +8,25 @@ pub const RENEWAL_DELAY: Duration = Duration::from_secs(2);
 pub struct RenewalTicket(u64);
 
 #[derive(Debug, Default)]
-pub struct OverlayRenewal {
-    captures: AtomicU64,
+pub struct WindowRenewal {
+    uses: AtomicU64,
     renewed_after: AtomicU64,
     windows: Mutex<()>,
 }
 
-impl OverlayRenewal {
+impl WindowRenewal {
     pub fn hold_windows(&self) -> MutexGuard<'_, ()> {
         self.windows.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    pub fn begin_capture(&self) -> MutexGuard<'_, ()> {
-        self.captures.fetch_add(1, Ordering::SeqCst);
+    pub fn begin_use(&self) -> MutexGuard<'_, ()> {
+        self.uses.fetch_add(1, Ordering::SeqCst);
         self.hold_windows()
     }
 
     pub fn ticket(&self) -> Option<RenewalTicket> {
-        let captures = self.captures.load(Ordering::SeqCst);
-        (captures != self.renewed_after.load(Ordering::SeqCst)).then_some(RenewalTicket(captures))
+        let uses = self.uses.load(Ordering::SeqCst);
+        (uses != self.renewed_after.load(Ordering::SeqCst)).then_some(RenewalTicket(uses))
     }
 
     pub fn redeem(&self, ticket: RenewalTicket, renew: impl FnOnce()) -> bool {
@@ -48,16 +48,16 @@ mod tests {
 
     use super::*;
 
-    fn captured(renewal: &OverlayRenewal) -> RenewalTicket {
-        drop(renewal.begin_capture());
+    fn used(renewal: &WindowRenewal) -> RenewalTicket {
+        drop(renewal.begin_use());
         renewal.ticket().unwrap()
     }
 
     #[test]
-    fn overlays_are_renewed_once_after_a_capture() {
-        let renewal = OverlayRenewal::default();
+    fn windows_are_renewed_once_after_a_use() {
+        let renewal = WindowRenewal::default();
         assert_eq!(renewal.ticket(), None);
-        let ticket = captured(&renewal);
+        let ticket = used(&renewal);
         assert_eq!(renewal.ticket(), Some(ticket));
         let mut renewed = 0;
         assert!(renewal.redeem(ticket, || renewed += 1));
@@ -67,10 +67,10 @@ mod tests {
     }
 
     #[test]
-    fn a_capture_during_the_delay_keeps_its_overlays() {
-        let renewal = OverlayRenewal::default();
-        let first = captured(&renewal);
-        let second = captured(&renewal);
+    fn a_use_during_the_delay_keeps_the_windows() {
+        let renewal = WindowRenewal::default();
+        let first = used(&renewal);
+        let second = used(&renewal);
         let mut renewed = Vec::new();
         assert!(!renewal.redeem(first, || renewed.push("first")));
         assert!(renewal.redeem(second, || renewed.push("second")));
@@ -78,9 +78,9 @@ mod tests {
     }
 
     #[test]
-    fn a_capture_waits_for_a_running_renewal_and_is_renewed_later() {
-        let renewal = Arc::new(OverlayRenewal::default());
-        let ticket = captured(&renewal);
+    fn a_use_waits_for_a_running_renewal_and_is_renewed_later() {
+        let renewal = Arc::new(WindowRenewal::default());
+        let ticket = used(&renewal);
         let order = Arc::new(Mutex::new(Vec::new()));
         let (running, started) = channel();
         let worker = {
@@ -94,7 +94,7 @@ mod tests {
             })
         };
         started.recv().unwrap();
-        let turn = renewal.begin_capture();
+        let turn = renewal.begin_use();
         order.lock().unwrap().push("presented");
         drop(turn);
         assert!(worker.join().unwrap());
@@ -106,8 +106,8 @@ mod tests {
 
     #[test]
     fn a_renewal_waits_until_the_windows_are_free() {
-        let renewal = Arc::new(OverlayRenewal::default());
-        let ticket = captured(&renewal);
+        let renewal = Arc::new(WindowRenewal::default());
+        let ticket = used(&renewal);
         let held = renewal.hold_windows();
         let (done, renewed) = channel();
         let worker = {
@@ -121,18 +121,18 @@ mod tests {
     }
 
     #[test]
-    fn a_capture_that_starts_while_a_renewal_waits_keeps_its_overlays() {
-        let renewal = Arc::new(OverlayRenewal::default());
-        let ticket = captured(&renewal);
+    fn a_use_that_starts_while_a_renewal_waits_keeps_the_windows() {
+        let renewal = Arc::new(WindowRenewal::default());
+        let ticket = used(&renewal);
         let held = renewal.hold_windows();
         let waiting = {
             let renewal = Arc::clone(&renewal);
             std::thread::spawn(move || renewal.redeem(ticket, || ()))
         };
         std::thread::sleep(Duration::from_millis(50));
-        let capture = {
+        let next_use = {
             let renewal = Arc::clone(&renewal);
-            std::thread::spawn(move || drop(renewal.begin_capture()))
+            std::thread::spawn(move || drop(renewal.begin_use()))
         };
         let deadline = Instant::now() + Duration::from_secs(2);
         while renewal.ticket() == Some(ticket) && Instant::now() < deadline {
@@ -141,6 +141,6 @@ mod tests {
         assert_ne!(renewal.ticket(), Some(ticket));
         drop(held);
         assert!(!waiting.join().unwrap());
-        capture.join().unwrap();
+        next_use.join().unwrap();
     }
 }

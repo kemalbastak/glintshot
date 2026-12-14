@@ -30,12 +30,16 @@ impl<'a> MakeWriter<'a> for Buffer {
 }
 
 pub(crate) fn capture_trace<R>(run: impl FnOnce() -> R) -> (R, String) {
+    capture_trace_at(tracing::Level::TRACE, run)
+}
+
+pub(crate) fn capture_trace_at<R>(level: tracing::Level, run: impl FnOnce() -> R) -> (R, String) {
     let buffer = Buffer::default();
     let subscriber = tracing_subscriber::fmt()
         .with_writer(buffer.clone())
         .with_ansi(false)
         .with_span_events(FmtSpan::CLOSE)
-        .with_max_level(tracing::Level::TRACE)
+        .with_max_level(level)
         .finish();
     let result = tracing::subscriber::with_default(subscriber, run);
     let bytes = buffer.0.lock().unwrap().clone();

@@ -16,7 +16,7 @@ pub mod links;
 pub mod logging;
 pub mod main_thread;
 pub mod navigation;
-pub mod overlay_renewal;
+pub mod overlay_windows;
 pub mod paths;
 pub mod pin_windows;
 pub mod platform;
@@ -31,6 +31,7 @@ pub mod updater;
 pub mod updater_cache;
 pub mod updater_transport;
 pub mod window_manager;
+pub mod window_renewal;
 pub mod windows_folder;
 
 use std::time::Instant;

@@ -2,11 +2,12 @@ use std::ffi::{CStr, CString};
 use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
 use std::ptr::NonNull;
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
-use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use block2::RcBlock;
 use glintshot_core::clipboard::{
     ChangeToken, ClipSample, ClipSubscription, ClipTick, ClipboardBackend, ClipboardError,
     ClipboardEvents, ClipboardFormat, ClipboardRead, ClipboardWrite, PrivacyMarkers,
@@ -22,13 +23,15 @@ use objc2::sel;
 use objc2_app_kit::{
     NSPasteboard, NSPasteboardAccessBehavior, NSPasteboardType, NSPasteboardTypeFileURL,
     NSPasteboardTypeHTML, NSPasteboardTypePNG, NSPasteboardTypeRTF, NSPasteboardTypeString,
-    NSPasteboardTypeTIFF, NSPasteboardWriting, NSWorkspace,
+    NSPasteboardTypeTIFF, NSPasteboardWriting, NSRunningApplication, NSWorkspace,
+    NSWorkspaceApplicationKey, NSWorkspaceDidActivateApplicationNotification,
 };
-use objc2_foundation::{NSArray, NSData, NSString, NSURL};
+use objc2_foundation::{NSArray, NSData, NSNotification, NSString, NSURL};
 
+use super::front_app::{FrontApp, SampleMoment};
 use super::{EntryType, log_read, run_tick, writable_entries, written_files};
 use crate::app_info::identity;
-use crate::main_thread::{MainThreadRunner, on_main};
+use crate::main_thread::{MainThreadRunner, on_main, poll_on_main};
 
 const TICK_EVERY: Duration = Duration::from_millis(250);
 const MAX_GAP_MS: u64 = 1_000;
@@ -255,27 +258,55 @@ impl ClipboardBackend for PasteboardBackend {
 
 pub struct PasteboardEvents {
     runner: Arc<dyn MainThreadRunner>,
-    last_app: Arc<Mutex<Option<AppIdentity>>>,
+    front: Arc<FrontApp>,
 }
 
 impl PasteboardEvents {
     pub fn new(runner: Arc<dyn MainThreadRunner>) -> Self {
-        Self {
-            runner,
-            last_app: Arc::new(Mutex::new(None)),
-        }
+        let front = Arc::new(FrontApp::default());
+        announce_activations(&front);
+        Self { runner, front }
     }
 }
 
+fn announce_activations(front: &Arc<FrontApp>) {
+    let front = Arc::downgrade(front);
+    let block = RcBlock::new(move |note: NonNull<NSNotification>| {
+        if let Some(front) = front.upgrade() {
+            front.announce(activated_pid(unsafe { note.as_ref() }));
+        }
+    });
+    let observer = unsafe {
+        NSWorkspace::sharedWorkspace()
+            .notificationCenter()
+            .addObserverForName_object_queue_usingBlock(
+                Some(NSWorkspaceDidActivateApplicationNotification),
+                None,
+                None,
+                &block,
+            )
+    };
+    std::mem::forget(observer);
+}
+
+fn activated_pid(note: &NSNotification) -> Option<i32> {
+    let info = note.userInfo()?;
+    let app = info.objectForKey(unsafe { NSWorkspaceApplicationKey })?;
+    let app = app.downcast::<NSRunningApplication>().ok()?;
+    Some(app.processIdentifier())
+}
+
 fn known_app(
-    last: &mut Option<AppIdentity>,
+    known: Option<AppIdentity>,
     pid: i32,
     resolve: impl FnOnce() -> Option<AppIdentity>,
 ) -> Option<AppIdentity> {
-    if last.as_ref().is_none_or(|app| app.pid != pid) {
-        *last = resolve();
-    }
-    last.clone()
+    known.filter(|app| app.pid == pid).or_else(resolve)
+}
+
+fn app_in_front(known: Option<AppIdentity>) -> Option<AppIdentity> {
+    let app = NSWorkspace::sharedWorkspace().frontmostApplication()?;
+    known_app(known, app.processIdentifier(), || identity(&app))
 }
 
 fn start_ticks(every: Duration, tick: ClipTick) -> Result<Sender<()>, PlatformError> {
@@ -314,15 +345,18 @@ impl ClipboardEvents for PasteboardEvents {
     }
 
     fn sample(&self) -> Result<ClipSample, PlatformError> {
-        let last_app = Arc::clone(&self.last_app);
-        on_main(self.runner.as_ref(), "clipboard_sample", move || {
-            let front = NSWorkspace::sharedWorkspace().frontmostApplication();
-            let mut last = last_app.lock().unwrap_or_else(PoisonError::into_inner);
-            let app = front
-                .and_then(|app| known_app(&mut last, app.processIdentifier(), || identity(&app)));
+        let front = Arc::clone(&self.front);
+        let is_tick = thread::current().name() == Some(TICK_THREAD);
+        poll_on_main(self.runner.as_ref(), "clipboard_sample", move || {
+            let token = change_token(&NSPasteboard::generalPasteboard());
+            let moment = SampleMoment {
+                token,
+                now: Instant::now(),
+                is_tick,
+            };
             ClipSample {
-                token: change_token(&NSPasteboard::generalPasteboard()),
-                apps: app.into_iter().collect(),
+                token,
+                apps: front.at(moment, app_in_front).into_iter().collect(),
             }
         })
     }
@@ -334,9 +368,14 @@ mod tests {
 
     use glintshot_core::clipboard::mock::MockClipboard;
     use objc2::msg_send;
+    use objc2::runtime::AnyObject;
+    use objc2_foundation::NSDictionary;
+    use tracing::Level;
 
+    use super::super::front_app::Activation;
     use super::*;
     use crate::main_thread::{MainJob, QueuedRunner};
+    use crate::trace_capture::capture_trace_at;
 
     const LIMIT: usize = 1 << 20;
 
@@ -685,24 +724,73 @@ mod tests {
     }
 
     #[test]
+    fn only_ticks_reuse_the_app_and_an_activation_is_announced() {
+        let events = Arc::new(PasteboardEvents::new(inline()));
+        let earlier = AppIdentity {
+            pid: i32::MAX,
+            name: "earlier".to_owned(),
+            app_id: None,
+        };
+        let seen = SampleMoment {
+            token: change_token(&NSPasteboard::generalPasteboard()),
+            now: Instant::now() - Duration::from_secs(2),
+            is_tick: true,
+        };
+        events.front.at(seen, |_| Some(earlier.clone()));
+        let ticking = Arc::clone(&events);
+        let tick = thread::Builder::new()
+            .name(TICK_THREAD.to_owned())
+            .spawn(move || ticking.sample().unwrap())
+            .unwrap()
+            .join()
+            .unwrap();
+        assert!(tick.token != seen.token || tick.apps == [earlier.clone()]);
+        assert!(!events.sample().unwrap().apps.contains(&earlier));
+
+        let center = NSWorkspace::sharedWorkspace().notificationCenter();
+        let name = unsafe { NSWorkspaceDidActivateApplicationNotification };
+        let own = NSRunningApplication::currentApplication();
+        let pid = own.processIdentifier();
+        let key = unsafe { NSWorkspaceApplicationKey };
+        let info = NSDictionary::from_slices(&[key], &[own.as_ref() as &AnyObject]);
+        let info = unsafe { info.cast_unchecked::<AnyObject, AnyObject>() };
+
+        unsafe { center.postNotificationName_object_userInfo(name, None, Some(info)) };
+        assert_eq!(events.front.activation(), Activation::Announced(Some(pid)));
+        unsafe { center.postNotificationName_object(name, None) };
+        assert_eq!(events.front.activation(), Activation::Announced(None));
+    }
+
+    #[test]
+    fn a_sample_leaves_no_line_at_the_default_log_level() {
+        let events = PasteboardEvents::new(inline());
+        let (_, quiet) = capture_trace_at(Level::INFO, || events.sample().unwrap());
+        assert_eq!(quiet, "");
+        let (_, trace) = capture_trace_at(Level::DEBUG, || events.sample().unwrap());
+        assert!(
+            trace.contains("main_thread{op=\"clipboard_sample\" main_thread_ms="),
+            "{trace}"
+        );
+    }
+
+    #[test]
     fn an_app_is_resolved_again_only_when_the_pid_changes() {
         let app = |pid| AppIdentity {
             pid,
             name: format!("app {pid}"),
             app_id: None,
         };
-        let mut last = None;
         let resolved = AtomicUsize::new(0);
-        let mut ask = |pid| {
-            known_app(&mut last, pid, || {
+        let ask = |known, pid| {
+            known_app(known, pid, || {
                 resolved.fetch_add(1, Ordering::SeqCst);
                 Some(app(pid))
             })
         };
-        assert_eq!(ask(7), Some(app(7)));
-        assert_eq!(ask(7), Some(app(7)));
+        assert_eq!(ask(None, 7), Some(app(7)));
+        assert_eq!(ask(Some(app(7)), 7), Some(app(7)));
         assert_eq!(resolved.load(Ordering::SeqCst), 1);
-        assert_eq!(ask(8), Some(app(8)));
+        assert_eq!(ask(Some(app(7)), 8), Some(app(8)));
         assert_eq!(resolved.load(Ordering::SeqCst), 2);
     }
 }

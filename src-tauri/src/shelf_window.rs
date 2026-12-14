@@ -15,7 +15,8 @@ use crate::events::{EventName, emit_to};
 use crate::main_thread::TauriMainThread;
 use crate::navigation::shelf_guard;
 use crate::scheduler::run_blocking;
-use crate::window_manager::{WINDOW_TITLE, main_failed, missing, tauri_failed};
+use crate::window_manager::{WINDOW_TITLE, destroy_and_wait, main_failed, missing, tauri_failed};
+use crate::window_renewal::{RenewalTicket, WindowRenewal};
 use crate::{managed_state, platform};
 
 pub const SHELF_LABEL: &str = "shelf";
@@ -64,6 +65,7 @@ pub trait ShelfSurface<R: Runtime>: Send + Sync {
     fn order_front(&self, window: &WebviewWindow<R>) -> Result<(), UiError>;
     fn focus(&self, window: &WebviewWindow<R>) -> Result<(), UiError>;
     fn hide(&self, window: &WebviewWindow<R>) -> Result<(), UiError>;
+    fn destroy(&self, window: &WebviewWindow<R>) -> Result<(), UiError>;
 }
 
 struct NativeShelf;
@@ -97,6 +99,10 @@ impl<R: Runtime> ShelfSurface<R> for NativeShelf {
     fn hide(&self, window: &WebviewWindow<R>) -> Result<(), UiError> {
         platform::hide_window(window, "hide_shelf")
     }
+
+    fn destroy(&self, window: &WebviewWindow<R>) -> Result<(), UiError> {
+        destroy_and_wait(window)
+    }
 }
 
 pub struct ShelfWindow<R: Runtime> {
@@ -105,6 +111,7 @@ pub struct ShelfWindow<R: Runtime> {
     surface: Arc<dyn ShelfSurface<R>>,
     visible: Arc<AtomicBool>,
     has_policy: AtomicBool,
+    renewal: WindowRenewal,
 }
 
 impl<R: Runtime> ShelfWindow<R> {
@@ -119,6 +126,7 @@ impl<R: Runtime> ShelfWindow<R> {
             surface,
             visible: Arc::default(),
             has_policy: AtomicBool::default(),
+            renewal: WindowRenewal::default(),
         }
     }
 
@@ -186,11 +194,32 @@ impl<R: Runtime> ShelfWindow<R> {
         Ok(())
     }
 
+    pub fn ticket(&self) -> Option<RenewalTicket> {
+        self.renewal.ticket()
+    }
+
+    pub fn renew(&self, ticket: RenewalTicket) {
+        self.renewal.redeem(ticket, || {
+            if let Err(error) = self.replace() {
+                tracing::warn!(code = "renew_shelf_failed", error = %error);
+            }
+        });
+    }
+
+    fn replace(&self) -> Result<(), UiError> {
+        if let Some(window) = self.window() {
+            self.surface.destroy(&window)?;
+            self.has_policy.store(false, Ordering::SeqCst);
+        }
+        self.ensure()
+    }
+
     pub fn show(&self, open: &ShelfOpen, monitor: &MonitorInfo) -> Result<(), UiError> {
         let ShelfOpen {
             generation, frame, ..
         } = *open;
         let monitor = monitor.clone();
+        let _window = self.renewal.begin_use();
         self.ensure()?;
         self.on_window("show_shelf", move |surface, window, visible| {
             surface.set_alpha(window, 0.0)?;
@@ -289,7 +318,8 @@ mod tests {
 
     use super::*;
     use crate::history::HistoryEvents;
-    use crate::window_manager::WindowManager;
+    use crate::window_manager::{QUICK_CARD_LABEL, WindowManager};
+    use crate::window_renewal::RENEWAL_DELAY;
 
     #[derive(Default)]
     struct RecordingShelf {
@@ -347,6 +377,10 @@ mod tests {
 
         fn hide(&self, _window: &WebviewWindow<MockRuntime>) -> Result<(), UiError> {
             self.record("hide", "hide".to_owned())
+        }
+
+        fn destroy(&self, _window: &WebviewWindow<MockRuntime>) -> Result<(), UiError> {
+            self.record("destroy", "destroy".to_owned())
         }
     }
 
@@ -574,6 +608,63 @@ mod tests {
         assert_eq!(bed.surface.take(), ["hide"]);
         assert_eq!(bed.heard(), [told(false)]);
         assert!(!bed.shelf.is_visible());
+    }
+
+    #[test]
+    fn a_shelf_that_was_used_gets_a_new_window_once() {
+        let bed = Bed::with_window();
+        assert_eq!(bed.shelf.ticket(), None);
+        bed.shelf.show(&open(3), &screen()).unwrap();
+        bed.shelf.hide(3, false).unwrap();
+        let ticket = bed.shelf.ticket().unwrap();
+        bed.surface.take();
+
+        bed.shelf.renew(ticket);
+        assert_eq!(bed.surface.take(), ["destroy", "policy"]);
+        bed.shelf.renew(ticket);
+        assert_eq!(bed.surface.take(), [] as [String; 0]);
+        assert_eq!(bed.shelf.ticket(), None);
+
+        bed.shelf.show(&open(4), &screen()).unwrap();
+        assert!(bed.shelf.is_visible());
+    }
+
+    #[test]
+    fn a_shelf_opened_again_keeps_its_window_until_it_is_hidden() {
+        let bed = Bed::with_window();
+        bed.shelf.show(&open(3), &screen()).unwrap();
+        bed.shelf.hide(3, false).unwrap();
+        let early = bed.shelf.ticket().unwrap();
+        bed.shelf.show(&open(4), &screen()).unwrap();
+        bed.surface.take();
+
+        bed.shelf.renew(early);
+        assert_eq!(bed.surface.take(), [] as [String; 0]);
+        assert!(bed.shelf.is_visible());
+    }
+
+    #[test]
+    fn hiding_the_shelf_renews_its_window_after_a_while() {
+        let bed = Bed::with_window();
+        WebviewWindowBuilder::new(&bed.app, QUICK_CARD_LABEL, WebviewUrl::default())
+            .build()
+            .unwrap();
+        let mut manager = WindowManager::new(bed.app.handle().clone());
+        manager.shelf = bed.shelf;
+        let manager = Arc::new(manager);
+        bed.app.manage(Arc::clone(&manager));
+        manager.show_shelf(&open(3), &screen()).unwrap();
+        manager.hide_shelf(3, true).unwrap();
+        manager.hide_shelf(3, false).unwrap();
+        bed.surface.take();
+
+        let mut calls = Vec::new();
+        let deadline = Instant::now() + RENEWAL_DELAY * 3;
+        while calls.len() < 2 && Instant::now() < deadline {
+            calls.extend(bed.surface.take());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(calls, ["destroy", "policy"]);
     }
 
     #[test]

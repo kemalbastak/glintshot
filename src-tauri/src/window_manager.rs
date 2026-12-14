@@ -39,12 +39,13 @@ use crate::editor_windows::{
 use crate::events::{EventName, emit_to};
 use crate::main_thread::TauriMainThread;
 use crate::navigation::{editor_guard, pin_guard};
-use crate::overlay_renewal::{OverlayRenewal, RENEWAL_DELAY, RenewalTicket};
+use crate::overlay_windows::{NativeOverlays, OverlaySurface};
 use crate::pin_windows::{
     NativePins, PIN_TITLE_KEY, PinSurface, pin_id, pin_label, pin_window_config,
 };
 use crate::scheduler::run_blocking;
 use crate::shelf_window::ShelfWindow;
+use crate::window_renewal::{RENEWAL_DELAY, RenewalTicket, WindowRenewal};
 use crate::{app_menu, managed_state, pin_windows, platform, tray};
 
 pub const QUICK_CARD_LABEL: &str = "quick-card";
@@ -257,13 +258,12 @@ pub struct WindowManager<R: Runtime> {
     card: Mutex<CardPlacement>,
     card_page: Arc<Mutex<CardPage>>,
     readiness: OverlayReadiness,
-    renewal: OverlayRenewal,
-    dismiss: DismissWindow<R>,
+    renewal: WindowRenewal,
+    overlay_surface: Arc<dyn OverlaySurface<R>>,
+    ended: Arc<Mutex<Option<CaptureId>>>,
     pins: Arc<dyn PinSurface<R>>,
     pub(crate) shelf: ShelfWindow<R>,
 }
-
-type DismissWindow<R> = Arc<dyn Fn(&WebviewWindow<R>) -> Result<(), UiError> + Send + Sync>;
 
 pub(crate) fn tauri_failed(operation: &'static str) -> impl FnOnce(tauri::Error) -> UiError {
     move |error| {
@@ -333,7 +333,7 @@ pub(crate) fn ask_on_main<T: Send + 'static>(
     })
 }
 
-fn destroy_and_wait<R: Runtime>(window: &WebviewWindow<R>) -> Result<(), UiError> {
+pub(crate) fn destroy_and_wait<R: Runtime>(window: &WebviewWindow<R>) -> Result<(), UiError> {
     let (destroyed, gone) = channel();
     window.on_window_event(move |event| {
         if let WindowEvent::Destroyed = event
@@ -349,6 +349,13 @@ fn destroy_and_wait<R: Runtime>(window: &WebviewWindow<R>) -> Result<(), UiError
             operation: "destroy_window",
         }
     })
+}
+
+fn has_ended(ended: &Mutex<Option<CaptureId>>, capture: CaptureId) -> bool {
+    ended
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .is_some_and(|last| last >= capture)
 }
 
 pub(crate) fn primary_monitor(layout: &MonitorLayout) -> Option<&MonitorInfo> {
@@ -369,8 +376,9 @@ impl<R: Runtime> WindowManager<R> {
             card: Mutex::new(CardPlacement::default()),
             card_page: Arc::default(),
             readiness: OverlayReadiness::default(),
-            renewal: OverlayRenewal::default(),
-            dismiss: Arc::new(platform::dismiss_overlay),
+            renewal: WindowRenewal::default(),
+            overlay_surface: Arc::new(NativeOverlays),
+            ended: Arc::default(),
             pins: Arc::new(NativePins),
         }
     }
@@ -493,10 +501,8 @@ impl<R: Runtime> WindowManager<R> {
         .content_protected(true)
         .build()
         .map_err(tauri_failed("create_overlay"))?;
-        let target = window.clone();
-        self.on_main("overlay_policy", move || {
-            platform::apply_overlay_policy(&target)
-        })?;
+        let (surface, target) = (Arc::clone(&self.overlay_surface), window.clone());
+        self.on_main("overlay_policy", move || surface.apply_policy(&target))?;
         Ok(window)
     }
 
@@ -517,22 +523,25 @@ impl<R: Runtime> WindowManager<R> {
     }
 
     fn put_away(&self, op: &'static str, overlays: Vec<WebviewWindow<R>>) -> Result<(), UiError> {
-        let dismiss = Arc::clone(&self.dismiss);
+        let surface = Arc::clone(&self.overlay_surface);
         self.on_main(op, move || {
-            for window in &overlays {
-                dismiss(window)?;
-                platform::hide_window(window, "hide_overlay")?;
-            }
-            Ok(())
+            overlays
+                .iter()
+                .try_for_each(|window| surface.dismiss(window))
         })
     }
 
     pub fn ensure_overlays(&self, layout: &MonitorLayout) -> Result<(), UiError> {
         let _windows = self.renewal.hold_windows();
-        for monitor in layout.monitors() {
-            self.overlay(monitor)?;
+        self.prepare_overlay(layout)
+    }
+
+    fn prepare_overlay(&self, layout: &MonitorLayout) -> Result<(), UiError> {
+        let next = self.cursor_monitor(layout).and_then(|id| layout.get(id));
+        match next.or_else(|| primary_monitor(layout)) {
+            Some(monitor) => self.overlay(monitor).map(|_| ()),
+            None => Ok(()),
         }
-        Ok(())
     }
 
     fn schedule_renewal(&self, op: &'static str, renew: impl FnOnce(&Self) + Send + 'static) {
@@ -553,6 +562,21 @@ impl<R: Runtime> WindowManager<R> {
                 manager.renew_overlays(ticket);
             });
         }
+    }
+
+    fn schedule_shelf_renewal(&self) {
+        if let Some(ticket) = self.shelf.ticket() {
+            self.schedule_renewal("renew_shelf", move |manager| manager.renew_shelf(ticket));
+        }
+    }
+
+    fn renew_shelf(&self, ticket: RenewalTicket) {
+        let _windows = self.renewal.hold_windows();
+        if let Err(error) = self.ensure_quick_card() {
+            tracing::warn!(code = "renew_shelf_failed", error = %error);
+            return;
+        }
+        self.shelf.renew(ticket);
     }
 
     fn renew_quick_card(&self, empty: EmptyPage) {
@@ -584,25 +608,26 @@ impl<R: Runtime> WindowManager<R> {
             return;
         };
         self.renewal.redeem(ticket, || {
-            for monitor in state.driver.layout().monitors() {
-                if let Err(error) = self.renew_overlay(monitor) {
-                    tracing::warn!(
-                        code = "renew_overlay_failed",
-                        monitor = monitor.id.0,
-                        error = %error
-                    );
-                }
-            }
+            self.replace_overlays(&state.driver.layout());
         });
     }
 
-    fn renew_overlay(&self, monitor: &MonitorInfo) -> Result<(), UiError> {
-        self.ensure_quick_card()?;
-        if let Some(window) = self.window(&overlay_label(monitor.id)) {
-            self.put_away("renew_overlay", vec![window.clone()])?;
-            destroy_and_wait(&window)?;
+    fn replace_overlays(&self, layout: &MonitorLayout) {
+        for window in self.overlays() {
+            if let Err(error) = self.remove_overlay(&window) {
+                let overlay = window.label();
+                tracing::warn!(code = "remove_overlay_failed", overlay, error = %error);
+            }
         }
-        self.create_overlay(monitor).map(|_| ())
+        if let Err(error) = self.prepare_overlay(layout) {
+            tracing::warn!(code = "renew_overlay_failed", error = %error);
+        }
+    }
+
+    fn remove_overlay(&self, window: &WebviewWindow<R>) -> Result<(), UiError> {
+        self.ensure_quick_card()?;
+        self.put_away("renew_overlay", vec![window.clone()])?;
+        self.overlay_surface.destroy(window)
     }
 
     fn quick_card(&self) -> Result<WebviewWindow<R>, UiError> {
@@ -909,7 +934,9 @@ impl<R: Runtime> UiPort for WindowManager<R> {
         let cursor = self.cursor_monitor(layout);
         let tools = self.tool_defaults();
         let platform_label = platform_name(current_platform());
-        let _windows = self.renewal.begin_capture();
+        let _windows = self.renewal.begin_use();
+        let mut frames: Vec<&FrameMeta> = frames.iter().collect();
+        frames.sort_by_key(|meta| cursor != Some(meta.monitor));
         for meta in frames {
             let monitor = layout
                 .get(meta.monitor)
@@ -919,18 +946,17 @@ impl<R: Runtime> UiPort for WindowManager<R> {
                 tracing::warn!(code = "overlay_ready_timeout", monitor = monitor.id.0);
             }
             let rect = overlay_window_frame(monitor);
-            let target = window.clone();
-            let on = monitor.clone();
-            self.on_main("present_overlay", move || {
-                platform::set_frame_exact(&target, rect, &on)?;
-                match OVERLAY_SHOW_STRATEGY {
-                    OverlayShowStrategy::AlphaFade => {
-                        platform::set_alpha(&target, 0.0)?;
-                        platform::order_front_regardless(&target)
-                    }
-                    OverlayShowStrategy::ShowAfterPaint => Ok(()),
+            let (surface, target) = (Arc::clone(&self.overlay_surface), window.clone());
+            let (on, ended) = (monitor.clone(), Arc::clone(&self.ended));
+            let is_presented = self.on_main("present_overlay", move || {
+                if has_ended(&ended, capture) {
+                    return Ok(false);
                 }
+                surface.present(&target, rect, &on).map(|()| true)
             })?;
+            if !is_presented {
+                break;
+            }
             let event = CaptureBeginEvent {
                 capture_id: capture.0,
                 monitor: MonitorView::from(monitor),
@@ -978,6 +1004,7 @@ impl<R: Runtime> UiPort for WindowManager<R> {
     }
 
     fn close_overlays(&self, capture: CaptureId, reason: &CloseReason) -> Result<(), UiError> {
+        *self.ended.lock().unwrap_or_else(PoisonError::into_inner) = Some(capture);
         self.schedule_overlay_renewal();
         let overlays = self.overlays();
         let labels: Vec<String> = overlays.iter().map(|w| w.label().to_owned()).collect();
@@ -1000,18 +1027,18 @@ impl<R: Runtime> UiPort for WindowManager<R> {
                 window.destroy().map_err(tauri_failed("destroy_overlay"))?;
             }
         }
-        for id in diff.changed.iter().chain(&diff.added) {
-            let Some(monitor) = layout.get(*id) else {
+        for id in &diff.changed {
+            let (Some(monitor), Some(window)) = (layout.get(*id), self.window(&overlay_label(*id)))
+            else {
                 continue;
             };
-            let window = self.overlay(monitor)?;
             let rect = overlay_window_frame(monitor);
-            let on = monitor.clone();
+            let (surface, on) = (Arc::clone(&self.overlay_surface), monitor.clone());
             self.on_main("reframe_overlay", move || {
-                platform::set_frame_exact(&window, rect, &on)
+                surface.set_frame(&window, rect, &on)
             })?;
         }
-        Ok(())
+        self.prepare_overlay(layout)
     }
 
     fn cursor_monitor(&self, layout: &MonitorLayout) -> Option<MonitorId> {
@@ -1188,7 +1215,11 @@ impl<R: Runtime> UiPort for WindowManager<R> {
     }
 
     fn hide_shelf(&self, generation: u64, animate: bool) -> Result<(), UiError> {
-        self.shelf.hide(generation, animate)
+        let hidden = self.shelf.hide(generation, animate);
+        if !animate {
+            self.schedule_shelf_renewal();
+        }
+        hidden
     }
 }
 
@@ -1723,38 +1754,90 @@ mod tests {
     }
 
     #[cfg(feature = "test-harness")]
-    type Dismissed = Arc<Mutex<Vec<String>>>;
+    #[derive(Default)]
+    struct RecordingOverlays(Mutex<Vec<String>>);
+
+    #[cfg(feature = "test-harness")]
+    impl RecordingOverlays {
+        fn record(&self, call: String) -> Result<(), UiError> {
+            self.0.lock().unwrap().push(call);
+            Ok(())
+        }
+
+        fn take(&self) -> Vec<String> {
+            std::mem::take(&mut *self.0.lock().unwrap())
+        }
+    }
+
+    #[cfg(feature = "test-harness")]
+    impl OverlaySurface<tauri::test::MockRuntime> for RecordingOverlays {
+        fn apply_policy(
+            &self,
+            window: &WebviewWindow<tauri::test::MockRuntime>,
+        ) -> Result<(), UiError> {
+            self.record(format!("policy {}", window.label()))
+        }
+
+        fn present(
+            &self,
+            window: &WebviewWindow<tauri::test::MockRuntime>,
+            _frame: LogicalRect,
+            monitor: &MonitorInfo,
+        ) -> Result<(), UiError> {
+            self.record(format!("present {} on {}", window.label(), monitor.id.0))
+        }
+
+        fn set_frame(
+            &self,
+            window: &WebviewWindow<tauri::test::MockRuntime>,
+            r: LogicalRect,
+            _monitor: &MonitorInfo,
+        ) -> Result<(), UiError> {
+            self.record(format!(
+                "frame {} {},{} {}x{}",
+                window.label(),
+                r.x,
+                r.y,
+                r.width,
+                r.height
+            ))
+        }
+
+        fn dismiss(&self, window: &WebviewWindow<tauri::test::MockRuntime>) -> Result<(), UiError> {
+            self.record(format!("dismiss {}", window.label()))
+        }
+
+        fn destroy(&self, window: &WebviewWindow<tauri::test::MockRuntime>) -> Result<(), UiError> {
+            self.record(format!("destroy {}", window.label()))
+        }
+    }
 
     #[cfg(feature = "test-harness")]
     fn manager_with_overlays(
         app: &tauri::App<tauri::test::MockRuntime>,
-    ) -> (WindowManager<tauri::test::MockRuntime>, Dismissed) {
+    ) -> (
+        Arc<WindowManager<tauri::test::MockRuntime>>,
+        Arc<RecordingOverlays>,
+    ) {
         for label in ["overlay-1", "overlay-2", QUICK_CARD_LABEL] {
             WebviewWindowBuilder::new(app, label, WebviewUrl::default())
                 .build()
                 .unwrap();
         }
-        let dismissed = Dismissed::default();
-        let seen = Arc::clone(&dismissed);
-        let mut manager = WindowManager::new(app.handle().clone());
-        manager.dismiss = Arc::new(move |window| {
-            seen.lock().unwrap().push(window.label().to_owned());
-            Ok(())
-        });
-        (manager, dismissed)
+        recorded_manager(app)
     }
 
     #[cfg(feature = "test-harness")]
     #[test]
     fn closing_the_overlays_ends_the_sheet_of_each_of_them() {
         let app = tauri::test::mock_app();
-        let (manager, dismissed) = manager_with_overlays(&app);
+        let (manager, surface) = manager_with_overlays(&app);
         manager
             .close_overlays(CaptureId(1), &CloseReason::Cancelled)
             .unwrap();
-        let mut dismissed = dismissed.lock().unwrap().clone();
+        let mut dismissed = surface.take();
         dismissed.sort();
-        assert_eq!(dismissed, ["overlay-1", "overlay-2"]);
+        assert_eq!(dismissed, ["dismiss overlay-1", "dismiss overlay-2"]);
     }
 
     #[cfg(feature = "test-harness")]
@@ -1786,29 +1869,240 @@ mod tests {
     #[test]
     fn the_overlay_of_a_removed_display_ends_its_sheet() {
         let app = tauri::test::mock_app();
-        let (manager, dismissed) = manager_with_overlays(&app);
+        let (manager, surface) = manager_with_overlays(&app);
         let diff = TopologyDiff {
             removed: vec![MonitorId(2)],
             ..TopologyDiff::default()
         };
         let left = layout_of(vec![monitor(1, 0.0, 800.0, 600.0, 1.0)]);
         manager.rebuild_overlays(&left, &diff).unwrap();
-        assert_eq!(*dismissed.lock().unwrap(), ["overlay-2"]);
+        assert_eq!(surface.take(), ["dismiss overlay-2"]);
     }
 
     #[cfg(feature = "test-harness")]
     #[test]
     fn a_renewed_overlay_ends_its_sheet() {
         let app = tauri::test::mock_app();
-        let (manager, dismissed) = manager_with_overlays(&app);
-        let renewed = manager.renew_overlay(&monitor(1, 0.0, 800.0, 600.0, 1.0));
+        let (manager, surface) = manager_with_overlays(&app);
+        let window = manager.window("overlay-1").unwrap();
+        manager.remove_overlay(&window).unwrap();
+        assert_eq!(surface.take(), ["dismiss overlay-1", "destroy overlay-1"]);
+    }
+
+    #[cfg(feature = "test-harness")]
+    fn overlay_labels(manager: &WindowManager<tauri::test::MockRuntime>) -> Vec<String> {
+        let overlays = manager.overlays();
+        let mut labels: Vec<String> = overlays.iter().map(|w| w.label().to_owned()).collect();
+        labels.sort();
+        labels
+    }
+
+    #[cfg(feature = "test-harness")]
+    fn recorded_manager(
+        app: &tauri::App<tauri::test::MockRuntime>,
+    ) -> (
+        Arc<WindowManager<tauri::test::MockRuntime>>,
+        Arc<RecordingOverlays>,
+    ) {
+        let surface = Arc::new(RecordingOverlays::default());
+        let mut manager = WindowManager::new(app.handle().clone());
+        manager.overlay_surface =
+            Arc::clone(&surface) as Arc<dyn OverlaySurface<tauri::test::MockRuntime>>;
+        (Arc::new(manager), surface)
+    }
+
+    #[cfg(feature = "test-harness")]
+    fn frame_of(capture: CaptureId, monitor: MonitorId) -> FrameMeta {
+        FrameMeta {
+            capture,
+            monitor,
+            width: 2,
+            height: 1,
+            encoding: glintshot_core::capture::frame_cache::FrameEncoding::Rgba8,
+        }
+    }
+
+    #[cfg(feature = "test-harness")]
+    fn left_and_right() -> MonitorLayout {
+        layout_of(vec![
+            monitor(2, -800.0, 800.0, 600.0, 1.0),
+            monitor(1, 0.0, 800.0, 600.0, 1.0),
+        ])
+    }
+
+    #[cfg(feature = "test-harness")]
+    #[test]
+    fn before_a_capture_only_one_display_has_an_overlay() {
+        let mut left = monitor(2, -800.0, 800.0, 600.0, 1.0);
+        left.is_primary = true;
+        let mut under_cursor = monitor(1, 0.0, 800.0, 600.0, 1.0);
+        under_cursor.is_primary = false;
+        let right = monitor(3, 800.0, 800.0, 600.0, 1.0);
+        for (monitors, expected) in [
+            (
+                vec![left.clone(), under_cursor, right.clone()],
+                ["overlay-1"],
+            ),
+            (vec![right, left], ["overlay-2"]),
+        ] {
+            let app = tauri::test::mock_app();
+            let (manager, _) = recorded_manager(&app);
+            manager.ensure_overlays(&layout_of(monitors)).unwrap();
+            assert_eq!(overlay_labels(&manager), expected);
+        }
+    }
+
+    #[cfg(feature = "test-harness")]
+    fn when_overlay_2_loads(
+        manager: &Arc<WindowManager<tauri::test::MockRuntime>>,
+        act: impl FnOnce(&WindowManager<tauri::test::MockRuntime>) + Send + 'static,
+    ) -> std::thread::JoinHandle<()> {
+        let manager = Arc::clone(manager);
+        std::thread::spawn(move || {
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            while manager.window("overlay-2").is_none() && std::time::Instant::now() < deadline {
+                std::thread::yield_now();
+            }
+            act(&manager);
+            manager.readiness.mark(MonitorId(2));
+        })
+    }
+
+    #[cfg(feature = "test-harness")]
+    fn captured_on_both(
+        manager: &WindowManager<tauri::test::MockRuntime>,
+        capture: CaptureId,
+    ) -> Vec<serde_json::Value> {
+        let begun = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&begun);
+        let listener = manager.app.listen_any("capture:begin", move |event| {
+            let begin: serde_json::Value = serde_json::from_str(event.payload()).unwrap();
+            sink.lock().unwrap().push(begin["monitor"]["id"].clone());
+        });
+        manager
+            .present_overlays(
+                capture,
+                OverlayMode::Area,
+                CaptureIntent::Capture,
+                &[2, 1].map(|id| frame_of(capture, MonitorId(id))),
+                &[],
+                &left_and_right(),
+            )
+            .unwrap();
+        manager.app.unlisten(listener);
+        std::mem::take(&mut *begun.lock().unwrap())
+    }
+
+    #[cfg(feature = "test-harness")]
+    #[test]
+    fn a_capture_shows_the_display_with_the_cursor_first_and_creates_the_other_overlay() {
+        let app = tauri::test::mock_app();
+        let (manager, surface) = recorded_manager(&app);
+        manager.ensure_overlays(&left_and_right()).unwrap();
+        manager.readiness.mark(MonitorId(1));
+        surface.take();
+
+        let loaded = when_overlay_2_loads(&manager, |_| ());
+        let begun = captured_on_both(&manager, CaptureId(1));
+        loaded.join().unwrap();
+
+        assert_eq!(begun, [1, 2]);
         assert_eq!(
-            renewed,
-            Err(UiError::Tauri {
-                operation: "destroy_window"
-            })
+            surface.take(),
+            [
+                "present overlay-1 on 1",
+                "policy overlay-2",
+                "present overlay-2 on 2"
+            ]
         );
-        assert_eq!(*dismissed.lock().unwrap(), ["overlay-1"]);
+    }
+
+    #[cfg(feature = "test-harness")]
+    #[test]
+    fn an_overlay_that_loads_after_the_capture_ended_is_never_shown() {
+        let app = tauri::test::mock_app();
+        let (manager, surface) = recorded_manager(&app);
+        manager.ensure_overlays(&left_and_right()).unwrap();
+        manager.readiness.mark(MonitorId(1));
+        surface.take();
+
+        let closed = when_overlay_2_loads(&manager, |manager| {
+            manager
+                .close_overlays(CaptureId(1), &CloseReason::Cancelled)
+                .unwrap();
+        });
+        let begun = captured_on_both(&manager, CaptureId(1));
+        closed.join().unwrap();
+        assert_eq!(begun, [1]);
+        assert!(
+            !surface
+                .take()
+                .contains(&"present overlay-2 on 2".to_owned())
+        );
+
+        assert_eq!(captured_on_both(&manager, CaptureId(2)), [1, 2]);
+    }
+
+    #[cfg(feature = "test-harness")]
+    #[test]
+    fn after_a_capture_every_overlay_goes_and_only_one_is_created_again() {
+        let app = tauri::test::mock_app();
+        let (manager, surface) = manager_with_overlays(&app);
+        let layout = layout_of(vec![
+            monitor(4, -800.0, 800.0, 600.0, 1.0),
+            monitor(3, 0.0, 800.0, 600.0, 1.0),
+        ]);
+        manager.replace_overlays(&layout);
+        let mut calls = surface.take();
+        assert_eq!(calls.pop().as_deref(), Some("policy overlay-3"));
+        calls.sort();
+        assert_eq!(
+            calls,
+            [
+                "destroy overlay-1",
+                "destroy overlay-2",
+                "dismiss overlay-1",
+                "dismiss overlay-2"
+            ]
+        );
+        assert!(manager.window("overlay-4").is_none());
+    }
+
+    #[cfg(feature = "test-harness")]
+    #[test]
+    fn a_changed_layout_moves_the_overlays_there_are_and_creates_none_for_other_displays() {
+        let app = tauri::test::mock_app();
+        let (manager, surface) = manager_with_overlays(&app);
+        let layout = layout_of(vec![
+            monitor(1, 0.0, 1024.0, 768.0, 1.0),
+            monitor(3, 1024.0, 800.0, 600.0, 1.0),
+            monitor(4, 1824.0, 800.0, 600.0, 1.0),
+        ]);
+        let diff = TopologyDiff {
+            added: vec![MonitorId(3)],
+            removed: vec![MonitorId(2)],
+            changed: vec![MonitorId(1), MonitorId(4)],
+        };
+        manager.rebuild_overlays(&layout, &diff).unwrap();
+        assert_eq!(
+            surface.take(),
+            ["dismiss overlay-2", "frame overlay-1 0,0 1024x768"]
+        );
+        assert_eq!(overlay_labels(&manager), ["overlay-1", "overlay-2"]);
+    }
+
+    #[cfg(feature = "test-harness")]
+    #[test]
+    fn the_display_with_the_cursor_gets_its_overlay_when_the_layout_changes() {
+        let app = tauri::test::mock_app();
+        let (manager, _) = recorded_manager(&app);
+        let diff = TopologyDiff {
+            removed: vec![MonitorId(1)],
+            ..TopologyDiff::default()
+        };
+        let layout = layout_of(vec![monitor(7, 0.0, 800.0, 600.0, 1.0)]);
+        manager.rebuild_overlays(&layout, &diff).unwrap();
+        assert_eq!(overlay_labels(&manager), ["overlay-7"]);
     }
 
     #[cfg(feature = "test-harness")]

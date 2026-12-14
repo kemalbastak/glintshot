@@ -3,7 +3,7 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use glintshot_core::errors::PlatformError;
-use glintshot_core::spans::record_main_thread;
+use glintshot_core::spans::{record_main_thread, record_main_thread_poll};
 
 pub const MAIN_THREAD_TIMEOUT_MS: u64 = 2_000;
 
@@ -158,12 +158,29 @@ pub fn on_main<R: Send + 'static>(
     op: &'static str,
     f: impl FnOnce() -> R + Send + 'static,
 ) -> Result<R, PlatformError> {
+    run_recorded(runner, op, record_main_thread, f)
+}
+
+pub fn poll_on_main<R: Send + 'static>(
+    runner: &dyn MainThreadRunner,
+    op: &'static str,
+    f: impl FnOnce() -> R + Send + 'static,
+) -> Result<R, PlatformError> {
+    run_recorded(runner, op, record_main_thread_poll, f)
+}
+
+fn run_recorded<R: Send + 'static>(
+    runner: &dyn MainThreadRunner,
+    op: &'static str,
+    record: fn(&'static str, u64),
+    f: impl FnOnce() -> R + Send + 'static,
+) -> Result<R, PlatformError> {
     let slot = Arc::new(Mutex::new(None));
     let writer = Arc::clone(&slot);
     runner.run_sync(Box::new(move || {
         let started = Instant::now();
         let value = f();
-        record_main_thread(op, elapsed_ms(started.elapsed()));
+        record(op, elapsed_ms(started.elapsed()));
         *writer.lock().unwrap_or_else(PoisonError::into_inner) = Some(value);
     }))?;
     slot.lock()

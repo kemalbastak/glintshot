@@ -7,6 +7,7 @@ const read = (file: string): string => readFileSync(resolve(sources, file), 'utf
 
 const [shell = ''] = read('window_manager.rs').split('#[cfg(test)]\nmod tests');
 const [shelfShell = ''] = read('shelf_window.rs').split('#[cfg(test)]');
+const overlayShell = read('overlay_windows.rs');
 const buildersIn = (source: string): string[] =>
   source
     .split('WebviewWindowBuilder::new(')
@@ -47,10 +48,10 @@ describe('window builders', () => {
   });
 
   it('show, hide and focus overlays, cards, pins and the shelf only through the platform module', () => {
-    expect(shell + shelfShell).not.toContain('window.hide()');
+    expect(shell + shelfShell + overlayShell).not.toContain('window.hide()');
     expect(shelfShell).toContain('platform::hide_window(window, "hide_shelf")');
     expect(shelfShell).toContain('platform::focus_window(window, "focus_shelf")');
-    expect(shell).toContain('platform::hide_window(window, "hide_overlay")');
+    expect(overlayShell).toContain('platform::hide_window(window, "hide_overlay")');
     expect(shell).toContain('platform::hide_window(&window, "hide_quick_card")');
     expect(shell).toContain('platform::focus_window(&window, "focus_overlay")');
   });

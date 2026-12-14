@@ -17,6 +17,16 @@ pub const MAIN_THREAD_BUDGET_MS: u64 = 16;
 pub fn record_main_thread(op: &'static str, elapsed_ms: u64) {
     let span = tracing::info_span!(SPAN_MAIN_THREAD, op, main_thread_ms = elapsed_ms);
     let _entered = span.enter();
+    warn_over_budget(op, elapsed_ms);
+}
+
+pub fn record_main_thread_poll(op: &'static str, elapsed_ms: u64) {
+    let span = tracing::debug_span!(SPAN_MAIN_THREAD, op, main_thread_ms = elapsed_ms);
+    let _entered = span.enter();
+    warn_over_budget(op, elapsed_ms);
+}
+
+fn warn_over_budget(op: &'static str, elapsed_ms: u64) {
     if elapsed_ms > MAIN_THREAD_BUDGET_MS {
         tracing::warn!(op, main_thread_ms = elapsed_ms, "main_thread_over_budget");
     }
@@ -98,13 +108,20 @@ pub(crate) mod trace_capture {
     }
 
     pub(crate) fn capture_trace<R>(run: impl FnOnce() -> R) -> (R, String) {
+        capture_trace_at(tracing::Level::TRACE, run)
+    }
+
+    pub(crate) fn capture_trace_at<R>(
+        level: tracing::Level,
+        run: impl FnOnce() -> R,
+    ) -> (R, String) {
         route_untraced_threads_to_a_discarding_registry();
         let buffer = Buffer::default();
         let subscriber = tracing_subscriber::fmt()
             .with_writer(buffer.clone())
             .with_ansi(false)
             .with_span_events(FmtSpan::CLOSE)
-            .with_max_level(tracing::Level::TRACE)
+            .with_max_level(level)
             .finish();
         let result = tracing::subscriber::with_default(subscriber, run);
         let bytes = buffer.0.lock().unwrap().clone();
@@ -114,7 +131,9 @@ pub(crate) mod trace_capture {
 
 #[cfg(test)]
 mod tests {
-    use super::trace_capture::capture_trace;
+    use tracing::Level;
+
+    use super::trace_capture::{capture_trace, capture_trace_at};
     use super::*;
 
     #[test]
@@ -136,6 +155,26 @@ mod tests {
             .unwrap_or_else(|| panic!("no warning in {over}"));
         assert!(warning.contains("WARN"), "{warning}");
         assert!(warning.contains("main_thread_ms=17"), "{warning}");
+    }
+
+    #[test]
+    fn a_poll_is_a_debug_span_and_still_warns_over_budget() {
+        let ((), debug) = capture_trace_at(Level::DEBUG, || record_main_thread_poll("poll", 16));
+        assert!(
+            debug.contains("main_thread{op=\"poll\" main_thread_ms=16}"),
+            "{debug}"
+        );
+
+        let ((), quiet) = capture_trace_at(Level::INFO, || record_main_thread_poll("poll", 16));
+        assert_eq!(quiet, "");
+
+        let ((), over) = capture_trace_at(Level::INFO, || record_main_thread_poll("poll", 17));
+        assert!(!over.contains("main_thread{"), "{over}");
+        assert!(
+            over.contains("WARN") && over.contains("main_thread_over_budget"),
+            "{over}"
+        );
+        assert!(over.contains("main_thread_ms=17"), "{over}");
     }
 
     #[test]

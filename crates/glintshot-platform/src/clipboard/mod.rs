@@ -8,6 +8,8 @@ use glintshot_core::history::decode_files;
 
 #[cfg(any(target_os = "windows", test))]
 mod dib;
+#[cfg(any(target_os = "macos", test))]
+mod front_app;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(any(target_os = "windows", test))]

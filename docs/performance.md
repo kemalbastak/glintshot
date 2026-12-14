@@ -270,6 +270,9 @@ out: p50 146 and 156 ms, p95 174 and 229 ms without renewal; p50 145 and 144 ms,
 it. The renewal build of these runs still had the order animation on. These are not values for NFR-M1-1,
 because the capture is mocked.
 
+Since Spike S24 only the overlay of the display with the cursor is created again after a capture; the other
+displays get theirs when a capture needs them.
+
 ### After the card renewal
 
 The growth of the quick-card page was a leak in the page. Each card creates a new `<img>`, and a removed
@@ -1021,6 +1024,81 @@ run. Proven by tests on macOS (`crates/glintshot-platform/src/clipboard/win_read
 conversions of UTF-16 text, `HTML Format`, `CF_HDROP` and `CF_DIB`, the three exclusion formats, the retries
 of a busy clipboard, and that it is closed after an error or a panic.
 
+## Spike S24: idle memory with the clipboard history
+
+Status: **failed without changes, passed after both fallbacks.** Measured on 2026-12-14 on an Apple M5 Pro with
+48 GB, macOS 26.7.3.
+
+Question: does the app stay at 150 MB or less in total (Rust core at 40 MB or less) with the hidden shelf page
+and 5,000 stored items, and does it grow by at most 10 MB after the shelf was opened 50 times?
+
+Method: a release build of commit 19a14ff with its own identifier and data folder, 4,000 texts and 1,000
+pictures (524 MB on disk). Windows, WebKit, protocol, database, files and the poll of the change count were
+real. The contents of the clipboard, the hotkey, the paste and the capturer were replaced, so nothing of the
+user's clipboard was read. `footprint` (`phys_footprint`) in MB. "Two displays" is the fixed layout of S1; only
+the built-in display was attached, so the second overlay lay on that 2x screen and used more memory than it
+does on a 1x display. One run per row, unless a range is given.
+
+| Build           | Displays | Idle for 5 min | Rust core | 50 opens, then 5 s | 50 opens, then 5 min |
+| --------------- | -------- | -------------- | --------- | ------------------ | -------------------- |
+| Without changes | 2        | 213.4          | 33.7      | not measured       | not measured         |
+| Without changes | 1        | 128.5          | 29.4      | 268.3              | 283.1 (+154.6)       |
+| Both fallbacks  | 2        | 131.9          | 29.2      | 156.7              | 141.4 (+9.5)         |
+| Both fallbacks  | 2        | 145.2          | 38.0      | 161.4              | 149.3 (+4.1)         |
+| Both fallbacks  | 1        | 131.4          | 28.6      | not measured       | not measured         |
+
+Each open typed a search and scrolled the list. In the second run with two displays the shelf was also opened
+twice by hand during the idle phase, so its idle value is not a clean one. Its Rust core was at 40.5 MB 5
+minutes after the last open. Without the changes the page of the shelf held the growth: 17.6 MB before and
+159.1 MB after the opens.
+
+What was built:
+
+- Before a capture only the display with the cursor has an overlay. A capture shows that one first and creates
+  the others; after the capture all are closed and one is prepared again.
+- The shelf window is replaced 2 s after it was hidden, never while it is open.
+
+Cost of the overlay on demand, two displays, six captures each, in turn. The capturer was replaced, so the
+times compare the two ways and are not values for NFR-M1-1:
+
+| Overlays before the capture | Trigger to the first painted overlay | Trigger to the second overlay on the screen |
+| --------------------------- | ------------------------------------ | ------------------------------------------- |
+| Only the display in use     | 148 to 175 ms                        | 168 to 183 ms                               |
+| Both                        | 130 to 146 ms                        | 93 to 95 ms, not painted yet                |
+
+The overlays were closed 0.45 s after the trigger. In neither way was the page on the simulated display seen
+to paint in that time. That needs a second display: PENDING (manual), row `FR-M1-11 sleep and wake`.
+
+## Spike S27: the activation notification and the app in front
+
+Status: **passed, 50 of 50 switches within 16 ms, the longest lag 0.26 ms.** Measured on 2026-12-14 on the Mac
+of Spike S24.
+
+Question: the poll of the clipboard asks macOS for the app in front only when there is a reason to, and one
+reason is `NSWorkspace.didActivateApplicationNotification`. Does the notification come late, so that a poll
+could still name the app before the switch? Apple documents no order between the notification and
+`frontmostApplication`.
+
+Method: two own processes with one small window each gave the focus to each other 50 times, 25 times in each
+direction. One of them observed the notification without a queue and read `frontmostApplication` every 1 ms on
+its main thread. Lag = time of the notification minus the first read that named the new app. One run.
+
+| Switches | Shortest lag | Median  | Longest | Property already named the new app in the notification |
+| -------- | ------------ | ------- | ------- | ------------------------------------------------------ |
+| 50       | -0.28 ms     | 0.11 ms | 0.26 ms | 50 of 50                                               |
+
+A negative lag means that the notification came first. The reads were up to 15 ms apart when the main thread
+was busy, so a single lag is only as exact as the read before it.
+
+The app does not rely on this order. It reads the app in front again
+
+- on a tick of the poll, when the change count differs or differed within the last second,
+- on a tick, when a notification came and the app that it names was not seen in front yet,
+- on a tick, when the last read is 5 s old or no app is known,
+- always, when the sample is not from a tick: the first one, and the one after a copy has settled.
+
+Every other tick uses the app of the last read.
+
 ## NFR-M2-2: Windows capture and window list
 
 Status: **UNVERIFIED**. The code is written and type-checked (Spike S15) and was never run. Target: one
@@ -1163,6 +1241,7 @@ Target: 15 MB for the Apple silicon dmg, the only macOS build. `pnpm check:size`
 
 | Build                                | Target | Measured           | Date       | Method                                                               |
 | ------------------------------------ | ------ | ------------------ | ---------- | -------------------------------------------------------------------- |
+| `Glintshot_0.3.0_aarch64.dmg`, local | 15 MB  | 9.32 MB (8.89 MiB) | 2026-12-14 | `CI=true pnpm tauri build --bundles app,dmg`, then `pnpm check:size` |
 | `Glintshot_0.2.0_aarch64.dmg`, local | 15 MB  | 6.66 MB (6.35 MiB) | 2026-12-13 | `CI=true pnpm tauri build --bundles app,dmg`, then `pnpm check:size` |
 | `Glintshot_0.1.0_aarch64.dmg`, local | 15 MB  | 6.10 MB (5.82 MiB) | 2026-12-12 | `pnpm tauri build --bundles app,dmg`, then `pnpm check:size`         |
 | `Glintshot_0.2.0_aarch64.dmg`, clean | 15 MB  | 7.81 MB            | 2026-12-14 | `pnpm release:check --build --target aarch64-apple-darwin`           |
@@ -1263,6 +1342,22 @@ time limit of a read is 10 s for the first tile and 3 s for each further one, at
 | 2048 px, dense     | 1     | 23 358     | 3 145 ms                      |
 | 5120 × 2880, text  | 6     | 14 720     | 4 337 ms                      |
 | 5120 × 2880, dense | 6     | 80 651     | 16 500 ms, the limit is 25 s  |
+
+## Numbers for NFR-M4
+
+Measured on 2026-12-14 on the development Mac (Apple M5 Pro, 48 GB, macOS 26.7.3) with the build and the method
+of Spike S24, both fallbacks included and 5,000 stored items. NFR-M4-4, 7 and 10 are from the final build, which
+also has the rules of Spike S27. `PENDING (manual)` needs a person at a Mac, `PENDING (Windows)` a Windows PC.
+
+| Requirement | Target                                                                         | Mac                                                                                                                                                                                                                                                                                                                                                                                                                            | Windows                               |
+| ----------- | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------- |
+| NFR-M4-1    | Hotkey to the shelf with its items, p95 at most 120 ms                         | Span `shelf_open`: first open after the start 73 ms; 30 opens 3 s apart p50 61 ms, p95 67 ms, longest 68 ms; 30 opens 0.6 s apart p50 45 ms, p95 58 ms. 20 opens timed on the moment the window is replaced: p50 60 ms, p95 129 ms. In one of three runs of 50 opens, 3 opens took 254 ms: the page did not answer within 250 ms and the shelf was shown anyway. With the real hotkey: PENDING (manual), row `M4-SHELF-HOTKEY` | PENDING (Windows), row `M4-SHELF-WIN` |
+| NFR-M4-4    | Idle poll of the clipboard, CPU at most 0.1 % over 10 minutes                  | 0.060 % over 10 minutes of `ps` (2,399 polls) with one display and the default log level. Before the rules of Spike S27 it was 0.19 %. The span of a poll is written only at the level `debug`; counted in a separate run over 2 minutes each: 480 polls with saving on, 0 with saving off                                                                                                                                     | PENDING (Windows), row `M4-CLIP-WIN`  |
+| NFR-M4-5    | Idle with all windows hidden, at most 150 MB in total, Rust core at most 40 MB | 131.9 MB, core 29.2 MB with two displays; 131.4 MB, core 28.6 MB with one (Spike S24), and 133.8 MB, core 31.1 MB with one and the final build. With the real clipboard: PENDING (manual), row `M4-MEMORY`                                                                                                                                                                                                                     | PENDING (Windows)                     |
+| NFR-M4-6    | Cold start to the tray at most 1 s, median of 10                               | `tray_ready_ms`: median 90.5 ms, longest 101 ms; with an empty history median 114.5 ms, longest 119 ms. The program was already in the file cache. After a restart of the Mac: PENDING (manual), row `M4-COLD-START`                                                                                                                                                                                                           | PENDING (Windows)                     |
+| NFR-M4-7    | Installer at most 15 MB                                                        | arm64 dmg 9.32 MB, local build with an ad-hoc signature                                                                                                                                                                                                                                                                                                                                                                        | PENDING (Windows)                     |
+| NFR-M4-8    | 20 copies a second for 60 s: a row for each final state, memory at most +50 MB | At most +33.0 MB during the burst and +0.3 to +5.4 MB one minute later, 2 runs of 1,200 copies; resident memory at most +33 MB. The last copy was stored in both runs and after 30 of 30 bursts of 1 s. Copies that are replaced after 50 ms are stored only now and then: 6 and 7 of 1,200. No queue                                                                                                                          | PENDING (Windows)                     |
+| NFR-M4-10   | Idle for 8 hours, memory at most +10 MB, CPU at most 0.1 %                     | 1 hour: from 133.8 to 127.1 MB (Rust core from 31.1 to 28.0 MB), CPU 0.062 % with 14,403 polls, no line of the poll in the log. 8 hours: PENDING (manual), row `M4-IDLE-8H`                                                                                                                                                                                                                                                    | PENDING (Windows)                     |
 
 ## All manual checks for a Windows PC
 
