@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use super::*;
 use crate::capture::mock::{layout_of, monitor};
+use crate::clipboard::mock::{MockClipboard, MockPasteInjector};
 use crate::clock::{EPOCH, MockClock};
 use crate::errors::PlatformError;
 use crate::fs_port::FsError;
@@ -16,10 +17,13 @@ use crate::fs_port::mock::{FsOp, MockFs};
 use crate::geometry::{MonitorId, MonitorInfo, MonitorLayout, shelf_frame, shelf_range};
 use crate::history::{ClipText, Snapshot, classify};
 use crate::settings::{ClipboardSettings, Platform, SettingsPatch};
+use crate::shots::ShotStore;
 use crate::spans::trace_capture::capture_trace;
 use crate::store::test_fs::TestFs;
 use crate::store::{HistoryPaths, NewItem};
-use crate::system::AppRef;
+use crate::system::mock::MockPermissions;
+use crate::system::{AppRef, PermissionState};
+use crate::toasts::ToastRegistry;
 use crate::ui_port::ScheduledEvent;
 use crate::ui_port::mock::{MockScheduler, MockUi, UiCall, UiHook, UiMethod};
 use ShelfPosition::{Bottom, Left, Right, Top};
@@ -181,6 +185,16 @@ impl Bed {
             scheduler: scheduler.clone(),
             layout: layout.clone(),
             is_capturing: Arc::new(move || is_capturing.load(Ordering::SeqCst)),
+            clipboard: Arc::new(TrackedClipboard::new(Arc::new(MockClipboard::default()))),
+            paste: Arc::new(MockPasteInjector::new(false)),
+            permissions: Arc::new(MockPermissions::new(PermissionState::NotGranted)),
+            toasts: Arc::new(ToastPresenter::new(
+                ui.clone(),
+                Arc::new(ToastRegistry::new(Arc::new(ShotStore::new()))),
+                layout.clone(),
+            )),
+            sleep: Arc::new(|_| {}),
+            platform: Platform::MacOs,
         });
         Self {
             shelf,

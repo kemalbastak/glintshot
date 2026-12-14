@@ -100,7 +100,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn image_failed(error: ImageOpsError) -> HistoryError {
+pub(crate) fn image_failed(error: ImageOpsError) -> HistoryError {
     tracing::warn!(code = "history_image_failed", error = %error);
     HistoryError::Fs(FsError::Other {
         kind: ErrorKind::InvalidData,

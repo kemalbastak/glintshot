@@ -939,6 +939,42 @@ Command: `GLINTSHOT_S23_FULL=1 cargo test -p glintshot-platform --test ocr_macos
   distorted words, in addition to the two correct lines. The merge keeps it, because it never drops text
   that no other tile explains.
 
+## Spike S25: the previous app in front again after the shelf hides
+
+Status: **passed, 20 of 20 runs within 60 ms, the slowest after 4.2 ms.** Measured on 2026-12-14 on an Apple
+M5 Pro with macOS 26.7.3. A paste waits 60 ms once and then checks the app in front. The fallback (ask every
+10 ms, up to 80 ms) is not built.
+
+Question: the shelf hides and gives the focus back. Is the previous app in front 60 ms later? If it is not,
+the paste presses no key and the item stays on the clipboard.
+
+A temporary harness that is not in the repository ran the code of this app, built for release, with the real
+shelf window, the real `NSWorkspace` calls and its own identifier. Its data lay in `$TMPDIR`. The previous app was
+a second process with one window. The clipboard, the permission and the key press were mocks: nothing was
+written to the pasteboard and no key was sent.
+
+- A: from the start of the hide until `frontmostApplication` names the previous app, asked every 1 ms.
+- B: the whole `ShelfService::paste` of a short text, with its fixed wait of 60 ms and the database update at
+  the end. Each of the 20 runs ended with `Pasted`, so the previous app was in front at the check.
+
+| Run | A      | B       | Run | A      | B       |
+| --- | ------ | ------- | --- | ------ | ------- |
+| 1   | 4.0 ms | 70.4 ms | 11  | 3.3 ms | 75.0 ms |
+| 2   | 3.2 ms | 74.4 ms | 12  | 3.1 ms | 72.4 ms |
+| 3   | 3.3 ms | 70.9 ms | 13  | 3.2 ms | 68.4 ms |
+| 4   | 3.1 ms | 76.3 ms | 14  | 3.9 ms | 71.1 ms |
+| 5   | 3.0 ms | 67.8 ms | 15  | 4.2 ms | 71.4 ms |
+| 6   | 3.2 ms | 72.5 ms | 16  | 3.0 ms | 71.5 ms |
+| 7   | 3.3 ms | 73.1 ms | 17  | 2.8 ms | 73.2 ms |
+| 8   | 3.1 ms | 74.7 ms | 18  | 3.1 ms | 72.6 ms |
+| 9   | 3.0 ms | 71.3 ms | 19  | 2.9 ms | 71.4 ms |
+| 10  | 3.3 ms | 72.3 ms | 20  | 3.2 ms | 71.4 ms |
+
+Median: A 3.2 ms, B 71.9 ms. The limit for B is 120 ms.
+
+Not shown by these runs: a real ⌘V with the Accessibility permission, a previous app that is busy or in
+fullscreen on another Space, and Windows. They are manual checks.
+
 ## Spike S26: read a 50 MP TIFF from the pasteboard
 
 Status: **passed, at most 50 ms of 100 ms on the main thread.** Measured on 2026-12-14 on the dev Mac of S1.

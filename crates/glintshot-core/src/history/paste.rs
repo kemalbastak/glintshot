@@ -1,0 +1,313 @@
+use std::collections::BTreeMap;
+use std::mem;
+use std::sync::TryLockError;
+
+use crate::capture::controller::ToastKey;
+use crate::clipboard::{
+    ClipboardBackend, ClipboardError, ClipboardFormat, ClipboardKind, ClipboardWrite, PasteError,
+    PasteMode, PrivacyMarkers,
+};
+use crate::image_ops::{decode_png, encode_tiff};
+use crate::settings::Platform;
+use crate::store::{HistoryError, ItemContent, image_failed};
+use crate::system::{AppIdentity, PermissionState};
+use crate::ui_port::ToastAction;
+
+use super::ItemId;
+use super::content::encode_files;
+use super::shelf::{ShelfClose, ShelfService};
+
+const FOCUS_WAIT_MS: u64 = 60;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CopyOnlyCause {
+    Accessibility,
+    SecureInput,
+    TargetGone,
+    Elevated,
+    Failed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PasteOutcome {
+    Pasted,
+    CopiedOnly(CopyOnlyCause),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum PasteFailed {
+    #[error("history item not found")]
+    NotFound,
+    #[error("the item cannot be pasted as plain text")]
+    InvalidInput,
+    #[error("another paste is running")]
+    Busy,
+    #[error(transparent)]
+    Clipboard(#[from] ClipboardError),
+    #[error(transparent)]
+    History(HistoryError),
+}
+
+#[derive(Debug, Default)]
+pub(super) struct PasteSession {
+    is_permission_asked: bool,
+}
+
+type Entries = Vec<(ClipboardFormat, Vec<u8>)>;
+
+impl From<HistoryError> for PasteFailed {
+    fn from(error: HistoryError) -> Self {
+        match error {
+            HistoryError::NotFound => Self::NotFound,
+            other => Self::History(other),
+        }
+    }
+}
+
+impl From<PasteError> for CopyOnlyCause {
+    fn from(error: PasteError) -> Self {
+        match error {
+            PasteError::AccessibilityDenied => Self::Accessibility,
+            PasteError::SecureInput => Self::SecureInput,
+            PasteError::TargetGone => Self::TargetGone,
+            PasteError::TargetElevated => Self::Elevated,
+            PasteError::Platform(_) => Self::Failed,
+        }
+    }
+}
+
+impl ShelfService {
+    pub fn paste(&self, id: ItemId, mode: PasteMode) -> Result<PasteOutcome, PasteFailed> {
+        self.paste_item(id, mode)
+            .inspect(|outcome| tracing::debug!(code = "shelf_pasted", outcome = ?outcome))
+            .inspect_err(|error| tracing::warn!(code = "shelf_paste_failed", error = %error))
+    }
+
+    fn paste_item(&self, id: ItemId, mode: PasteMode) -> Result<PasteOutcome, PasteFailed> {
+        let mut session = match self.pasting.try_lock() {
+            Ok(session) => session,
+            Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+            Err(TryLockError::WouldBlock) => return Err(PasteFailed::Busy),
+        };
+        let content = self.deps.store.content(id)?;
+        let is_truncated = content.truncated;
+        self.put_on_clipboard(content, mode)?;
+        let target = self.take_target();
+        self.close(ShelfClose::Paste);
+        let outcome = match self.press_paste(target, mode, &mut session) {
+            Ok(()) => PasteOutcome::Pasted,
+            Err(error) => {
+                tracing::warn!(code = "shelf_paste_not_sent", error = %error);
+                PasteOutcome::CopiedOnly(error.into())
+            }
+        };
+        drop(session);
+        self.announce(outcome, is_truncated);
+        if let Err(error) = self.deps.store.touch(id) {
+            tracing::warn!(code = "paste_not_noted", error = %error);
+        }
+        Ok(outcome)
+    }
+
+    fn put_on_clipboard(&self, content: ItemContent, mode: PasteMode) -> Result<(), PasteFailed> {
+        let (entries, markers) = written(content, mode)?;
+        self.deps.clipboard.write(&ClipboardWrite {
+            entries: entries
+                .iter()
+                .map(|(format, bytes)| (format.clone(), bytes.as_slice()))
+                .collect(),
+            markers,
+        })?;
+        Ok(())
+    }
+
+    fn press_paste(
+        &self,
+        target: Option<AppIdentity>,
+        mode: PasteMode,
+        session: &mut PasteSession,
+    ) -> Result<(), PasteError> {
+        let target = target.ok_or(PasteError::TargetGone)?;
+        let is_first = !mem::replace(&mut session.is_permission_asked, true);
+        let permission = self.deps.permissions.accessibility(is_first);
+        let app_info = &self.deps.app_info;
+        if let Err(error) = app_info.reactivate(&target) {
+            tracing::warn!(code = "shelf_reactivate_failed", error = %error);
+        }
+        if permission? == PermissionState::NotGranted {
+            return Err(PasteError::AccessibilityDenied);
+        }
+        (self.deps.sleep)(FOCUS_WAIT_MS);
+        let in_front = app_info.frontmost_app()?;
+        if in_front.is_none_or(|app| app.pid != target.pid) {
+            return Err(PasteError::TargetGone);
+        }
+        self.deps.paste.paste(&target, mode)
+    }
+
+    fn announce(&self, outcome: PasteOutcome, is_truncated: bool) {
+        let toasts = &self.deps.toasts;
+        let monitor = toasts.cursor_monitor();
+        if let PasteOutcome::CopiedOnly(cause) = outcome {
+            let platform = self.deps.platform;
+            let key = match platform {
+                Platform::MacOs => "⌘V",
+                Platform::Windows => "Ctrl+V",
+            };
+            let can_grant = cause == CopyOnlyCause::Accessibility && platform == Platform::MacOs;
+            toasts.show(
+                ToastKey::CopiedPressPaste,
+                BTreeMap::from([("key", key.to_owned())]),
+                can_grant.then_some(ToastAction::OpenAccessibility),
+                monitor,
+            );
+        }
+        if is_truncated {
+            toasts.show(ToastKey::PasteTruncated, BTreeMap::new(), None, monitor);
+        }
+    }
+}
+
+fn written(
+    content: ItemContent,
+    mode: PasteMode,
+) -> Result<(Entries, PrivacyMarkers), PasteFailed> {
+    let is_plain = mode == PasteMode::PlainText;
+    let entries = match content.kind {
+        ClipboardKind::Image | ClipboardKind::Screenshot => {
+            if is_plain {
+                return Err(PasteFailed::InvalidInput);
+            }
+            let png = content.png.ok_or(PasteFailed::NotFound)?;
+            let tiff = decode_png(&png)
+                .and_then(|(rgba, width, height)| encode_tiff(&rgba, width, height))
+                .map_err(image_failed)?;
+            vec![(ClipboardFormat::Png, png), (ClipboardFormat::Tiff, tiff)]
+        }
+        ClipboardKind::File => {
+            let format = if is_plain {
+                ClipboardFormat::PlainText
+            } else {
+                ClipboardFormat::FileUrls
+            };
+            vec![(format, encode_files(&content.files).into_bytes())]
+        }
+        ClipboardKind::Text
+        | ClipboardKind::RichText
+        | ClipboardKind::Link
+        | ClipboardKind::Color
+        | ClipboardKind::Code => {
+            let text = content.text.ok_or(PasteFailed::NotFound)?;
+            let mut entries = vec![(ClipboardFormat::PlainText, text.into_bytes())];
+            if !is_plain {
+                entries.extend(content.html.map(|html| (ClipboardFormat::Html, html)));
+                entries.extend(content.rtf.map(|rtf| (ClipboardFormat::Rtf, rtf)));
+            }
+            entries
+        }
+    };
+    let is_private = content.kind != ClipboardKind::Screenshot;
+    let markers = PrivacyMarkers {
+        transient: is_private,
+        concealed: false,
+        exclude_from_history: is_private,
+    };
+    Ok((entries, markers))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::*;
+    use crate::image_ops::{PngSpeed, decode_tiff, encode_png};
+
+    const PIXELS: [u8; 8] = [1, 2, 3, 255, 4, 5, 6, 255];
+    const HIDDEN: PrivacyMarkers = PrivacyMarkers {
+        transient: true,
+        concealed: false,
+        exclude_from_history: true,
+    };
+
+    fn content(kind: ClipboardKind) -> ItemContent {
+        ItemContent {
+            kind,
+            text: None,
+            html: None,
+            rtf: None,
+            png: None,
+            files: Vec::new(),
+            truncated: false,
+        }
+    }
+
+    fn entry(format: ClipboardFormat, bytes: &str) -> (ClipboardFormat, Vec<u8>) {
+        (format, bytes.as_bytes().to_vec())
+    }
+
+    #[test]
+    fn text_and_files_are_written_with_their_formats_or_as_plain_text_only() {
+        use ClipboardFormat::{FileUrls, Html, PlainText, Rtf};
+        let rich = ItemContent {
+            text: Some("a".to_owned()),
+            html: Some(b"<b>a</b>".to_vec()),
+            rtf: Some(b"{a}".to_vec()),
+            ..content(ClipboardKind::RichText)
+        };
+        let files = ItemContent {
+            text: Some("/a b\n/c".to_owned()),
+            files: vec![PathBuf::from("/a b"), PathBuf::from("/c")],
+            ..content(ClipboardKind::File)
+        };
+        let cases = [
+            (
+                rich.clone(),
+                PasteMode::Normal,
+                vec![
+                    entry(PlainText, "a"),
+                    entry(Html, "<b>a</b>"),
+                    entry(Rtf, "{a}"),
+                ],
+            ),
+            (rich, PasteMode::PlainText, vec![entry(PlainText, "a")]),
+            (
+                files.clone(),
+                PasteMode::Normal,
+                vec![entry(FileUrls, "/a b\n/c")],
+            ),
+            (
+                files,
+                PasteMode::PlainText,
+                vec![entry(PlainText, "/a b\n/c")],
+            ),
+        ];
+        for (item, mode, entries) in cases {
+            assert_eq!(written(item, mode), Ok((entries, HIDDEN)));
+        }
+    }
+
+    #[test]
+    fn a_picture_is_written_as_png_and_tiff_and_only_a_screenshot_may_be_kept_by_others() {
+        let png = encode_png(&PIXELS, 2, 1, PngSpeed::Fast).unwrap();
+        for (kind, markers) in [
+            (ClipboardKind::Image, HIDDEN),
+            (ClipboardKind::Screenshot, PrivacyMarkers::default()),
+        ] {
+            let picture = ItemContent {
+                png: Some(png.clone()),
+                ..content(kind)
+            };
+            let (entries, marked) = written(picture, PasteMode::Normal).unwrap();
+            assert_eq!(marked, markers, "{kind:?}");
+            let [(first, as_png), (second, as_tiff)] = entries.as_slice() else {
+                panic!("two formats: {}", entries.len());
+            };
+            assert_eq!(
+                (first, second),
+                (&ClipboardFormat::Png, &ClipboardFormat::Tiff)
+            );
+            assert_eq!(as_png, &png);
+            assert_eq!(decode_tiff(as_tiff).unwrap(), (PIXELS.to_vec(), 2, 1));
+        }
+    }
+}

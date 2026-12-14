@@ -4,12 +4,16 @@ use std::thread;
 use std::time::Instant;
 
 use crate::capture::layout_cell::LayoutCell;
-use crate::settings::{SettingsError, SettingsPatch, SettingsStore, ShelfPosition};
+use crate::clipboard::PasteInjector;
+use crate::settings::{Platform, SettingsError, SettingsPatch, SettingsStore, ShelfPosition};
 use crate::spans::record_shelf_open;
 use crate::store::{HistoryStore, ItemPage, ItemQuery, Section};
-use crate::system::{AppIdentity, AppInfoProvider};
+use crate::system::{AppIdentity, AppInfoProvider, PermissionProbe};
+use crate::toasts::ToastPresenter;
 use crate::ui_port::{Scheduler, ShelfFrame, ShelfOpen, UiError, UiPort};
 
+use super::own_writes::TrackedClipboard;
+use super::paste::PasteSession;
 use state::{
     Effect, Followed, Left, Machine, Session, Toggled, dock_size, fit, is_at_once, monitor_for,
     opened, size_patch, tell,
@@ -27,6 +31,12 @@ pub struct ShelfDeps {
     pub scheduler: Arc<dyn Scheduler>,
     pub layout: LayoutCell,
     pub is_capturing: Arc<dyn Fn() -> bool + Send + Sync>,
+    pub clipboard: Arc<TrackedClipboard>,
+    pub paste: Arc<dyn PasteInjector>,
+    pub permissions: Arc<dyn PermissionProbe>,
+    pub toasts: Arc<ToastPresenter>,
+    pub sleep: Arc<dyn Fn(u64) + Send + Sync>,
+    pub platform: Platform,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,7 +61,8 @@ pub enum ShelfError {
 const FIRST_PAGE: u16 = 50;
 
 pub struct ShelfService {
-    deps: ShelfDeps,
+    pub(super) deps: ShelfDeps,
+    pub(super) pasting: Mutex<PasteSession>,
     machine: Mutex<Machine>,
 }
 
@@ -69,6 +80,7 @@ impl ShelfService {
     pub fn new(deps: ShelfDeps) -> Arc<Self> {
         Arc::new(Self {
             deps,
+            pasting: Mutex::default(),
             machine: Mutex::default(),
         })
     }

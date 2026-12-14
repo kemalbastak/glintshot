@@ -1,5 +1,8 @@
 mod common;
 #[cfg(all(unix, feature = "mock"))]
+#[path = "history_flow/bed.rs"]
+mod flow_bed;
+#[cfg(all(unix, feature = "mock"))]
 #[path = "history_recorder/bed.rs"]
 mod history_bed;
 
@@ -949,5 +952,47 @@ fn sentinel_never_logged_by_history() {
             !text.contains(SENTINEL),
             "the sentinel leaked into the {place}:\n{text}"
         );
+    }
+}
+
+#[cfg(all(unix, feature = "mock"))]
+#[test]
+fn sentinel_never_logged_by_a_paste() {
+    use glintshot_core::clipboard::ClipboardFormat;
+    use glintshot_core::history::PasteOutcome;
+
+    use flow_bed::{Flow, Twin, error_twins};
+
+    const SENTINEL: &str = "SENTINEL-7f3a";
+
+    let success = Twin {
+        name: "success",
+        arrange: |_, _| {},
+        expected: Ok(PasteOutcome::Pasted),
+    };
+    for twin in std::iter::once(success).chain(error_twins()) {
+        let flow = Flow::new();
+        let id = flow.record(vec![
+            (ClipboardFormat::PlainText, SENTINEL.into()),
+            (ClipboardFormat::Html, format!("<b>{SENTINEL}</b>").into()),
+        ]);
+        (twin.arrange)(&flow, id);
+        let (pasted, trace) = common::capture_trace(|| flow.open_and_paste(id));
+        assert_eq!(pasted, twin.expected, "{}", twin.name);
+        assert!(trace.text.contains("shelf_paste"), "{}", trace.text);
+
+        let error = pasted.as_ref().err().map(ToString::to_string);
+        for (place, text) in [
+            ("log", trace.text),
+            ("spans", format!("{:?}", trace.spans)),
+            ("result", format!("{pasted:?} {error:?}")),
+            ("toasts", format!("{:?}", flow.toasts())),
+        ] {
+            assert!(
+                !text.contains(SENTINEL),
+                "{}: the sentinel leaked into the {place}:\n{text}",
+                twin.name
+            );
+        }
     }
 }

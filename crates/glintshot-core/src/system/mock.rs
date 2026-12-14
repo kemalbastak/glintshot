@@ -1,6 +1,7 @@
 use std::collections::HashMap;
+use std::fmt;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use super::{
     AppIdentity, AppInfoProvider, AppRef, Autostart, AutostartError, PermissionProbe,
@@ -12,6 +13,32 @@ use crate::spans::timed_main_thread;
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+pub type CallHook = Arc<dyn Fn(&'static str) + Send + Sync>;
+
+#[derive(Default)]
+pub(crate) struct Calls(Mutex<Option<CallHook>>);
+
+impl fmt::Debug for Calls {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("Calls")
+            .field(&lock(&self.0).is_some())
+            .finish()
+    }
+}
+
+impl Calls {
+    pub(crate) fn set_hook(&self, hook: CallHook) {
+        *lock(&self.0) = Some(hook);
+    }
+
+    pub(crate) fn tell(&self, call: &'static str) {
+        let hook = lock(&self.0).clone();
+        if let Some(hook) = hook {
+            hook(call);
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -29,6 +56,7 @@ struct PermissionsState {
 #[derive(Debug)]
 pub struct MockPermissions {
     state: Mutex<PermissionsState>,
+    calls: Calls,
 }
 
 impl MockPermissions {
@@ -44,7 +72,12 @@ impl MockPermissions {
                 accessibility_settings_opened: 0,
                 pasteboard_settings_opened: 0,
             }),
+            calls: Calls::default(),
         }
+    }
+
+    pub fn set_hook(&self, hook: CallHook) {
+        self.calls.set_hook(hook);
     }
 
     pub fn set_screen_recording(&self, state: PermissionState) {
@@ -97,6 +130,7 @@ impl PermissionProbe for MockPermissions {
     }
 
     fn accessibility(&self, prompt: bool) -> Result<PermissionState, PlatformError> {
+        self.calls.tell("accessibility");
         let mut state = lock(&self.state);
         state.accessibility_prompts += u32::from(prompt);
         state.accessibility
@@ -121,6 +155,7 @@ pub struct MockAppInfo {
     reactivated: Mutex<Vec<i32>>,
     running: Mutex<Result<Vec<AppRef>, PlatformError>>,
     identified: Mutex<HashMap<PathBuf, AppRef>>,
+    calls: Calls,
 }
 
 impl MockAppInfo {
@@ -131,7 +166,12 @@ impl MockAppInfo {
             reactivated: Mutex::new(Vec::new()),
             running: Mutex::new(Ok(Vec::new())),
             identified: Mutex::new(HashMap::new()),
+            calls: Calls::default(),
         }
+    }
+
+    pub fn set_hook(&self, hook: CallHook) {
+        self.calls.set_hook(hook);
     }
 
     pub fn set_running(&self, apps: Result<Vec<AppRef>, PlatformError>) {
@@ -153,10 +193,12 @@ impl MockAppInfo {
 
 impl AppInfoProvider for MockAppInfo {
     fn frontmost_app(&self) -> Result<Option<AppIdentity>, PlatformError> {
+        self.calls.tell("frontmost_app");
         lock(&self.frontmost).clone()
     }
 
     fn reactivate(&self, app: &AppIdentity) -> Result<(), PlatformError> {
+        self.calls.tell("reactivate");
         timed_main_thread("reactivate", || {
             lock(&self.reactivated).push(app.pid);
             Ok(())

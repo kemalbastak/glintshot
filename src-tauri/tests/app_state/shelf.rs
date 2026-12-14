@@ -3,8 +3,13 @@ use std::thread;
 
 use glintshot_app::setup::subscribe_system_events;
 use glintshot_app::shelf_window::on_window_event;
-use glintshot_core::history::ShelfClose;
+use glintshot_core::clipboard::{ClipboardFormat, ClipboardKind, PasteMode};
+use glintshot_core::history::{
+    Body, Classified, ClipText, CopyOnlyCause, PasteOutcome, ShelfClose,
+};
+use glintshot_core::store::{NewItem, Recorded};
 use glintshot_core::system::{AppIdentity, SystemEvent};
+use glintshot_core::ui_port::{ToastAction, ToastId};
 use tauri::WindowEvent;
 
 use super::*;
@@ -18,6 +23,9 @@ struct Bed {
     front: Arc<MockAppInfo>,
     capturer: Arc<MockCapturer>,
     events: Arc<MockSystemEvents>,
+    clipboard: Arc<MockClipboard>,
+    injector: Arc<MockPasteInjector>,
+    permissions: Arc<MockPermissions>,
     _dir: tempfile::TempDir,
 }
 
@@ -48,10 +56,16 @@ impl Bed {
             monitor(2, 20.0, 20.0, 10.0, 2.0),
         ])));
         let events = Arc::new(MockSystemEvents::default());
+        let clipboard = Arc::new(MockClipboard::default());
+        let injector = Arc::new(MockPasteInjector::new(true));
+        let permissions = Arc::new(MockPermissions::new(PermissionState::Granted));
         let mut parts = parts(dir.path(), Arc::clone(&ui), None);
         parts.services.app_info = front.clone();
         parts.services.capturer = capturer.clone();
         parts.services.system_events = events.clone();
+        parts.services.clipboard = clipboard.clone();
+        parts.services.paste = injector.clone();
+        parts.services.permissions = permissions.clone();
         let state = assemble_state(parts).unwrap();
         let app = build_app(mock_builder(), Some(TestDeps { state }))
             .build(mock_context(noop_assets()))
@@ -62,6 +76,9 @@ impl Bed {
             front,
             capturer,
             events,
+            clipboard,
+            injector,
+            permissions,
             _dir: dir,
         }
     }
@@ -179,4 +196,50 @@ fn the_shelf_closes_when_its_monitor_goes_away() {
         until("the shelf is closed", || !bed.state().shelf.is_open());
         assert_eq!(bed.ui.calls().last(), Some(&hide(1, false)), "{event:?}");
     }
+}
+
+#[test]
+fn a_paste_reaches_the_app_below_the_shelf_after_a_real_wait() {
+    let bed = Bed::open_over(412);
+    let state = bed.state();
+    let item = Classified {
+        kind: ClipboardKind::Text,
+        body: Body::Text(ClipText::limited("alpha".to_owned(), 5)),
+        html: None,
+        rtf: None,
+        title: None,
+    };
+    let recorded = state.store.record(NewItem {
+        item,
+        source: None,
+        sensitive: None,
+    });
+    let Ok(Recorded::Inserted(id)) = recorded else {
+        panic!("{recorded:?}");
+    };
+    bed.front.set_frontmost(Ok(Some(app(412))));
+    let granted = PermissionState::Granted;
+    bed.permissions.set_accessibility(Ok(granted));
+
+    let started = Instant::now();
+    let pasted = state.shelf.paste(id, PasteMode::Normal);
+    assert_eq!(pasted, Ok(PasteOutcome::Pasted));
+    assert!(started.elapsed() >= Duration::from_millis(60));
+    assert_eq!(bed.injector.pastes(), [(412, PasteMode::Normal)]);
+    let written = bed.clipboard.writes();
+    let text = (ClipboardFormat::PlainText, b"alpha".to_vec());
+    assert_eq!(written[0].entries, [text]);
+
+    let denied = PermissionState::NotGranted;
+    bed.permissions.set_accessibility(Ok(denied));
+    bed.front.set_frontmost(Ok(Some(app(412))));
+    state.shelf.toggle();
+    assert_eq!(
+        state.shelf.paste(id, PasteMode::Normal),
+        Ok(PasteOutcome::CopiedOnly(CopyOnlyCause::Accessibility))
+    );
+    assert_eq!(
+        state.toasts.action(ToastId(1)),
+        Some(ToastAction::OpenAccessibility)
+    );
 }

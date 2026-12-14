@@ -1,6 +1,8 @@
 use std::collections::BTreeSet;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
+use std::thread;
+use std::time::Duration;
 
 use glintshot_core::app_state::AppStateStore;
 use glintshot_core::capture::controller::ControllerConfig;
@@ -312,7 +314,7 @@ pub fn assemble_state(parts: StateParts) -> Result<AppState, SetupError> {
         Arc::clone(&clock),
     ));
     let history = HistoryService::new(HistoryDeps {
-        clipboard,
+        clipboard: Arc::clone(&clipboard),
         events: Arc::clone(&services.clipboard_events),
         store: Arc::clone(&store),
         settings: Arc::clone(&settings),
@@ -379,6 +381,12 @@ pub fn assemble_state(parts: StateParts) -> Result<AppState, SetupError> {
             let driver = Arc::clone(&driver);
             Arc::new(move || driver.is_busy())
         },
+        clipboard,
+        paste: Arc::clone(&services.paste),
+        permissions: Arc::clone(&services.permissions),
+        toasts: Arc::clone(&presenter),
+        sleep: Arc::new(|ms| thread::sleep(Duration::from_millis(ms))),
+        platform,
     });
     let reader = Arc::new(TextReader::new(TextReaderDeps {
         engine: Arc::clone(&services.ocr),

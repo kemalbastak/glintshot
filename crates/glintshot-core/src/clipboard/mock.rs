@@ -9,6 +9,7 @@ use super::{
 use crate::errors::PlatformError;
 use crate::spans::timed_main_thread;
 use crate::system::AppIdentity;
+use crate::system::mock::{CallHook, Calls};
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -46,6 +47,7 @@ struct ClipboardState {
 #[derive(Default)]
 pub struct MockClipboard {
     state: Mutex<ClipboardState>,
+    calls: Calls,
 }
 
 impl fmt::Debug for MockClipboard {
@@ -59,6 +61,10 @@ impl fmt::Debug for MockClipboard {
 }
 
 impl MockClipboard {
+    pub fn set_hook(&self, hook: CallHook) {
+        self.calls.set_hook(hook);
+    }
+
     pub fn set_fail(&self, error: Option<ClipboardError>) {
         lock(&self.state).fail = error;
     }
@@ -109,6 +115,7 @@ impl ClipboardBackend for MockClipboard {
     }
 
     fn write(&self, data: &ClipboardWrite<'_>) -> Result<ChangeToken, ClipboardError> {
+        self.calls.tell("clipboard_write");
         timed_main_thread("clipboard_write", || {
             let mut state = lock(&self.state);
             if let Some(error) = state.fail.clone() {
@@ -226,6 +233,7 @@ struct PasteState {
 #[derive(Debug)]
 pub struct MockPasteInjector {
     state: Mutex<PasteState>,
+    calls: Calls,
 }
 
 impl MockPasteInjector {
@@ -236,7 +244,12 @@ impl MockPasteInjector {
                 fail: None,
                 pastes: Vec::new(),
             }),
+            calls: Calls::default(),
         }
+    }
+
+    pub fn set_hook(&self, hook: CallHook) {
+        self.calls.set_hook(hook);
     }
 
     pub fn set_fail(&self, error: Option<PasteError>) {
@@ -254,6 +267,7 @@ impl PasteInjector for MockPasteInjector {
     }
 
     fn paste(&self, target: &AppIdentity, mode: PasteMode) -> Result<(), PasteError> {
+        self.calls.tell("paste");
         let mut state = lock(&self.state);
         if !state.available {
             return Err(PasteError::AccessibilityDenied);
