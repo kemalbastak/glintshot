@@ -4,6 +4,8 @@
 #[path = "../../tests/common/test_fs.rs"]
 mod test_fs;
 
+use std::sync::RwLockReadGuard;
+
 use rusqlite::trace::{TraceEvent, TraceEventCodes};
 
 use super::*;
@@ -12,6 +14,8 @@ use crate::history::{ClipText, Snapshot, classify};
 use test_fs::TestFs;
 
 const NOW: u64 = 1_800_000_000_000;
+const MB: u64 = 1_048_576;
+const FINDS_NOTHING_MORE: usize = 1;
 
 struct Bed {
     _root: tempfile::TempDir,
@@ -71,9 +75,22 @@ fn inserted(recorded: Result<Recorded, HistoryError>) -> ItemId {
     }
 }
 
+fn opened(session: &Session) -> &Opened {
+    match session {
+        Session::Open(opened) => opened,
+        _ => panic!("not open"),
+    }
+}
+
 impl Bed {
+    fn session(&self) -> RwLockReadGuard<'_, Session> {
+        self.store.counts().unwrap();
+        self.store.session.read().unwrap()
+    }
+
     fn add_rows(&self, count: u32, used_at: u64, image_bytes: Option<u64>) {
-        let opened = self.store.opened().unwrap();
+        let session = self.session();
+        let opened = opened(&session);
         let mut writer = lock(&opened.writer);
         let tx = writer.transaction().unwrap();
         for n in 0..count {
@@ -95,7 +112,8 @@ impl Bed {
     }
 
     fn traced<T>(&self, run: impl FnOnce() -> T) -> (T, Vec<String>) {
-        let opened = self.store.opened().unwrap();
+        let session = self.session();
+        let opened = opened(&session);
         let log = Arc::new(Mutex::new(Vec::new()));
         for connection in [&opened.writer, &opened.reader] {
             let log = Arc::clone(&log);
@@ -110,6 +128,7 @@ impl Bed {
                 )
                 .unwrap();
         }
+        drop(session);
         let result = run();
         let statements = std::mem::take(&mut *lock(&log));
         (result, statements)
@@ -163,14 +182,42 @@ fn clean_takes_the_lock_once_per_200_rows() {
     let bed = bed();
     bed.add_rows(450, 1, Some(10));
     let (removed, _, commits) = bed.statements(|| bed.store.clean(Some(30)));
-    assert_eq!((removed, commits), (Ok(450), 3));
+    assert_eq!((removed, commits), (Ok(450), 3 + FINDS_NOTHING_MORE));
+}
+
+#[test]
+fn clean_takes_at_most_2_mb_per_lock_and_at_least_one_row() {
+    for (rows, bytes, batches) in [
+        (4, MB, 2),
+        (4, MB + 1, 4),
+        (2, 2 * MB, 2),
+        (2, 2 * MB + 1, 2),
+    ] {
+        let bed = bed();
+        bed.add_rows(rows, 1, Some(bytes));
+        let (removed, _, commits) = bed.statements(|| bed.store.clean(Some(30)));
+        let expected = (Ok(rows), batches + FINDS_NOTHING_MORE);
+        assert_eq!((removed, commits), expected, "{rows} rows of {bytes}");
+    }
+}
+
+#[test]
+fn a_statement_that_cannot_be_prepared_keeps_the_code_of_sqlite() {
+    let db = Connection::open_in_memory().unwrap();
+    let error = db.prepare("SELECT missing").unwrap_err();
+    assert_eq!(
+        HistoryError::from(error),
+        HistoryError::Db {
+            code: rusqlite::ffi::SQLITE_ERROR
+        }
+    );
 }
 
 #[test]
 fn pages_read_their_index_in_order() {
     let bed = bed();
-    bed.store.counts().unwrap();
-    let opened = bed.store.opened().unwrap();
+    let session = bed.session();
+    let opened = opened(&session);
     let reader = lock(&opened.reader);
     for (section, index) in [
         (Section::All, "idx_items_last_used"),
@@ -199,8 +246,10 @@ fn pages_read_their_index_in_order() {
 
 #[test]
 fn connections_are_set_up() {
+    const IN_MEMORY: i64 = 2;
     let bed = bed();
-    let opened = bed.store.opened().unwrap();
+    let session = bed.session();
+    let opened = opened(&session);
     let value = |connection: &Mutex<Connection>, name: &str| -> i64 {
         lock(connection)
             .pragma_query_value(None, name, |row| row.get(0))
@@ -212,9 +261,11 @@ fn connections_are_set_up() {
         ("secure_delete", 1),
         ("busy_timeout", 2_000),
         ("cache_size", -2_000),
+        ("temp_store", IN_MEMORY),
     ] {
         assert_eq!(value(&opened.writer, name), expected, "{name}");
     }
+    assert_eq!(value(&opened.reader, "temp_store"), IN_MEMORY);
     assert_eq!(value(&opened.reader, "busy_timeout"), 2_000);
     assert_eq!(value(&opened.reader, "cache_size"), -2_000);
     assert!(lock(&opened.reader).is_readonly("main").unwrap());
@@ -225,7 +276,8 @@ fn a_full_database_is_full_for_text_and_low_disk_for_images() {
     let bed = bed();
     let kept = inserted(bed.store.record(text("kept")));
     {
-        let opened = bed.store.opened().unwrap();
+        let session = bed.session();
+        let opened = opened(&session);
         let writer = lock(&opened.writer);
         writer.execute_batch("PRAGMA max_page_count = 1;").unwrap();
     }

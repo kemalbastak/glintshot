@@ -1004,6 +1004,21 @@ The rows of these checks are in the Windows list at the end of this file, with t
 `W-FOLDER-…`, `W-DRAG-…` and `W-PAGE-…`. The PowerShell lines above are used by `W-CLIP-BUSY` and
 `W-DRAG-…`.
 
+## NFR-M4-2: search
+
+Target: p95 ≤ 30 ms for a search over 10,000 items, 200 searches. `crates/glintshot-core/benches/history.rs`
+fills a history file with 10,000 texts of 41 words each, a mix of Turkish and English. Then it runs 200
+searches of 2 to 6 typed letters through `HistoryStore::page`, about a third of them with a whole word in front,
+and asks for 100 rows and the total. The bench fails when the p95 is over 30 ms.
+
+```sh
+cargo bench -p glintshot-core --bench history
+```
+
+| Date       | Machine                    | Hits per search (mean) | p50 ms | p95 ms | Max ms |
+| ---------- | -------------------------- | ---------------------- | ------ | ------ | ------ |
+| 2026-12-14 | Apple M5 Pro, macOS 26.7.3 | 4,522                  | 8.5    | 9.7    | 11.2   |
+
 ## NFR-M1-1: hotkey to painted overlay
 
 Status: **pending (manual)**. The target is p95 ≤ 150 ms over 100 runs. The instrumentation exists: the

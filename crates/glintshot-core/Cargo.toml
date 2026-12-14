@@ -32,5 +32,9 @@ tracing-subscriber = { version = "0.3.23", default-features = false, features = 
 name = "image_ops"
 harness = false
 
+[[bench]]
+name = "history"
+harness = false
+
 [lints]
 workspace = true

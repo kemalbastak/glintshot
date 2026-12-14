@@ -1,6 +1,8 @@
 #![cfg(unix)]
 
 mod common;
+#[path = "history_store/recovery.rs"]
+mod recovery;
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -292,27 +294,6 @@ fn migrate_from_empty() {
 }
 
 #[test]
-fn newer_version_refused() {
-    let bed = bed();
-    fs::create_dir_all(&bed.paths.images).unwrap();
-    fs::write(bed.paths.images.join("kept.png"), b"kept").unwrap();
-    bed.db()
-        .execute_batch("CREATE TABLE future (x); PRAGMA user_version = 2;")
-        .unwrap();
-    let before = fs::read(&bed.paths.db).unwrap();
-
-    assert_eq!(bed.store.record(text("a")), Err(HistoryError::Newer));
-    assert_eq!(bed.store.clean(Some(1)), Err(HistoryError::Newer));
-    assert_eq!(bed.store.delete(ItemId(1)), Err(HistoryError::Newer));
-    assert!(matches!(
-        bed.store.page(&query(Section::All, "", None, 1)),
-        Err(HistoryError::Newer)
-    ));
-    assert_eq!(fs::read(&bed.paths.db).unwrap(), before);
-    assert_eq!(names(&bed.paths.images), ["kept.png"]);
-}
-
-#[test]
 fn modes() {
     let bed = bed();
     bed.insert(picture(1, 8, 8));
@@ -475,6 +456,27 @@ fn sensitive_not_indexed() {
     assert_eq!(bed.store.content(id).unwrap().text.as_deref(), Some(CARD));
     assert_eq!(bed.store.reveal(id).unwrap().expose(), CARD);
     assert_eq!(bed.store.delete(id), Ok(()));
+}
+
+#[test]
+fn a_copy_that_is_found_sensitive_later_is_masked_and_leaves_the_index() {
+    let bed = bed();
+    let mut unseen = text(CARD);
+    unseen.sensitive = None;
+    let id = bed.insert(unseen.clone());
+    assert_eq!(bed.ids(Section::All, "today"), [id]);
+
+    assert_eq!(bed.store.record(text(CARD)), Ok(Recorded::Bumped(id)));
+    let masked = |bed: &Bed| {
+        let row = bed.page(Section::All, "").rows.remove(0);
+        assert_eq!(row.sensitive, Some(SensitiveKind::Card));
+        assert_eq!(row.tail.as_deref(), Some("1111"));
+        assert_eq!(bed.page(Section::All, "today").total, 0);
+        assert_eq!(bed.indexed_rows(), 0);
+    };
+    masked(&bed);
+    assert_eq!(bed.store.record(unseen), Ok(Recorded::Bumped(id)));
+    masked(&bed);
 }
 
 #[test]
@@ -927,6 +929,26 @@ fn an_image_copied_again_while_it_is_deleted_keeps_its_file() {
         assert!(bed.store.content(new).unwrap().png.is_some());
     });
     assert_eq!(bed.files(), (1, 1));
+}
+
+#[test]
+fn a_thumb_made_again_for_an_item_deleted_meanwhile_leaves_no_file() {
+    let (fs, at_stop, go) = stop_at("write_new", "thumbs");
+    let bed = bed_on(fs);
+    go.send(()).unwrap();
+    let id = bed.insert(picture(1, 8, 8));
+    at_stop.recv_timeout(WAIT).unwrap();
+    for name in names(&bed.paths.thumbs) {
+        fs::remove_file(bed.paths.thumbs.join(name)).unwrap();
+    }
+    std::thread::scope(|scope| {
+        let thumb = scope.spawn(|| bed.store.thumb(id));
+        at_stop.recv_timeout(WAIT).unwrap();
+        assert_eq!(bed.store.delete(id), Ok(()));
+        go.send(()).unwrap();
+        assert!(thumb.join().unwrap().is_ok());
+    });
+    assert_eq!(bed.files(), (0, 0));
 }
 
 #[test]

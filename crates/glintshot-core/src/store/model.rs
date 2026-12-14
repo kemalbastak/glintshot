@@ -100,6 +100,12 @@ pub struct Counts {
     pub old_copy: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StoreNotice {
+    Reset,
+    Newer,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum HistoryError {
     #[error("history database cannot be opened")]
@@ -120,7 +126,9 @@ pub enum HistoryError {
 
 impl From<rusqlite::Error> for HistoryError {
     fn from(error: rusqlite::Error) -> Self {
-        let rusqlite::Error::SqliteFailure(failure, _) = error else {
+        let (rusqlite::Error::SqliteFailure(failure, _)
+        | rusqlite::Error::SqlInputError { error: failure, .. }) = error
+        else {
             return Self::Db {
                 code: ffi::SQLITE_MISMATCH,
             };

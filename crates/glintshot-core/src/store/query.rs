@@ -5,7 +5,7 @@ use rusqlite::{Connection, OptionalExtension, Row, named_params, params};
 
 use crate::clipboard::ClipboardKind;
 use crate::geometry::PhysSize;
-use crate::history::{ItemId, decode_files};
+use crate::history::{ItemId, decode_files, fold};
 use crate::sensitive::{Finding, SensitiveKind};
 use crate::system::AppIdentity;
 
@@ -49,6 +49,7 @@ pub(super) struct ItemFiles {
 
 pub(super) struct IndexedText {
     pub(super) search: Option<String>,
+    pub(super) ocr: Option<String>,
     pub(super) app: Option<String>,
 }
 
@@ -257,10 +258,23 @@ pub(super) fn known_and_pinned_bytes(db: &Connection, hash: &str) -> Sql<(bool, 
     .query_row([hash], |row| Ok((row.get(0)?, from_db(row, 1)?)))
 }
 
-pub(super) fn bump(tx: &Connection, hash: &str, now: u64) -> Sql<Option<ItemId>> {
-    tx.prepare_cached("UPDATE items SET last_used_at = ?2 WHERE content_hash = ?1 RETURNING id")?
-        .query_row(params![hash, to_db(now)], |row| row.get(0).map(ItemId))
-        .optional()
+pub(super) fn bump(tx: &Connection, row: &NewRow<'_>) -> Sql<Option<ItemId>> {
+    let found = tx
+        .prepare_cached("UPDATE items SET last_used_at = ?2 WHERE content_hash = ?1 RETURNING id")?
+        .query_row(params![row.hash, to_db(row.now)], |row| {
+            row.get(0).map(ItemId)
+        })
+        .optional()?;
+    if let (Some(id), Some(finding)) = (found, row.sensitive) {
+        tx.prepare_cached(
+            "UPDATE items SET is_sensitive = 1, sensitive_kind = ?2, sensitive_tail = ?3
+             WHERE id = ?1",
+        )?
+        .execute(params![id.0, finding.kind.as_str(), finding.tail])?;
+        tx.prepare_cached("DELETE FROM items_fts WHERE rowid = ?1")?
+            .execute([id.0])?;
+    }
+    Ok(found)
 }
 
 pub(super) fn touch(tx: &Connection, id: ItemId, now: u64) -> Sql<bool> {
@@ -332,9 +346,64 @@ pub(super) fn insert(tx: &Connection, row: &NewRow<'_>) -> Sql<ItemId> {
 
 pub(super) fn index(tx: &Connection, id: ItemId, words: &IndexedText) -> Sql<()> {
     tx.prepare_cached(
-        "INSERT INTO items_fts (rowid, search_text, source_app_name) VALUES (?1, ?2, ?3)",
+        "INSERT INTO items_fts (rowid, search_text, ocr_text, source_app_name)
+         VALUES (?1, ?2, ?3, ?4)",
     )?
-    .execute(params![id.0, words.search, words.app])?;
+    .execute(params![id.0, words.search, words.ocr, words.app])?;
+    Ok(())
+}
+
+pub(super) fn rebuild_index(tx: &Connection) -> Sql<()> {
+    let create: String = tx.query_row(
+        "SELECT sql FROM sqlite_schema WHERE name = 'items_fts'",
+        [],
+        |row| row.get(0),
+    )?;
+    tx.execute_batch("DROP TABLE items_fts")?;
+    tx.execute_batch(&create)?;
+    let folded = |row: &Row<'_>, column: usize| -> Sql<Option<String>> {
+        let text: Option<String> = row.get(column)?;
+        Ok(text.as_deref().map(fold))
+    };
+    let mut statement =
+        tx.prepare("SELECT id, text, ocr_text, source_app_name FROM items WHERE is_sensitive = 0")?;
+    let mut rows = statement.query([])?;
+    while let Some(row) = rows.next()? {
+        let words = IndexedText {
+            search: folded(row, 1)?,
+            ocr: folded(row, 2)?,
+            app: folded(row, 3)?,
+        };
+        index(tx, ItemId(row.get(0)?), &words)?;
+    }
+    Ok(())
+}
+
+pub(super) fn image_files(db: &Connection) -> Sql<Vec<(ItemId, ItemFiles)>> {
+    db.prepare_cached("SELECT image_path, thumb_path, id FROM items WHERE image_path IS NOT NULL")?
+        .query_map([], |row| Ok((ItemId(row.get(2)?), files_of(row)?)))?
+        .collect()
+}
+
+pub(super) fn delete_all(tx: &Connection, ids: &[ItemId]) -> Sql<()> {
+    tx.execute(
+        "DELETE FROM items WHERE id IN (SELECT value FROM json_each(?1))",
+        [id_list(ids)],
+    )?;
+    Ok(())
+}
+
+pub(super) fn delete_for_clear(tx: &Connection, keep_pinned: bool) -> Sql<()> {
+    tx.execute(
+        "DELETE FROM items WHERE NOT (?1 AND is_pinned)",
+        [keep_pinned],
+    )?;
+    if !keep_pinned {
+        tx.execute(
+            "INSERT INTO items_fts (items_fts) VALUES ('delete-all')",
+            [],
+        )?;
+    }
     Ok(())
 }
 
@@ -368,14 +437,23 @@ pub(super) fn delete_unused_before(
     tx: &Connection,
     cutoff: u64,
     max_rows: usize,
+    max_bytes: u64,
 ) -> Sql<Vec<ItemFiles>> {
     tx.prepare_cached(
-        "DELETE FROM items
-         WHERE id IN (
-            SELECT id FROM items WHERE is_pinned = 0 AND last_used_at < ?1
-            ORDER BY last_used_at, id LIMIT ?2)
+        "WITH oldest AS (
+            SELECT id, last_used_at, byte_size FROM items
+            WHERE is_pinned = 0 AND last_used_at < ?1
+            ORDER BY last_used_at, id LIMIT ?2),
+         summed AS (
+            SELECT id, row_number() OVER by_age AS place, sum(byte_size) OVER by_age AS bytes
+            FROM oldest WINDOW by_age AS (ORDER BY last_used_at, id))
+         DELETE FROM items
+         WHERE id IN (SELECT id FROM summed WHERE place = 1 OR bytes <= ?3)
          RETURNING image_path, thumb_path",
     )?
-    .query_map(params![to_db(cutoff), to_db(max_rows as u64)], files_of)?
+    .query_map(
+        params![to_db(cutoff), to_db(max_rows as u64), to_db(max_bytes)],
+        files_of,
+    )?
     .collect()
 }

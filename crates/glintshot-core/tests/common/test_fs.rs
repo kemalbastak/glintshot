@@ -11,6 +11,7 @@ type Gate = Box<dyn Fn(&str, &Path) -> Result<(), FsError> + Send + Sync>;
 #[derive(Default)]
 pub struct TestFs {
     gate: Option<Gate>,
+    listing_cap: Option<usize>,
 }
 
 impl TestFs {
@@ -19,7 +20,13 @@ impl TestFs {
     ) -> Self {
         Self {
             gate: Some(Box::new(gate)),
+            ..Self::default()
         }
+    }
+
+    pub fn listing_at_most(mut self, files: usize) -> Self {
+        self.listing_cap = Some(files);
+        self
     }
 
     fn pass(&self, op: &str, path: &Path) -> Result<(), FsError> {
@@ -92,6 +99,7 @@ impl FsPort for TestFs {
     }
 
     fn stamp(&self, path: &Path) -> Result<FileStamp, FsError> {
+        self.pass("stamp", path)?;
         let metadata = fs::symlink_metadata(path)?;
         let modified = metadata.modified()?.duration_since(UNIX_EPOCH);
         Ok(FileStamp {
@@ -105,7 +113,10 @@ impl FsPort for TestFs {
     }
 
     fn list_files(&self, dir: &Path, max: usize) -> Result<Vec<PathBuf>, FsError> {
-        let entries: Result<Vec<_>, _> = fs::read_dir(dir)?.take(max).collect();
-        Ok(entries?.iter().map(fs::DirEntry::path).collect())
+        self.pass("list_files", dir)?;
+        let max = self.listing_cap.map_or(max, |cap| cap.min(max));
+        let entries: Result<Vec<_>, _> = fs::read_dir(dir)?.collect();
+        let files = entries?.into_iter().map(|entry| entry.path());
+        Ok(files.filter(|path| path.is_file()).take(max).collect())
     }
 }

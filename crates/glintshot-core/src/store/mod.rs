@@ -1,12 +1,15 @@
 mod files;
 mod model;
 mod query;
+mod recover;
 mod schema;
 
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockWriteGuard};
+use std::thread;
+use std::time::Duration;
 
 use rusqlite::{Connection, TransactionBehavior};
 
@@ -22,16 +25,18 @@ use crate::history::{
 use crate::image_ops::{ImageOpsError, decode_png};
 use crate::redact::Redacted;
 
-use files::{EncodedImage, StagedImage, thumb_of, unlink, write_thumb};
+use files::{EncodedImage, StagedImage, stage_thumb, thumb_of, unlink};
 use query::{ImageColumns, IndexedText, ItemFiles, NewRow};
 
 pub use model::{
     Counts, HistoryError, HistoryPaths, ImageSkip, ItemContent, ItemPage, ItemQuery, ItemRow,
-    NewItem, Recorded, Section,
+    NewItem, Recorded, Section, StoreNotice,
 };
 
 const MAX_PAGE: u16 = 100;
 const CLEAN_BATCH: usize = 200;
+const CLEAN_BATCH_BYTES: u64 = 2 * 1_048_576;
+const LOCK_GAP: Duration = Duration::from_millis(1);
 const DAY_MS: u64 = 86_400_000;
 const THUMB_MAX_LEN: u64 = THUMB_MAX_EDGE as u64 * THUMB_MAX_EDGE as u64 * 8;
 
@@ -39,13 +44,56 @@ pub struct HistoryStore {
     paths: HistoryPaths,
     fs: Arc<dyn FsPort>,
     clock: Arc<dyn Clock>,
-    opened: Mutex<Option<Arc<Opened>>>,
+    session: RwLock<Session>,
+    repairs: AtomicU64,
+    old_copy: AtomicBool,
+    notices: Mutex<Notices>,
     temp_counter: AtomicU64,
 }
 
+enum Session {
+    Closed,
+    Open(Box<Opened>),
+    Newer,
+}
+
 struct Opened {
-    writer: Mutex<Connection>,
     reader: Mutex<Connection>,
+    writer: Mutex<Connection>,
+    checked: AtomicBool,
+}
+
+impl Opened {
+    fn scrub(&self, between_steps: impl Fn()) -> rusqlite::Result<bool> {
+        recover::merge_index(&lock(&self.writer), -recover::MERGE_PAGES)?;
+        between_steps();
+        while recover::merge_index(&lock(&self.writer), recover::MERGE_PAGES)? {
+            between_steps();
+        }
+        let writer = lock(&self.writer);
+        let _idle_reader = lock(&self.reader);
+        recover::truncate_wal(&writer)
+    }
+}
+
+#[derive(Default)]
+struct Notices {
+    raised: Vec<StoreNotice>,
+    taken: usize,
+}
+
+impl Notices {
+    fn raise(&mut self, notice: StoreNotice) {
+        if !self.raised.contains(&notice) {
+            self.raised.push(notice);
+        }
+    }
+
+    fn take(&mut self) -> Option<StoreNotice> {
+        let next = self.raised.get(self.taken).copied()?;
+        self.taken += 1;
+        Some(next)
+    }
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -86,7 +134,10 @@ impl HistoryStore {
             paths,
             fs,
             clock,
-            opened: Mutex::new(None),
+            session: RwLock::new(Session::Closed),
+            repairs: AtomicU64::new(0),
+            old_copy: AtomicBool::new(false),
+            notices: Mutex::default(),
             temp_counter: AtomicU64::new(0),
         }
     }
@@ -136,16 +187,17 @@ impl HistoryStore {
 
     fn record_text(&self, row: &NewRow<'_>) -> Result<Recorded, HistoryError> {
         let words = indexed_text(row);
-        let opened = self.opened()?;
-        let mut writer = lock(&opened.writer);
-        let (recorded, evicted) = transact(&mut writer, |tx| {
-            if let Some(id) = query::bump(tx, row.hash, row.now)? {
-                return Ok((Recorded::Bumped(id), Vec::new()));
-            }
-            insert_row(tx, row, words.as_ref(), &[])
-        })?;
-        self.unlink_all(&evicted);
-        Ok(recorded)
+        self.run(|opened| {
+            let mut writer = lock(&opened.writer);
+            let (recorded, evicted) = transact(&mut writer, |tx| {
+                if let Some(id) = query::bump(tx, row)? {
+                    return Ok((Recorded::Bumped(id), Vec::new()));
+                }
+                insert_row(tx, row, words.as_ref(), &[])
+            })?;
+            self.unlink_all(&evicted);
+            Ok(recorded)
+        })
     }
 
     fn record_image(
@@ -153,13 +205,10 @@ impl HistoryStore {
         mut row: NewRow<'_>,
         image: ClipImage,
     ) -> Result<Recorded, HistoryError> {
-        let opened = self.opened()?;
-        let (known, pinned_bytes) = query::known_and_pinned_bytes(&lock(&opened.reader), row.hash)?;
-        if known {
-            let mut writer = lock(&opened.writer);
-            if let Some(id) = transact(&mut writer, |tx| Ok(query::bump(tx, row.hash, row.now)?))? {
-                return Ok(Recorded::Bumped(id));
-            }
+        let (known, pinned_bytes) =
+            self.read(|reader| query::known_and_pinned_bytes(reader, row.hash))?;
+        if known && let Some(id) = self.write(|tx| query::bump(tx, &row))? {
+            return Ok(Recorded::Bumped(id));
         }
         let encoded = EncodedImage::from_clip(image).map_err(image_failed)?;
         row.bytes = encoded.byte_len();
@@ -176,10 +225,10 @@ impl HistoryStore {
             reduced: encoded.reduced,
         });
         let fs = self.fs.as_ref();
-        match StagedImage::write(fs, &self.paths, &name, &self.temp_tag(), &encoded) {
-            Ok(staged) => self.insert_image(&opened, &row, staged),
-            Err(error) => Err(error.into()),
-        }
+        self.run(|opened| {
+            let staged = StagedImage::write(fs, &self.paths, &name, &self.temp_tag(), &encoded)?;
+            self.insert_image(opened, &row, staged)
+        })
         .or_else(|error| match error {
             HistoryError::Fs(FsError::NoSpace) | HistoryError::Full => {
                 Ok(Recorded::ImageSkipped(ImageSkip::LowDisk))
@@ -198,7 +247,7 @@ impl HistoryStore {
         let words = indexed_text(row);
         let mut writer = lock(&opened.writer);
         let result = transact(&mut writer, |tx| {
-            if let Some(id) = query::bump(tx, row.hash, row.now)? {
+            if let Some(id) = query::bump(tx, row)? {
                 return Ok((Recorded::Bumped(id), Vec::new()));
             }
             let Some(planned) = room_for(tx, row.bytes)? else {
@@ -217,26 +266,27 @@ impl HistoryStore {
 
     pub fn page(&self, query: &ItemQuery) -> Result<ItemPage, HistoryError> {
         let words = match_query(&query.text);
-        let opened = self.opened()?;
-        if words.is_none() && !query.text.trim().is_empty() {
-            return Ok(ItemPage {
-                rows: Vec::new(),
-                total: 0,
-                next: None,
-            });
-        }
-        let limit = usize::from(query.limit.clamp(1, MAX_PAGE));
-        let reader = lock(&opened.reader);
         let words = words.as_deref();
-        let mut rows = query::rows(&reader, query.section, words, query.after, limit + 1)?;
-        let total = query::total(&reader, query.section, words)?;
-        let has_more = rows.len() > limit;
-        rows.truncate(limit);
-        let next = rows
-            .last()
-            .filter(|_| has_more)
-            .map(|row| (row.used_at, row.id));
-        Ok(ItemPage { rows, total, next })
+        let nothing_to_find = words.is_none() && !query.text.trim().is_empty();
+        let limit = usize::from(query.limit.clamp(1, MAX_PAGE));
+        self.read(|reader| {
+            if nothing_to_find {
+                return Ok(ItemPage {
+                    rows: Vec::new(),
+                    total: 0,
+                    next: None,
+                });
+            }
+            let mut rows = query::rows(reader, query.section, words, query.after, limit + 1)?;
+            let total = query::total(reader, query.section, words)?;
+            let has_more = rows.len() > limit;
+            rows.truncate(limit);
+            let next = rows
+                .last()
+                .filter(|_| has_more)
+                .map(|row| (row.used_at, row.id));
+            Ok(ItemPage { rows, total, next })
+        })
     }
 
     pub fn content(&self, id: ItemId) -> Result<ItemContent, HistoryError> {
@@ -273,21 +323,37 @@ impl HistoryStore {
         };
         let path = stored_file(&self.paths.thumbs, &thumb).ok_or(HistoryError::NotFound)?;
         match self.fs.read(&path, THUMB_MAX_LEN) {
-            Err(FsError::NotFound) => self.rebuild_thumb(&image, &thumb),
+            Err(FsError::NotFound) => self.rebuild_thumb(id, &image, &thumb),
             read => Ok(read?),
         }
     }
 
-    fn rebuild_thumb(&self, image: &str, thumb: &str) -> Result<Vec<u8>, HistoryError> {
+    fn rebuild_thumb(&self, id: ItemId, image: &str, thumb: &str) -> Result<Vec<u8>, HistoryError> {
         let png = self.read_image(image)?;
         let (rgba, width, height) = decode_png(&png).map_err(image_failed)?;
         let bytes = thumb_of(&rgba, PhysSize { width, height }).map_err(image_failed)?;
-        let name = thumb.rsplit('/').next().unwrap_or(thumb);
-        let fs = self.fs.as_ref();
-        if let Err(error) = write_thumb(fs, &self.paths, name, &self.temp_tag(), &bytes) {
+        if let Err(error) = self.store_thumb(id, thumb, &bytes) {
             tracing::warn!(code = "history_thumb_not_stored", error = %error);
         }
         Ok(bytes)
+    }
+
+    fn store_thumb(&self, id: ItemId, thumb: &str, bytes: &[u8]) -> Result<(), HistoryError> {
+        let name = thumb.rsplit('/').next().unwrap_or(thumb);
+        let fs = self.fs.as_ref();
+        self.run(|opened| {
+            let mut staged = stage_thumb(fs, &self.paths, name, &self.temp_tag(), bytes)?;
+            let writer = lock(&opened.writer);
+            let stored = match query::files(&writer, id) {
+                Ok(Some(_)) => staged.publish(fs).map_err(HistoryError::from),
+                Ok(None) => Err(HistoryError::NotFound),
+                Err(error) => Err(error.into()),
+            };
+            if stored.is_err() {
+                staged.discard(fs);
+            }
+            stored
+        })
     }
 
     pub fn touch(&self, id: ItemId) -> Result<(), HistoryError> {
@@ -305,10 +371,22 @@ impl HistoryStore {
     }
 
     pub fn counts(&self) -> Result<Counts, HistoryError> {
-        self.read(query::counts)
+        match self.read(query::counts) {
+            Ok(counts) => Ok(Counts {
+                old_copy: self.old_copy.load(Ordering::Relaxed),
+                ..counts
+            }),
+            Err(HistoryError::Newer) => Ok(Counts {
+                total: 0,
+                pinned: 0,
+                old_copy: true,
+            }),
+            Err(error) => Err(error),
+        }
     }
 
     pub fn clean(&self, retention_days: Option<u32>) -> Result<u32, HistoryError> {
+        self.check_once()?;
         let Some(days) = retention_days else {
             return Ok(0);
         };
@@ -316,55 +394,198 @@ impl HistoryStore {
         let cutoff = self.clock.unix_ms().saturating_sub(kept_ms);
         let mut total = 0_u32;
         loop {
-            let removed = self.remove(|tx| query::delete_unused_before(tx, cutoff, CLEAN_BATCH))?;
-            total = total.saturating_add(removed as u32);
-            if removed < CLEAN_BATCH {
+            let removed = self.remove(|tx| {
+                query::delete_unused_before(tx, cutoff, CLEAN_BATCH, CLEAN_BATCH_BYTES)
+            })?;
+            if removed == 0 {
                 return Ok(total);
             }
+            total = total.saturating_add(removed as u32);
+            thread::sleep(LOCK_GAP);
         }
     }
 
-    fn opened(&self) -> Result<Arc<Opened>, HistoryError> {
-        let mut opened = lock(&self.opened);
-        if let Some(opened) = opened.as_ref() {
-            return Ok(Arc::clone(opened));
+    pub fn clear(&self, keep_pinned: bool) -> Result<(), HistoryError> {
+        let mut session = self.exclusive();
+        self.ensure_open(&mut session)?;
+        if matches!(*session, Session::Newer) {
+            if keep_pinned {
+                return Err(HistoryError::Newer);
+            }
+            *session = Session::Closed;
+            recover::wipe(self.fs.as_ref(), &self.paths)?;
+            return self.ensure_open(&mut session);
         }
+        match self.clear_opened(&session, keep_pinned) {
+            Err(HistoryError::Corrupt) => {
+                self.repair(&mut session)?;
+                self.clear_opened(&session, keep_pinned)
+            }
+            cleared => cleared,
+        }
+    }
+
+    fn clear_opened(&self, session: &Session, keep_pinned: bool) -> Result<(), HistoryError> {
+        let Session::Open(opened) = session else {
+            return Err(HistoryError::Open);
+        };
+        let mut writer = lock(&opened.writer);
+        let cleared = recover::clear(self.fs.as_ref(), &self.paths, &mut writer, keep_pinned);
+        self.look_for_old_copy();
+        cleared
+    }
+
+    pub fn scrub(&self) -> Result<bool, HistoryError> {
+        self.run(|opened| Ok(opened.scrub(|| thread::sleep(LOCK_GAP))?))
+    }
+
+    pub fn take_notice(&self) -> Option<StoreNotice> {
+        lock(&self.notices).take()
+    }
+
+    fn check_once(&self) -> Result<(), HistoryError> {
+        self.run(|opened| {
+            if opened.checked.swap(true, Ordering::Relaxed) {
+                return Ok(());
+            }
+            unless_corrupt(recover::check(&self.paths), "history_check_failed")
+        })
+    }
+
+    fn run<T>(&self, work: impl Fn(&Opened) -> Result<T, HistoryError>) -> Result<T, HistoryError> {
+        let (repairs, result) = self.attempt(&work)?;
+        if !matches!(result, Err(HistoryError::Corrupt)) {
+            return result;
+        }
+        let mut session = self.exclusive();
+        if self.repairs.load(Ordering::Relaxed) == repairs {
+            self.repair(&mut session)?;
+        }
+        drop(session);
+        self.attempt(&work)?.1
+    }
+
+    fn attempt<T>(
+        &self,
+        work: impl Fn(&Opened) -> Result<T, HistoryError>,
+    ) -> Result<(u64, Result<T, HistoryError>), HistoryError> {
+        loop {
+            let session = self.session.read().unwrap_or_else(PoisonError::into_inner);
+            match &*session {
+                Session::Open(opened) => {
+                    return Ok((self.repairs.load(Ordering::Relaxed), work(opened)));
+                }
+                Session::Newer => return Err(HistoryError::Newer),
+                Session::Closed => {}
+            }
+            drop(session);
+            self.ensure_open(&mut self.exclusive())?;
+        }
+    }
+
+    fn exclusive(&self) -> RwLockWriteGuard<'_, Session> {
+        self.session.write().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn ensure_open(&self, session: &mut Session) -> Result<(), HistoryError> {
+        if !matches!(session, Session::Closed) {
+            return Ok(());
+        }
+        let opened = match self.open() {
+            Err(HistoryError::Corrupt) => {
+                self.set_aside()?;
+                self.open()
+            }
+            opened => opened,
+        };
+        *session = match opened {
+            Ok(opened) => Session::Open(Box::new(opened)),
+            Err(HistoryError::Newer) => {
+                lock(&self.notices).raise(StoreNotice::Newer);
+                Session::Newer
+            }
+            Err(error) => return Err(error),
+        };
+        Ok(())
+    }
+
+    fn open(&self) -> Result<Opened, HistoryError> {
         let connections = schema::open(&self.paths, self.fs.as_ref())?;
-        let fresh = Arc::new(Opened {
-            writer: Mutex::new(connections.writer),
+        let opened = Opened {
             reader: Mutex::new(connections.reader),
-        });
-        *opened = Some(Arc::clone(&fresh));
-        Ok(fresh)
+            writer: Mutex::new(connections.writer),
+            checked: AtomicBool::new(false),
+        };
+        if let Err(error) = self.settle(&opened) {
+            tracing::warn!(code = "history_damaged_at_open", error = %error);
+            recover::rebuild_index(&mut lock(&opened.writer))?;
+            self.settle(&opened)?;
+        }
+        self.look_for_old_copy();
+        Ok(opened)
+    }
+
+    fn settle(&self, opened: &Opened) -> Result<(), HistoryError> {
+        let swept = recover::sweep(self.fs.as_ref(), &self.paths, &mut lock(&opened.writer));
+        unless_corrupt(swept, "history_sweep_failed")?;
+        let scrubbed = opened.scrub(|| {}).map(drop);
+        unless_corrupt(scrubbed.map_err(HistoryError::from), "history_scrub_failed")
+    }
+
+    fn repair(&self, session: &mut Session) -> Result<(), HistoryError> {
+        if let Session::Open(opened) = session {
+            match recover::rebuild_index(&mut lock(&opened.writer)) {
+                Err(HistoryError::Corrupt) => {}
+                rebuilt => {
+                    self.repairs.fetch_add(1, Ordering::Relaxed);
+                    return rebuilt;
+                }
+            }
+            *session = Session::Closed;
+            self.set_aside()?;
+            self.repairs.fetch_add(1, Ordering::Relaxed);
+        }
+        self.ensure_open(session)
+    }
+
+    fn set_aside(&self) -> Result<(), HistoryError> {
+        recover::set_aside(self.fs.as_ref(), &self.paths, self.clock.unix_ms())?;
+        self.old_copy.store(true, Ordering::Relaxed);
+        lock(&self.notices).raise(StoreNotice::Reset);
+        Ok(())
+    }
+
+    fn look_for_old_copy(&self) {
+        match recover::has_old_copy(self.fs.as_ref(), &self.paths) {
+            Ok(found) => self.old_copy.store(found, Ordering::Relaxed),
+            Err(error) => tracing::warn!(code = "history_old_copy_unknown", error = %error),
+        }
     }
 
     fn read<T>(
         &self,
-        work: impl FnOnce(&Connection) -> rusqlite::Result<T>,
+        work: impl Fn(&Connection) -> rusqlite::Result<T>,
     ) -> Result<T, HistoryError> {
-        let opened = self.opened()?;
-        let reader = lock(&opened.reader);
-        Ok(work(&reader)?)
+        self.run(|opened| Ok(work(&lock(&opened.reader))?))
     }
 
     fn write<T>(
         &self,
-        work: impl FnOnce(&Connection) -> rusqlite::Result<T>,
+        work: impl Fn(&Connection) -> rusqlite::Result<T>,
     ) -> Result<T, HistoryError> {
-        let opened = self.opened()?;
-        let mut writer = lock(&opened.writer);
-        transact(&mut writer, |tx| Ok(work(tx)?))
+        self.run(|opened| transact(&mut lock(&opened.writer), |tx| Ok(work(tx)?)))
     }
 
     fn remove(
         &self,
-        work: impl FnOnce(&Connection) -> rusqlite::Result<Vec<ItemFiles>>,
+        work: impl Fn(&Connection) -> rusqlite::Result<Vec<ItemFiles>>,
     ) -> Result<usize, HistoryError> {
-        let opened = self.opened()?;
-        let mut writer = lock(&opened.writer);
-        let removed = transact(&mut writer, |tx| Ok(work(tx)?))?;
-        self.unlink_all(&removed);
-        Ok(removed.len())
+        self.run(|opened| {
+            let mut writer = lock(&opened.writer);
+            let removed = transact(&mut writer, |tx| Ok(work(tx)?))?;
+            self.unlink_all(&removed);
+            Ok(removed.len())
+        })
     }
 
     fn unlink_all(&self, removed: &[ItemFiles]) {
@@ -393,6 +614,20 @@ impl HistoryStore {
     }
 }
 
+fn unless_corrupt(
+    result: Result<(), HistoryError>,
+    code: &'static str,
+) -> Result<(), HistoryError> {
+    match result {
+        Err(HistoryError::Corrupt) => Err(HistoryError::Corrupt),
+        Err(error) => {
+            tracing::warn!(code, error = %error);
+            Ok(())
+        }
+        Ok(()) => Ok(()),
+    }
+}
+
 fn transact<T>(
     writer: &mut Connection,
     work: impl FnOnce(&Connection) -> Result<T, HistoryError>,
@@ -406,6 +641,7 @@ fn transact<T>(
 fn indexed_text(row: &NewRow<'_>) -> Option<IndexedText> {
     row.sensitive.is_none().then(|| IndexedText {
         search: row.text.map(fold),
+        ocr: None,
         app: row.source.map(|app| fold(&app.name)),
     })
 }

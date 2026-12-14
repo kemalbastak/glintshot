@@ -71,7 +71,7 @@ fn storable_size(width: u32, height: u32) -> PhysSize {
     }
 }
 
-struct StagedFile {
+pub(super) struct StagedFile {
     path: PathBuf,
     target: PathBuf,
 }
@@ -84,10 +84,14 @@ impl StagedFile {
         }
     }
 
-    fn publish(&mut self, fs: &dyn FsPort) -> Result<(), FsError> {
+    pub(super) fn publish(&mut self, fs: &dyn FsPort) -> Result<(), FsError> {
         fs.rename(&self.path, &self.target)?;
         self.path.clone_from(&self.target);
         Ok(())
+    }
+
+    pub(super) fn discard(&self, fs: &dyn FsPort) {
+        unlink(fs, &self.path);
     }
 }
 
@@ -124,26 +128,24 @@ impl StagedImage {
     }
 
     pub(super) fn discard(&self, fs: &dyn FsPort) {
-        unlink(fs, &self.image.path);
-        unlink(fs, &self.thumb.path);
+        self.image.discard(fs);
+        self.thumb.discard(fs);
     }
 }
 
-pub(super) fn write_thumb(
+pub(super) fn stage_thumb(
     fs: &dyn FsPort,
     paths: &HistoryPaths,
     name: &str,
     tag: &str,
     thumb: &[u8],
-) -> Result<(), FsError> {
-    let mut staged = StagedFile::new(&paths.thumbs, name, tag);
-    let written = fs
-        .write_new(&staged.path, thumb, true)
-        .and_then(|()| staged.publish(fs));
-    if written.is_err() {
-        unlink(fs, &staged.path);
+) -> Result<StagedFile, FsError> {
+    let staged = StagedFile::new(&paths.thumbs, name, tag);
+    if let Err(error) = fs.write_new(&staged.path, thumb, true) {
+        staged.discard(fs);
+        return Err(error);
     }
-    written
+    Ok(staged)
 }
 
 pub(super) fn unlink(fs: &dyn FsPort, path: &Path) {
