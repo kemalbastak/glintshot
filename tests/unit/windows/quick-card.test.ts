@@ -19,6 +19,12 @@ const saveFailed: ToastView = {
   params: { folder: 'Screenshots' },
   action: { id: 'chooseFolder', labelKey: 'toast.action.chooseFolder' },
 };
+const pressPaste: ToastView = {
+  id: 9,
+  key: 'toast.copiedPressPaste',
+  params: { key: '⌘V' },
+  action: { id: 'openAccessibility', labelKey: 'toast.action.openAccessibility' },
+};
 const captureFailed: ToastView = { id: 8, key: 'toast.captureFailed', params: {}, action: null };
 
 const failure = (code: ErrorCode) => ({ code, messageKey: `error.${code}`, params: {} });
@@ -561,6 +567,20 @@ describe('toasts', () => {
     await flushPromises();
     expect(toastText()).toHaveLength(1);
     expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+  });
+
+  it('opens the Accessibility pane once and removes the toast when it is open', async () => {
+    let opened: (result: unknown) => void = () => undefined;
+    await send('toast:show', pressPaste);
+    command.mockReturnValueOnce(new Promise((resolve) => (opened = resolve)));
+    await press('Open System Settings');
+    await press('Open System Settings');
+    expect(callsTo('toast_action')).toEqual([{ toastId: 9, action: 'openAccessibility' }]);
+    expect(toastText()).toHaveLength(1);
+    opened({ kind: 'opened' });
+    await flushPromises();
+    expect(toastText()).toEqual([]);
+    expect(callsTo('toast_dismiss')).toEqual([]);
   });
 
   it('keeps the toast while the folder dialog is open and gives it its full time after a cancel', async () => {

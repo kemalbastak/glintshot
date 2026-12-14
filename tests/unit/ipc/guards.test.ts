@@ -502,7 +502,16 @@ describe('dto guards', () => {
     }
     expect(isToastView({ ...toast, key: 'toast.unknown' })).toBe(false);
     expect(isToastView({ ...toast, action: { id: 'chooseFolder' } })).toBe(false);
+    const openPane = { id: 'openAccessibility', labelKey: 'toast.action.openAccessibility' };
+    expect(isToastView({ ...toast, action: openPane })).toBe(true);
+    for (const action of [
+      { ...openPane, id: 'deleteAll' },
+      { ...openPane, id: 'chooseFolder' },
+    ]) {
+      expect(isToastView({ ...toast, action }), action.id).toBe(false);
+    }
     expect(isToastResultView({ kind: 'cancelled' })).toBe(true);
+    expect(isToastResultView({ kind: 'opened' })).toBe(true);
     expect(isToastResultView({ kind: 'cancelled', fileName: 'a' })).toBe(false);
   });
 

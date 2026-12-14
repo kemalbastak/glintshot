@@ -18,6 +18,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 struct PermissionsState {
     screen_recording: PermissionState,
     accessibility: Result<PermissionState, PlatformError>,
+    accessibility_pane: Result<(), PlatformError>,
     requests: u32,
     settings_opened: u32,
     accessibility_prompts: u32,
@@ -36,6 +37,7 @@ impl MockPermissions {
             state: Mutex::new(PermissionsState {
                 screen_recording,
                 accessibility: Ok(PermissionState::NotGranted),
+                accessibility_pane: Ok(()),
                 requests: 0,
                 settings_opened: 0,
                 accessibility_prompts: 0,
@@ -51,6 +53,10 @@ impl MockPermissions {
 
     pub fn set_accessibility(&self, result: Result<PermissionState, PlatformError>) {
         lock(&self.state).accessibility = result;
+    }
+
+    pub fn set_accessibility_pane(&self, result: Result<(), PlatformError>) {
+        lock(&self.state).accessibility_pane = result;
     }
 
     pub fn requests(&self) -> u32 {
@@ -97,8 +103,9 @@ impl PermissionProbe for MockPermissions {
     }
 
     fn open_accessibility_settings(&self) -> Result<(), PlatformError> {
-        lock(&self.state).accessibility_settings_opened += 1;
-        Ok(())
+        let mut state = lock(&self.state);
+        state.accessibility_settings_opened += 1;
+        state.accessibility_pane
     }
 
     fn open_pasteboard_settings(&self) -> Result<(), PlatformError> {

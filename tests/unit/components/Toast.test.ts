@@ -12,6 +12,13 @@ const saveFailed: ToastView = {
   action: { id: 'chooseFolder', labelKey: 'toast.action.chooseFolder' },
 };
 
+const pressPaste: ToastView = {
+  id: 9,
+  key: 'toast.copiedPressPaste',
+  params: { key: '⌘V' },
+  action: { id: 'openAccessibility', labelKey: 'toast.action.openAccessibility' },
+};
+
 function mountToast(toast: ToastView, locale: 'en' | 'tr' = 'en') {
   return mount(Toast, { props: { toast }, global: { plugins: [createAppI18n(locale)] } });
 }
@@ -29,17 +36,34 @@ describe('Toast', () => {
     ['toast.imageInvalid', true],
     ['toast.saveFolderFallback', false],
     ['toast.settingsReset', false],
+    ['toast.historyLowDisk', true],
+    ['toast.historyImagesFull', true],
+    ['toast.copiedPressPaste', false],
+    ['toast.pasteTruncated', false],
+    ['toast.historyReset', false],
+    ['toast.historyNewer', false],
   ])('marks %s as an error: %s', (key, isError) => {
     const wrapper = mountToast({ id: 1, key, params: { folder: 'Screenshots' }, action: null });
     expect(wrapper.find('[data-test="toast-warning"]').exists()).toBe(isError);
   });
 
-  it('offers the action and emits it with the toast id', async () => {
-    const wrapper = mountToast(saveFailed);
+  it.each<[ToastView, string, unknown[]]>([
+    [saveFailed, 'Choose folder…', [7, 'chooseFolder']],
+    [pressPaste, 'Open System Settings', [9, 'openAccessibility']],
+  ])('offers the action and emits it with the toast id', async (toast, label, emitted) => {
+    const wrapper = mountToast(toast);
     const action = wrapper.get('[data-test="toast-action"]');
-    expect(action.text()).toBe('Choose folder…');
+    expect(action.text()).toBe(label);
     await action.trigger('click');
-    expect(wrapper.emitted('action')).toEqual([[7, 'chooseFolder']]);
+    expect(wrapper.emitted('action')).toEqual([emitted]);
+  });
+
+  it.each<['en' | 'tr', string]>([
+    ['en', 'Copied — press ⌘V to paste'],
+    ['tr', 'Kopyalandı — yapıştırmak için ⌘V tuşlarına bas'],
+  ])('names the paste shortcut in %s', (locale, message) => {
+    const wrapper = mountToast(pressPaste, locale);
+    expect(wrapper.get('p').text()).toBe(message);
   });
 
   it('dismisses through a named icon button', async () => {

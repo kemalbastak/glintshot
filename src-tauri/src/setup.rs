@@ -9,7 +9,7 @@ use glintshot_core::capture::driver::LayoutEnricher;
 use glintshot_core::drag_out::DragSource;
 use glintshot_core::geometry::{LogicalRect, MonitorLayout, apply_work_areas};
 use glintshot_core::system::{Autostart, PermissionState, SystemEvent};
-use glintshot_core::ui_port::{Scheduler, UiPort, close_toast_window};
+use glintshot_core::ui_port::{Scheduler, UiPort};
 use glintshot_core::updater::UpdaterEvent;
 use glintshot_platform::{MainThreadRunner, current_platform};
 use tauri::{App, AppHandle, Manager, Runtime};
@@ -271,21 +271,10 @@ pub fn show_settings_reset(state: &AppState) {
     {
         return;
     }
-    let (spec, evicted) = state
-        .toasts
-        .open(ToastKey::SettingsReset, BTreeMap::new(), None);
-    let layout = state.driver.layout();
-    let monitor = state
-        .ui
-        .cursor_monitor(&layout)
-        .and_then(|id| layout.get(id));
-    if let Err(error) = state.ui.toast(&spec, monitor) {
-        tracing::warn!(code = "toast_failed", error = %error);
-        state.toasts.close(spec.id);
-    }
-    if let Some(entry) = evicted {
-        close_toast_window(state.ui.as_ref(), entry.id);
-    }
+    let monitor = state.presenter.cursor_monitor();
+    state
+        .presenter
+        .show(ToastKey::SettingsReset, BTreeMap::new(), None, monitor);
 }
 
 pub fn on_exit<R: Runtime>(app: &AppHandle<R>) {

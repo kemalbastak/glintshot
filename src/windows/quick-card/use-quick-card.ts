@@ -24,7 +24,7 @@ export interface QuickCardBindings {
   moveOnCard: () => void;
   hoverToast: (id: number, hovering: boolean) => void;
   dismissToast: (id: number) => void;
-  chooseFolder: (id: number) => Promise<void>;
+  runToastAction: (id: number) => Promise<void>;
 }
 
 const TOAST_MS = 8_000;
@@ -189,17 +189,17 @@ export function useQuickCard(content: Readonly<Ref<HTMLElement | null>>): QuickC
     updateTimer(id);
   }
 
-  async function chooseFolder(id: number): Promise<void> {
+  async function runToastAction(id: number): Promise<void> {
     const toast = toasts.value.find((shown) => shown.toast.id === id)?.toast;
     const key = toastKey(id);
     if (!toast?.action || running.has(key)) return;
     running.add(key);
     updateTimer(id);
-    let saved = false;
+    let isDone = false;
     let error: GlintError | null = null;
     try {
       const result = await invokeCommand('toast_action', { toastId: id, action: toast.action.id });
-      saved = result.kind === 'saved';
+      isDone = result.kind !== 'cancelled';
     } catch (e) {
       error = report(e);
     } finally {
@@ -208,7 +208,7 @@ export function useQuickCard(content: Readonly<Ref<HTMLElement | null>>): QuickC
     if (error) {
       const canRetry = isShown(id) && error.code !== 'not-found';
       showToast(canRetry ? toast : { ...toast, action: null }, error);
-    } else if (saved) removeToast(id);
+    } else if (isDone) removeToast(id);
     else if (isShown(id)) restartTimer(toast);
   }
 
@@ -244,6 +244,6 @@ export function useQuickCard(content: Readonly<Ref<HTMLElement | null>>): QuickC
     moveOnCard,
     hoverToast,
     dismissToast,
-    chooseFolder,
+    runToastAction,
   };
 }

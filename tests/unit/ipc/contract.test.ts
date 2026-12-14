@@ -32,7 +32,7 @@ import {
   isUpdaterView,
   type Guard,
 } from '../../../src/ipc/guards';
-import type { ErrorCode, SettingsPatchView } from '../../../src/ipc/types';
+import type { ErrorCode, SettingsPatchView, ToastKey } from '../../../src/ipc/types';
 
 const fixtureDir = resolve(import.meta.dirname, '..', '..', '..', 'src-tauri/tests/fixtures/ipc');
 
@@ -60,6 +60,33 @@ const PATCH_OPS = [
   'setAutoCheck',
   'setAutoDownload',
 ] as const satisfies ReadonlyArray<SettingsPatchView['op']>;
+
+const TOAST_KEYS: Record<ToastKey, true> = {
+  'toast.captureFailed': true,
+  'toast.displayChanged': true,
+  'toast.tooLarge': true,
+  'toast.clipboardFailed': true,
+  'toast.saveFailed': true,
+  'toast.saveFolderFallback': true,
+  'toast.settingsReset': true,
+  'toast.imageInvalid': true,
+  'toast.tooManyEditors': true,
+  'toast.tooManyPins': true,
+  'toast.textCopied': true,
+  'toast.noTextFound': true,
+  'toast.ocrTooLarge': true,
+  'toast.ocrTimeout': true,
+  'toast.ocrNoEngine': true,
+  'toast.ocrBusy': true,
+  'toast.ocrFailed': true,
+  'toast.copiedPressPaste': true,
+  'toast.pasteTruncated': true,
+  'toast.historyLowDisk': true,
+  'toast.historyImagesFull': true,
+  'toast.historyReset': true,
+  'toast.historyNewer': true,
+  'error.generic': true,
+};
 
 const isSettingsPatchView: Guard<SettingsPatchView> = (value): value is SettingsPatchView => {
   if (typeof value !== 'object' || value === null) return false;
@@ -145,6 +172,11 @@ describe('Rust DTO contract fixtures', () => {
       'updater-unconfigured',
       'internal',
     ]);
+  });
+
+  it('covers every toast key of the TS type', () => {
+    const keys = fixture('toast_view').map((sample) => (sample as { key: string }).key);
+    expect([...new Set(keys)].sort()).toEqual(Object.keys(TOAST_KEYS).sort());
   });
 
   it('covers every settings patch op', () => {

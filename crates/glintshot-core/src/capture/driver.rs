@@ -22,8 +22,8 @@ use crate::spans::{SPAN_CAPTURE, SPAN_HOTKEY, SPAN_OVERLAY_SHOW, SPAN_WINDOW_LIS
 use crate::system::{
     AppIdentity, AppInfoProvider, PermissionProbe, PermissionState, SessionState, SystemEvents,
 };
-use crate::toasts::ToastRegistry;
-use crate::ui_port::{ScheduledEvent, Scheduler, UiPort, close_toast_window};
+use crate::toasts::{ToastPresenter, ToastRegistry};
+use crate::ui_port::{ScheduledEvent, Scheduler, UiPort};
 
 pub const MAX_FOLLOW_UPS: usize = 16;
 
@@ -92,6 +92,7 @@ pub struct HotkeyPress {
 pub struct CaptureDriver {
     controller: Mutex<CaptureController>,
     deps: DriverDeps,
+    presenter: ToastPresenter,
     previous_app: Mutex<Option<AppIdentity>>,
     layout: LayoutCell,
     measured: Mutex<Option<(CaptureId, HotkeyPress)>>,
@@ -122,9 +123,15 @@ fn recovered<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl CaptureDriver {
     pub fn new(deps: DriverDeps, cfg: ControllerConfig, layout: LayoutCell) -> Self {
+        let presenter = ToastPresenter::new(
+            Arc::clone(&deps.ui),
+            Arc::clone(&deps.toasts),
+            layout.clone(),
+        );
         Self {
             controller: Mutex::new(CaptureController::new(cfg)),
             deps,
+            presenter,
             previous_app: Mutex::new(None),
             layout,
             measured: Mutex::new(None),
@@ -678,20 +685,8 @@ impl CaptureDriver {
     }
 
     pub fn show_toast(&self, key: ToastKey) {
-        let (spec, evicted) = self.deps.toasts.open(key, BTreeMap::new(), None);
-        let layout = self.layout();
-        let monitor = self
-            .deps
-            .ui
-            .cursor_monitor(&layout)
-            .and_then(|id| layout.get(id));
-        if let Err(error) = self.deps.ui.toast(&spec, monitor) {
-            tracing::error!(code = "toast_failed", error = %error);
-            self.deps.toasts.close(spec.id);
-        }
-        if let Some(entry) = evicted {
-            close_toast_window(self.deps.ui.as_ref(), entry.id);
-        }
+        let monitor = self.presenter.cursor_monitor();
+        self.presenter.show(key, BTreeMap::new(), None, monitor);
     }
 }
 

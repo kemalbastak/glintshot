@@ -15,7 +15,7 @@ const {
   moveOnCard,
   hoverToast,
   dismissToast,
-  chooseFolder,
+  runToastAction,
 } = useQuickCard(content);
 </script>
 
@@ -25,7 +25,7 @@ const {
       v-if="toasts.length > 0"
       :toasts="toasts"
       @hover="hoverToast"
-      @action="chooseFolder"
+      @action="runToastAction"
       @dismiss="dismissToast"
     />
     <QuickCard

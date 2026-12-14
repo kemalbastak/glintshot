@@ -5,5 +5,8 @@
   },
   {
     "kind": "cancelled"
+  },
+  {
+    "kind": "opened"
   }
 ]

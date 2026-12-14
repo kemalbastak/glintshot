@@ -351,27 +351,67 @@ fn fixtures() -> BTreeMap<&'static str, Value> {
             CommandError::new(ErrorCode::SaveFailed).with_param("folder", "Glintshot"),
         ])
         .collect();
-    let toast = |action| {
+    let toast = |key, param: Option<(&'static str, &str)>, action| {
         ToastView::from(&ToastSpec {
             id: ToastId(3),
-            key: ToastKey::SaveFailed,
-            params: BTreeMap::from([("folder", "Glintshot".to_owned())]),
+            key,
+            params: param
+                .map(|(name, value)| (name, value.to_owned()))
+                .into_iter()
+                .collect(),
             action,
         })
     };
+    let folder = Some(("folder", "Glintshot"));
+    let toasts: Vec<ToastView> = [
+        toast(
+            ToastKey::SaveFailed,
+            folder,
+            Some(ToastAction::ChooseFolder { shot: ShotId(7) }),
+        ),
+        toast(ToastKey::SaveFailed, folder, None),
+        toast(
+            ToastKey::CopiedPressPaste,
+            Some(("key", "⌘V")),
+            Some(ToastAction::OpenAccessibility),
+        ),
+        toast(ToastKey::SaveFolderFallback, folder, None),
+    ]
+    .into_iter()
+    .chain(
+        [
+            ToastKey::CaptureFailed,
+            ToastKey::DisplayChanged,
+            ToastKey::TooLarge,
+            ToastKey::ClipboardFailed,
+            ToastKey::SettingsReset,
+            ToastKey::ImageInvalid,
+            ToastKey::TooManyEditors,
+            ToastKey::TooManyPins,
+            ToastKey::TextCopied,
+            ToastKey::NoTextFound,
+            ToastKey::OcrTooLarge,
+            ToastKey::OcrTimeout,
+            ToastKey::OcrNoEngine,
+            ToastKey::OcrBusy,
+            ToastKey::OcrFailed,
+            ToastKey::ActionFailed,
+            ToastKey::PasteTruncated,
+            ToastKey::HistoryLowDisk,
+            ToastKey::HistoryImagesFull,
+            ToastKey::HistoryReset,
+            ToastKey::HistoryNewer,
+        ]
+        .map(|key| toast(key, None, None)),
+    )
+    .collect();
     let granted = PermissionView::new(PermissionState::Granted, false, Platform::MacOs);
     let not_granted = PermissionView::new(PermissionState::NotGranted, true, Platform::MacOs);
     let not_required = PermissionView::new(PermissionState::Granted, false, Platform::Windows);
     BTreeMap::from([
         ("command_error_view", samples(&errors)),
         ("quick_card_view", samples(&quick_cards())),
-        (
-            "toast_view",
-            samples(&[
-                toast(Some(ToastAction::ChooseFolder { shot: ShotId(7) })),
-                toast(None),
-            ]),
-        ),
+        ("toast_view", samples(&toasts)),
         (
             "toast_result_view",
             samples(&[
@@ -379,6 +419,7 @@ fn fixtures() -> BTreeMap<&'static str, Value> {
                     file_name: "a.png".to_owned(),
                 },
                 ToastResultView::Cancelled,
+                ToastResultView::Opened,
             ]),
         ),
         (

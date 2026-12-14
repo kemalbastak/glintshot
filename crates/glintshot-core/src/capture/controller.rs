@@ -230,6 +230,12 @@ pub enum ToastKey {
     OcrBusy,
     OcrFailed,
     ActionFailed,
+    CopiedPressPaste,
+    PasteTruncated,
+    HistoryLowDisk,
+    HistoryImagesFull,
+    HistoryReset,
+    HistoryNewer,
 }
 
 impl ToastKey {
@@ -253,6 +259,12 @@ impl ToastKey {
             Self::OcrBusy => "toast.ocrBusy",
             Self::OcrFailed => "toast.ocrFailed",
             Self::ActionFailed => "error.generic",
+            Self::CopiedPressPaste => "toast.copiedPressPaste",
+            Self::PasteTruncated => "toast.pasteTruncated",
+            Self::HistoryLowDisk => "toast.historyLowDisk",
+            Self::HistoryImagesFull => "toast.historyImagesFull",
+            Self::HistoryReset => "toast.historyReset",
+            Self::HistoryNewer => "toast.historyNewer",
         }
     }
 }

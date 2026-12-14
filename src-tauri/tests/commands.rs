@@ -39,6 +39,7 @@ use glintshot_core::clock::{LocalDateTime, MockClock};
 use glintshot_core::drag_out::mock::MockDragSource;
 use glintshot_core::drag_out::{DragEnd, DragError};
 use glintshot_core::editor::{CloseChoice, CloseDecision, QuitDecision};
+use glintshot_core::errors::PlatformError;
 use glintshot_core::fs_port::{FileStamp, FsError, FsPort};
 use glintshot_core::geometry::{
     LogicalRect, LogicalSize, MonitorId, MonitorLayout, PhysRect, PhysSize,
@@ -62,7 +63,7 @@ use glintshot_core::system::mock::{
 use glintshot_core::system::{Autostart, AutostartError, PermissionState};
 use glintshot_core::tray_model::{MenuEntry, MenuItemId, SettingsTab};
 use glintshot_core::ui_port::mock::{MockScheduler, MockUi, UiCall, UiMethod};
-use glintshot_core::ui_port::{ScheduledEvent, ToastAction, UiError, UiPort};
+use glintshot_core::ui_port::{ScheduledEvent, ToastAction, ToastId, UiError, UiPort};
 use glintshot_platform::fs::StdFs;
 use glintshot_platform::{MainThreadRunner, PlatformServices, QueuedRunner};
 use serde_json::{Value, json};
@@ -1214,6 +1215,12 @@ fn invalid_inputs_table_per_command() {
             "settings",
             "toast_action",
             json!({"toastId": toast.id.0, "action": "chooseFolder"}),
+            "invalid-input",
+        ),
+        (
+            "settings",
+            "toast_action",
+            json!({"toastId": toast.id.0, "action": "openAccessibility"}),
             "invalid-input",
         ),
         (
@@ -2857,6 +2864,81 @@ fn the_card_page_is_held_while_a_folder_action_runs() {
     assert_eq!(outcome["kind"], json!("cancelled"));
     assert_eq!(*during.lock().unwrap(), Some(None));
     assert!(page.lock().unwrap().emptied().is_some());
+}
+
+fn press_paste_toast(h: &Harness) -> ToastId {
+    h.state()
+        .presenter
+        .show(
+            ToastKey::CopiedPressPaste,
+            BTreeMap::from([("key", "⌘V".to_owned())]),
+            Some(ToastAction::OpenAccessibility),
+            None,
+        )
+        .unwrap()
+}
+
+#[test]
+fn the_accessibility_action_opens_its_pane_once_and_closes_the_toast() {
+    let h = harness(PermissionState::Granted);
+    let id = press_paste_toast(&h);
+    let args = json!({"toastId": id.0, "action": "openAccessibility"});
+    assert_eq!(
+        h.invoke("quick-card", "toast_action", args),
+        Ok(json!({"kind": "opened"}))
+    );
+    assert_eq!(h.permissions.accessibility_settings_opened(), 1);
+    assert_eq!(h.state().toasts.close(id), None);
+    assert_eq!(h.ui.calls().last(), Some(&UiCall::CloseToast { id }));
+}
+
+#[test]
+fn a_toast_runs_only_its_own_action() {
+    let h = harness(PermissionState::Granted);
+    let shot = h.insert_shot(5);
+    let save_failed = h
+        .state()
+        .presenter
+        .show(
+            ToastKey::SaveFailed,
+            BTreeMap::new(),
+            Some(ToastAction::ChooseFolder { shot }),
+            None,
+        )
+        .unwrap();
+    let press_paste = press_paste_toast(&h);
+    for (id, action) in [
+        (999, "openAccessibility"),
+        (save_failed.0, "openAccessibility"),
+        (press_paste.0, "chooseFolder"),
+    ] {
+        let args = json!({"toastId": id, "action": action});
+        let refused = h.invoke("quick-card", "toast_action", args);
+        assert_eq!(code(refused), "not-found", "{id} {action}");
+    }
+    assert_eq!(h.permissions.accessibility_settings_opened(), 0);
+    assert!(h.shell.calls().is_empty());
+    assert_eq!(h.ui.count(UiMethod::CloseToast), 0);
+}
+
+#[test]
+fn a_toast_whose_pane_does_not_open_stays_for_a_retry() {
+    let h = harness(PermissionState::Granted);
+    let id = press_paste_toast(&h);
+    h.permissions.set_accessibility_pane(Err(PlatformError::Os {
+        operation: "open_accessibility_settings",
+        code: 1,
+    }));
+    let args = json!({"toastId": id.0, "action": "openAccessibility"});
+    assert_eq!(
+        code(h.invoke("quick-card", "toast_action", args)),
+        "internal"
+    );
+    assert_eq!(
+        h.state().toasts.action(id),
+        Some(ToastAction::OpenAccessibility)
+    );
+    assert_eq!(h.ui.count(UiMethod::CloseToast), 0);
 }
 
 #[test]

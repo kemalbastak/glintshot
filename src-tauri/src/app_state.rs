@@ -21,7 +21,7 @@ use glintshot_core::settings::{LoadReport, Platform, Settings, SettingsError, Se
 use glintshot_core::shortcut::{ShortcutId, ShortcutRegistrar};
 use glintshot_core::shots::ShotStore;
 use glintshot_core::system::{Autostart, AutostartError};
-use glintshot_core::toasts::ToastRegistry;
+use glintshot_core::toasts::{ToastPresenter, ToastRegistry};
 use glintshot_core::ui_port::{Scheduler, UiPort};
 use glintshot_core::updater::UpdaterEvent;
 use glintshot_platform::{MainThreadRunner, PlatformServices};
@@ -43,6 +43,7 @@ pub struct AppState {
     pub shots: Arc<ShotStore>,
     pub recents: Arc<RecentsStore>,
     pub toasts: Arc<ToastRegistry>,
+    pub presenter: Arc<ToastPresenter>,
     pub editors: Arc<EditorRegistry>,
     pub editor_pages: Arc<EditorPages>,
     pub pins: Arc<PinRegistry>,
@@ -270,6 +271,11 @@ pub fn assemble_state(parts: StateParts) -> Result<AppState, SetupError> {
         Arc::clone(&ui),
     ));
     let layout = LayoutCell::new(layout);
+    let presenter = Arc::new(ToastPresenter::new(
+        Arc::clone(&ui),
+        Arc::clone(&toasts),
+        layout.clone(),
+    ));
     let editors = Arc::new(EditorRegistry::new());
     let pins = Arc::new(PinRegistry::new(
         Arc::clone(&shots),
@@ -352,6 +358,7 @@ pub fn assemble_state(parts: StateParts) -> Result<AppState, SetupError> {
         shots,
         recents,
         toasts,
+        presenter,
         editors,
         editor_pages: Arc::new(EditorPages::default()),
         pins,

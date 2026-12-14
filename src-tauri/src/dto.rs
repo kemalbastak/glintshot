@@ -266,6 +266,10 @@ impl From<&ToastSpec> for ToastView {
                     id: "chooseFolder",
                     label_key: "toast.action.chooseFolder",
                 },
+                ToastAction::OpenAccessibility => ToastActionView {
+                    id: "openAccessibility",
+                    label_key: "toast.action.openAccessibility",
+                },
             }),
         }
     }
@@ -619,6 +623,7 @@ impl From<PinActionView> for PinAction {
 #[serde(rename_all = "camelCase")]
 pub enum ToastActionId {
     ChooseFolder,
+    OpenAccessibility,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -629,6 +634,7 @@ pub enum ToastResultView {
         file_name: String,
     },
     Cancelled,
+    Opened,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

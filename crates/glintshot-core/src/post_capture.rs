@@ -31,7 +31,7 @@ use crate::settings::{Settings, SettingsStore};
 use crate::shots::{EditorId, Shot, ShotHolder, ShotId, ShotInit, ShotSource, ShotStore, UNSCALED};
 use crate::spans::{SPAN_CLIPBOARD_WRITE, record_export};
 use crate::system::{AppIdentity, AppInfoProvider, SoundPlayer};
-use crate::toasts::{ACTION_TOAST_TTL_MS, ToastRegistry};
+use crate::toasts::{ACTION_TOAST_TTL_MS, ToastPresenter, ToastRegistry};
 use crate::ui_port::{
     ScheduledEvent, Scheduler, ToastAction, ToastId, UiError, UiPort, close_toast_window,
 };
@@ -164,6 +164,7 @@ pub struct PostCaptureDeps {
 
 pub struct PostCaptureService {
     deps: PostCaptureDeps,
+    presenter: ToastPresenter,
     card: Mutex<Option<(ShotId, DismissTimer)>>,
     fallback_notified: Mutex<BTreeSet<PathBuf>>,
     last_shot_id: Mutex<u64>,
@@ -186,8 +187,14 @@ fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl PostCaptureService {
     pub fn new(deps: PostCaptureDeps) -> Self {
+        let presenter = ToastPresenter::new(
+            Arc::clone(&deps.ui),
+            Arc::clone(&deps.toasts),
+            deps.layout.clone(),
+        );
         Self {
             deps,
+            presenter,
             card: Mutex::new(None),
             fallback_notified: Mutex::new(BTreeSet::new()),
             last_shot_id: Mutex::new(0),
@@ -358,7 +365,7 @@ impl PostCaptureService {
             | ImageOpsError::Encode { .. }
             | ImageOpsError::ZeroSize => ToastKey::CaptureFailed,
         };
-        self.toast(key, BTreeMap::new(), None, None);
+        self.presenter.show(key, BTreeMap::new(), None, None);
     }
 
     fn pipeline_hold(&self, shot: &Shot) -> PipelineHold<'_> {
@@ -533,7 +540,7 @@ impl PostCaptureService {
 
     fn editor_limit_reached(&self, shot: &Shot) -> EditOutcome {
         self.deps.shots.release(shot.id, ShotHolder::EditorLoading);
-        self.toast(
+        self.presenter.show(
             ToastKey::TooManyEditors,
             BTreeMap::new(),
             None,
@@ -596,7 +603,8 @@ impl PostCaptureService {
         if self.deps.shots.get(shot.id).is_none() {
             return PostCaptureError::UnknownShot { id: shot.id.0 };
         }
-        self.toast(ToastKey::TooManyPins, BTreeMap::new(), None, shot.monitor);
+        self.presenter
+            .show(ToastKey::TooManyPins, BTreeMap::new(), None, shot.monitor);
         PostCaptureError::PinLimit
     }
 
@@ -626,7 +634,8 @@ impl PostCaptureService {
 
     pub fn report_pin_failure(&self, id: PinId) {
         let monitor = self.pinned_shot(id).ok().and_then(|shot| shot.monitor);
-        self.toast(ToastKey::ActionFailed, BTreeMap::new(), None, monitor);
+        self.presenter
+            .show(ToastKey::ActionFailed, BTreeMap::new(), None, monitor);
     }
 
     pub fn load_recent(&self, id: ShotId) -> Result<Arc<Shot>, PostCaptureError> {
@@ -768,7 +777,8 @@ impl PostCaptureService {
     fn surface_card_error(&self, shot: ShotId, error: &PostCaptureError) {
         tracing::error!(code = "hide_card_view_failed", error = %error);
         let monitor = self.deps.shots.get(shot).and_then(|s| s.monitor);
-        self.toast(ToastKey::CaptureFailed, BTreeMap::new(), None, monitor);
+        self.presenter
+            .show(ToastKey::CaptureFailed, BTreeMap::new(), None, monitor);
     }
 
     fn reactivate_source(&self, shot: &Shot) {
@@ -861,7 +871,8 @@ impl PostCaptureService {
         self.record_saved(shot, outcome.saved_file());
         if outcome.used_fallback && locked(&self.fallback_notified).insert(configured.to_owned()) {
             let params = BTreeMap::from([(FOLDER_PARAM, outcome.folder_display.clone())]);
-            self.toast(ToastKey::SaveFolderFallback, params, None, shot.monitor);
+            self.presenter
+                .show(ToastKey::SaveFolderFallback, params, None, shot.monitor);
         }
         Ok(outcome)
     }
@@ -880,7 +891,8 @@ impl PostCaptureService {
         let monitor = shot.monitor;
         match error {
             PostCaptureError::Clipboard(_) => {
-                self.toast(ToastKey::ClipboardFailed, BTreeMap::new(), None, monitor);
+                self.presenter
+                    .show(ToastKey::ClipboardFailed, BTreeMap::new(), None, monitor);
             }
             PostCaptureError::Save(_) => self.save_failed_toast(shot, folder),
             PostCaptureError::Sound(error) => {
@@ -899,7 +911,8 @@ impl PostCaptureService {
             | PostCaptureError::UnknownPin { .. }
             | PostCaptureError::Encode(_)
             | PostCaptureError::UnknownShot { .. } => {
-                self.toast(ToastKey::CaptureFailed, BTreeMap::new(), None, monitor);
+                self.presenter
+                    .show(ToastKey::CaptureFailed, BTreeMap::new(), None, monitor);
             }
         }
     }
@@ -907,36 +920,12 @@ impl PostCaptureService {
     fn save_failed_toast(&self, shot: &Shot, folder: &Path) {
         let action = ToastAction::ChooseFolder { shot: shot.id };
         let params = BTreeMap::from([(FOLDER_PARAM, folder_display(folder))]);
-        if let Some(id) = self.toast(ToastKey::SaveFailed, params, Some(action), shot.monitor) {
+        if let Some(id) =
+            self.presenter
+                .show(ToastKey::SaveFailed, params, Some(action), shot.monitor)
+        {
             self.start_toast_timer(id);
         }
-    }
-
-    fn toast(
-        &self,
-        key: ToastKey,
-        params: BTreeMap<&'static str, String>,
-        action: Option<ToastAction>,
-        monitor: Option<MonitorId>,
-    ) -> Option<ToastId> {
-        let (spec, evicted) = self.deps.toasts.open(key, params, action);
-        let layout = self.deps.layout.get();
-        let shown = match self
-            .deps
-            .ui
-            .toast(&spec, monitor.and_then(|id| layout.get(id)))
-        {
-            Ok(()) => Some(spec.id),
-            Err(error) => {
-                tracing::error!(code = "toast_failed", error = %error);
-                self.deps.toasts.close(spec.id);
-                None
-            }
-        };
-        if let Some(entry) = evicted {
-            close_toast_window(self.deps.ui.as_ref(), entry.id);
-        }
-        shown
     }
 
     fn local_now(&self) -> LocalDateTime {

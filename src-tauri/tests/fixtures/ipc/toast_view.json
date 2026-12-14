@@ -17,5 +17,150 @@
     "params": {
       "folder": "Glintshot"
     }
+  },
+  {
+    "action": {
+      "id": "openAccessibility",
+      "labelKey": "toast.action.openAccessibility"
+    },
+    "id": 3,
+    "key": "toast.copiedPressPaste",
+    "params": {
+      "key": "⌘V"
+    }
+  },
+  {
+    "action": null,
+    "id": 3,
+    "key": "toast.saveFolderFallback",
+    "params": {
+      "folder": "Glintshot"
+    }
+  },
+  {
+    "action": null,
+    "id": 3,
+    "key": "toast.captureFailed",
+    "params": {}
+  },
+  {
+    "action": null,
+    "id": 3,
+    "key": "toast.displayChanged",
+    "params": {}
+  },
+  {
+    "action": null,
+    "id": 3,
+    "key": "toast.tooLarge",
+    "params": {}
+  },
+  {
+    "action": null,
+    "id": 3,
+    "key": "toast.clipboardFailed",
+    "params": {}
+  },
+  {
+    "action": null,
+    "id": 3,
+    "key": "toast.settingsReset",
+    "params": {}
+  },
+  {
+    "action": null,
+    "id": 3,
+    "key": "toast.imageInvalid",
+    "params": {}
+  },
+  {
+    "action": null,
+    "id": 3,
+    "key": "toast.tooManyEditors",
+    "params": {}
+  },
+  {
+    "action": null,
+    "id": 3,
+    "key": "toast.tooManyPins",
+    "params": {}
+  },
+  {
+    "action": null,
+    "id": 3,
+    "key": "toast.textCopied",
+    "params": {}
+  },
+  {
+    "action": null,
+    "id": 3,
+    "key": "toast.noTextFound",
+    "params": {}
+  },
+  {
+    "action": null,
+    "id": 3,
+    "key": "toast.ocrTooLarge",
+    "params": {}
+  },
+  {
+    "action": null,
+    "id": 3,
+    "key": "toast.ocrTimeout",
+    "params": {}
+  },
+  {
+    "action": null,
+    "id": 3,
+    "key": "toast.ocrNoEngine",
+    "params": {}
+  },
+  {
+    "action": null,
+    "id": 3,
+    "key": "toast.ocrBusy",
+    "params": {}
+  },
+  {
+    "action": null,
+    "id": 3,
+    "key": "toast.ocrFailed",
+    "params": {}
+  },
+  {
+    "action": null,
+    "id": 3,
+    "key": "error.generic",
+    "params": {}
+  },
+  {
+    "action": null,
+    "id": 3,
+    "key": "toast.pasteTruncated",
+    "params": {}
+  },
+  {
+    "action": null,
+    "id": 3,
+    "key": "toast.historyLowDisk",
+    "params": {}
+  },
+  {
+    "action": null,
+    "id": 3,
+    "key": "toast.historyImagesFull",
+    "params": {}
+  },
+  {
+    "action": null,
+    "id": 3,
+    "key": "toast.historyReset",
+    "params": {}
+  },
+  {
+    "action": null,
+    "id": 3,
+    "key": "toast.historyNewer",
+    "params": {}
   }
 ]

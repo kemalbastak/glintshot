@@ -211,18 +211,25 @@ export type ToastKey =
   | 'toast.ocrNoEngine'
   | 'toast.ocrBusy'
   | 'toast.ocrFailed'
+  | 'toast.copiedPressPaste'
+  | 'toast.pasteTruncated'
+  | 'toast.historyLowDisk'
+  | 'toast.historyImagesFull'
+  | 'toast.historyReset'
+  | 'toast.historyNewer'
   | 'error.generic';
-export interface ToastActionView {
-  id: 'chooseFolder';
-  labelKey: 'toast.action.chooseFolder';
-}
+export type ToastActionView =
+  | { id: 'chooseFolder'; labelKey: 'toast.action.chooseFolder' }
+  | { id: 'openAccessibility'; labelKey: 'toast.action.openAccessibility' };
+export type ToastActionId = ToastActionView['id'];
 export interface ToastView {
   id: number;
   key: ToastKey;
   params: Record<string, string>;
   action: null | ToastActionView;
 }
-export type ToastResultView = { kind: 'saved'; fileName: string } | { kind: 'cancelled' };
+export type ToastResultView =
+  { kind: 'saved'; fileName: string } | { kind: 'cancelled' } | { kind: 'opened' };
 export interface PermissionView {
   screenRecording: 'granted' | 'notGranted' | 'notRequired';
   requestedThisSession: boolean;
@@ -398,7 +405,7 @@ export interface CommandSpec {
   quick_card_layout: { args: { width: number; height: number }; result: null };
   quick_card_hide: { args: NoArgs; result: null };
   quick_card_drag: { args: { shotId: number; x: number; y: number }; result: null };
-  toast_action: { args: { toastId: number; action: 'chooseFolder' }; result: ToastResultView };
+  toast_action: { args: { toastId: number; action: ToastActionId }; result: ToastResultView };
   toast_dismiss: { args: { toastId: number }; result: null };
   settings_get: { args: NoArgs; result: SettingsView };
   settings_update: { args: { patch: SettingsPatchView }; result: SettingsView };

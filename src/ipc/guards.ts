@@ -352,6 +352,12 @@ const isToastKey = literal<ToastKey>(
   'toast.ocrNoEngine',
   'toast.ocrBusy',
   'toast.ocrFailed',
+  'toast.copiedPressPaste',
+  'toast.pasteTruncated',
+  'toast.historyLowDisk',
+  'toast.historyImagesFull',
+  'toast.historyReset',
+  'toast.historyNewer',
   'error.generic',
 );
 export const isToastView = exact<ToastView>({
@@ -359,16 +365,23 @@ export const isToastView = exact<ToastView>({
   key: isToastKey,
   params: isStringMap,
   action: nullable(
-    exact<ToastActionView>({
-      id: literal('chooseFolder'),
-      labelKey: literal('toast.action.chooseFolder'),
-    }),
+    oneOf<ToastActionView>(
+      exact<Extract<ToastActionView, { id: 'chooseFolder' }>>({
+        id: literal('chooseFolder'),
+        labelKey: literal('toast.action.chooseFolder'),
+      }),
+      exact<Extract<ToastActionView, { id: 'openAccessibility' }>>({
+        id: literal('openAccessibility'),
+        labelKey: literal('toast.action.openAccessibility'),
+      }),
+    ),
   ),
 });
 export const isToastHideEvent = exact<ToastHideEvent>({ id: isUint });
 export const isToastResultView = oneOf<ToastResultView>(
   exact<{ kind: 'saved'; fileName: string }>({ kind: literal('saved'), fileName: isString }),
   exact<{ kind: 'cancelled' }>({ kind: literal('cancelled') }),
+  exact<{ kind: 'opened' }>({ kind: literal('opened') }),
 );
 export const isPermissionView = exact<PermissionView>({
   screenRecording: literal('granted', 'notGranted', 'notRequired'),

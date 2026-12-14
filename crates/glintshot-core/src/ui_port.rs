@@ -27,6 +27,7 @@ pub struct ToastId(pub u64);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToastAction {
     ChooseFolder { shot: ShotId },
+    OpenAccessibility,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

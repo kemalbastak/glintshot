@@ -3,13 +3,20 @@ import { useI18n } from 'vue-i18n';
 import Button from './Button.vue';
 import Icon from './Icon.vue';
 import IconButton from './IconButton.vue';
-import type { ToastKey, ToastView } from '../ipc/types';
+import type { ToastActionId, ToastKey, ToastView } from '../ipc/types';
 
-const NOTICES: ReadonlySet<ToastKey> = new Set(['toast.saveFolderFallback', 'toast.settingsReset']);
+const NOTICES: ReadonlySet<ToastKey> = new Set([
+  'toast.saveFolderFallback',
+  'toast.settingsReset',
+  'toast.copiedPressPaste',
+  'toast.pasteTruncated',
+  'toast.historyReset',
+  'toast.historyNewer',
+]);
 
 defineProps<{ toast: ToastView }>();
 
-defineEmits<{ action: [toastId: number, action: 'chooseFolder']; dismiss: [toastId: number] }>();
+defineEmits<{ action: [toastId: number, action: ToastActionId]; dismiss: [toastId: number] }>();
 
 const { t } = useI18n();
 </script>

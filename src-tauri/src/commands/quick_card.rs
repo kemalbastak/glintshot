@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use glintshot_core::geometry::{LogicalPoint, LogicalSize};
 use glintshot_core::shots::ShotId;
-use glintshot_core::ui_port::{ToastId, UiError};
+use glintshot_core::ui_port::{ToastAction, ToastId, UiError};
 use tauri::{AppHandle, Manager, Runtime, WebviewWindow};
 
 use super::settings::{publish_settings, writable_folder};
@@ -156,16 +156,10 @@ fn save_into_chosen<R: Runtime>(
     })
 }
 
-#[tauri::command]
-pub async fn toast_action<R: Runtime>(
-    window: WebviewWindow<R>,
-    toast_id: Arg<u64>,
-    action: Arg<ToastActionId>,
+async fn choose_folder<R: Runtime>(
+    app: AppHandle<R>,
+    toast: ToastId,
 ) -> CommandResult<ToastResultView> {
-    require(&window, &[WindowKind::QuickCard])?;
-    let toast = ToastId(toast_id.get()?);
-    let ToastActionId::ChooseFolder = action.get()?;
-    let app = window.app_handle().clone();
     let shell = shell(&app)?;
     let lease = app_state(&app)?
         .toasts
@@ -190,6 +184,37 @@ pub async fn toast_action<R: Runtime>(
         outcome
     })
     .await?
+}
+
+fn open_accessibility<R: Runtime>(
+    app: &AppHandle<R>,
+    toast: ToastId,
+) -> CommandResult<ToastResultView> {
+    let state = app_state(app)?;
+    if state.toasts.action(toast) != Some(ToastAction::OpenAccessibility) {
+        return Err(CommandError::not_found());
+    }
+    state.platform.permissions.open_accessibility_settings()?;
+    state.post.close_toast(toast);
+    Ok(ToastResultView::Opened)
+}
+
+#[tauri::command]
+pub async fn toast_action<R: Runtime>(
+    window: WebviewWindow<R>,
+    toast_id: Arg<u64>,
+    action: Arg<ToastActionId>,
+) -> CommandResult<ToastResultView> {
+    require(&window, &[WindowKind::QuickCard])?;
+    let toast = ToastId(toast_id.get()?);
+    let action = action.get()?;
+    let app = window.app_handle().clone();
+    match action {
+        ToastActionId::ChooseFolder => choose_folder(app, toast).await,
+        ToastActionId::OpenAccessibility => {
+            blocking("toast_action", move || open_accessibility(&app, toast)).await?
+        }
+    }
 }
 
 #[tauri::command]

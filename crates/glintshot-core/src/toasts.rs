@@ -3,8 +3,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::capture::controller::ToastKey;
+use crate::capture::layout_cell::LayoutCell;
+use crate::geometry::MonitorId;
 use crate::shots::{ShotHolder, ShotId, ShotStore};
-use crate::ui_port::{ToastAction, ToastId, ToastSpec};
+use crate::ui_port::{ToastAction, ToastId, ToastSpec, UiPort, close_toast_window};
 
 pub const MAX_TOASTS: usize = 3;
 pub const ACTION_TOAST_TTL_MS: u64 = 15_000;
@@ -116,7 +118,9 @@ impl ToastRegistry {
     pub fn lease_shot(self: &Arc<Self>, id: ToastId) -> Option<ShotLease> {
         let mut open = self.lock();
         let entry = open.entries.iter().find(|e| e.id == id)?;
-        let ToastAction::ChooseFolder { shot } = entry.action?;
+        let ToastAction::ChooseFolder { shot } = entry.action? else {
+            return None;
+        };
         if !self.shots.hold(shot, ShotHolder::Toast) {
             return None;
         }
@@ -193,11 +197,52 @@ impl ToastRegistry {
     }
 }
 
+pub struct ToastPresenter {
+    ui: Arc<dyn UiPort>,
+    toasts: Arc<ToastRegistry>,
+    layout: LayoutCell,
+}
+
+impl ToastPresenter {
+    pub fn new(ui: Arc<dyn UiPort>, toasts: Arc<ToastRegistry>, layout: LayoutCell) -> Self {
+        Self { ui, toasts, layout }
+    }
+
+    pub fn cursor_monitor(&self) -> Option<MonitorId> {
+        self.ui.cursor_monitor(&self.layout.get())
+    }
+
+    pub fn show(
+        &self,
+        key: ToastKey,
+        params: BTreeMap<&'static str, String>,
+        action: Option<ToastAction>,
+        monitor: Option<MonitorId>,
+    ) -> Option<ToastId> {
+        let (spec, evicted) = self.toasts.open(key, params, action);
+        let layout = self.layout.get();
+        let shown = self
+            .ui
+            .toast(&spec, monitor.and_then(|id| layout.get(id)))
+            .is_ok();
+        if !shown {
+            tracing::error!(code = "toast_failed", toast = spec.id.0);
+            self.toasts.close(spec.id);
+        }
+        if let Some(entry) = evicted {
+            close_toast_window(self.ui.as_ref(), entry.id);
+        }
+        shown.then_some(spec.id)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::geometry::MonitorId;
+    use crate::capture::mock::{layout_of, monitor};
     use crate::shots::{Shot, ShotInit, ShotSource};
+    use crate::spans::trace_capture::capture_trace;
+    use crate::ui_port::mock::{MockUi, UiCall, UiMethod};
 
     fn shot(id: u64) -> Shot {
         Shot::new(ShotInit {
@@ -367,5 +412,106 @@ mod tests {
             })
         );
         assert_eq!(shots.len(), 2);
+    }
+
+    struct PresenterRig {
+        ui: Arc<MockUi>,
+        toasts: Arc<ToastRegistry>,
+        presenter: ToastPresenter,
+    }
+
+    impl PresenterRig {
+        fn new() -> Self {
+            let ui = Arc::new(MockUi::new());
+            let toasts = Arc::new(registry().0);
+            let layout = layout_of(vec![
+                monitor(1, 0.0, 4.0, 3.0, 2.0),
+                monitor(2, 4.0, 5.0, 3.0, 1.0),
+            ]);
+            let presenter =
+                ToastPresenter::new(ui.clone(), Arc::clone(&toasts), LayoutCell::new(layout));
+            Self {
+                ui,
+                toasts,
+                presenter,
+            }
+        }
+
+        fn show(&self, monitor: Option<MonitorId>) -> Option<ToastId> {
+            self.presenter
+                .show(ToastKey::CaptureFailed, BTreeMap::new(), None, monitor)
+        }
+    }
+
+    #[test]
+    fn presenter_shows_the_toast_on_the_given_monitor() {
+        for (monitor, shown_on) in [
+            (Some(MonitorId(2)), Some(MonitorId(2))),
+            (None, None),
+            (Some(MonitorId(9)), None),
+        ] {
+            let rig = PresenterRig::new();
+            let params = BTreeMap::from([("folder", "Screenshots".to_owned())]);
+            let id = rig
+                .presenter
+                .show(
+                    ToastKey::SaveFailed,
+                    params.clone(),
+                    choose_folder(4),
+                    monitor,
+                )
+                .unwrap();
+            let spec = ToastSpec {
+                id,
+                key: ToastKey::SaveFailed,
+                params,
+                action: choose_folder(4),
+            };
+            let call = UiCall::Toast {
+                spec,
+                monitor: shown_on,
+            };
+            assert_eq!(rig.ui.calls(), [call], "{monitor:?}");
+            assert_eq!(rig.toasts.action(id), choose_folder(4));
+        }
+    }
+
+    #[test]
+    fn presenter_closes_the_entry_of_a_toast_whose_window_fails() {
+        let rig = PresenterRig::new();
+        rig.ui.set_fail(UiMethod::Toast, true);
+        let (shown, trace) = capture_trace(|| rig.show(None));
+        assert_eq!(shown, None);
+        let Some(UiCall::Toast { spec, .. }) = rig.ui.calls().pop() else {
+            panic!("no toast call");
+        };
+        assert_eq!(rig.toasts.close(spec.id), None);
+        let failure = trace
+            .lines()
+            .find(|line| line.contains("toast_failed"))
+            .unwrap_or_else(|| panic!("no toast_failed in {trace}"));
+        assert!(failure.contains("ERROR"), "{failure}");
+        assert!(
+            failure.contains(&format!("toast={}", spec.id.0)),
+            "{failure}"
+        );
+        assert!(!failure.contains("error="), "{failure}");
+    }
+
+    #[test]
+    fn presenter_closes_the_evicted_window_after_the_new_one_is_shown() {
+        let rig = PresenterRig::new();
+        let oldest = rig.show(None).unwrap();
+        for _ in 1..MAX_TOASTS {
+            rig.show(None).unwrap();
+        }
+        assert_eq!(rig.ui.count(UiMethod::CloseToast), 0);
+        let newest = rig.show(None).unwrap();
+        let calls = rig.ui.calls();
+        let [.., UiCall::Toast { spec, .. }, last] = calls.as_slice() else {
+            panic!("{calls:?}");
+        };
+        assert_eq!(spec.id, newest);
+        assert_eq!(last, &UiCall::CloseToast { id: oldest });
     }
 }
