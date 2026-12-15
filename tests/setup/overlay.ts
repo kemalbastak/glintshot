@@ -45,7 +45,6 @@ export function beginEvent(
     },
     platform: 'macos',
     cursorHere: true,
-    mode: 'area',
     intent: 'capture',
     windows: [],
     ...rest,

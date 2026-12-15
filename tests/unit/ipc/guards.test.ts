@@ -60,7 +60,6 @@ const captureBegin = {
   },
   platform: 'macos',
   cursorHere: true,
-  mode: 'window',
   intent: 'capture',
   windows: [{ id: 42, x: 0, y: 50, width: 1600, height: 1200 }],
 };
@@ -480,11 +479,11 @@ describe('event guards', () => {
   it('capture:begin accepts up to 256 window rects and nothing but rects', () => {
     const guard = eventGuards['capture:begin'];
     const [window = {}] = captureBegin.windows;
-    expect(guard({ ...captureBegin, mode: 'area', windows: [] })).toBe(true);
+    expect(guard({ ...captureBegin, windows: [] })).toBe(true);
     expect(guard({ ...captureBegin, windows: Array(256).fill(window) })).toBe(true);
     expect(guard({ ...captureBegin, windows: Array(257).fill(window) })).toBe(false);
-    expect(guard({ ...captureBegin, mode: 'full' })).toBe(false);
-    for (const key of ['mode', 'windows']) expect(guard(without(captureBegin, key))).toBe(false);
+    expect(guard({ ...captureBegin, mode: 'area' })).toBe(false);
+    expect(guard(without(captureBegin, 'windows'))).toBe(false);
     for (const change of [{ title: 'Inbox' }, { x: -1 }, { y: 0.5 }, { width: 0 }, { height: 0 }]) {
       const windows = [{ ...window, ...change }];
       expect(guard({ ...captureBegin, windows }), JSON.stringify(change)).toBe(false);

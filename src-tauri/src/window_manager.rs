@@ -5,7 +5,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use glintshot_core::capture::CaptureId;
-use glintshot_core::capture::controller::{CaptureIntent, CloseReason, OverlayMode};
+use glintshot_core::capture::controller::{CaptureIntent, CloseReason};
 use glintshot_core::capture::frame_cache::FrameMeta;
 use glintshot_core::capture::window_list::WindowTarget;
 use glintshot_core::editor::EditorEntry;
@@ -31,7 +31,7 @@ use crate::card_page::{CardPage, CardPageEvent, CardPageHold, EmptyPage};
 use crate::dto::{
     CaptureBeginEvent, CaptureEndEvent, CaptureReadingEvent, FrameMetaView, MonitorView,
     QuickCardHideEvent, ShowTabEvent, ToastHideEvent, ToastView, ToolDefaultsView,
-    capture_intent_name, close_reason_name, overlay_mode_name, platform_name, windows_on,
+    capture_intent_name, close_reason_name, platform_name, windows_on,
 };
 use crate::editor_windows::{
     EDITOR_PREFIX, editor_label, editor_window_size, on_close_requested, on_destroyed,
@@ -948,7 +948,6 @@ impl<R: Runtime> UiPort for WindowManager<R> {
     fn present_overlays(
         &self,
         capture: CaptureId,
-        mode: OverlayMode,
         intent: CaptureIntent,
         frames: &[FrameMeta],
         windows: &[WindowTarget],
@@ -987,7 +986,6 @@ impl<R: Runtime> UiPort for WindowManager<R> {
                 tools: tools.clone(),
                 platform: platform_label,
                 cursor_here: cursor == Some(monitor.id),
-                mode: overlay_mode_name(mode),
                 intent: capture_intent_name(intent),
                 windows: windows_on(monitor.id, windows),
             };
@@ -2015,7 +2013,6 @@ mod tests {
         manager
             .present_overlays(
                 capture,
-                OverlayMode::Area,
                 CaptureIntent::Capture,
                 &[2, 1].map(|id| frame_of(capture, MonitorId(id))),
                 &[],

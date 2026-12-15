@@ -17,18 +17,8 @@ import { useOverlay } from './use-overlay';
 const props = defineProps<{ session: OverlaySession }>();
 
 const stage = useTemplateRef<HTMLElement>('stage');
-const {
-  capture,
-  snapshot,
-  selection,
-  pointer,
-  error,
-  mode,
-  intent,
-  reading,
-  hoveredWindow,
-  phase,
-} = useOverlay(props.session);
+const { capture, snapshot, selection, pointer, error, intent, reading, hoveredWindow, phase } =
+  useOverlay(props.session);
 
 function toCss(rect: Box | null): Box | null {
   const scale = capture.value?.scale;
@@ -98,13 +88,7 @@ onBeforeUnmount(() => {
         :monitor="capture.monitor"
         :source="capture.source"
       />
-      <HintPill
-        v-if="!reading"
-        :phase="phase"
-        :platform="capture.platform"
-        :mode="mode"
-        :intent="intent"
-      />
+      <HintPill v-if="!reading" :phase="phase" :platform="capture.platform" :intent="intent" />
       <ReadingPill
         v-if="cssRect && reading === 'here'"
         :selection="cssRect"

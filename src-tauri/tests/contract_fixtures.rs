@@ -10,13 +10,11 @@ use glintshot_app::dto::{
     SelectionClaimedEvent, SettingsPatchView, SettingsView, ShelfFileStatus, ShelfFrameView,
     ShelfHideEvent, ShelfPage, ShelfRevealView, ShelfShowEvent, ShelfView, ShortcutPressedEvent,
     ShowTabEvent, ToastHideEvent, ToastResultView, ToastView, ToolDefaultsView, ToolStateView,
-    UpdaterView, capture_intent_name, close_reason_name, overlay_mode_name, windows_on,
+    UpdaterView, capture_intent_name, close_reason_name, windows_on,
 };
 use glintshot_app::error::{CommandError, ErrorCode};
 use glintshot_core::capture::CaptureId;
-use glintshot_core::capture::controller::{
-    CaptureIntent, CloseReason, FinishAction, OverlayMode, ToastKey,
-};
+use glintshot_core::capture::controller::{CaptureIntent, CloseReason, FinishAction, ToastKey};
 use glintshot_core::capture::export::{
     FinishMeta, FinishSource, MAX_FINISH_META_BYTES, parse_finish_meta,
 };
@@ -687,22 +685,17 @@ fn fixtures() -> BTreeMap<&'static str, Value> {
             "capture_begin_event",
             samples(
                 &[
-                    (OverlayMode::Area, CaptureIntent::Capture, Vec::new()),
-                    (
-                        OverlayMode::Window,
-                        CaptureIntent::Capture,
-                        vec![window(42, 0), window(17, 400)],
-                    ),
-                    (OverlayMode::Area, CaptureIntent::Text, Vec::new()),
+                    (CaptureIntent::Capture, Vec::new()),
+                    (CaptureIntent::Capture, vec![window(42, 0), window(17, 400)]),
+                    (CaptureIntent::Text, Vec::new()),
                 ]
-                .map(|(mode, intent, windows)| CaptureBeginEvent {
+                .map(|(intent, windows)| CaptureBeginEvent {
                     capture_id: 4,
                     monitor: MonitorView::from(&display),
                     frame: FrameMetaView::from(&frame),
                     tools: ToolDefaultsView::new(&settings, None),
                     platform: "macos",
                     cursor_here: true,
-                    mode: overlay_mode_name(mode),
                     intent: capture_intent_name(intent),
                     windows: windows_on(MonitorId(1), &windows),
                 }),

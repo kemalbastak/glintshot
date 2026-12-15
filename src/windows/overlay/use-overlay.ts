@@ -12,7 +12,7 @@ import type { Box, EngineSnapshot, Pt } from '../../annotation';
 import type { Size } from '../../annotation-ui/placement';
 import type { SelState } from '../../annotation-ui/selection-machine';
 import type { GlintError } from '../../ipc/errors';
-import type { CaptureIntent, OverlayMode } from '../../ipc/types';
+import type { CaptureIntent } from '../../ipc/types';
 import type { OverlayCapture, OverlaySession, ReadingPlace } from './session';
 
 export type OverlayPhase = 'selecting' | 'selected';
@@ -23,7 +23,6 @@ export interface OverlayBindings {
   selection: ShallowRef<SelState>;
   pointer: ShallowRef<Pt | null>;
   error: ShallowRef<GlintError | null>;
-  mode: ShallowRef<OverlayMode>;
   intent: ShallowRef<CaptureIntent>;
   reading: ShallowRef<ReadingPlace | null>;
   hoveredWindow: ShallowRef<Box | null>;
@@ -37,7 +36,6 @@ export function useOverlay(session: OverlaySession): OverlayBindings {
   const selection = shallowRef(view.selection);
   const pointer = shallowRef(view.pointer);
   const error = shallowRef(view.error);
-  const mode = shallowRef(view.mode);
   const intent = shallowRef(view.intent);
   const reading = shallowRef(view.reading);
   const hoveredWindow = shallowRef(view.hoveredWindow);
@@ -47,7 +45,6 @@ export function useOverlay(session: OverlaySession): OverlayBindings {
     selection.value = next.selection;
     pointer.value = next.pointer;
     error.value = next.error;
-    mode.value = next.mode;
     intent.value = next.intent;
     reading.value = next.reading;
     hoveredWindow.value = next.hoveredWindow;
@@ -63,7 +60,6 @@ export function useOverlay(session: OverlaySession): OverlayBindings {
     selection,
     pointer,
     error,
-    mode,
     intent,
     reading,
     hoveredWindow,

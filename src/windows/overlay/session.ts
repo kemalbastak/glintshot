@@ -64,7 +64,6 @@ import type {
   FinishAction,
   FinishMetaView,
   FinishOutcomeView,
-  OverlayMode,
   SelectionClaimedEvent,
   ToolDefaultsView,
   ToolStateView,
@@ -99,7 +98,6 @@ export interface OverlayView {
   selection: SelState;
   pointer: Pt | null;
   error: GlintError | null;
-  mode: OverlayMode;
   intent: CaptureIntent;
   reading: ReadingPlace | null;
   hoveredWindow: Box | null;
@@ -131,7 +129,6 @@ export const idleView: Readonly<OverlayView> = {
   selection: initialSel,
   pointer: null,
   error: null,
-  mode: 'area',
   intent: 'capture',
   reading: null,
   hoveredWindow: null,
@@ -502,12 +499,10 @@ export class OverlaySession {
       toolKeys: run.tools.toolKeys,
       platform,
       scale: monitor.scale,
-      mode: this.current.mode,
       intent: run.event.intent,
     });
     if (action.kind === 'none') return;
     event.preventDefault();
-    if (action.kind === 'toggle-mode' && event.repeat) return;
     this.perform(run, action);
   }
 
@@ -557,7 +552,7 @@ export class OverlaySession {
     const assets = new AssetStore();
     const bounds = { x: 0, y: 0, width: frame.width, height: frame.height };
     const { tool, color, stroke, fontSizePt, mosaicIntensity, mosaicMode, arrowStyle } = tools;
-    const { intent, mode } = event;
+    const { intent } = event;
     const engine = new AnnotationEngine({
       scale: monitor.scale,
       bounds,
@@ -595,7 +590,7 @@ export class OverlaySession {
     engine.setTextFlush(() => text.commit());
     engine.subscribe((snapshot, doc, preview) => this.onEngine(run, snapshot, doc, preview));
     this.root.style.cursor = 'crosshair';
-    this.update({ ...idleView, snapshot: engine.snapshot, mode, intent });
+    this.update({ ...idleView, snapshot: engine.snapshot, intent });
     return run;
   }
 
@@ -674,8 +669,6 @@ export class OverlaySession {
   private perform(run: Run, action: OverlayKey): void {
     if (action.kind === 'close') {
       void this.cancel();
-    } else if (action.kind === 'area-mode') {
-      this.setMode(run, 'area');
     } else if (action.kind === 'clear-selection') {
       run.drag = 'none';
       this.setSelection(clearSel());
@@ -684,8 +677,6 @@ export class OverlaySession {
       run.engine.setTool(null);
     } else if (run.drag !== 'none' || !run.frame) {
       return;
-    } else if (action.kind === 'toggle-mode') {
-      this.setMode(run, this.current.mode === 'window' ? 'area' : 'window');
     } else if (action.kind === 'rect') {
       this.setSelection(selectedSel(action.rect));
     } else if (action.kind === 'confirm') {
@@ -736,11 +727,6 @@ export class OverlaySession {
     this.renderChrome(this.run, null);
   }
 
-  private setMode(run: Run, mode: OverlayMode): void {
-    this.update({ mode });
-    this.refreshHover(run);
-  }
-
   private isClicking(run: Run): boolean {
     return this.current.selection.phase === 'creating' && run.pressedAt !== null;
   }
@@ -753,8 +739,7 @@ export class OverlaySession {
   }
 
   private refreshHover(run: Run): void {
-    const { mode, selection } = this.current;
-    const aiming = mode === 'window' && (!selection.rect || this.isClicking(run));
+    const aiming = !this.current.selection.rect || this.isClicking(run);
     const hovered = aiming ? this.windowUnderCursor(run) : null;
     if (hovered === run.hovered) return;
     run.hovered = hovered;

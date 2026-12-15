@@ -35,7 +35,6 @@ function pressed(letter: string, keys: Readonly<Record<ToolId, string>> = toolKe
       toolKeys: keys,
       platform: 'macos',
       scale: 2,
-      mode: 'area',
       intent: 'capture',
     },
   );

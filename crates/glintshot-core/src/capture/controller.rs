@@ -11,7 +11,6 @@ use crate::system::{PermissionState, SessionState};
 #[serde(rename_all = "camelCase")]
 pub enum CaptureMode {
     Area,
-    Window,
     Full,
     Recapture,
     Text,
@@ -27,21 +26,14 @@ impl CaptureMode {
     fn intent(self) -> CaptureIntent {
         match self {
             Self::Text => CaptureIntent::Text,
-            Self::Area | Self::Window | Self::Full | Self::Recapture => CaptureIntent::Capture,
+            Self::Area | Self::Full | Self::Recapture => CaptureIntent::Capture,
         }
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum OverlayMode {
-    Area,
-    Window,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum CaptureOutput {
     Overlay {
-        mode: OverlayMode,
         frames: Vec<FrameMeta>,
         windows: Vec<WindowTarget>,
     },
@@ -281,7 +273,6 @@ pub enum Effect {
     },
     PresentOverlays {
         capture: CaptureId,
-        mode: OverlayMode,
         intent: CaptureIntent,
         frames: Vec<FrameMeta>,
         windows: Vec<WindowTarget>,
@@ -527,12 +518,8 @@ impl CaptureController {
             }
         };
         self.phase = Phase::Idle;
-        let (mode, frames, windows) = match result {
-            Ok(CaptureOutput::Overlay {
-                mode,
-                frames,
-                windows,
-            }) => (mode, frames, windows),
+        let (frames, windows) = match result {
+            Ok(CaptureOutput::Overlay { frames, windows }) => (frames, windows),
             Ok(CaptureOutput::Direct {
                 monitor,
                 rect,
@@ -566,7 +553,6 @@ impl CaptureController {
         vec![
             Effect::PresentOverlays {
                 capture,
-                mode,
                 intent,
                 frames,
                 windows,
@@ -806,9 +792,8 @@ mod tests {
         capture: ID,
         limit_ms: LIMIT_MS,
     };
-    const MODES: [CaptureMode; 5] = [
+    const MODES: [CaptureMode; 4] = [
         CaptureMode::Area,
-        CaptureMode::Window,
         CaptureMode::Full,
         CaptureMode::Recapture,
         CaptureMode::Text,
@@ -842,7 +827,6 @@ mod tests {
         captured_output(
             capture,
             result.map(|frames| CaptureOutput::Overlay {
-                mode: OverlayMode::Area,
                 frames,
                 windows: Vec::new(),
             }),
@@ -995,40 +979,36 @@ mod tests {
         start(&mut rig, CaptureMode::Full);
         rig.send(captured_output(ID, Ok(direct()), None));
         rig.clock.advance(299);
-        assert_eq!(start(&mut rig, CaptureMode::Window), []);
+        assert_eq!(start(&mut rig, CaptureMode::Text), []);
         rig.clock.advance(1);
-        assert_eq!(capture_count(&start(&mut rig, CaptureMode::Window)), 1);
+        assert_eq!(capture_count(&start(&mut rig, CaptureMode::Text)), 1);
     }
 
     #[test]
-    fn overlays_get_the_mode_and_the_windows_of_the_capture() {
-        for mode in [OverlayMode::Area, OverlayMode::Window] {
-            let windows = vec![WindowTarget {
-                id: 7,
-                monitor: MonitorId(1),
-                rect: CROP,
-            }];
-            let mut rig = Rig::in_capturing();
-            let effects = rig.send(captured_output(
-                ID,
-                Ok(CaptureOutput::Overlay {
-                    mode,
-                    frames: metas(ID, &[1]),
-                    windows: windows.clone(),
-                }),
-                None,
-            ));
-            assert_eq!(
-                effects[0],
-                Effect::PresentOverlays {
-                    capture: ID,
-                    mode,
-                    intent: CaptureIntent::Capture,
-                    frames: metas(ID, &[1]),
-                    windows
-                }
-            );
-        }
+    fn overlays_get_the_windows_of_the_capture() {
+        let windows = vec![WindowTarget {
+            id: 7,
+            monitor: MonitorId(1),
+            rect: CROP,
+        }];
+        let mut rig = Rig::in_capturing();
+        let effects = rig.send(captured_output(
+            ID,
+            Ok(CaptureOutput::Overlay {
+                frames: metas(ID, &[1]),
+                windows: windows.clone(),
+            }),
+            None,
+        ));
+        assert_eq!(
+            effects[0],
+            Effect::PresentOverlays {
+                capture: ID,
+                intent: CaptureIntent::Capture,
+                frames: metas(ID, &[1]),
+                windows
+            }
+        );
     }
 
     #[test]
@@ -1244,7 +1224,6 @@ mod tests {
             [
                 Effect::PresentOverlays {
                     capture: ID,
-                    mode: OverlayMode::Area,
                     intent: CaptureIntent::Capture,
                     frames,
                     windows: Vec::new()

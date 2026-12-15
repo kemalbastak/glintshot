@@ -19,7 +19,7 @@ use glintshot_app::setup::{on_exit, show_settings_reset};
 use glintshot_app::{TestDeps, build_app, tray};
 use glintshot_core::app_state::LastArea;
 use glintshot_core::capture::controller::{
-    CaptureIntent, CaptureMode, ControllerEvent, FinishAction, OverlayMode, ToastKey,
+    CaptureIntent, CaptureMode, ControllerEvent, FinishAction, ToastKey,
 };
 use glintshot_core::capture::export::{FinishMeta, FinishSource};
 use glintshot_core::capture::mock::{MockCapturer, layout_of, monitor};
@@ -238,7 +238,7 @@ fn a_shot_on_a_monitor_added_after_the_start_gets_its_scale() {
 
 #[derive(Debug, PartialEq)]
 enum Outcome {
-    Overlay(OverlayMode, CaptureIntent),
+    Overlay(CaptureIntent),
     Direct(ShotSource),
 }
 
@@ -274,7 +274,7 @@ fn outcome_of(start: impl FnOnce(&AppHandle<MockRuntime>)) -> Option<Outcome> {
     let deadline = Instant::now() + Duration::from_secs(10);
     while Instant::now() < deadline {
         let presented = ui.calls().into_iter().find_map(|call| match call {
-            UiCall::PresentOverlays { mode, intent, .. } => Some(Outcome::Overlay(mode, intent)),
+            UiCall::PresentOverlays { intent, .. } => Some(Outcome::Overlay(intent)),
             _ => None,
         });
         let delivered = state
@@ -292,14 +292,8 @@ fn outcome_of(start: impl FnOnce(&AppHandle<MockRuntime>)) -> Option<Outcome> {
 #[test]
 fn each_tray_capture_row_starts_its_mode() {
     for (row, outcome) in [
-        (
-            "capture-area",
-            Outcome::Overlay(OverlayMode::Area, CaptureIntent::Capture),
-        ),
-        (
-            "capture-text",
-            Outcome::Overlay(OverlayMode::Area, CaptureIntent::Text),
-        ),
+        ("capture-area", Outcome::Overlay(CaptureIntent::Capture)),
+        ("capture-text", Outcome::Overlay(CaptureIntent::Text)),
         ("capture-full", Outcome::Direct(ShotSource::Full)),
         ("recapture-last", Outcome::Direct(ShotSource::Recapture)),
     ] {
@@ -313,11 +307,11 @@ fn each_capture_shortcut_starts_its_mode() {
     for (id, outcome) in [
         (
             ShortcutId::CaptureArea,
-            Outcome::Overlay(OverlayMode::Area, CaptureIntent::Capture),
+            Outcome::Overlay(CaptureIntent::Capture),
         ),
         (
             ShortcutId::CaptureText,
-            Outcome::Overlay(OverlayMode::Area, CaptureIntent::Text),
+            Outcome::Overlay(CaptureIntent::Text),
         ),
         (ShortcutId::CaptureFull, Outcome::Direct(ShotSource::Full)),
         (

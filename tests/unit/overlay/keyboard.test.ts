@@ -24,7 +24,6 @@ const ctx: OverlayKeyContext = {
   },
   platform: 'macos',
   scale: 2,
-  mode: 'area',
   intent: 'capture',
 };
 
@@ -72,27 +71,6 @@ describe('overlay keyboard', () => {
     expect(press('Escape', {}, { tool: 'pen' })).toEqual({ kind: 'deselect-tool' });
     expect(press('Escape')).toEqual({ kind: 'clear-selection' });
     expect(press('Escape', {}, { rect: null })).toEqual({ kind: 'close' });
-  });
-
-  it('toggles the mode with a bare Space and only without a selection', () => {
-    const toggle = { kind: 'toggle-mode' };
-    const none = { kind: 'none' };
-    for (const mode of ['area', 'window'] as const) {
-      expect(press(' ', {}, { rect: null, mode })).toEqual(toggle);
-      expect(press(' ', {}, { mode })).toEqual(none);
-      expect(press(' ', {}, { rect: null, mode, textFocused: true })).toEqual(none);
-    }
-    for (const modifier of ['shiftKey', 'altKey', 'metaKey', 'ctrlKey'] as const) {
-      expect(press(' ', { [modifier]: true }, { rect: null }), modifier).toEqual(none);
-    }
-  });
-
-  it('leaves window mode with Escape before any other step', () => {
-    const areaMode = { kind: 'area-mode' };
-    expect(press('Escape', {}, { mode: 'window', tool: 'pen' })).toEqual(areaMode);
-    expect(press('Escape', {}, { mode: 'window' })).toEqual(areaMode);
-    expect(press('Escape', {}, { mode: 'window', rect: null })).toEqual(areaMode);
-    expect(press('Escape', {}, { mode: 'window', textFocused: true })).toEqual({ kind: 'none' });
   });
 
   it('clamps nudges and resizes at the monitor edges', () => {
@@ -169,8 +147,6 @@ describe('overlay keyboard', () => {
     expect(press('Enter', {}, text)).toEqual({ kind: 'confirm' });
     expect(press('Enter', {}, { ...text, rect: null })).toEqual({ kind: 'none' });
     expect(press('ArrowRight', {}, text)).toEqual({ kind: 'rect', rect: { ...rect, x: 102 } });
-    expect(press(' ', {}, { ...text, rect: null })).toEqual({ kind: 'toggle-mode' });
-    expect(press('Escape', {}, { ...text, mode: 'window' })).toEqual({ kind: 'area-mode' });
     expect(press('Escape', {}, text)).toEqual({ kind: 'clear-selection' });
     expect(press('Escape', {}, { ...text, rect: null })).toEqual({ kind: 'close' });
   });
@@ -178,6 +154,7 @@ describe('overlay keyboard', () => {
   it('offers no selection command without a selection', () => {
     for (const [name, mods] of [
       ['Enter', {}],
+      [' ', {}],
       ['ArrowUp', {}],
       ['r', {}],
       ['c', { metaKey: true, code: 'KeyC' }],

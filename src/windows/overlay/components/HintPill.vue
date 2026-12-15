@@ -2,13 +2,12 @@
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { COPY_LETTER, UNDO_LETTER } from '../../../annotation-ui/keys';
-import type { CaptureIntent, OverlayMode, Platform } from '../../../ipc/types';
+import type { CaptureIntent, Platform } from '../../../ipc/types';
 import type { OverlayPhase } from '../use-overlay';
 
 const props = defineProps<{
   phase: OverlayPhase;
   platform: Platform;
-  mode: OverlayMode;
   intent: CaptureIntent;
 }>();
 
@@ -22,17 +21,10 @@ const combo = computed(() =>
 
 const segments = computed(() => {
   const cancel = { id: 'cancel', key: t('key.esc'), text: t('hint.cancel') };
-  if (props.phase === 'selecting' && props.mode === 'window') {
-    return [
-      { id: 'window', key: t('key.click'), text: t('hint.selectWindow') },
-      { id: 'mode', key: t('key.space'), text: t('hint.areaMode') },
-      { id: 'leave', key: t('key.esc'), text: t('hint.areaMode') },
-    ];
-  }
   if (props.phase === 'selecting') {
     return [
-      { id: 'select', key: t('key.drag'), text: t('hint.selectArea') },
-      { id: 'mode', key: t('key.space'), text: t('hint.windowMode') },
+      { id: 'window', key: t('key.click'), text: t('hint.selectWindow') },
+      { id: 'area', key: t('key.drag'), text: t('hint.selectArea') },
       { id: 'ratio', key: t('key.shift'), text: t('hint.keepRatio') },
       cancel,
     ];

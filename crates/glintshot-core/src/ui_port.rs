@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use crate::capture::CaptureId;
-use crate::capture::controller::{CaptureIntent, CloseReason, OverlayMode, ToastKey};
+use crate::capture::controller::{CaptureIntent, CloseReason, ToastKey};
 use crate::capture::frame_cache::FrameMeta;
 use crate::capture::window_list::WindowTarget;
 use crate::editor::EditorEntry;
@@ -68,7 +68,6 @@ pub trait UiPort: Send + Sync {
     fn present_overlays(
         &self,
         capture: CaptureId,
-        mode: OverlayMode,
         intent: CaptureIntent,
         frames: &[FrameMeta],
         windows: &[WindowTarget],

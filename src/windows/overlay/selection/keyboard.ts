@@ -1,8 +1,8 @@
 import { isRedo, isUndo, toolForKey } from '../../../annotation';
 import type { Box, KeyLike, Platform, ToolId, ToolKeys } from '../../../annotation';
-import { isBare, isCopy, isDelete } from '../../../annotation-ui/keys';
+import { isCopy, isDelete } from '../../../annotation-ui/keys';
 import { MIN_SELECTION_PX, moveWithin } from '../../../annotation-ui/selection-machine';
-import type { CaptureIntent, OverlayMode } from '../../../ipc/types';
+import type { CaptureIntent } from '../../../ipc/types';
 
 export type OverlayKey =
   | { kind: 'rect'; rect: Box }
@@ -11,8 +11,6 @@ export type OverlayKey =
   | { kind: 'undo' }
   | { kind: 'redo' }
   | { kind: 'delete' }
-  | { kind: 'toggle-mode' }
-  | { kind: 'area-mode' }
   | { kind: 'deselect-tool' }
   | { kind: 'clear-selection' }
   | { kind: 'close' }
@@ -27,7 +25,6 @@ export interface OverlayKeyContext {
   toolKeys: ToolKeys;
   platform: Platform;
   scale: number;
-  mode: OverlayMode;
   intent: CaptureIntent;
 }
 
@@ -82,7 +79,6 @@ function offeredKeys(keys: ToolKeys): ToolKeys {
 }
 
 function escapeStep(ctx: OverlayKeyContext): OverlayKey {
-  if (ctx.mode === 'window') return { kind: 'area-mode' };
   if (ctx.tool) return { kind: 'deselect-tool' };
   return ctx.rect ? { kind: 'clear-selection' } : { kind: 'close' };
 }
@@ -93,7 +89,7 @@ export function overlayKey(e: KeyLike, ctx: OverlayKeyContext): OverlayKey {
   const annotates = ctx.intent === 'capture';
   if (annotates && isUndo(e, ctx.platform)) return { kind: 'undo' };
   if (annotates && isRedo(e, ctx.platform)) return { kind: 'redo' };
-  if (!ctx.rect) return e.key === ' ' && isBare(e) ? { kind: 'toggle-mode' } : NONE;
+  if (!ctx.rect) return NONE;
   if (e.key === 'Enter') return { kind: 'confirm' };
   const rect = nudge(e, ctx.rect, ctx);
   if (rect) return { kind: 'rect', rect };

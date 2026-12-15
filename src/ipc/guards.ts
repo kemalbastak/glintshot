@@ -248,7 +248,6 @@ export const isCaptureBeginEvent = exact<CaptureBeginEvent>({
   tools: isToolDefaults,
   platform: isPlatform,
   cursorHere: isBool,
-  mode: literal('area', 'window'),
   intent: literal('capture', 'text'),
   windows: arrayOf(isWindowRect, MAX_WINDOWS),
 });

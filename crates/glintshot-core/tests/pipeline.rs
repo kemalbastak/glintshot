@@ -12,7 +12,7 @@ use std::time::Duration;
 use glintshot_core::app_state::{AppStateStore, LastArea};
 use glintshot_core::capture::controller::{
     CaptureIntent, CaptureMode, CloseReason, ControllerConfig, ControllerEvent, FinishAction,
-    OverlayMode, ReadState, ToastKey,
+    ReadState, ToastKey,
 };
 use glintshot_core::capture::driver::{
     CaptureDriver, DriverDeps, DriverError, InstallGuard, LayoutEnricher, ReadGuard,
@@ -209,7 +209,6 @@ fn trigger_captures_presents_and_reveals_on_paint() {
             },
             UiCall::PresentOverlays {
                 capture: FIRST,
-                mode: OverlayMode::Area,
                 intent: CaptureIntent::Capture,
                 frames,
                 windows: Vec::new(),
@@ -666,7 +665,6 @@ fn a_start_without_monitors_reads_them_at_the_next_capture() {
         rig.mocks.ui.calls().last(),
         Some(&UiCall::PresentOverlays {
             capture,
-            mode: OverlayMode::Area,
             intent: CaptureIntent::Capture,
             frames: rig.mocks.frames.metas(capture).unwrap(),
             windows: Vec::new(),
@@ -1194,18 +1192,15 @@ fn run_mode(rig: &Rig, mode: CaptureMode) {
     assert_eq!(rig.driver.dispatch(trigger), Ok(()));
 }
 
-fn overlay_request(rig: &Rig) -> Option<(OverlayMode, usize, Vec<WindowTarget>)> {
+fn overlay_request(rig: &Rig) -> Option<(usize, Vec<WindowTarget>)> {
     rig.mocks
         .ui
         .calls()
         .into_iter()
         .find_map(|call| match call {
             UiCall::PresentOverlays {
-                mode,
-                frames,
-                windows,
-                ..
-            } => Some((mode, frames.len(), windows)),
+                frames, windows, ..
+            } => Some((frames.len(), windows)),
             _ => None,
         })
 }
@@ -1430,10 +1425,7 @@ fn recapture_without_a_usable_area_opens_the_area_overlay() {
         let rig = Rig::new();
         rig.mocks.last_area.set(stored);
         run_mode(&rig, CaptureMode::Recapture);
-        assert_eq!(
-            overlay_request(&rig),
-            Some((OverlayMode::Area, 2, Vec::new()))
-        );
+        assert_eq!(overlay_request(&rig), Some((2, Vec::new())));
         assert_eq!(rig.mocks.direct.delivered(), []);
         assert_eq!(rig.toast_keys(), []);
     }
@@ -1447,7 +1439,6 @@ fn a_text_capture_opens_the_area_overlay_of_every_monitor_for_text() {
         rig.mocks.ui.calls(),
         [UiCall::PresentOverlays {
             capture: FIRST,
-            mode: OverlayMode::Area,
             intent: CaptureIntent::Text,
             frames: rig.mocks.frames.metas(FIRST).unwrap(),
             windows: Vec::new(),
@@ -1460,10 +1451,7 @@ fn a_text_capture_opens_the_area_overlay_of_every_monitor_for_text() {
 
 #[test]
 fn overlays_receive_the_windows_of_other_apps() {
-    for (mode, overlay) in [
-        (CaptureMode::Area, OverlayMode::Area),
-        (CaptureMode::Window, OverlayMode::Window),
-    ] {
+    for mode in [CaptureMode::Area, CaptureMode::Text] {
         let rig = Rig::new();
         let list = vec![
             window(7, 412, 1.0),
@@ -1484,7 +1472,7 @@ fn overlays_receive_the_windows_of_other_apps() {
                 rect: px(1, 0, 2, 1),
             },
         ];
-        assert_eq!(overlay_request(&rig), Some((overlay, 2, targets)));
+        assert_eq!(overlay_request(&rig), Some((2, targets)), "{mode:?}");
         assert_eq!(rig.mocks.capturer.window_calls(), 1);
     }
 }
@@ -1495,11 +1483,8 @@ fn panicking_window_list_opens_overlay_without_windows() {
     for script in [WindowScript::Panic, denied] {
         let rig = Rig::new();
         rig.mocks.capturer.set_windows(script);
-        let ((), trace) = common::capture_trace(|| run_mode(&rig, CaptureMode::Window));
-        assert_eq!(
-            overlay_request(&rig),
-            Some((OverlayMode::Window, 2, Vec::new()))
-        );
+        let ((), trace) = common::capture_trace(|| run_mode(&rig, CaptureMode::Area));
+        assert_eq!(overlay_request(&rig), Some((2, Vec::new())));
         assert_eq!(rig.toast_keys(), []);
         assert!(trace.text.contains("window_list_failed"), "{}", trace.text);
         rig.paint(FIRST, 1);
@@ -1595,7 +1580,7 @@ fn a_capture_runs_from_the_trigger_until_the_overlays_close() {
 fn the_window_list_has_its_own_span() {
     let rig = Rig::new();
     let ((), trace) = common::capture_trace(|| {
-        run_mode(&rig, CaptureMode::Window);
+        run_mode(&rig, CaptureMode::Area);
         rig.driver
             .dispatch(ControllerEvent::Cancel { capture: FIRST })
             .unwrap();
@@ -1775,7 +1760,7 @@ fn a_remembered_area_survives_a_reload_and_a_failed_write_keeps_the_old_one() {
 }
 
 #[test]
-fn full_and_window_captures_keep_the_stored_area() {
+fn full_and_unfinished_area_captures_keep_the_stored_area() {
     let direct = DirectRig::new(two_monitors(), true);
     let stored = Some(area_on(2, (5, 3), px(1, 1, 3, 2)));
     direct
@@ -1785,7 +1770,7 @@ fn full_and_window_captures_keep_the_stored_area() {
         .unwrap();
     run_mode(&direct.rig, CaptureMode::Full);
     direct.rig.mocks.clock.advance(301);
-    run_mode(&direct.rig, CaptureMode::Window);
+    run_mode(&direct.rig, CaptureMode::Area);
     assert_eq!(direct.rig.count(UiMethod::PresentOverlays), 1);
     assert_eq!(direct.post.state.snapshot().last_area, stored);
 }

@@ -8,7 +8,6 @@
       "width": 3456
     },
     "intent": "capture",
-    "mode": "area",
     "monitor": {
       "id": 1,
       "logical": {
@@ -58,7 +57,6 @@
       "width": 3456
     },
     "intent": "capture",
-    "mode": "window",
     "monitor": {
       "id": 1,
       "logical": {
@@ -123,7 +121,6 @@
       "width": 3456
     },
     "intent": "text",
-    "mode": "area",
     "monitor": {
       "id": 1,
       "logical": {

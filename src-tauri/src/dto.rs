@@ -4,7 +4,7 @@ use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 
 use glintshot_core::app_state::{ToolId, ToolState};
-use glintshot_core::capture::controller::{CaptureIntent, CloseReason, OverlayMode};
+use glintshot_core::capture::controller::{CaptureIntent, CloseReason};
 use glintshot_core::capture::frame_cache::{FrameEncoding, FrameMeta};
 use glintshot_core::capture::window_list::WindowTarget;
 use glintshot_core::clipboard::ClipboardKind;
@@ -162,13 +162,6 @@ pub fn platform_name(platform: Platform) -> &'static str {
     }
 }
 
-pub fn overlay_mode_name(mode: OverlayMode) -> &'static str {
-    match mode {
-        OverlayMode::Area => "area",
-        OverlayMode::Window => "window",
-    }
-}
-
 pub fn capture_intent_name(intent: CaptureIntent) -> &'static str {
     match intent {
         CaptureIntent::Capture => "capture",
@@ -214,7 +207,6 @@ pub struct CaptureBeginEvent {
     pub tools: ToolDefaultsView,
     pub platform: &'static str,
     pub cursor_here: bool,
-    pub mode: &'static str,
     pub intent: &'static str,
     pub windows: Vec<WindowRectView>,
 }

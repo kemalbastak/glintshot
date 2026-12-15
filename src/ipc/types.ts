@@ -80,7 +80,6 @@ export interface ToolDefaultsView {
   rememberLastTool: boolean;
   saveRetina2x: boolean;
 }
-export type OverlayMode = 'area' | 'window';
 export type CaptureIntent = 'capture' | 'text';
 export interface PixelRectView {
   x: number;
@@ -98,7 +97,6 @@ export interface CaptureBeginEvent {
   tools: ToolDefaultsView;
   platform: Platform;
   cursorHere: boolean;
-  mode: OverlayMode;
   intent: CaptureIntent;
   windows: WindowRectView[];
 }

@@ -5,7 +5,7 @@ use super::{
     ScheduledEvent, Scheduler, ShelfFrame, ShelfOpen, ToastId, ToastSpec, UiError, UiPort,
 };
 use crate::capture::CaptureId;
-use crate::capture::controller::{CaptureIntent, CloseReason, OverlayMode};
+use crate::capture::controller::{CaptureIntent, CloseReason};
 use crate::capture::frame_cache::FrameMeta;
 use crate::capture::window_list::WindowTarget;
 use crate::editor::EditorEntry;
@@ -82,7 +82,6 @@ pub enum UiCall {
     },
     PresentOverlays {
         capture: CaptureId,
-        mode: OverlayMode,
         intent: CaptureIntent,
         frames: Vec<FrameMeta>,
         windows: Vec<WindowTarget>,
@@ -286,7 +285,6 @@ impl UiPort for MockUi {
     fn present_overlays(
         &self,
         capture: CaptureId,
-        mode: OverlayMode,
         intent: CaptureIntent,
         frames: &[FrameMeta],
         windows: &[WindowTarget],
@@ -294,7 +292,6 @@ impl UiPort for MockUi {
     ) -> Result<(), UiError> {
         self.record(UiCall::PresentOverlays {
             capture,
-            mode,
             intent,
             frames: frames.to_vec(),
             windows: windows.to_vec(),

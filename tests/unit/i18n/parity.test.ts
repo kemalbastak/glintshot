@@ -136,8 +136,6 @@ const inventory = [
   ...['thin', 'medium', 'thick'].map((s) => `stroke.${s}`),
   ...[
     'selectArea',
-    'windowMode',
-    'areaMode',
     'selectWindow',
     'keepRatio',
     'cancel',
@@ -146,9 +144,7 @@ const inventory = [
     'copyClose',
     'copyText',
   ].map((h) => `hint.${h}`),
-  ...['drag', 'click', 'space', 'shift', 'esc', 'enter', 'mod.macos', 'mod.windows'].map(
-    (k) => `key.${k}`,
-  ),
+  ...['drag', 'click', 'shift', 'esc', 'enter', 'mod.macos', 'mod.windows'].map((k) => `key.${k}`),
   ...['copied', 'saved', 'dimensions', 'edit'].map((q) => `quickCard.${q}`),
   'common.close',
   'common.change',

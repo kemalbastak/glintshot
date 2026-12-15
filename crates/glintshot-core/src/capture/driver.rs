@@ -6,7 +6,7 @@ use std::thread::{Scope, ScopedJoinHandle};
 
 use super::controller::{
     CaptureController, CaptureMode, CaptureOutput, ControllerConfig, ControllerEvent, Effect,
-    FailedEffect, FinishAction, Gates, OverlayMode, Phase, ReadState, ToastKey,
+    FailedEffect, FinishAction, Gates, Phase, ReadState, ToastKey,
 };
 use super::direct::{DirectCapture, DirectError, DirectSink};
 use super::frame_cache::{FrameCache, FrameMeta};
@@ -399,16 +399,14 @@ impl CaptureDriver {
             } => self.deliver_direct(capture, monitor, rect, source),
             Effect::PresentOverlays {
                 capture,
-                mode,
                 intent,
                 frames,
                 windows,
             } => {
                 let layout = self.layout();
                 let span = tracing::info_span!(SPAN_OVERLAY_SHOW, monitors = frames.len());
-                let presented = span.in_scope(|| {
-                    ui.present_overlays(capture, mode, intent, &frames, &windows, &layout)
-                });
+                let presented = span
+                    .in_scope(|| ui.present_overlays(capture, intent, &frames, &windows, &layout));
                 if let Err(error) = presented {
                     tracing::error!(code = "present_overlays_failed", error = %error);
                     queue.push(ControllerEvent::EffectFailed {
@@ -530,12 +528,7 @@ impl CaptureDriver {
         }
         let _in_flight = FlagGuard(&self.capture_in_flight);
         match mode {
-            CaptureMode::Area | CaptureMode::Text => {
-                self.capture_overlays(capture, OverlayMode::Area, layout, cursor)
-            }
-            CaptureMode::Window => {
-                self.capture_overlays(capture, OverlayMode::Window, layout, cursor)
-            }
+            CaptureMode::Area | CaptureMode::Text => self.capture_overlays(capture, layout, cursor),
             CaptureMode::Full => {
                 let monitor = cursor
                     .and_then(|id| layout.get(id))
@@ -556,7 +549,7 @@ impl CaptureDriver {
                     Some(target) => {
                         self.capture_direct(capture, layout, target, ShotSource::Recapture)
                     }
-                    None => self.capture_overlays(capture, OverlayMode::Area, layout, cursor),
+                    None => self.capture_overlays(capture, layout, cursor),
                 }
             }
         }
@@ -565,7 +558,6 @@ impl CaptureDriver {
     fn capture_overlays(
         &self,
         capture: CaptureId,
-        mode: OverlayMode,
         layout: &MonitorLayout,
         cursor: Option<MonitorId>,
     ) -> Result<CaptureOutput, CaptureError> {
@@ -591,11 +583,7 @@ impl CaptureDriver {
         let frames = frames?;
         let own_pid = self.deps.app_info.own_pid().cast_unsigned();
         let windows = window_targets(&raw, layout, capturer.desktop_space(), own_pid);
-        Ok(CaptureOutput::Overlay {
-            mode,
-            frames,
-            windows,
-        })
+        Ok(CaptureOutput::Overlay { frames, windows })
     }
 
     fn capture_direct(

@@ -105,7 +105,7 @@ fn sentinel_never_logged_by_window_lists_and_direct_captures() {
             CaptureMode::Full,
             CaptureMode::Recapture,
             CaptureMode::Recapture,
-            CaptureMode::Window,
+            CaptureMode::Area,
         ] {
             if mocks.capturer.capture_calls() == 2 {
                 mocks.capturer.push_script(CaptureScript::Panic);

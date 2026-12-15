@@ -76,7 +76,7 @@ describe('OverlayApp', () => {
     expect(wrapper.get('[data-segment] b').text()).toBe('Enter');
   });
 
-  it('highlights, selects and leaves windows in window mode', async () => {
+  it('highlights, selects and leaves windows in an area capture', async () => {
     const windows = [{ id: 9, x: 20, y: 10, width: 60, height: 40 }];
     const { session, wrapper, pointer } = await overlay(beginEvent({ windows }));
     const hintKeys = () => wrapper.findAll('[data-segment] b').map((key) => key.text());
@@ -86,10 +86,7 @@ describe('OverlayApp', () => {
     };
     const windowBox = ['10px', '5px', '30px', '20px'];
     await pointer('pointermove', 20, 10);
-    expect(wrapper.find('.outline').exists()).toBe(false);
-    window.dispatchEvent(new KeyboardEvent('keydown', { key: ' ' }));
-    await wrapper.vm.$nextTick();
-    expect(hintKeys()).toEqual(['Click', 'Space', 'Esc']);
+    expect(hintKeys()).toEqual(['Click', 'Drag', 'Shift', 'Esc']);
     expect(outline()).toEqual(windowBox);
     await pointer('pointerleave', 90, 10);
     expect(wrapper.find('.outline').exists()).toBe(false);
