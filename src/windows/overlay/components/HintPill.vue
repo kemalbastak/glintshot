@@ -57,7 +57,12 @@ const segments = computed(() => {
   inset-block-end: 28px;
   inset-inline-start: 50%;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  inline-size: max-content;
+  max-inline-size: calc(100% - 32px);
   padding-block: 10px;
   padding-inline: 20px;
   border: 1px solid var(--border-panel);

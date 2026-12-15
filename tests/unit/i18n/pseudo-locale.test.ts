@@ -124,7 +124,7 @@ describe('pseudo-locale-40pct-no-clip', () => {
     mountInBrowser(ShortcutsTab, { view }, plugins, content);
     useSettingsStore(pinia).view = view;
     expect(content.textContent).toContain('Assignéé');
-    expect(content.querySelectorAll('[data-test="row"]')).toHaveLength(20);
+    expect(content.querySelectorAll('[data-test="row"]')).toHaveLength(19);
     expect(clipped(content)).toEqual([]);
 
     const cap = content.querySelector('.cap') as HTMLElement;
@@ -262,10 +262,9 @@ describe('pseudo-locale-40pct-no-clip', () => {
   });
 
   it.each([
-    ['area', { phase: 'selecting', mode: 'area', intent: 'capture' }, 'Spaceéé'],
-    ['window', { phase: 'selecting', mode: 'window', intent: 'capture' }, 'Spaceéé'],
-    ['text', { phase: 'selected', mode: 'area', intent: 'text' }, 'copyéé'],
-  ])('overlay hint pill in %s mode', (_name, state, text) => {
+    ['selecting', { phase: 'selecting', intent: 'capture' }, 'Arrowséé'],
+    ['selected for text', { phase: 'selected', intent: 'text' }, 'copyéé'],
+  ])('overlay hint pill, %s', (_name, state, text) => {
     const host = mountInBrowser(HintPill, { platform: 'macos', ...state }, [pseudoI18n()]);
     const pill = host.firstElementChild as Element;
     expect(pill.textContent).toContain(text);

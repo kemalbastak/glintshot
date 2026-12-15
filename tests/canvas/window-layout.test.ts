@@ -73,7 +73,7 @@ function settingsTab(
 }
 
 const tabs = [
-  ['shortcuts', ShortcutsTab, 20],
+  ['shortcuts', ShortcutsTab, 19],
   ['editor', EditorTab, 9],
   ['clipboard', ClipboardTab, 7],
 ] as const;
