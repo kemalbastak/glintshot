@@ -1,10 +1,17 @@
 use serde_json::Value;
 
 use super::{SETTINGS_VERSION, SettingsError};
+use crate::shortcut;
 
 pub(crate) type Migration = fn(Value) -> Result<Value, SettingsError>;
 
-const MIGRATIONS: [Migration; SETTINGS_VERSION as usize] = [migrate_v0_to_v1];
+const MIGRATIONS: [Migration; SETTINGS_VERSION as usize] = [migrate_v0_to_v1, migrate_v1_to_v2];
+
+const CLEARED_V1_DEFAULTS: [(&str, &str); 3] = [
+    ("recaptureLast", "Alt+Shift+4"),
+    ("captureText", "Alt+Shift+5"),
+    ("pasteNextQueued", "Alt+Cmd+V"),
+];
 
 fn migrate_v0_to_v1(v: Value) -> Result<Value, SettingsError> {
     let Value::Object(mut root) = v else {
@@ -19,6 +26,28 @@ fn migrate_v0_to_v1(v: Value) -> Result<Value, SettingsError> {
     }
     root.insert("version".to_owned(), Value::from(1));
     Ok(Value::Object(root))
+}
+
+fn migrate_v1_to_v2(v: Value) -> Result<Value, SettingsError> {
+    let Value::Object(mut root) = v else {
+        return Err(SettingsError::Migration { from: 1 });
+    };
+    if let Some(Value::Object(shortcuts)) = root.get_mut("shortcuts") {
+        shortcuts.remove("captureWindow");
+        for (id, old_default) in CLEARED_V1_DEFAULTS {
+            if let Some(mac) = shortcuts.get_mut(id).and_then(|pair| pair.get_mut("mac"))
+                && mac.as_str().is_some_and(|raw| same_keys(raw, old_default))
+            {
+                *mac = Value::Null;
+            }
+        }
+    }
+    root.insert("version".to_owned(), Value::from(2));
+    Ok(Value::Object(root))
+}
+
+fn same_keys(a: &str, b: &str) -> bool {
+    matches!((shortcut::parse(a), shortcut::parse(b)), (Ok(a), Ok(b)) if a == b)
 }
 
 pub fn migrate(v: Value) -> Result<(Value, Option<u32>), SettingsError> {
@@ -48,4 +77,20 @@ pub(crate) fn migrate_with(
     }
     let migrated = steps.iter().try_fold(v, |value, step| step(value))?;
     Ok((migrated, Some(from)))
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn an_older_app_leaves_a_newer_file_as_it_is() {
+        let file = json!({"version": 2, "shortcuts": {"recaptureLast": {"mac": null}}});
+        assert_eq!(
+            migrate_with(file.clone(), &[migrate_v0_to_v1]),
+            Ok((file, None))
+        );
+    }
 }

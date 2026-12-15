@@ -238,6 +238,7 @@ fn general(r: &mut Reader, root: &mut Obj, d: General, platform: Platform) -> Ge
         copy_to_clipboard: r.field(&mut after, "copyToClipboard", da.copy_to_clipboard, boolean),
         show_quick_card: r.field(&mut after, "showQuickCard", da.show_quick_card, boolean),
         play_sound: r.field(&mut after, "playSound", da.play_sound, boolean),
+        shutter_effect: r.field(&mut after, "shutterEffect", da.shutter_effect, boolean),
     };
     r.finish(after);
 
@@ -275,12 +276,6 @@ fn shortcuts(r: &mut Reader, root: &mut Obj, d: Shortcuts) -> Shortcuts {
         "captureArea",
         "shortcuts.captureArea",
         d.capture_area,
-    );
-    let capture_window = r.pair(
-        &mut obj,
-        "captureWindow",
-        "shortcuts.captureWindow",
-        d.capture_window,
     );
     let capture_full = r.pair(
         &mut obj,
@@ -340,7 +335,6 @@ fn shortcuts(r: &mut Reader, root: &mut Obj, d: Shortcuts) -> Shortcuts {
 
     Shortcuts {
         capture_area,
-        capture_window,
         capture_full,
         recapture_last,
         capture_text,
@@ -432,6 +426,7 @@ fn clipboard(r: &mut Reader, root: &mut Obj, d: ClipboardSettings) -> ClipboardS
     r.finish(t);
 
     let ocr_images = r.field(&mut obj, "ocrImages", d.ocr_images, boolean);
+    let copy_sound = r.field(&mut obj, "copySound", d.copy_sound, boolean);
     let mask_sensitive = r.field(&mut obj, "maskSensitive", d.mask_sensitive, boolean);
     let skip_password_managers = r.field(
         &mut obj,
@@ -450,6 +445,7 @@ fn clipboard(r: &mut Reader, root: &mut Obj, d: ClipboardSettings) -> ClipboardS
         vertical_width,
         types,
         ocr_images,
+        copy_sound,
         mask_sensitive,
         skip_password_managers,
         excluded_apps,

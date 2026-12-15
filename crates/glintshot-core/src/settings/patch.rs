@@ -26,6 +26,7 @@ pub enum SettingsPatch {
     SetCopyToClipboard(bool),
     SetShowQuickCard(bool),
     SetPlaySound(bool),
+    SetShutterEffect(bool),
     SetFormat(ImageFormat),
     SetFilenamePattern(String),
     SetLanguage(LanguagePref),
@@ -61,6 +62,8 @@ pub enum SettingsPatch {
         kind: ClipboardTypeKey,
         on: bool,
     },
+    SetOcrImages(bool),
+    SetCopySound(bool),
     SetMaskSensitive(bool),
     SetSkipPasswordManagers(bool),
     AddExcludedApp {
@@ -150,6 +153,7 @@ impl SettingsPatch {
             Self::SetCopyToClipboard(on) => general.after_capture.copy_to_clipboard = on,
             Self::SetShowQuickCard(on) => general.after_capture.show_quick_card = on,
             Self::SetPlaySound(on) => general.after_capture.play_sound = on,
+            Self::SetShutterEffect(on) => general.after_capture.shutter_effect = on,
             Self::SetFormat(format) => general.save.format = format,
             Self::SetFilenamePattern(pattern) => {
                 validate_pattern(&pattern)
@@ -226,6 +230,8 @@ impl SettingsPatch {
                 clipboard.retention_days = days;
             }
             Self::SetClipboardType { kind, on } => clipboard.types.set(kind, on),
+            Self::SetOcrImages(on) => clipboard.ocr_images = on,
+            Self::SetCopySound(on) => clipboard.copy_sound = on,
             Self::SetMaskSensitive(on) => clipboard.mask_sensitive = on,
             Self::SetSkipPasswordManagers(on) => clipboard.skip_password_managers = on,
             Self::AddExcludedApp { id, name } => {
@@ -323,12 +329,6 @@ mod tests {
                 MacOs,
                 "/shortcuts/captureArea/mac",
                 json!("Cmd+Shift+X"),
-            ),
-            (
-                shortcut(ShortcutId::CaptureWindow, Some("Ctrl+Alt+W"), false),
-                Windows,
-                "/shortcuts/captureWindow/win",
-                json!("Ctrl+Alt+W"),
             ),
             (
                 shortcut(ShortcutId::CaptureFull, None, false),
@@ -501,6 +501,24 @@ mod tests {
                 json!(false),
             ),
             (
+                SetShutterEffect(true),
+                MacOs,
+                "/general/afterCapture/shutterEffect",
+                json!(true),
+            ),
+            (
+                SetOcrImages(false),
+                MacOs,
+                "/clipboard/ocrImages",
+                json!(false),
+            ),
+            (
+                SetCopySound(false),
+                MacOs,
+                "/clipboard/copySound",
+                json!(false),
+            ),
+            (
                 SetMaskSensitive(false),
                 MacOs,
                 "/clipboard/maskSensitive",
@@ -548,8 +566,8 @@ mod tests {
                 ShortcutNeedsModifier,
             ),
             (
-                shortcut(ShortcutId::CaptureArea, Some("Alt+Shift+2"), true),
-                ShortcutDuplicate(ShortcutId::CaptureWindow),
+                shortcut(ShortcutId::CaptureArea, Some("Alt+Shift+3"), true),
+                ShortcutDuplicate(ShortcutId::CaptureFull),
             ),
             (
                 shortcut(ShortcutId::CaptureArea, Some("Cmd+Shift+4"), false),
@@ -693,13 +711,13 @@ mod tests {
     fn the_same_combination_is_free_on_the_other_platform() {
         let mut settings = stored(UNKNOWN);
         assert_eq!(
-            shortcut(ShortcutId::OpenRecent, Some("Alt+Shift+2"), false)
+            shortcut(ShortcutId::OpenRecent, Some("Alt+Shift+3"), false)
                 .apply_to(&mut settings, Platform::Windows),
             Ok(())
         );
         assert_eq!(
             settings.shortcuts.open_recent.win.as_deref(),
-            Some("Alt+Shift+2")
+            Some("Alt+Shift+3")
         );
         assert_eq!(settings.shortcuts.open_recent.mac, None);
     }

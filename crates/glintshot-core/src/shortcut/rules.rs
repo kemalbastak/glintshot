@@ -142,12 +142,12 @@ mod tests {
             ("Cmd+E", Accepted),
             ("Ctrl+Shift+D", Accepted),
             ("Cmd+Shift+D", Accepted),
-            ("Alt+Shift+2", Duplicate(ShortcutId::CaptureWindow)),
+            ("Alt+Shift+2", Accepted),
             ("Alt+Shift+3", Duplicate(ShortcutId::CaptureFull)),
-            ("Alt+Shift+4", Duplicate(ShortcutId::RecaptureLast)),
-            ("Alt+Shift+5", Duplicate(ShortcutId::CaptureText)),
+            ("Alt+Shift+4", Accepted),
+            ("Alt+Shift+5", Accepted),
             ("Cmd+Shift+V", Duplicate(ShortcutId::ClipboardHistory)),
-            ("Cmd+Alt+V", Duplicate(ShortcutId::PasteNextQueued)),
+            ("Cmd+Alt+V", Accepted),
             ("Shift+D", NeedsModifier),
             ("Shift+F5", NeedsModifier),
             ("Shift+Tab", NeedsModifier),
@@ -216,8 +216,8 @@ mod tests {
             key,
         };
         let mut all = Shortcuts::defaults();
-        all.capture_window.mac = Some("Cmd+Shift+4".to_owned());
-        all.capture_window.win = Some("Win+E".to_owned());
+        all.recapture_last.mac = Some("Cmd+Shift+4".to_owned());
+        all.recapture_last.win = Some("Win+E".to_owned());
         for (key, platform) in [
             (KeyCode::PrintScreen, Platform::Windows),
             (KeyCode::Letter('D'), Platform::MacOs),
@@ -234,10 +234,10 @@ mod tests {
             let accel = parse(combo).unwrap();
             assert_eq!(
                 check_shortcut(ShortcutId::CaptureArea, &accel, &all, platform),
-                Duplicate(ShortcutId::CaptureWindow)
+                Duplicate(ShortcutId::RecaptureLast)
             );
             assert_eq!(
-                check_shortcut(ShortcutId::CaptureWindow, &accel, &all, platform),
+                check_shortcut(ShortcutId::RecaptureLast, &accel, &all, platform),
                 Reserved
             );
         }

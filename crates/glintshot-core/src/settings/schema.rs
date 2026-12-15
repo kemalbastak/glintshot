@@ -37,6 +37,7 @@ pub struct AfterCapture {
     pub copy_to_clipboard: bool,
     pub show_quick_card: bool,
     pub play_sound: bool,
+    pub shutter_effect: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -108,7 +109,6 @@ pub struct ToolKeys {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Shortcuts {
     pub capture_area: ShortcutPair,
-    pub capture_window: ShortcutPair,
     pub capture_full: ShortcutPair,
     pub recapture_last: ShortcutPair,
     pub capture_text: ShortcutPair,
@@ -159,13 +159,12 @@ impl Shortcuts {
     pub fn defaults() -> Self {
         Self {
             capture_area: ShortcutPair::new(Some("Cmd+Shift+D"), Some("Ctrl+Shift+D")),
-            capture_window: ShortcutPair::new(Some("Alt+Shift+2"), None),
             capture_full: ShortcutPair::new(Some("Alt+Shift+3"), None),
-            recapture_last: ShortcutPair::new(Some("Alt+Shift+4"), None),
-            capture_text: ShortcutPair::new(Some("Alt+Shift+5"), None),
+            recapture_last: ShortcutPair::new(None, None),
+            capture_text: ShortcutPair::new(None, None),
             clipboard_history: ShortcutPair::new(Some("Cmd+Shift+V"), Some("Ctrl+Shift+V")),
             open_recent: ShortcutPair::new(None, None),
-            paste_next_queued: ShortcutPair::new(Some("Alt+Cmd+V"), None),
+            paste_next_queued: ShortcutPair::new(None, None),
             tools: ToolKeys {
                 arrow: 'A',
                 rect: 'R',
@@ -186,7 +185,6 @@ impl Shortcuts {
     pub fn pair(&self, id: ShortcutId) -> &ShortcutPair {
         match id {
             ShortcutId::CaptureArea => &self.capture_area,
-            ShortcutId::CaptureWindow => &self.capture_window,
             ShortcutId::CaptureFull => &self.capture_full,
             ShortcutId::RecaptureLast => &self.recapture_last,
             ShortcutId::CaptureText => &self.capture_text,
@@ -199,7 +197,6 @@ impl Shortcuts {
     pub fn pair_mut(&mut self, id: ShortcutId) -> &mut ShortcutPair {
         match id {
             ShortcutId::CaptureArea => &mut self.capture_area,
-            ShortcutId::CaptureWindow => &mut self.capture_window,
             ShortcutId::CaptureFull => &mut self.capture_full,
             ShortcutId::RecaptureLast => &mut self.recapture_last,
             ShortcutId::CaptureText => &mut self.capture_text,
@@ -334,6 +331,7 @@ pub struct ClipboardSettings {
     pub vertical_width: u32,
     pub types: ClipboardTypes,
     pub ocr_images: bool,
+    pub copy_sound: bool,
     pub mask_sensitive: bool,
     pub skip_password_managers: bool,
     pub excluded_apps: Vec<ExcludedApp>,
@@ -367,6 +365,7 @@ impl Settings {
                     copy_to_clipboard: true,
                     show_quick_card: true,
                     play_sound: false,
+                    shutter_effect: true,
                 },
                 save: SaveSettings {
                     folder: pictures_dir.join(DEFAULT_FOLDER_NAME),
@@ -400,6 +399,7 @@ impl Settings {
                     color: true,
                 },
                 ocr_images: true,
+                copy_sound: false,
                 mask_sensitive: true,
                 skip_password_managers: true,
                 excluded_apps: Vec::new(),

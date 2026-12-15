@@ -426,6 +426,7 @@ export const isSettingsJsonV1 = open<Settings>({
       copyToClipboard: isBool,
       showQuickCard: isBool,
       playSound: isBool,
+      shutterEffect: isBool,
     }),
     save: open<Settings['general']['save']>({
       folder: isString,
@@ -435,7 +436,6 @@ export const isSettingsJsonV1 = open<Settings>({
   }),
   shortcuts: open<Settings['shortcuts']>({
     captureArea: isShortcutPair,
-    captureWindow: isShortcutPair,
     captureFull: isShortcutPair,
     recaptureLast: isShortcutPair,
     captureText: isShortcutPair,
@@ -486,6 +486,7 @@ export const isSettingsJsonV1 = open<Settings>({
       color: isBool,
     }),
     ocrImages: isBool,
+    copySound: isBool,
     maskSensitive: isBool,
     skipPasswordManagers: isBool,
     excludedApps: arrayOf(open<AppRefView>(appRefShape), MAX_EXCLUDED_APPS),
@@ -508,7 +509,6 @@ export const isSettingsShowTabEvent = exact<SettingsShowTabEvent>({
 export const isShortcutPressedEvent = exact<ShortcutPressedEvent>({
   id: literal(
     'captureArea',
-    'captureWindow',
     'captureFull',
     'recaptureLast',
     'captureText',

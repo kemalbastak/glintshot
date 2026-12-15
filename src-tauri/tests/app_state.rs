@@ -297,10 +297,6 @@ fn each_tray_capture_row_starts_its_mode() {
             Outcome::Overlay(OverlayMode::Area, CaptureIntent::Capture),
         ),
         (
-            "capture-window",
-            Outcome::Overlay(OverlayMode::Window, CaptureIntent::Capture),
-        ),
-        (
             "capture-text",
             Outcome::Overlay(OverlayMode::Area, CaptureIntent::Text),
         ),
@@ -322,10 +318,6 @@ fn each_capture_shortcut_starts_its_mode() {
         (
             ShortcutId::CaptureText,
             Outcome::Overlay(OverlayMode::Area, CaptureIntent::Text),
-        ),
-        (
-            ShortcutId::CaptureWindow,
-            Outcome::Overlay(OverlayMode::Window, CaptureIntent::Capture),
         ),
         (ShortcutId::CaptureFull, Outcome::Direct(ShotSource::Full)),
         (

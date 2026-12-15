@@ -17,7 +17,7 @@ const rustDefaults = (
 )[0] as SettingsView;
 
 const AREA = 'Change shortcut for Capture area';
-const WINDOW = 'Change shortcut for Capture window';
+const TEXT = 'Change shortcut for Capture text (OCR)';
 const RECT = 'Change shortcut for Rectangle';
 
 let page: ReturnType<typeof settingsWindow>;
@@ -66,17 +66,16 @@ const rows = (section: number) =>
     .map((row) => [row.get('.row__label').text(), row.get('kbd').text()]) ?? [];
 
 describe('shortcut list', () => {
-  it('shows the eight global shortcuts in order with macOS symbols', async () => {
+  it('shows the seven global shortcuts in order with macOS symbols', async () => {
     await open(rustDefaults);
     expect(rows(0)).toEqual([
       ['Capture area', '⌘⇧D'],
-      ['Capture window', '⌥⇧2'],
       ['Capture full screen', '⌥⇧3'],
-      ['Recapture last area', '⌥⇧4'],
-      ['Capture text (OCR)', '⌥⇧5'],
+      ['Recapture last area', 'Assign shortcut'],
+      ['Capture text (OCR)', 'Assign shortcut'],
       ['Clipboard history', '⌘⇧V'],
       ['Open recent captures', 'Assign shortcut'],
-      ['Paste next from queue', '⌥⌘V'],
+      ['Paste next from queue', 'Assign shortcut'],
     ]);
   });
 
@@ -84,7 +83,6 @@ describe('shortcut list', () => {
     await open(rustDefaults, { platform: 'windows', locale: 'tr' });
     expect(rows(0)).toEqual([
       ['Alan yakala', 'Ctrl+Shift+D'],
-      ['Pencere yakala', 'Kısayol ata'],
       ['Tam ekran yakala', 'Kısayol ata'],
       ['Son alanı tekrar yakala', 'Kısayol ata'],
       ['Metni yakala (OCR)', 'Kısayol ata'],
@@ -101,7 +99,6 @@ describe('shortcut list', () => {
       ?.findAll('[data-test="row"]')
       .map((row) => (row.find('.row__help').exists() ? row.get('.row__help').text() : null));
     expect(notes).toEqual([
-      null,
       null,
       null,
       null,
@@ -135,8 +132,8 @@ describe('shortcut list', () => {
     const names = wrapper
       .findAll('[data-test="row"] button')
       .map((button) => button.attributes('aria-label'));
-    expect(names).toHaveLength(20);
-    expect(new Set(names).size).toBe(20);
+    expect(names).toHaveLength(19);
+    expect(new Set(names).size).toBe(19);
     expect(names.every((name) => name?.startsWith('Change shortcut for '))).toBe(true);
     const described = page.button(AREA).attributes('aria-describedby') ?? '';
     expect(document.getElementById(described)?.textContent?.trim()).toBe('⌘⇧D');
@@ -187,17 +184,17 @@ describe('recording a shortcut', () => {
     await record(AREA);
     await press('KeyX', { metaKey: true });
     expect(cap(AREA)).toBe('⌘X');
-    await record(WINDOW);
+    await record(TEXT);
     await press('KeyY', { metaKey: true });
-    expect(cap(WINDOW)).toBe('Assign shortcut');
+    expect(cap(TEXT)).toBe('Assign shortcut');
     expect(page.patches()).toHaveLength(1);
     expect(page.recordingCalls()).toEqual([true, false]);
 
     finish(settingsView({ shortcuts: { captureArea: { mac: 'Cmd+X', win: null } } }));
     await flushPromises();
     expect(cap(AREA)).toBe('⌘X');
-    await record(WINDOW);
-    expect(cap(WINDOW)).toBe('Press the keys…');
+    await record(TEXT);
+    expect(cap(TEXT)).toBe('Press the keys…');
   });
 
   it('Backspace takes the shortcut away', async () => {
@@ -267,13 +264,13 @@ describe('recording a shortcut', () => {
   it('starting on another row leaves the first one as it was', async () => {
     await open();
     await record(AREA);
-    await record(WINDOW);
+    await record(TEXT);
     expect(cap(AREA)).toBe('⌘⇧D');
-    expect(cap(WINDOW)).toBe('Press the keys…');
+    expect(cap(TEXT)).toBe('Press the keys…');
     expect(page.recordingCalls().at(-1)).toBe(true);
     await press('KeyX', { metaKey: true });
     expect(page.patches().map((patch) => 'value' in patch && patch.value)).toEqual([
-      { id: 'captureWindow', accelerator: 'Cmd+X', acceptReserved: false },
+      { id: 'captureText', accelerator: 'Cmd+X', acceptReserved: false },
     ]);
   });
 
@@ -576,7 +573,7 @@ describe('reset to defaults', () => {
   it('the offer ends when a new shortcut is recorded', async () => {
     await openChanged();
     await reset();
-    await page.button(WINDOW).trigger('click');
+    await page.button(TEXT).trigger('click');
     await vi.advanceTimersByTimeAsync(0);
     expect(page.has('Undo')).toBe(false);
   });

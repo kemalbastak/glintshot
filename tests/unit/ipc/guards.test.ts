@@ -66,11 +66,16 @@ const captureBegin = {
 };
 const pair = (mac: string | null, win: string | null = null) => ({ mac, win });
 const settingsJson = {
-  version: 1,
+  version: 2,
   general: {
     language: 'system',
     launchAtLogin: true,
-    afterCapture: { copyToClipboard: true, showQuickCard: true, playSound: false },
+    afterCapture: {
+      copyToClipboard: true,
+      showQuickCard: true,
+      playSound: false,
+      shutterEffect: true,
+    },
     save: {
       folder: '/Users/test/Pictures/Glintshot',
       format: 'png',
@@ -79,13 +84,12 @@ const settingsJson = {
   },
   shortcuts: {
     captureArea: pair('Cmd+Shift+D', 'Ctrl+Shift+D'),
-    captureWindow: pair('Alt+Shift+2'),
     captureFull: pair('Alt+Shift+3'),
-    recaptureLast: pair('Alt+Shift+4'),
-    captureText: pair('Alt+Shift+5'),
+    recaptureLast: pair(null),
+    captureText: pair(null),
     clipboardHistory: pair('Cmd+Shift+V', 'Ctrl+Shift+V'),
     openRecent: pair(null),
-    pasteNextQueued: pair('Alt+Cmd+V'),
+    pasteNextQueued: pair(null),
     tools: {
       arrow: 'A',
       rect: 'R',
@@ -117,6 +121,7 @@ const settingsJson = {
     shelf: { position: 'bottom', horizontalHeight: 300, verticalWidth: 380 },
     types: { text: true, image: true, link: true, file: true, color: true },
     ocrImages: true,
+    copySound: false,
     maskSensitive: true,
     skipPasswordManagers: true,
     excludedApps: [{ id: 'com.example', name: 'Example' }],

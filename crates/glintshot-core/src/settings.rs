@@ -24,7 +24,7 @@ pub use schema::{
 pub use store::SettingsStore;
 pub(crate) use store::{DefaultsCause, RawFile, read_raw, write_defaults};
 
-pub const SETTINGS_VERSION: u32 = 1;
+pub const SETTINGS_VERSION: u32 = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Platform {

@@ -149,6 +149,8 @@ describe('changing settings', () => {
       { op: 'setClipboardType', value: { kind: 'link', on: false } },
       { types: { ...types, link: false } },
     ],
+    [{ op: 'setOcrImages', value: false }, { ocrImages: false }],
+    [{ op: 'setCopySound', value: true }, { copySound: true }],
     [{ op: 'setMaskSensitive', value: false }, { maskSensitive: false }],
     [{ op: 'setSkipPasswordManagers', value: false }, { skipPasswordManagers: false }],
     [{ op: 'addExcludedApp', value: notes }, { excludedApps: [vault, notes] }],
@@ -164,6 +166,20 @@ describe('changing settings', () => {
     expect(store.view).toEqual(settingsView({ clipboard: { excludedApps: [vault], ...shown } }));
     waiting[0]?.refuse('internal');
     expect(await outcome).toMatchObject({ code: 'internal' });
+    expect(store.view).toEqual(before);
+  });
+
+  it('the shutter effect changes its key only and goes back', async () => {
+    const before = settingsView();
+    const { afterCapture } = before.settings.general;
+    store.view = before;
+    const outcome = store.apply({ op: 'setShutterEffect', value: false });
+    await flush();
+    expect(store.view).toEqual(
+      settingsView({ general: { afterCapture: { ...afterCapture, shutterEffect: false } } }),
+    );
+    waiting[0]?.refuse('internal');
+    await outcome;
     expect(store.view).toEqual(before);
   });
 

@@ -221,7 +221,14 @@ describe('settings general tab', () => {
     let failFirst: (error: unknown) => void = () => undefined;
     const first = new Promise((_resolve, fail) => (failFirst = fail));
     const second = settingsView({
-      general: { afterCapture: { copyToClipboard: true, showQuickCard: false, playSound: false } },
+      general: {
+        afterCapture: {
+          copyToClipboard: true,
+          showQuickCard: false,
+          playSound: false,
+          shutterEffect: true,
+        },
+      },
     });
     const answers = [first, second];
     responses.settings_update = () => answers.shift();

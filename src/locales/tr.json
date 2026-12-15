@@ -2,7 +2,6 @@
   "tray.header": "Glintshot {version}",
   "tray.updateReady": "Güncelleme hazır",
   "tray.captureArea": "Alan yakala",
-  "tray.captureWindow": "Pencere yakala",
   "tray.captureFull": "Tam ekran yakala",
   "tray.recaptureLast": "Son alanı tekrar yakala",
   "tray.captureText": "Metni yakala",

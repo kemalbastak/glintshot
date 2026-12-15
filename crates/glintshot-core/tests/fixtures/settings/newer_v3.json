@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "general": {
     "language": "tr",
     "launchAtLogin": true,
@@ -7,5 +7,5 @@
     "save": { "folder": "/Users/test/Pictures/Glintshot", "format": "jpg" }
   },
   "editor": { "fontSizePt": 20, "snapToGrid": true },
-  "x_v2": { "added": "in v2" }
+  "x_v3": { "added": "in v3" }
 }

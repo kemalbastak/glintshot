@@ -1332,6 +1332,12 @@ fn invalid_inputs_table_per_command() {
         (
             "settings",
             "settings_update",
+            json!({"patch": {"op": "setShutterEffect", "value": true, "x": 1}}),
+            "invalid-input",
+        ),
+        (
+            "settings",
+            "settings_update",
             json!({"patch": {"op": "setFilenamePattern", "value": ""}}),
             "settings-invalid",
         ),
@@ -3211,8 +3217,8 @@ fn a_refused_shortcut_or_tool_key_names_its_reason_and_keeps_the_old_one() {
             json!({"code": "shortcut-needs-modifier", "messageKey": "shortcuts.error.needsModifier", "params": {}}),
         ),
         (
-            shortcut("Alt+Shift+2"),
-            json!({"code": "shortcut-duplicate", "messageKey": "shortcuts.error.duplicate", "params": {"id": "captureWindow"}}),
+            shortcut("Alt+Shift+3"),
+            json!({"code": "shortcut-duplicate", "messageKey": "shortcuts.error.duplicate", "params": {"id": "captureFull"}}),
         ),
         (
             shortcut("Cmd+Shift+4"),
@@ -3286,14 +3292,14 @@ fn reset_and_undo_register_the_shortcuts_again() {
         glintshot_core::settings::Shortcuts::defaults()
     );
     assert_eq!(view["settings"]["shortcuts"]["tools"]["rect"], json!("R"));
-    assert_eq!(h.registrar.calls().len(), 7);
-    assert_eq!(h.registrar.registered().len(), 6);
+    assert_eq!(h.registrar.calls().len(), 4);
+    assert_eq!(h.registrar.registered().len(), 3);
 
     let view = h
         .patch(json!({"op": "restoreShortcuts", "value": previous}))
         .unwrap();
     assert_eq!(view["settings"]["shortcuts"], previous);
-    assert_eq!(h.registrar.registered().len(), 6);
+    assert_eq!(h.registrar.registered().len(), 3);
     assert_eq!(h.ui.count(UiMethod::RefreshTray), 3);
 }
 
@@ -3307,25 +3313,25 @@ fn undo_after_a_reset_brings_back_duplicates_of_an_edited_file() {
             let same = json!({"mac": "Cmd+Shift+D", "win": null});
             let shortcuts = json!({
                 "captureArea": same,
-                "captureWindow": same,
+                "captureFull": same,
                 "tools": {"rect": "A"},
             });
-            let settings = json!({"version": 1, "shortcuts": shortcuts});
+            let settings = json!({"version": 2, "shortcuts": shortcuts});
             std::fs::write(&paths.settings, settings.to_string()).unwrap();
         },
     );
     let failed = || {
         let flags = &h.state().flags.hotkey_failed;
-        [ShortcutId::CaptureArea, ShortcutId::CaptureWindow].map(|id| flags.contains(id))
+        [ShortcutId::CaptureArea, ShortcutId::CaptureFull].map(|id| flags.contains(id))
     };
     let view = h.invoke("settings", "settings_get", json!({})).unwrap();
     let previous = view["settings"]["shortcuts"].clone();
     let registered = h.registrar.registered();
     assert_eq!(previous["tools"]["rect"], previous["tools"]["arrow"]);
-    assert_eq!((registered.len(), failed()), (5, [false, true]));
+    assert_eq!((registered.len(), failed()), (2, [false, true]));
 
     h.patch(json!({"op": "resetShortcuts"})).unwrap();
-    assert_eq!(h.registrar.registered().len(), 6);
+    assert_eq!(h.registrar.registered().len(), 3);
     assert_eq!(failed(), [false, false]);
 
     let view = h

@@ -161,6 +161,7 @@ impl PostCaptureMocks {
             SettingsPatch::SetCopyToClipboard(after.copy_to_clipboard),
             SettingsPatch::SetShowQuickCard(after.show_quick_card),
             SettingsPatch::SetPlaySound(after.play_sound),
+            SettingsPatch::SetShutterEffect(after.shutter_effect),
         ] {
             if let Err(error) = self.settings.apply(patch) {
                 panic!("mock settings patch failed: {error}");

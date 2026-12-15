@@ -267,7 +267,7 @@ mod tests {
         fs.add_dir(Path::new("/data"));
         fs.add_file(
             &path(),
-            br#"{"version":1,"general":{"save":{"format":"webp"}}}"#,
+            br#"{"version":2,"general":{"save":{"format":"webp"}}}"#,
         );
         let (store, report) = open(&fs).unwrap();
         assert_eq!(report, LoadReport::default());
@@ -276,15 +276,21 @@ mod tests {
     }
 
     #[test]
-    fn migrated_file_is_written_back() {
-        let fs = Arc::new(MockFs::new());
-        fs.add_dir(Path::new("/data"));
-        fs.add_file(&path(), br#"{"general":{"save":{"format":"JPG"}}}"#);
-        let (store, report) = open(&fs).unwrap();
-        assert_eq!(report.migrated_from, Some(0));
-        assert_eq!(store.get().general.save.format, ImageFormat::Jpg);
-        assert_eq!(on_disk(&fs).version, 1);
-        assert_eq!(fs.count(FsOp::WriteAtomic), 1);
+    fn migrated_file_is_written_back_once() {
+        for (from, raw) in [
+            (0, r#"{"general":{"save":{"format":"JPG"}}}"#),
+            (1, r#"{"version":1,"general":{"save":{"format":"jpg"}}}"#),
+        ] {
+            let fs = Arc::new(MockFs::new());
+            fs.add_dir(Path::new("/data"));
+            fs.add_file(&path(), raw.as_bytes());
+            let (store, report) = open(&fs).unwrap();
+            assert_eq!(report.migrated_from, Some(from));
+            assert_eq!(store.get().general.save.format, ImageFormat::Jpg);
+            assert_eq!(on_disk(&fs).version, 2);
+            assert_eq!(open(&fs).unwrap().1, LoadReport::default());
+            assert_eq!(fs.count(FsOp::WriteAtomic), 1);
+        }
     }
 
     #[test]
@@ -475,7 +481,7 @@ mod tests {
 
     fn with_duplicates() -> Shortcuts {
         let mut shortcuts = Shortcuts::defaults();
-        shortcuts.capture_window.mac = shortcuts.capture_area.mac.clone();
+        shortcuts.recapture_last.mac = shortcuts.capture_area.mac.clone();
         shortcuts.open_recent.win = Some("Shift+D".to_owned());
         shortcuts.tools.rect = shortcuts.tools.arrow;
         shortcuts

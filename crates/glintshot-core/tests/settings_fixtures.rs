@@ -9,12 +9,13 @@ use proptest::prelude::*;
 use serde_json::{Value, json};
 
 const PICTURES: &str = "/Users/test/Pictures";
-const DEFAULTS: &str = include_str!("fixtures/settings/defaults_v1.json");
+const DEFAULTS: &str = include_str!("fixtures/settings/defaults_v2.json");
+const V1: &str = include_str!("fixtures/settings/defaults_v1.json");
 const V0: &str = include_str!("fixtures/settings/v0.json");
 const UNKNOWN: &str = include_str!("fixtures/settings/unknown_keys.json");
 const INVALID: &str = include_str!("fixtures/settings/invalid_values.json");
 const TRUNCATED: &str = include_str!("fixtures/settings/truncated.json");
-const NEWER: &str = include_str!("fixtures/settings/newer_v2.json");
+const NEWER: &str = include_str!("fixtures/settings/newer_v3.json");
 
 fn pictures() -> &'static Path {
     Path::new(PICTURES)
@@ -47,7 +48,7 @@ fn warning(path: &str, reason: WarningReason) -> SettingsWarning {
 }
 
 #[test]
-fn defaults_equal_prd_9_2_fixture() {
+fn defaults_equal_the_fixture_of_the_current_version() {
     let (settings, report) = load(DEFAULTS);
     assert_eq!(settings, defaults());
     assert_eq!(report, LoadReport::default());
@@ -103,11 +104,12 @@ fn invalid_values_fall_back_per_field() {
     let mut want = vec![
         warning("general.language", OutOfRange),
         warning("general.launchAtLogin", WrongType),
+        warning("general.afterCapture.shutterEffect", WrongType),
         warning("general.save.folder", OutOfRange),
         warning("general.save.format", UnknownVariant),
         warning("general.save.filenamePattern", OutOfRange),
-        warning("shortcuts.captureWindow.mac", UnknownVariant),
-        warning("shortcuts.captureWindow.win", WrongType),
+        warning("shortcuts.captureFull.mac", UnknownVariant),
+        warning("shortcuts.captureFull.win", WrongType),
         warning("shortcuts.tools.arrow", OutOfRange),
         warning("shortcuts.tools.rect", OutOfRange),
         warning("editor.defaultColor", OutOfRange),
@@ -115,6 +117,8 @@ fn invalid_values_fall_back_per_field() {
         warning("editor.fontSizePt", OutOfRange),
         warning("editor.mosaic.intensity", OutOfRange),
         warning("clipboard.retentionDays", OutOfRange),
+        warning("clipboard.copySound", WrongType),
+        warning("clipboard.ocrImages", WrongType),
         warning("clipboard.shelf", WrongType),
         warning("clipboard.types.image", WrongType),
         warning("clipboard.excludedApps[1]", DroppedEntry),
@@ -150,16 +154,21 @@ fn auto_check_is_on_unless_the_file_turns_it_off() {
 }
 
 #[test]
-fn migrate_v0_to_v1() {
+fn a_file_without_a_version_runs_every_step() {
     let (migrated, from) = migrate(value(V0)).unwrap();
     assert_eq!(from, Some(0));
-    assert_eq!(migrated["version"], json!(1));
+    assert_eq!(migrated["version"], json!(2));
     assert_eq!(migrated["general"]["save"]["format"], json!("png"));
+    let old = json!({"shortcuts": {"recaptureLast": {"mac": "Alt+Shift+4"}}});
+    assert_eq!(
+        migrate(old).unwrap().0["shortcuts"],
+        json!({"recaptureLast": {"mac": null}})
+    );
 
     let (settings, report) = load(V0);
     assert_eq!(report.migrated_from, Some(0));
     assert!(report.warnings.is_empty(), "{:?}", report.warnings);
-    assert_eq!(settings.version, 1);
+    assert_eq!(settings.version, 2);
     assert_eq!(settings.general.save.format, ImageFormat::Png);
     assert_eq!(
         settings.general.language,
@@ -171,14 +180,102 @@ fn migrate_v0_to_v1() {
         PathBuf::from("/Users/test/Shots")
     );
     assert_eq!(settings.editor.font_size_pt, 24);
-    assert_eq!(encoded(&settings)["version"], json!(1));
+    assert_eq!(encoded(&settings)["version"], json!(2));
+}
+
+#[test]
+fn the_old_defaults_become_the_new_ones() {
+    let (settings, report) = load(V1);
+    assert_eq!(report.migrated_from, Some(1));
+    assert_eq!(report.warnings, []);
+    assert_eq!(settings, defaults());
+    assert_eq!(encoded(&settings), value(DEFAULTS));
+}
+
+#[cfg(test)]
+fn migrated_shortcuts(shortcuts: &Value) -> Value {
+    let file = json!({"version": 1, "shortcuts": shortcuts});
+    let (migrated, from) = migrate(file).unwrap();
+    assert_eq!(from, Some(1));
+    assert_eq!(migrated["version"], json!(2));
+    migrated["shortcuts"].clone()
+}
+
+#[test]
+fn only_old_default_shortcuts_are_cleared() {
+    let table = [
+        (
+            json!({
+                "recaptureLast": {"mac": "shift+option+4", "win": null},
+                "captureText": {"mac": "Option+Shift+5"},
+                "pasteNextQueued": {"mac": "command+alt+v", "win": "Ctrl+Alt+V"},
+            }),
+            json!({
+                "recaptureLast": {"mac": null, "win": null},
+                "captureText": {"mac": null},
+                "pasteNextQueued": {"mac": null, "win": "Ctrl+Alt+V"},
+            }),
+        ),
+        (
+            json!({
+                "captureFull": {"mac": "Alt+Shift+3", "win": null},
+                "recaptureLast": {"mac": "Alt+Shift+5", "win": "Alt+Shift+4"},
+                "captureText": {"mac": "Alt+Shift+5", "win": null, "linux": "Super+T"},
+                "openRecent": {"mac": "Alt+Cmd+V", "win": null},
+                "captureWindow": {"mac": "Ctrl+Alt+W", "win": "Ctrl+Alt+W"},
+                "x_shortcut": {"mac": "Alt+Shift+4"},
+            }),
+            json!({
+                "captureFull": {"mac": "Alt+Shift+3", "win": null},
+                "recaptureLast": {"mac": "Alt+Shift+5", "win": "Alt+Shift+4"},
+                "captureText": {"mac": null, "win": null, "linux": "Super+T"},
+                "openRecent": {"mac": "Alt+Cmd+V", "win": null},
+                "x_shortcut": {"mac": "Alt+Shift+4"},
+            }),
+        ),
+    ];
+    for (old, new) in table {
+        assert_eq!(migrated_shortcuts(&old), new);
+    }
+}
+
+#[test]
+fn shortcuts_of_a_wrong_type_pass_the_migration_and_fall_back() {
+    use WarningReason::{UnknownVariant, WrongType};
+    for odd in [json!([1, "two"]), json!(7), json!("text")] {
+        assert_eq!(migrated_shortcuts(&odd), odd);
+        let (settings, report) = load(&json!({"version": 1, "shortcuts": odd}).to_string());
+        assert_eq!(settings, defaults());
+        assert_eq!(report.warnings, [warning("shortcuts", WrongType)]);
+    }
+    assert_eq!(
+        migrate(json!({"version": 1})).unwrap(),
+        (json!({"version": 2}), Some(1))
+    );
+
+    let odd = json!({
+        "recaptureLast": "Alt+Shift+4",
+        "captureText": {"mac": 5},
+        "pasteNextQueued": {"mac": "Hyper+V"},
+    });
+    assert_eq!(migrated_shortcuts(&odd), odd);
+    let (settings, report) = load(&json!({"version": 1, "shortcuts": odd}).to_string());
+    assert_eq!(settings, defaults());
+    assert_eq!(
+        report.warnings,
+        [
+            warning("shortcuts.recaptureLast", WrongType),
+            warning("shortcuts.captureText.mac", WrongType),
+            warning("shortcuts.pasteNextQueued.mac", UnknownVariant),
+        ]
+    );
 }
 
 #[test]
 fn migrate_leaves_current_version_alone() {
-    let (same, from) = migrate(value(DEFAULTS)).unwrap();
-    assert_eq!(from, None);
-    assert_eq!(same, value(DEFAULTS));
+    let mut current = value(DEFAULTS);
+    current["shortcuts"]["recaptureLast"]["mac"] = json!("Alt+Shift+4");
+    assert_eq!(migrate(current.clone()), Ok((current, None)));
     assert_eq!(migrate(json!([])), Err(SettingsError::Corrupt));
 }
 
@@ -187,14 +284,14 @@ fn newer_version_written_back_with_own_version() {
     let (settings, report) = load(NEWER);
     assert_eq!(report.migrated_from, None);
     assert!(report.warnings.is_empty(), "{:?}", report.warnings);
-    assert_eq!(settings.version, 2);
+    assert_eq!(settings.version, 3);
     assert_eq!(settings.general.save.format, ImageFormat::Jpg);
 
     let out = encoded(&settings);
-    assert_eq!(out["version"], json!(2));
+    assert_eq!(out["version"], json!(3));
     assert_eq!(out["general"]["theme"], json!("dark"));
     assert_eq!(out["editor"]["snapToGrid"], json!(true));
-    assert_eq!(out["x_v2"], json!({ "added": "in v2" }));
+    assert_eq!(out["x_v3"], json!({ "added": "in v3" }));
 }
 
 #[test]
@@ -269,6 +366,10 @@ const KEYS: &[&str] = &[
     "filenamePattern",
     "shortcuts",
     "captureArea",
+    "captureWindow",
+    "recaptureLast",
+    "captureText",
+    "pasteNextQueued",
     "mac",
     "win",
     "tools",
@@ -298,6 +399,7 @@ const WORDS: &[&str] = &[
     "png",
     "PNG",
     "Cmd+Shift+D",
+    "Alt+Shift+4",
     "A",
     "#f2b544",
     "thin",

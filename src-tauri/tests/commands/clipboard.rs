@@ -167,6 +167,8 @@ fn each_clipboard_change_reaches_the_file_and_the_view_and_no_other_key() {
             "types/color",
             json!(false),
         ),
+        ("setOcrImages", json!(false), "ocrImages", json!(false)),
+        ("setCopySound", json!(false), "copySound", json!(false)),
         (
             "setMaskSensitive",
             json!(false),
@@ -263,8 +265,9 @@ fn a_clipboard_change_out_of_its_limits_is_refused_and_stores_nothing() {
             json!({"op": "removeExcludedApp", "value": {"id": "org.app1", "name": "App"}}),
             "invalid-input",
         ),
+        (json!({"op": "setOcrImages", "value": 1}), "invalid-input"),
         (
-            json!({"op": "setOcrImages", "value": false}),
+            json!({"op": "setCopySound", "value": "on"}),
             "invalid-input",
         ),
         (app("", "Notes"), "settings-invalid"),

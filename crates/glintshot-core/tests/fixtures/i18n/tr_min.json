@@ -2,7 +2,6 @@
   "tray": {
     "header": "Glintshot {version}",
     "captureArea": "Alan yakala",
-    "captureWindow": "Pencere yakala",
     "captureFull": "Tam ekran yakala",
     "recaptureLast": "Son alanı tekrar yakala",
     "clipboardHistory": "Pano geçmişi",

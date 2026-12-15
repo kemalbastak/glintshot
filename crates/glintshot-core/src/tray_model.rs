@@ -14,7 +14,6 @@ pub enum MenuItemId {
     WarnShortcuts,
     WarnPermission,
     CaptureArea,
-    CaptureWindow,
     CaptureFull,
     RecaptureLast,
     CaptureText,
@@ -139,11 +138,6 @@ pub fn build_menu(
             &shortcuts.capture_area,
         ),
         (
-            MenuItemId::CaptureWindow,
-            "tray.captureWindow",
-            &shortcuts.capture_window,
-        ),
-        (
             MenuItemId::CaptureFull,
             "tray.captureFull",
             &shortcuts.capture_full,
@@ -205,7 +199,6 @@ pub fn build_menu(
 pub fn menu_action(id: &MenuItemId) -> MenuAction {
     match id {
         MenuItemId::CaptureArea => MenuAction::Trigger(CaptureMode::Area),
-        MenuItemId::CaptureWindow => MenuAction::Trigger(CaptureMode::Window),
         MenuItemId::CaptureFull => MenuAction::Trigger(CaptureMode::Full),
         MenuItemId::RecaptureLast => MenuAction::Trigger(CaptureMode::Recapture),
         MenuItemId::CaptureText => MenuAction::Trigger(CaptureMode::Text),
@@ -247,7 +240,6 @@ pub fn menu_id_string(id: &MenuItemId) -> String {
         MenuItemId::WarnShortcuts => "warn-shortcuts",
         MenuItemId::WarnPermission => "warn-permission",
         MenuItemId::CaptureArea => "capture-area",
-        MenuItemId::CaptureWindow => "capture-window",
         MenuItemId::CaptureFull => "capture-full",
         MenuItemId::RecaptureLast => "recapture-last",
         MenuItemId::CaptureText => "capture-text",
@@ -267,7 +259,6 @@ pub fn parse_menu_id(s: &str) -> Option<MenuItemId> {
         "warn-shortcuts" => MenuItemId::WarnShortcuts,
         "warn-permission" => MenuItemId::WarnPermission,
         "capture-area" => MenuItemId::CaptureArea,
-        "capture-window" => MenuItemId::CaptureWindow,
         "capture-full" => MenuItemId::CaptureFull,
         "recapture-last" => MenuItemId::RecaptureLast,
         "capture-text" => MenuItemId::CaptureText,
@@ -379,20 +370,14 @@ mod tests {
             vec![
                 item(Header, "Glintshot 0.1.0", false, None),
                 item(CaptureArea, "Capture area", true, Some("CmdOrCtrl+Shift+D")),
-                item(CaptureWindow, "Capture window", true, Some("Alt+Shift+2")),
                 item(
                     CaptureFull,
                     "Capture full screen",
                     true,
                     Some("Alt+Shift+3")
                 ),
-                item(
-                    RecaptureLast,
-                    "Recapture last area",
-                    true,
-                    Some("Alt+Shift+4")
-                ),
-                item(CaptureText, "Capture text", true, Some("Alt+Shift+5")),
+                item(RecaptureLast, "Recapture last area", true, None),
+                item(CaptureText, "Capture text", true, None),
                 item(
                     ClipboardHistory,
                     "Clipboard history",
@@ -427,7 +412,6 @@ mod tests {
             Some(Some("Ctrl+Shift+D".to_owned()))
         );
         for id in [
-            MenuItemId::CaptureWindow,
             MenuItemId::CaptureFull,
             MenuItemId::RecaptureLast,
             MenuItemId::CaptureText,
@@ -457,7 +441,6 @@ mod tests {
                 rows,
                 [
                     (CaptureArea, true),
-                    (CaptureWindow, true),
                     (CaptureFull, true),
                     (RecaptureLast, true),
                     (CaptureText, true),
@@ -555,7 +538,7 @@ mod tests {
         for language in ["en", "tr"] {
             let t = translator(&LanguagePref::Tag(language.to_owned()));
             let all = labels(&build_menu(&everything, &t, &shortcuts(), NOW));
-            assert_eq!(all.len(), 17, "{language}");
+            assert_eq!(all.len(), 16, "{language}");
             for label in all {
                 assert!(!label.is_empty());
                 assert!(
@@ -585,7 +568,6 @@ mod tests {
                 "Glintshot 0.1.0",
                 "Bazı kısayollar kaydedilemedi",
                 "Alan yakala",
-                "Pencere yakala",
                 "Tam ekran yakala",
                 "Son alanı tekrar yakala",
                 "Metni yakala",
@@ -613,7 +595,6 @@ mod tests {
             [
                 Some(Header),
                 Some(CaptureArea),
-                Some(CaptureWindow),
                 Some(CaptureFull),
                 Some(RecaptureLast),
                 Some(CaptureText),
@@ -661,7 +642,6 @@ mod tests {
             ),
             (WarnPermission, MenuAction::OpenOnboarding),
             (CaptureArea, MenuAction::Trigger(CaptureMode::Area)),
-            (CaptureWindow, MenuAction::Trigger(CaptureMode::Window)),
             (CaptureFull, MenuAction::Trigger(CaptureMode::Full)),
             (RecaptureLast, MenuAction::Trigger(CaptureMode::Recapture)),
             (CaptureText, MenuAction::Trigger(CaptureMode::Text)),
@@ -686,7 +666,7 @@ mod tests {
     fn a_changed_shortcut_changes_the_accelerator_of_its_row() {
         let mut s = shortcuts();
         s.capture_area.mac = Some("Ctrl+Alt+Up".to_owned());
-        s.capture_window.mac = None;
+        s.clipboard_history.mac = None;
         let menu = build_menu(&state(Platform::MacOs), &en(), &s, NOW);
         let accelerator = |wanted: MenuItemId| {
             menu.iter()
@@ -702,7 +682,7 @@ mod tests {
             accelerator(MenuItemId::CaptureArea).as_deref(),
             Some("Ctrl+Alt+Up")
         );
-        assert_eq!(accelerator(MenuItemId::CaptureWindow), None);
+        assert_eq!(accelerator(MenuItemId::ClipboardHistory), None);
         assert_eq!(
             accelerator(MenuItemId::CaptureFull).as_deref(),
             Some("Alt+Shift+3")
@@ -718,7 +698,6 @@ mod tests {
             (WarnShortcuts, "warn-shortcuts"),
             (WarnPermission, "warn-permission"),
             (CaptureArea, "capture-area"),
-            (CaptureWindow, "capture-window"),
             (CaptureFull, "capture-full"),
             (RecaptureLast, "recapture-last"),
             (CaptureText, "capture-text"),
@@ -737,6 +716,7 @@ mod tests {
         for bad in [
             "",
             "nope",
+            "capture-window",
             "recent-",
             "recent-x",
             "recent-+5",

@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "x_future": { "nested": [1, "two", null], "flag": true },
   "general": {
     "language": "en",
@@ -9,6 +9,7 @@
       "copyToClipboard": false,
       "showQuickCard": true,
       "playSound": true,
+      "shutterEffect": false,
       "x_after": 7
     },
     "save": {
@@ -20,13 +21,12 @@
   },
   "shortcuts": {
     "captureArea": { "mac": "Cmd+Shift+D", "win": "Ctrl+Shift+D", "linux": "Super+Shift+D" },
-    "captureWindow": { "mac": "Alt+Shift+2", "win": null },
     "captureFull": { "mac": "Alt+Shift+3", "win": null },
-    "recaptureLast": { "mac": "Alt+Shift+4", "win": null },
-    "captureText": { "mac": "Alt+Shift+5", "win": null },
+    "recaptureLast": { "mac": null, "win": null },
+    "captureText": { "mac": null, "win": null },
     "clipboardHistory": { "mac": "Cmd+Shift+V", "win": "Ctrl+Shift+V" },
     "openRecent": { "mac": null, "win": null },
-    "pasteNextQueued": { "mac": "Alt+Cmd+V", "win": null },
+    "pasteNextQueued": { "mac": null, "win": null },
     "x_shortcut": { "mac": "Cmd+Shift+X", "win": null },
     "tools": {
       "arrow": "A",
@@ -73,6 +73,7 @@
       "x_rich": true
     },
     "ocrImages": true,
+    "copySound": true,
     "maskSensitive": true,
     "skipPasswordManagers": true,
     "excludedApps": [{ "id": "com.example.vault", "name": "Vault", "x_app": "kept" }],

@@ -61,6 +61,7 @@ pub(crate) fn to_value(s: &Settings) -> Result<Value, SettingsError> {
                             Value::from(g.after_capture.show_quick_card),
                         ),
                         ("playSound", Value::from(g.after_capture.play_sound)),
+                        ("shutterEffect", Value::from(g.after_capture.shutter_effect)),
                     ],
                 ),
             ),
@@ -91,10 +92,6 @@ pub(crate) fn to_value(s: &Settings) -> Result<Value, SettingsError> {
             (
                 "captureArea",
                 pair(x, "shortcuts.captureArea", &sc.capture_area),
-            ),
-            (
-                "captureWindow",
-                pair(x, "shortcuts.captureWindow", &sc.capture_window),
             ),
             (
                 "captureFull",
@@ -217,6 +214,7 @@ pub(crate) fn to_value(s: &Settings) -> Result<Value, SettingsError> {
                 ),
             ),
             ("ocrImages", Value::from(c.ocr_images)),
+            ("copySound", Value::from(c.copy_sound)),
             ("maskSensitive", Value::from(c.mask_sensitive)),
             (
                 "skipPasswordManagers",

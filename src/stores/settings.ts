@@ -52,6 +52,8 @@ function patchedSettings(settings: SettingsJsonV1, patch: SettingsPatchView): Se
       return withGeneral({ afterCapture: { ...afterCapture, showQuickCard: patch.value } });
     case 'setPlaySound':
       return withGeneral({ afterCapture: { ...afterCapture, playSound: patch.value } });
+    case 'setShutterEffect':
+      return withGeneral({ afterCapture: { ...afterCapture, shutterEffect: patch.value } });
     case 'setFormat':
       return withGeneral({ save: { ...save, format: patch.value } });
     case 'setLanguage':
@@ -92,6 +94,10 @@ function patchedSettings(settings: SettingsJsonV1, patch: SettingsPatchView): Se
       return withClipboard({ shelf: { ...clipboard.shelf, verticalWidth: patch.value } });
     case 'setClipboardType':
       return withClipboard({ types: { ...clipboard.types, [patch.value.kind]: patch.value.on } });
+    case 'setOcrImages':
+      return withClipboard({ ocrImages: patch.value });
+    case 'setCopySound':
+      return withClipboard({ copySound: patch.value });
     case 'setMaskSensitive':
       return withClipboard({ maskSensitive: patch.value });
     case 'setSkipPasswordManagers':

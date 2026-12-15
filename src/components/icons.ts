@@ -87,7 +87,6 @@ export const icons = {
       'M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3',
     ),
   ],
-  captureWindow: [rect(3, 5, 18, 14, { rx: '2' }), path('M3 9h18')],
   captureFull: [rect(2, 4, 20, 13, { rx: '2' }), path('M8 21h8M12 17v4')],
   recaptureLast: [path('M4 12a8 8 0 1 0 3-6.2'), path('M4 4v4h4')],
   clipboardHistory: [rect(6, 4, 12, 17, { rx: '2' }), path('M9 4V3h6v1M9 10h6M9 14h4')],

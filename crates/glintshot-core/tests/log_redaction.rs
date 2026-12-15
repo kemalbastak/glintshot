@@ -166,6 +166,7 @@ fn sentinel_never_logged() {
         copy_to_clipboard: true,
         show_quick_card: true,
         play_sound: true,
+        shutter_effect: true,
     });
     let service = post.service();
     driver.remember_previous_app(Some(AppIdentity {

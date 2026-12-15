@@ -284,7 +284,7 @@ mod tests {
         en.sort_unstable();
         tr.sort_unstable();
         assert_eq!(en, tr);
-        assert_eq!(en.len(), 19);
+        assert_eq!(en.len(), 18);
     }
 
     #[test]

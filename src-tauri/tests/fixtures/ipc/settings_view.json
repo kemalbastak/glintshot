@@ -10,6 +10,7 @@
     "saveFolderParent": "~/Pictures/",
     "settings": {
       "clipboard": {
+        "copySound": false,
         "enabled": true,
         "excludedApps": [],
         "maskSensitive": true,
@@ -46,7 +47,8 @@
         "afterCapture": {
           "copyToClipboard": true,
           "playSound": false,
-          "showQuickCard": true
+          "showQuickCard": true,
+          "shutterEffect": true
         },
         "language": "system",
         "launchAtLogin": true,
@@ -66,11 +68,7 @@
           "win": null
         },
         "captureText": {
-          "mac": "Alt+Shift+5",
-          "win": null
-        },
-        "captureWindow": {
-          "mac": "Alt+Shift+2",
+          "mac": null,
           "win": null
         },
         "clipboardHistory": {
@@ -82,11 +80,11 @@
           "win": null
         },
         "pasteNextQueued": {
-          "mac": "Alt+Cmd+V",
+          "mac": null,
           "win": null
         },
         "recaptureLast": {
-          "mac": "Alt+Shift+4",
+          "mac": null,
           "win": null
         },
         "tools": {
@@ -108,7 +106,7 @@
         "autoCheck": true,
         "autoDownload": true
       },
-      "version": 1
+      "version": 2
     },
     "systemLanguageName": "English"
   },
@@ -127,6 +125,7 @@
     "saveFolderParent": "/Users/me/Pictures/",
     "settings": {
       "clipboard": {
+        "copySound": false,
         "enabled": true,
         "excludedApps": [],
         "maskSensitive": true,
@@ -163,7 +162,8 @@
         "afterCapture": {
           "copyToClipboard": true,
           "playSound": false,
-          "showQuickCard": true
+          "showQuickCard": true,
+          "shutterEffect": true
         },
         "language": "system",
         "launchAtLogin": true,
@@ -183,11 +183,7 @@
           "win": null
         },
         "captureText": {
-          "mac": "Alt+Shift+5",
-          "win": null
-        },
-        "captureWindow": {
-          "mac": "Alt+Shift+2",
+          "mac": null,
           "win": null
         },
         "clipboardHistory": {
@@ -199,11 +195,11 @@
           "win": null
         },
         "pasteNextQueued": {
-          "mac": "Alt+Cmd+V",
+          "mac": null,
           "win": null
         },
         "recaptureLast": {
-          "mac": "Alt+Shift+4",
+          "mac": null,
           "win": null
         },
         "tools": {
@@ -225,7 +221,7 @@
         "autoCheck": true,
         "autoDownload": true
       },
-      "version": 1
+      "version": 2
     },
     "systemLanguageName": "Türkçe"
   }

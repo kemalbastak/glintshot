@@ -39,7 +39,6 @@ const rustKeys = [
   'tray.header',
   'tray.updateReady',
   'tray.captureArea',
-  'tray.captureWindow',
   'tray.captureFull',
   'tray.recaptureLast',
   'tray.captureText',
@@ -479,7 +478,6 @@ describe('locale catalogs', () => {
     expect(
       [
         'tray.captureArea',
-        'tray.captureWindow',
         'tray.captureFull',
         'tray.recaptureLast',
         'tray.captureText',
@@ -492,7 +490,6 @@ describe('locale catalogs', () => {
       ].map((k) => t(k)),
     ).toEqual([
       'Capture area',
-      'Capture window',
       'Capture full screen',
       'Recapture last area',
       'Capture text',

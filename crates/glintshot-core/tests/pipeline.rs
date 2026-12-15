@@ -887,6 +887,7 @@ impl Pipeline {
             copy_to_clipboard: copy,
             show_quick_card: card,
             play_sound: sound,
+            shutter_effect: true,
         });
         let service = post.service();
         rig.driver.remember_previous_app(Some(finder()));
@@ -1353,6 +1354,7 @@ fn direct_delivery_matches_done_truth_table() {
             copy_to_clipboard: copy,
             show_quick_card: card,
             play_sound: sound,
+            shutter_effect: true,
         });
         run_mode(&direct.rig, CaptureMode::Full);
         let mocks = &direct.rig.mocks;

@@ -250,6 +250,7 @@ export type SettingsPatchView =
   | { op: 'setCopyToClipboard'; value: boolean }
   | { op: 'setShowQuickCard'; value: boolean }
   | { op: 'setPlaySound'; value: boolean }
+  | { op: 'setShutterEffect'; value: boolean }
   | { op: 'setFormat'; value: SaveFormat }
   | { op: 'setFilenamePattern'; value: string }
   | { op: 'setLanguage'; value: LanguageChoice }
@@ -278,6 +279,8 @@ export type SettingsPatchView =
   | { op: 'setShelfHeight'; value: number }
   | { op: 'setShelfWidth'; value: number }
   | { op: 'setClipboardType'; value: { kind: ClipboardTypeKey; on: boolean } }
+  | { op: 'setOcrImages'; value: boolean }
+  | { op: 'setCopySound'; value: boolean }
   | { op: 'setMaskSensitive'; value: boolean }
   | { op: 'setSkipPasswordManagers'; value: boolean }
   | { op: 'addExcludedApp'; value: AppRefView }
@@ -343,7 +346,6 @@ export interface ShortcutPairJson {
 }
 export type ShortcutName =
   | 'captureArea'
-  | 'captureWindow'
   | 'captureFull'
   | 'recaptureLast'
   | 'captureText'
@@ -371,7 +373,12 @@ export interface SettingsJsonV1 {
   general: {
     language: string;
     launchAtLogin: boolean;
-    afterCapture: { copyToClipboard: boolean; showQuickCard: boolean; playSound: boolean };
+    afterCapture: {
+      copyToClipboard: boolean;
+      showQuickCard: boolean;
+      playSound: boolean;
+      shutterEffect: boolean;
+    };
     save: { folder: string; format: SaveFormat; filenamePattern: string };
   };
   shortcuts: Record<ShortcutName, ShortcutPairJson> & { tools: Record<ToolShortcutName, string> };
@@ -391,6 +398,7 @@ export interface SettingsJsonV1 {
     shelf: { position: ShelfPosition; horizontalHeight: number; verticalWidth: number };
     types: Record<ClipboardTypeKey, boolean>;
     ocrImages: boolean;
+    copySound: boolean;
     maskSensitive: boolean;
     skipPasswordManagers: boolean;
     excludedApps: AppRefView[];

@@ -2,7 +2,6 @@
   "tray.header": "Glintshot {version}",
   "tray.updateReady": "Update ready",
   "tray.captureArea": "Capture area",
-  "tray.captureWindow": "Capture window",
   "tray.captureFull": "Capture full screen",
   "tray.recaptureLast": "Recapture last area",
   "tray.captureText": "Capture text",

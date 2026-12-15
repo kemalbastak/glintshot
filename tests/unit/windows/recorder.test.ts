@@ -23,7 +23,7 @@ const up = (event: KeyLike): RecorderEvent => ({ kind: 'key', event, down: false
 const failed = (code: CommandErrorView['code']): CommandErrorView => ({
   code,
   messageKey: 'error.generic',
-  params: { id: 'captureWindow' },
+  params: { id: 'captureFull' },
 });
 const saving = (accelerator: string | null): RecorderState => ({ kind: 'saving', accelerator });
 const quiet = (state: RecorderState) => ({ state, effect: { kind: 'none' } });

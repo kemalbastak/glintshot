@@ -1169,6 +1169,7 @@ pub enum SettingsPatchView {
     SetCopyToClipboard(bool),
     SetShowQuickCard(bool),
     SetPlaySound(bool),
+    SetShutterEffect(bool),
     SetFormat(FormatView),
     SetFilenamePattern(String),
     SetLanguage(LanguageView),
@@ -1195,6 +1196,8 @@ pub enum SettingsPatchView {
     SetShelfHeight(u32),
     SetShelfWidth(u32),
     SetClipboardType(ClipboardTypePatchView),
+    SetOcrImages(bool),
+    SetCopySound(bool),
     SetMaskSensitive(bool),
     SetSkipPasswordManagers(bool),
     AddExcludedApp(AppRefView),
@@ -1303,7 +1306,6 @@ pub struct ToolKeysView {
 #[serde(rename_all = "camelCase")]
 pub struct ShortcutsView {
     capture_area: ShortcutPairView,
-    capture_window: ShortcutPairView,
     capture_full: ShortcutPairView,
     recapture_last: ShortcutPairView,
     capture_text: ShortcutPairView,
@@ -1318,7 +1320,6 @@ impl From<ShortcutsView> for Shortcuts {
         let keys = view.tools;
         Self {
             capture_area: view.capture_area.into(),
-            capture_window: view.capture_window.into(),
             capture_full: view.capture_full.into(),
             recapture_last: view.recapture_last.into(),
             capture_text: view.capture_text.into(),
@@ -1359,6 +1360,7 @@ impl SettingsPatchView {
             Self::SetCopyToClipboard(on) => SettingsPatch::SetCopyToClipboard(on),
             Self::SetShowQuickCard(on) => SettingsPatch::SetShowQuickCard(on),
             Self::SetPlaySound(on) => SettingsPatch::SetPlaySound(on),
+            Self::SetShutterEffect(on) => SettingsPatch::SetShutterEffect(on),
             Self::SetFormat(format) => SettingsPatch::SetFormat(match format {
                 FormatView::Png => ImageFormat::Png,
                 FormatView::Jpg => ImageFormat::Jpg,
@@ -1409,6 +1411,8 @@ impl SettingsPatchView {
                 kind: change.kind.0,
                 on: change.on,
             },
+            Self::SetOcrImages(on) => SettingsPatch::SetOcrImages(on),
+            Self::SetCopySound(on) => SettingsPatch::SetCopySound(on),
             Self::SetMaskSensitive(on) => SettingsPatch::SetMaskSensitive(on),
             Self::SetSkipPasswordManagers(on) => SettingsPatch::SetSkipPasswordManagers(on),
             Self::AddExcludedApp(AppRefView { id, name }) => {

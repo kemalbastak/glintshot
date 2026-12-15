@@ -2,7 +2,6 @@
   "tray": {
     "header": "Glintshot {version}",
     "captureArea": "Capture area",
-    "captureWindow": "Capture window",
     "captureFull": "Capture full screen",
     "recaptureLast": "Recapture last area",
     "clipboardHistory": "Clipboard history",

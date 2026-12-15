@@ -17,11 +17,16 @@ const unbound = { mac: null, win: null };
 
 function settingsJson({ general, shortcuts, editor, clipboard, updates }: Changes): SettingsJsonV1 {
   return {
-    version: 1,
+    version: 2,
     general: {
       language: 'system',
       launchAtLogin: true,
-      afterCapture: { copyToClipboard: true, showQuickCard: true, playSound: false },
+      afterCapture: {
+        copyToClipboard: true,
+        showQuickCard: true,
+        playSound: false,
+        shutterEffect: true,
+      },
       save: {
         folder: '/Users/someone/Pictures/Glintshot',
         format: 'png',
@@ -31,7 +36,6 @@ function settingsJson({ general, shortcuts, editor, clipboard, updates }: Change
     },
     shortcuts: {
       captureArea: { mac: 'Cmd+Shift+D', win: null },
-      captureWindow: unbound,
       captureFull: unbound,
       recaptureLast: unbound,
       captureText: unbound,
@@ -71,6 +75,7 @@ function settingsJson({ general, shortcuts, editor, clipboard, updates }: Change
       shelf: { position: 'bottom', horizontalHeight: 300, verticalWidth: 380 },
       types: { text: true, image: true, link: true, file: true, color: true },
       ocrImages: true,
+      copySound: false,
       maskSensitive: true,
       skipPasswordManagers: true,
       excludedApps: [],

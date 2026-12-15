@@ -1084,6 +1084,7 @@ mod tests {
             copy_to_clipboard: false,
             show_quick_card: true,
             play_sound,
+            shutter_effect: true,
         }
     }
 

@@ -1,0 +1,63 @@
+{
+  "version": 2,
+  "general": {
+    "language": "system",
+    "launchAtLogin": true,
+    "afterCapture": {
+      "copyToClipboard": true,
+      "showQuickCard": true,
+      "playSound": false,
+      "shutterEffect": true
+    },
+    "save": {
+      "folder": "/Users/test/Pictures/Glintshot",
+      "format": "png",
+      "filenamePattern": "Glintshot {date} {time}"
+    }
+  },
+  "shortcuts": {
+    "captureArea": { "mac": "Cmd+Shift+D", "win": "Ctrl+Shift+D" },
+    "captureFull": { "mac": "Alt+Shift+3", "win": null },
+    "recaptureLast": { "mac": null, "win": null },
+    "captureText": { "mac": null, "win": null },
+    "clipboardHistory": { "mac": "Cmd+Shift+V", "win": "Ctrl+Shift+V" },
+    "openRecent": { "mac": null, "win": null },
+    "pasteNextQueued": { "mac": null, "win": null },
+    "tools": {
+      "arrow": "A",
+      "rect": "R",
+      "ellipse": "E",
+      "line": "L",
+      "pen": "P",
+      "text": "T",
+      "mosaic": "M",
+      "highlight": "H",
+      "step": "N",
+      "crop": "C",
+      "select": "V",
+      "image": "I"
+    }
+  },
+  "editor": {
+    "defaultColor": "#F2B544",
+    "strokeWidth": "medium",
+    "fontSizePt": 18,
+    "arrowStyle": "curved",
+    "mosaic": { "mode": "pixelate", "intensity": 6 },
+    "rememberLastTool": true,
+    "closeAfterSave": true,
+    "saveRetina2x": true
+  },
+  "clipboard": {
+    "enabled": true,
+    "retentionDays": 30,
+    "shelf": { "position": "bottom", "horizontalHeight": 300, "verticalWidth": 380 },
+    "types": { "text": true, "image": true, "link": true, "file": true, "color": true },
+    "ocrImages": true,
+    "copySound": false,
+    "maskSensitive": true,
+    "skipPasswordManagers": true,
+    "excludedApps": []
+  },
+  "updates": { "autoCheck": true, "autoDownload": true }
+}

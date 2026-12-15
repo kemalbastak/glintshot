@@ -84,7 +84,6 @@ fn the_windows_tray_has_windows_shortcuts_and_no_mac_glyphs() {
             [
                 "Glintshot 0.1.0 -",
                 "Capture area Ctrl+Shift+D",
-                "Capture window -",
                 "Capture full screen -",
                 "Recapture last area -",
                 "Capture text -",
@@ -96,7 +95,6 @@ fn the_windows_tray_has_windows_shortcuts_and_no_mac_glyphs() {
             [
                 "Glintshot 0.1.0 -",
                 "Alan yakala Ctrl+Shift+D",
-                "Pencere yakala -",
                 "Tam ekran yakala -",
                 "Son alanı tekrar yakala -",
                 "Metni yakala -",
@@ -148,7 +146,7 @@ fn rust_keys_list_every_tray_time_window_dialog_and_pin_key() {
 fn tray_labels_resolve_in_en_and_tr() {
     let en = labels(Locale::En);
     let tr = labels(Locale::Tr);
-    assert_eq!(en.len(), 17);
+    assert_eq!(en.len(), 16);
     assert_eq!(
         en.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
         tr.iter().map(|(id, _)| *id).collect::<Vec<_>>()

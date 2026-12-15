@@ -12,6 +12,10 @@
     "value": true
   },
   {
+    "op": "setShutterEffect",
+    "value": false
+  },
+  {
     "op": "setFormat",
     "value": "webp"
   },
@@ -65,11 +69,7 @@
         "win": null
       },
       "captureText": {
-        "mac": "Alt+Shift+5",
-        "win": null
-      },
-      "captureWindow": {
-        "mac": "Alt+Shift+2",
+        "mac": null,
         "win": null
       },
       "clipboardHistory": {
@@ -81,11 +81,11 @@
         "win": null
       },
       "pasteNextQueued": {
-        "mac": "Alt+Cmd+V",
+        "mac": null,
         "win": null
       },
       "recaptureLast": {
-        "mac": "Alt+Shift+4",
+        "mac": null,
         "win": null
       },
       "tools": {
@@ -218,6 +218,14 @@
       "kind": "color",
       "on": false
     }
+  },
+  {
+    "op": "setOcrImages",
+    "value": false
+  },
+  {
+    "op": "setCopySound",
+    "value": true
   },
   {
     "op": "setMaskSensitive",

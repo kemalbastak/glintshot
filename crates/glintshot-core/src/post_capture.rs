@@ -3253,6 +3253,7 @@ mod tests {
             copy_to_clipboard: copy,
             show_quick_card: card,
             play_sound: sound,
+            shutter_effect: true,
         }
     }
 

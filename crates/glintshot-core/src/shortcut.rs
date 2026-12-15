@@ -48,7 +48,6 @@ pub struct Accelerator {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ShortcutId {
     CaptureArea,
-    CaptureWindow,
     CaptureFull,
     RecaptureLast,
     CaptureText,
@@ -59,7 +58,6 @@ pub enum ShortcutId {
 
 named_enum!(ShortcutId {
     CaptureArea => "captureArea",
-    CaptureWindow => "captureWindow",
     CaptureFull => "captureFull",
     RecaptureLast => "recaptureLast",
     CaptureText => "captureText",
@@ -68,9 +66,8 @@ named_enum!(ShortcutId {
     PasteNextQueued => "pasteNextQueued",
 });
 
-pub const ALL_SHORTCUTS: [ShortcutId; 8] = [
+pub const ALL_SHORTCUTS: [ShortcutId; 7] = [
     ShortcutId::CaptureArea,
-    ShortcutId::CaptureWindow,
     ShortcutId::CaptureFull,
     ShortcutId::RecaptureLast,
     ShortcutId::CaptureText,
@@ -327,9 +324,8 @@ pub trait ShortcutRegistrar: Send + Sync {
     fn unregister_all(&self) -> Result<(), HotkeyError>;
 }
 
-pub const REGISTERED_SHORTCUTS: [ShortcutId; 6] = [
+pub const REGISTERED_SHORTCUTS: [ShortcutId; 5] = [
     ShortcutId::CaptureArea,
-    ShortcutId::CaptureWindow,
     ShortcutId::CaptureFull,
     ShortcutId::RecaptureLast,
     ShortcutId::CaptureText,
@@ -343,7 +339,6 @@ pub fn is_registered_now(id: ShortcutId) -> bool {
 pub fn capture_mode(id: ShortcutId) -> Option<CaptureMode> {
     match id {
         ShortcutId::CaptureArea => Some(CaptureMode::Area),
-        ShortcutId::CaptureWindow => Some(CaptureMode::Window),
         ShortcutId::CaptureFull => Some(CaptureMode::Full),
         ShortcutId::RecaptureLast => Some(CaptureMode::Recapture),
         ShortcutId::CaptureText => Some(CaptureMode::Text),
@@ -382,6 +377,13 @@ mod tests {
 
     fn shortcuts() -> Shortcuts {
         Settings::defaults(Platform::MacOs, Path::new("/Users/t/Pictures")).shortcuts
+    }
+
+    fn all_assigned() -> Shortcuts {
+        let mut all = shortcuts();
+        all.recapture_last.mac = Some("Alt+Shift+4".to_owned());
+        all.capture_text.mac = Some("Alt+Shift+5".to_owned());
+        all
     }
 
     #[test]
@@ -557,7 +559,6 @@ mod tests {
             ALL_SHORTCUTS.map(ShortcutId::as_str),
             [
                 "captureArea",
-                "captureWindow",
                 "captureFull",
                 "recaptureLast",
                 "captureText",
@@ -571,7 +572,7 @@ mod tests {
     #[test]
     fn mock_unregister_takes_away_one_combination() {
         let reg = MockRegistrar::new();
-        register_shortcuts(&reg, &shortcuts(), Platform::MacOs);
+        register_shortcuts(&reg, &all_assigned(), Platform::MacOs);
         let area = parse("Cmd+Shift+D").unwrap();
         assert_eq!(reg.unregister(ShortcutId::CaptureArea, &area), Ok(()));
         let ids: Vec<ShortcutId> = reg.registered().iter().map(|(id, _)| *id).collect();
@@ -580,16 +581,16 @@ mod tests {
 
     #[test]
     fn mock_holds_a_combination_once_whatever_its_id() {
-        use ShortcutId::{CaptureArea, CaptureWindow};
+        use ShortcutId::{CaptureArea, CaptureFull};
         let reg = MockRegistrar::new();
         let accel = parse("Cmd+Shift+D").unwrap();
         assert!(reg.unregister(CaptureArea, &accel).is_err());
         assert_eq!(reg.register(CaptureArea, &accel), Ok(()));
-        for id in [CaptureArea, CaptureWindow] {
+        for id in [CaptureArea, CaptureFull] {
             assert!(reg.register(id, &accel).is_err(), "{id:?}");
         }
         assert_eq!(reg.registered(), [(CaptureArea, accel)]);
-        assert_eq!(reg.unregister(CaptureWindow, &accel), Ok(()));
+        assert_eq!(reg.unregister(CaptureFull, &accel), Ok(()));
         assert!(reg.registered().is_empty());
     }
 
@@ -598,7 +599,6 @@ mod tests {
         use ShortcutId::*;
         let table = [
             (CaptureArea, Some(CaptureMode::Area)),
-            (CaptureWindow, Some(CaptureMode::Window)),
             (CaptureFull, Some(CaptureMode::Full)),
             (RecaptureLast, Some(CaptureMode::Recapture)),
             (CaptureText, Some(CaptureMode::Text)),
@@ -634,10 +634,7 @@ mod tests {
     fn register_shortcuts_takes_the_assigned_shortcuts() {
         let mac = [
             (ShortcutId::CaptureArea, "Cmd+Shift+D"),
-            (ShortcutId::CaptureWindow, "Alt+Shift+2"),
             (ShortcutId::CaptureFull, "Alt+Shift+3"),
-            (ShortcutId::RecaptureLast, "Alt+Shift+4"),
-            (ShortcutId::CaptureText, "Alt+Shift+5"),
             (ShortcutId::ClipboardHistory, "Cmd+Shift+V"),
         ];
         let windows = [
@@ -664,13 +661,12 @@ mod tests {
     #[test]
     fn one_failing_shortcut_leaves_the_others_registered() {
         let reg = MockRegistrar::failing_only(&[ShortcutId::CaptureText]);
-        let report = register_shortcuts(&reg, &shortcuts(), Platform::MacOs);
+        let report = register_shortcuts(&reg, &all_assigned(), Platform::MacOs);
         assert!(report.any_failed());
         assert_eq!(
             report.registered,
             [
                 ShortcutId::CaptureArea,
-                ShortcutId::CaptureWindow,
                 ShortcutId::CaptureFull,
                 ShortcutId::RecaptureLast,
                 ShortcutId::ClipboardHistory
@@ -686,13 +682,13 @@ mod tests {
                 }
             )]
         );
-        assert_eq!(reg.registered().len(), 5);
+        assert_eq!(reg.registered().len(), 4);
     }
 
     #[test]
     fn failing_registrar_reports_every_registered_shortcut() {
         let reg = MockRegistrar::failing(UnavailableReason::RegistrationFailed);
-        let report = register_shortcuts(&reg, &shortcuts(), Platform::MacOs);
+        let report = register_shortcuts(&reg, &all_assigned(), Platform::MacOs);
         assert!(report.registered.is_empty());
         let failed: Vec<ShortcutId> = report.failed.iter().map(|(id, _)| *id).collect();
         assert_eq!(failed, REGISTERED_SHORTCUTS);
@@ -701,7 +697,7 @@ mod tests {
 
     #[test]
     fn an_invalid_shortcut_reports_a_typed_error_and_keeps_the_others() {
-        let mut s = shortcuts();
+        let mut s = all_assigned();
         s.capture_area.mac = Some("Cmd+Shift".to_owned());
         let reg = MockRegistrar::new();
         let report = register_shortcuts(&reg, &s, Platform::MacOs);
@@ -713,7 +709,7 @@ mod tests {
             )]
         );
         assert_eq!(report.registered, REGISTERED_SHORTCUTS[1..]);
-        assert_eq!(reg.registered().len(), 5);
+        assert_eq!(reg.registered().len(), 4);
     }
 
     #[test]

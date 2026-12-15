@@ -6,7 +6,6 @@ import type { RecorderState } from './recorder';
 
 const SHORTCUT_KEYS = {
   captureArea: 'tray.captureArea',
-  captureWindow: 'tray.captureWindow',
   captureFull: 'tray.captureFull',
   recaptureLast: 'tray.recaptureLast',
   captureText: 'shortcuts.captureText',

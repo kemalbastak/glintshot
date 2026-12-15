@@ -1,13 +1,13 @@
 {
-  "version": 1,
+  "version": 2,
   "general": {
     "language": "not a tag!",
     "launchAtLogin": "yes",
-    "afterCapture": { "copyToClipboard": false },
+    "afterCapture": { "copyToClipboard": false, "shutterEffect": "on" },
     "save": { "folder": "relative/dir", "format": "bmp", "filenamePattern": "" }
   },
   "shortcuts": {
-    "captureWindow": { "mac": "Hyper+2", "win": 5 },
+    "captureFull": { "mac": "Hyper+2", "win": 5 },
     "tools": { "arrow": "AB", "rect": "r", "pen": "Q" }
   },
   "editor": {
@@ -18,6 +18,8 @@
   },
   "clipboard": {
     "retentionDays": 0,
+    "copySound": 1,
+    "ocrImages": null,
     "shelf": 3,
     "types": { "image": "no" },
     "excludedApps": [
