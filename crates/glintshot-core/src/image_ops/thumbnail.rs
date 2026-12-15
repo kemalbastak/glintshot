@@ -27,7 +27,7 @@ pub fn thumbnail(
     if target.width == width && target.height == height {
         return Ok((encode_png(rgba, width, height, PngSpeed::Fast)?, target));
     }
-    let scaled = resize(rgba, width, height, target)?;
+    let scaled = resize(rgba.to_vec(), width, height, target)?;
     let png = encode_png(&scaled, target.width, target.height, PngSpeed::Fast)?;
     Ok((png, target))
 }

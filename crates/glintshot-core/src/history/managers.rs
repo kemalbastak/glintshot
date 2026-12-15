@@ -1,4 +1,4 @@
-const PASSWORD_MANAGERS: [&str; 18] = [
+const PASSWORD_MANAGERS: [&str; 19] = [
     "com.1password.1password",
     "com.agilebits.onepassword7",
     "com.bitwarden.desktop",
@@ -8,6 +8,7 @@ const PASSWORD_MANAGERS: [&str; 18] = [
     "com.lastpass.LastPass",
     "com.lastpass.lastpassmacdesktop",
     "com.apple.keychainaccess",
+    "com.apple.Passwords",
     "me.proton.pass.electron",
     "in.sinew.Enpass-Desktop",
     "1Password.exe",

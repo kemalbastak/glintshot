@@ -135,7 +135,7 @@ fn a_tiff_is_decoded_with_one_buffer_besides_its_source() {
 }
 
 #[test]
-fn the_pixels_of_a_reduced_image_are_gone_before_it_is_encoded() {
+fn a_large_image_is_reduced_and_stored_within_two_more_buffers() {
     let _alone = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
     let (_root, store) = store();
     store.counts().unwrap();
@@ -150,8 +150,7 @@ fn the_pixels_of_a_reduced_image_are_gone_before_it_is_encoded() {
     let picture = item(ClipboardKind::Image, Body::Image(image));
     let (recorded, growth) = peak_growth(|| store.record(picture));
     assert!(matches!(recorded, Ok(Recorded::Inserted(_))));
-    let resize_alone = RGBA_BYTES * 3;
-    assert!(growth <= resize_alone + RGBA_BYTES / 3, "{growth}");
+    assert!(growth <= RGBA_BYTES / 10 * 22, "{growth}");
 }
 
 #[test]

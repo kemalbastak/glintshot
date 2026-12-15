@@ -491,6 +491,63 @@ fn reveal_is_cut_at_1000_characters() {
     ));
 }
 
+#[cfg(test)]
+const SHOWN_COLUMNS: [&str; 5] = [
+    "text",
+    "preview",
+    "title",
+    "source_app_name",
+    "sensitive_tail",
+];
+
+#[test]
+fn a_bad_byte_in_a_row_is_shown_replaced_and_hides_nothing() {
+    let bed = bed();
+    let older = bed.insert(text("older"));
+    let note = bed.insert(text("note"));
+    let list = bed.insert(files(&["/tmp/a.txt"]));
+    let newer = bed.insert(text("newer"));
+    for column in SHOWN_COLUMNS {
+        let sql = format!("UPDATE items SET {column} = CAST(?1 AS TEXT) WHERE id IN (?2, ?3)");
+        let damaged = params![b"/bad\xff".as_slice(), note.0, list.0];
+        assert_eq!(bed.db().execute(&sql, damaged), Ok(2), "{column}");
+    }
+
+    let shown = Some("/bad\u{fffd}");
+    assert_eq!(bed.ids(Section::All, ""), [newer, list, note, older]);
+    for row in &bed.page(Section::All, "").rows[1..3] {
+        assert_eq!(row.preview.as_deref(), shown);
+        assert_eq!(row.title.as_deref(), shown);
+        assert_eq!(row.app.as_deref(), shown);
+        assert_eq!(row.tail.as_deref(), shown);
+    }
+    assert_eq!(bed.store.content(note).unwrap().text.as_deref(), shown);
+    assert_eq!(
+        Some(bed.store.reveal(note).unwrap().expose().as_str()),
+        shown
+    );
+    let paths = vec![PathBuf::from("/bad\u{fffd}")];
+    assert_eq!(bed.store.content(list).unwrap().files, paths);
+    assert_eq!(bed.store.file_paths(&[list]), Ok(vec![(list, paths)]));
+}
+
+#[test]
+fn columns_without_a_value_stay_none() {
+    let bed = bed();
+    let id = bed.insert(text("note"));
+    for column in SHOWN_COLUMNS {
+        let sql = format!("UPDATE items SET {column} = NULL WHERE id = ?1");
+        assert_eq!(bed.db().execute(&sql, [id.0]), Ok(1), "{column}");
+    }
+    let row = bed.page(Section::All, "").rows.remove(0);
+    assert_eq!(
+        (row.preview, row.title, row.app, row.tail),
+        (None, None, None, None)
+    );
+    assert_eq!(bed.store.content(id).unwrap().text, None);
+    assert!(matches!(bed.store.reveal(id), Err(HistoryError::NotFound)));
+}
+
 #[test]
 fn search_turkish() {
     let bed = bed();

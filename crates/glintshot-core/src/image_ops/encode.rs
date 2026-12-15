@@ -1,4 +1,4 @@
-use std::io::Cursor;
+use std::io::{self, Cursor, Write};
 
 use image::codecs::jpeg::JpegEncoder;
 use image::codecs::png::{CompressionType, FilterType, PngEncoder};
@@ -17,6 +17,26 @@ fn encode_failed(format: &'static str) -> impl FnOnce(ImageError) -> ImageOpsErr
     }
 }
 
+const SPARE_BYTES: usize = 64;
+
+/// The encoder hands over all compressed pixels in one write and a few bytes after it. A plain
+/// `Vec` doubles for those few bytes.
+struct ExactBuffer(Vec<u8>);
+
+impl Write for ExactBuffer {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if self.0.capacity() - self.0.len() < bytes.len() {
+            self.0.reserve_exact(bytes.len() + SPARE_BYTES);
+        }
+        self.0.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
 pub fn encode_png(
     rgba: &[u8],
     width: u32,
@@ -28,11 +48,11 @@ pub fn encode_png(
         PngSpeed::Fast => CompressionType::Fast,
         PngSpeed::Default => CompressionType::Default,
     };
-    let mut out = Vec::new();
+    let mut out = ExactBuffer(Vec::new());
     PngEncoder::new_with_quality(&mut out, compression, FilterType::Adaptive)
         .write_image(rgba, width, height, ExtendedColorType::Rgba8)
         .map_err(encode_failed("png"))?;
-    Ok(out)
+    Ok(out.0)
 }
 
 pub fn encode(

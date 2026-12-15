@@ -31,9 +31,7 @@ impl EncodedImage {
         let size = storable_size(width, height);
         let reduced = size != PhysSize { width, height };
         let (rgba, png) = if reduced {
-            let resized = resize(&rgba, width, height, size)?;
-            drop(rgba);
-            (resized, None)
+            (resize(rgba, width, height, size)?, None)
         } else {
             (rgba, png)
         };

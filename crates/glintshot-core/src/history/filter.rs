@@ -224,6 +224,7 @@ mod tests {
             "com.lastpass.LastPass",
             "com.lastpass.lastpassmacdesktop",
             "com.apple.keychainaccess",
+            "com.apple.Passwords",
             "me.proton.pass.electron",
             "in.sinew.Enpass-Desktop",
             r"C:\Users\me\AppData\Local\1Password\app\8\1Password.exe",

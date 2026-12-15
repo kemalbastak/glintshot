@@ -245,7 +245,7 @@ impl PostCaptureService {
                 width: logical_side(size.width, direct.monitor.scale),
                 height: logical_side(size.height, direct.monitor.scale),
             };
-            (resize(&pixels, size.width, size.height, target)?, target)
+            (resize(pixels, size.width, size.height, target)?, target)
         } else {
             (pixels, size)
         };

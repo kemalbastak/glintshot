@@ -1,4 +1,3 @@
-use std::borrow::Cow;
 use std::path::PathBuf;
 
 use rusqlite::types::Type;
@@ -82,6 +81,11 @@ fn to_db(value: u64) -> i64 {
 fn from_db(row: &Row<'_>, index: usize) -> Sql<u64> {
     let value: i64 = row.get(index)?;
     u64::try_from(value).map_err(|_| rusqlite::Error::IntegralValueOutOfRange(index, value))
+}
+
+pub(super) fn lossy(row: &Row<'_>, index: usize) -> Sql<Option<String>> {
+    let stored = row.get_ref(index)?.as_bytes_or_null()?;
+    Ok(stored.map(|bytes| String::from_utf8_lossy(bytes).into_owned()))
 }
 
 fn kind_of(row: &Row<'_>, index: usize) -> Sql<ClipboardKind> {
@@ -173,7 +177,7 @@ pub(super) fn total(db: &Connection, section: Section, words: Option<&str>) -> S
 fn item_row(row: &Row<'_>) -> Sql<ItemRow> {
     let kind = kind_of(row, 1)?;
     let is_sensitive: bool = row.get(2)?;
-    let sensitive_kind: Option<String> = row.get(3)?;
+    let sensitive_kind = lossy(row, 3)?;
     let sensitive = is_sensitive.then(|| {
         sensitive_kind
             .as_deref()
@@ -184,10 +188,10 @@ fn item_row(row: &Row<'_>) -> Sql<ItemRow> {
         id: ItemId(row.get(0)?),
         kind,
         sensitive,
-        tail: row.get(4)?,
-        preview: row.get(5)?,
-        title: row.get(6)?,
-        app: row.get(7)?,
+        tail: lossy(row, 4)?,
+        preview: lossy(row, 5)?,
+        title: lossy(row, 6)?,
+        app: lossy(row, 7)?,
         used_at: from_db(row, 8)?,
         pinned: row.get(9)?,
         truncated: row.get(10)?,
@@ -207,7 +211,7 @@ pub(super) fn content(db: &Connection, id: ItemId) -> Sql<Option<(ItemContent, O
     )?
     .query_row([id.0], |row| {
         let kind = kind_of(row, 0)?;
-        let text: Option<String> = row.get(1)?;
+        let text = lossy(row, 1)?;
         let files = match &text {
             Some(list) if kind == ClipboardKind::File => decode_files(list),
             _ => Vec::new(),
@@ -229,7 +233,7 @@ pub(super) fn content(db: &Connection, id: ItemId) -> Sql<Option<(ItemContent, O
 pub(super) fn preview(db: &Connection, id: ItemId) -> Sql<Option<String>> {
     let preview = db
         .prepare_cached("SELECT preview FROM items WHERE id = ?1 AND kind <> 'file'")?
-        .query_row([id.0], |row| row.get(0))
+        .query_row([id.0], |row| lossy(row, 0))
         .optional()?;
     Ok(preview.flatten())
 }
@@ -240,7 +244,7 @@ pub(super) fn file_paths(db: &Connection, ids: &[ItemId]) -> Sql<Vec<(ItemId, Ve
          WHERE kind = 'file' AND text IS NOT NULL AND id IN (SELECT value FROM json_each(?1))",
     )?
     .query_map([id_list(ids)], |row| {
-        let list: String = row.get(1)?;
+        let list = lossy(row, 1)?.unwrap_or_default();
         Ok((ItemId(row.get(0)?), decode_files(&list)))
     })?
     .collect()
@@ -385,15 +389,11 @@ fn index_all(tx: &Connection) -> Sql<()> {
         tx.prepare("SELECT id, is_sensitive, text, ocr_text, source_app_name FROM items")?;
     let mut rows = statement.query([])?;
     while let Some(row) = rows.next()? {
-        let text = |column: usize| -> Sql<Option<Cow<'_, str>>> {
-            let stored = row.get_ref(column)?.as_bytes_or_null()?;
-            Ok(stored.map(String::from_utf8_lossy))
-        };
         let words = IndexedText::of(
             row.get(1)?,
-            text(2)?.as_deref(),
-            text(3)?.as_deref(),
-            text(4)?.as_deref(),
+            lossy(row, 2)?.as_deref(),
+            lossy(row, 3)?.as_deref(),
+            lossy(row, 4)?.as_deref(),
         );
         if let Some(words) = words {
             index(tx, ItemId(row.get(0)?), &words)?;
