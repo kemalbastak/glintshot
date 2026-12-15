@@ -29,6 +29,7 @@ function pressed(letter: string, keys: Readonly<Record<ToolId, string>> = toolKe
     },
     {
       rect: { x: 10, y: 10, width: 50, height: 40 },
+      corner: false,
       bounds: { x: 0, y: 0, width: 160, height: 120 },
       tool: null,
       textFocused: false,

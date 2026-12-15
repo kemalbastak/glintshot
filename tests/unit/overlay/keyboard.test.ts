@@ -2,12 +2,14 @@ import { describe, expect, it } from 'vitest';
 import type { Box, KeyLike } from '../../../src/annotation';
 import {
   overlayKey,
+  type OverlayKey,
   type OverlayKeyContext,
 } from '../../../src/windows/overlay/selection/keyboard';
 
 const rect: Box = { x: 100, y: 100, width: 200, height: 100 };
 const ctx: OverlayKeyContext = {
   rect,
+  corner: false,
   bounds: { x: 0, y: 0, width: 3456, height: 2234 },
   tool: null,
   textFocused: false,
@@ -145,22 +147,67 @@ describe('overlay keyboard', () => {
       expect(press(name, mods, text), name).toEqual({ kind: 'none' });
     }
     expect(press('Enter', {}, text)).toEqual({ kind: 'confirm' });
-    expect(press('Enter', {}, { ...text, rect: null })).toEqual({ kind: 'none' });
     expect(press('ArrowRight', {}, text)).toEqual({ kind: 'rect', rect: { ...rect, x: 102 } });
     expect(press('Escape', {}, text)).toEqual({ kind: 'clear-selection' });
     expect(press('Escape', {}, { ...text, rect: null })).toEqual({ kind: 'close' });
   });
 
-  it('offers no selection command without a selection', () => {
-    for (const [name, mods] of [
-      ['Enter', {}],
-      [' ', {}],
-      ['ArrowUp', {}],
-      ['r', {}],
-      ['c', { metaKey: true, code: 'KeyC' }],
-    ] as Array<[string, Partial<KeyLike>]>) {
-      expect(press(name, mods, { rect: null }), name).toEqual({ kind: 'none' });
+  it('starts a selection with the keyboard in both intents', () => {
+    const shift = { shiftKey: true };
+    const alt = { altKey: true };
+    const anyCorner: Array<[string, Partial<KeyLike>, OverlayKey]> = [
+      ['ArrowRight', {}, { kind: 'aim', dx: 20, dy: 0 }],
+      ['ArrowLeft', shift, { kind: 'aim', dx: -200, dy: 0 }],
+      ['ArrowDown', alt, { kind: 'aim', dx: 0, dy: 2 }],
+      ['ArrowUp', {}, { kind: 'aim', dx: 0, dy: -20 }],
+      [' ', {}, { kind: 'corner' }],
+    ];
+    const noCorner: typeof anyCorner = [
+      ...anyCorner,
+      ['Tab', {}, { kind: 'window', by: 1 }],
+      ['Tab', shift, { kind: 'window', by: -1 }],
+      ['Enter', {}, { kind: 'take-window' }],
+      ['Escape', {}, { kind: 'close' }],
+    ];
+    const withCorner: typeof anyCorner = [
+      ...anyCorner,
+      ['Tab', {}, { kind: 'none' }],
+      ['Tab', shift, { kind: 'none' }],
+      ['Enter', {}, { kind: 'corner' }],
+      ['Escape', {}, { kind: 'clear-selection' }],
+    ];
+    for (const intent of ['capture', 'text'] as const) {
+      for (const [corner, table] of [
+        [false, noCorner],
+        [true, withCorner],
+      ] as const) {
+        for (const [name, mods, expected] of table) {
+          const label = `${intent} ${corner} ${name} ${JSON.stringify(mods)}`;
+          expect(press(name, mods, { rect: null, corner, intent }), label).toEqual(expected);
+        }
+      }
     }
+    expect(press('ArrowRight', alt, { rect: null, scale: 0.4 })).toMatchObject({ dx: 1 });
+  });
+
+  it('starts nothing with Command or Control held, and no tool or copy without a selection', () => {
+    for (const corner of [false, true]) {
+      for (const name of ['ArrowUp', ' ', 'Tab', 'Enter']) {
+        for (const mod of ['metaKey', 'ctrlKey']) {
+          const label = `${name} ${mod} ${corner}`;
+          expect(press(name, { [mod]: true }, { rect: null, corner }), label).toEqual({
+            kind: 'none',
+          });
+        }
+      }
+      expect(press('r', {}, { rect: null, corner })).toEqual({ kind: 'none' });
+      const copy = { metaKey: true, code: 'KeyC' };
+      expect(press('c', copy, { rect: null, corner })).toEqual({ kind: 'none' });
+    }
+  });
+
+  it('leaves Space and Tab to the page once a selection exists', () => {
+    for (const name of [' ', 'Tab']) expect(press(name), name).toEqual({ kind: 'none' });
   });
 
   it('leaves every key to a focused text field', () => {

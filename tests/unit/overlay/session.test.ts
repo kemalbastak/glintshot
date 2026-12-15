@@ -630,14 +630,6 @@ describe('overlay windows', () => {
     expect(session.view.hoveredWindow).toBeNull();
   });
 
-  it('leaves Space to the page while nothing is selected', async () => {
-    const { session } = await started(beginEvent({ windows }));
-    session.pointerMove(at(20, 10));
-    const before = session.view;
-    expect(press(session, ' ').defaultPrevented).toBe(false);
-    expect(session.view).toBe(before);
-  });
-
   it('walks Escape through tool, selection and overlay', async () => {
     const { session, bridge } = await started(beginEvent({ windows }));
     click(session, [20, 10]);
@@ -698,6 +690,249 @@ describe('overlay windows', () => {
     expect(session.view.hoveredWindow).toBeNull();
     await session.begin(beginEvent({ captureId: 5, windows }));
     expect(session.view.hoveredWindow).toBeNull();
+  });
+});
+
+describe('keyboard start', () => {
+  const pressAll = (
+    session: OverlaySession,
+    ...keys: Array<string | [string, KeyboardEventInit]>
+  ) =>
+    keys.map((key) =>
+      typeof key === 'string' ? press(session, key) : press(session, key[0], key[1]),
+    );
+  const crosshair = (session: OverlaySession) => session.view.keyboard?.at;
+  const shift = { shiftKey: true };
+  const alt = { altKey: true };
+  const held = { repeat: true };
+
+  it('starts at the cursor, or at the centre of the monitor when no cursor is known', async () => {
+    const { session } = await started();
+    expect(session.view.keyboard).toBeNull();
+    pressAll(session, ['ArrowRight', alt]);
+    expect(crosshair(session)).toEqual({ x: 82, y: 60 });
+    session.pointerMove(at(10.3, 20));
+    pressAll(session, ['ArrowRight', alt]);
+    expect(crosshair(session)).toEqual({ x: 23, y: 40 });
+    session.pointerMove(at(10, 20));
+    session.pointerLeave();
+    pressAll(session, ['ArrowDown', alt]);
+    expect(crosshair(session)).toEqual({ x: 80, y: 62 });
+  });
+
+  it('moves the crosshair in steps and stops at every edge of the monitor', async () => {
+    const { session } = await started();
+    const steps: Array<[string, KeyboardEventInit, { x: number; y: number }]> = [
+      ['ArrowRight', {}, { x: 100, y: 60 }],
+      ['ArrowRight', shift, { x: 160, y: 60 }],
+      ['ArrowUp', shift, { x: 160, y: 0 }],
+      ['ArrowLeft', shift, { x: 0, y: 0 }],
+      ['ArrowDown', shift, { x: 0, y: 120 }],
+      ['ArrowUp', alt, { x: 0, y: 118 }],
+    ];
+    for (const [key, init, expected] of steps) {
+      expect(press(session, key, init).defaultPrevented).toBe(true);
+      expect(crosshair(session), `${key} ${JSON.stringify(init)}`).toEqual(expected);
+    }
+  });
+
+  it('selects the area between two corners set in any order', async () => {
+    const area = { x: 80, y: 60, width: 40, height: 20 };
+    for (const [finish, first, moves] of [
+      [' ', [], ['ArrowRight', 'ArrowRight', 'ArrowDown']],
+      ['Enter', ['ArrowRight', 'ArrowRight', 'ArrowDown'], ['ArrowLeft', 'ArrowLeft', 'ArrowUp']],
+    ] as const) {
+      const { session, bridge } = await started(beginEvent({ windows }));
+      pressAll(session, ...first, ' ');
+      expect(session.view).toMatchObject({ selection: { phase: 'creating' }, hoveredWindow: null });
+      pressAll(session, ...moves);
+      expect(session.view.selection).toMatchObject({ phase: 'creating', rect: area });
+      expect(press(session, finish).defaultPrevented).toBe(true);
+      expect(session.view).toMatchObject({
+        selection: { phase: 'selected', rect: area },
+        keyboard: null,
+        hoveredWindow: null,
+      });
+      expect(bridge.claim.mock.calls).toEqual([[4, 1]]);
+      await session.finish('done');
+      expect(bridge.finish.mock.calls[0]?.[0]).toMatchObject({ rect: area, source: 'area' });
+    }
+  });
+
+  it('keeps the corner until the area is at least 2 px in both directions', async () => {
+    frameOf(80, 60);
+    const { session } = await started(beginEvent({ scale: 1 }));
+    pressAll(session, ' ', ['ArrowRight', alt], 'ArrowDown');
+    for (const key of [' ', 'Enter']) {
+      press(session, key);
+      expect(session.view.selection, key).toMatchObject({ phase: 'creating', rect: { width: 1 } });
+    }
+    pressAll(session, ['ArrowRight', alt], ' ');
+    expect(session.view.selection).toMatchObject({
+      phase: 'selected',
+      rect: { x: 40, y: 30, width: 2, height: 10 },
+    });
+  });
+
+  it('walks the windows front first, wraps at both ends and takes one with Enter', async () => {
+    for (const intent of INTENTS) {
+      const { session, bridge } = await started(beginEvent({ intent, windows }));
+      const walk: Array<[KeyboardEventInit, number, typeof front, { x: number; y: number }]> = [
+        [{}, 1, front, { x: 50, y: 30 }],
+        [{}, 2, back, { x: 60, y: 50 }],
+        [{}, 1, front, { x: 50, y: 30 }],
+        [shift, 2, back, { x: 60, y: 50 }],
+        [shift, 1, front, { x: 50, y: 30 }],
+        [shift, 2, back, { x: 60, y: 50 }],
+      ];
+      for (const [init, n, { width, height }, centre] of walk) {
+        expect(press(session, 'Tab', init).defaultPrevented).toBe(true);
+        expect(session.view.keyboard).toEqual({
+          at: centre,
+          window: { n, total: 2, width, height },
+        });
+        expect(session.view.hoveredWindow).toEqual(n === 1 ? front : back);
+      }
+      expect(press(session, 'Enter').defaultPrevented).toBe(true);
+      expect(session.view).toMatchObject({
+        selection: { phase: 'selected', rect: back },
+        keyboard: null,
+        hoveredWindow: null,
+      });
+      expect(bridge.claim.mock.calls).toEqual([[4, 1]]);
+      await session.finish('done');
+      expect(bridge.finish.mock.calls[0]?.[0]).toMatchObject({ rect: back, source: 'window' });
+    }
+  });
+
+  it('begins the walk behind the window that is already highlighted', async () => {
+    const { session } = await started(beginEvent({ windows }));
+    session.pointerMove(at(20, 10));
+    press(session, 'Tab');
+    expect(session.view.hoveredWindow).toEqual(back);
+    const { session: last } = await started(beginEvent({ windows }));
+    press(last, 'Tab', shift);
+    expect(last.view.hoveredWindow).toEqual(back);
+  });
+
+  it('takes the window under the crosshair or under the pointer', async () => {
+    const { session } = await started(beginEvent({ windows }));
+    pressAll(session, 'ArrowLeft', 'ArrowUp');
+    expect(session.view).toMatchObject({ keyboard: { window: { n: 1 } }, hoveredWindow: front });
+    press(session, 'Enter');
+    expect(session.view.selection.rect).toEqual(front);
+    const { session: pointed } = await started(beginEvent({ windows }));
+    pointed.pointerMove(at(2, 2));
+    press(pointed, 'Enter');
+    expect(pointed.view.selection.rect).toEqual(back);
+  });
+
+  it('leaves keys that do nothing to the page', async () => {
+    const { session, bridge } = await started(beginEvent({ windows }));
+    pressAll(session, ['ArrowRight', shift]);
+    const before = session.view;
+    expect(before).toMatchObject({ keyboard: { window: null }, hoveredWindow: null });
+    const unused = [press(session, 'Enter'), press(session, 'Tab', { ctrlKey: true })];
+    expect(session.view).toBe(before);
+    press(session, ' ');
+    const cornered = session.view;
+    unused.push(press(session, 'Tab'));
+    expect(session.view).toBe(cornered);
+    const { session: empty } = await started();
+    unused.push(press(empty, 'Tab'));
+    expect(empty.view.keyboard).toBeNull();
+    const { session: selected } = await withSelection();
+    unused.push(press(selected, 'Tab'), press(selected, ' '));
+    expect(unused.map((event) => event.defaultPrevented)).toEqual(unused.map(() => false));
+    expect(bridge.finish).not.toHaveBeenCalled();
+  });
+
+  it('steps back with Escape from the corner to the crosshair and then closes', async () => {
+    const { session, bridge } = await started(beginEvent({ windows, toolState: { tool: 'pen' } }));
+    pressAll(session, ' ', 'ArrowLeft', 'Escape');
+    expect(session.view).toMatchObject({
+      selection: { phase: 'idle', rect: null },
+      keyboard: { at: { x: 60, y: 60 }, window: { n: 2 } },
+      hoveredWindow: back,
+      snapshot: { tool: 'pen' },
+    });
+    expect(bridge.cancel).not.toHaveBeenCalled();
+    press(session, 'Escape');
+    expect(bridge.cancel).toHaveBeenCalledExactlyOnceWith(4);
+  });
+
+  it('hands over to the pointer as soon as it moves or presses', async () => {
+    const { session } = await started(beginEvent({ windows }));
+    pressAll(session, ' ', 'ArrowRight');
+    session.pointerMove(at(20, 10));
+    expect(session.view).toMatchObject({
+      keyboard: null,
+      selection: { phase: 'idle', rect: null },
+      hoveredWindow: front,
+    });
+    pressAll(session, ' ', 'ArrowRight');
+    drag(session, [10, 10], [60, 40]);
+    expect(session.view).toMatchObject({
+      keyboard: null,
+      selection: { phase: 'selected', rect: selection },
+    });
+  });
+
+  it('shows the area, not a window, after an earlier click picked a window', async () => {
+    const { session } = await started(beginEvent({ windows }));
+    click(session, [20, 10]);
+    pressAll(session, 'Escape', ' ', 'ArrowRight', 'ArrowDown');
+    expect(session.view).toMatchObject({
+      selection: { phase: 'creating', rect: { x: 40, y: 20, width: 20, height: 20 } },
+      hoveredWindow: null,
+    });
+  });
+
+  it('gives up the crosshair when another monitor claims the selection', async () => {
+    const { session, bridge } = await started(beginEvent({ windows }));
+    pressAll(session, ' ', 'ArrowRight');
+    session.selectionClaimed({ captureId: 4, monitorId: 2 });
+    expect(session.view).toMatchObject({ keyboard: null, selection: { rect: null } });
+    pressAll(session, 'Tab', 'Enter');
+    expect(bridge.claim).toHaveBeenCalledTimes(2);
+  });
+
+  it('sets one corner and takes one window however long the key is held', async () => {
+    const { session, bridge } = await started(beginEvent({ windows }));
+    pressAll(session, ' ', 'ArrowRight', 'ArrowDown', [' ', held], ['Enter', held]);
+    expect(session.view.selection.phase).toBe('creating');
+    pressAll(session, 'Enter', ['Enter', held]);
+    expect(session.view.selection.phase).toBe('selected');
+    pressAll(session, 'Escape', 'Tab', 'Enter', ['Enter', held]);
+    expect(session.view.selection).toMatchObject({ phase: 'selected', rect: front });
+    await Promise.resolve();
+    expect(bridge.finish).not.toHaveBeenCalled();
+  });
+
+  it('updates the view once for each key and calls the app only to claim the selection', async () => {
+    const many = Array.from({ length: 100 }, (_, id) => ({ id, ...(id % 2 ? front : back) }));
+    const { session, bridge } = await started(beginEvent({ windows: many }));
+    const listener = vi.fn();
+    session.subscribe(listener);
+    const keys = ['ArrowLeft', 'Tab', 'Tab', ' ', 'ArrowRight', 'ArrowDown', 'Escape', 'Enter'];
+    for (const key of keys) {
+      listener.mockClear();
+      press(session, key);
+      expect(listener, key).toHaveBeenCalledTimes(1);
+    }
+    expect(bridge.claim).toHaveBeenCalledTimes(1);
+    expect(bridge.cancel).not.toHaveBeenCalled();
+    expect(bridge.rememberTool).not.toHaveBeenCalled();
+  });
+
+  it('reads the text of an area set with the keyboard', async () => {
+    const { session, bridge } = await started(beginEvent({ intent: 'text' }));
+    pressAll(session, ' ', 'ArrowRight', 'ArrowDown', ' ', 'Enter');
+    await vi.waitFor(() => expect(bridge.finish).toHaveBeenCalledTimes(1));
+    expect(bridge.finish.mock.calls[0]?.[0]).toMatchObject({
+      action: 'ocr',
+      rect: { x: 80, y: 60, width: 20, height: 20 },
+    });
   });
 });
 

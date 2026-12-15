@@ -29,6 +29,7 @@ describe('hint pill', () => {
       ['Click', 'select window'],
       ['Drag', 'select area'],
       ['Shift', 'keep ratio'],
+      ['Arrows', 'start with the keyboard'],
       ['Esc', 'cancel'],
     ]);
     expect(segments('selected', 'macos')).toEqual([
@@ -68,9 +69,10 @@ describe('hint pill', () => {
       'key.enter': 'k4',
       'key.mod.macos': 'k5',
       'key.click': 'k6',
+      'key.arrows': 'k7',
     });
     const keys = (phase: Phase) => segments(phase, 'macos', i18n).map(([key]) => key);
-    expect(keys('selecting')).toEqual(['k6', 'k1', 'k2', 'k3']);
+    expect(keys('selecting')).toEqual(['k6', 'k1', 'k2', 'k7', 'k3']);
     expect(keys('selected')).toEqual(['k4', 'k5Z', 'k5C', 'k3']);
   });
 
@@ -88,6 +90,7 @@ describe('hint pill', () => {
       ['Tıkla', 'pencere seç'],
       ['Sürükle', 'alan seç'],
       ['Shift', 'oranı koru'],
+      ['Oklar', 'klavyeyle başla'],
       ['Esc', 'iptal'],
     ]);
   });

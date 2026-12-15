@@ -86,7 +86,7 @@ describe('OverlayApp', () => {
     };
     const windowBox = ['10px', '5px', '30px', '20px'];
     await pointer('pointermove', 20, 10);
-    expect(hintKeys()).toEqual(['Click', 'Drag', 'Shift', 'Esc']);
+    expect(hintKeys()).toEqual(['Click', 'Drag', 'Shift', 'Arrows', 'Esc']);
     expect(outline()).toEqual(windowBox);
     await pointer('pointerleave', 90, 10);
     expect(wrapper.find('.outline').exists()).toBe(false);

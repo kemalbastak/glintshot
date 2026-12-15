@@ -1,5 +1,5 @@
 import { userEvent } from 'vitest/browser';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished } from 'vitest';
 import { clearMocks } from '@tauri-apps/api/mocks';
 import '../../src/styles/base.css';
 import { createAppI18n } from '../../src/i18n';
@@ -45,11 +45,6 @@ async function tabTo(name: string): Promise<void> {
 beforeEach(async () => {
   stubFrames();
   ({ session, bridge } = makeSession());
-  mountInBrowser(OverlayApp, { session }, [createAppI18n('en')]);
-  await session.begin(beginEvent());
-  session.pointerDown(at(20, 20));
-  session.pointerUp(at(50, 40));
-  await expect.poll(() => document.querySelector('[role="toolbar"]')).not.toBeNull();
 });
 
 afterEach(() => {
@@ -57,7 +52,117 @@ afterEach(() => {
   clearMocks();
 });
 
+describe('overlay keyboard start', () => {
+  const windows = [
+    { id: 9, x: 20, y: 10, width: 60, height: 40 },
+    { id: 3, x: 0, y: 0, width: 120, height: 100 },
+  ];
+  const status = () => document.querySelector('[role="status"]')?.textContent;
+  const crosshair = () => document.querySelector<HTMLElement>('.crosshair');
+  const press = async (...keys: string[]): Promise<void> => {
+    for (const key of keys) await userEvent.keyboard(key);
+  };
+
+  async function begin(locale: 'en' | 'tr' = 'en'): Promise<string[]> {
+    const pointerEvents: string[] = [];
+    const listening = new AbortController();
+    onTestFinished(() => listening.abort());
+    for (const type of ['pointerdown', 'pointermove', 'pointerup']) {
+      const { signal } = listening;
+      document.addEventListener(type, () => pointerEvents.push(type), { capture: true, signal });
+    }
+    mountInBrowser(OverlayApp, { session }, [createAppI18n(locale)]);
+    await session.begin(beginEvent({ windows }));
+    return pointerEvents;
+  }
+
+  it('captures an area without a pointer', async () => {
+    const pointerEvents = await begin();
+    await press(' ', '{ArrowRight}', '{Shift>}{ArrowDown}{/Shift}', ' ');
+    await expect.poll(() => document.querySelector('[role="toolbar"]')).not.toBeNull();
+    await press('{ArrowLeft}', '{Alt>}{ArrowRight}{/Alt}', '{Enter}');
+    await expect.poll(() => bridge.finish.mock.calls.length).toBe(1);
+    expect(bridge.finish.mock.calls[0]?.[0]).toMatchObject({
+      action: 'done',
+      rect: { x: 78, y: 60, width: 22, height: 60 },
+      source: 'area',
+    });
+    expect(pointerEvents).toEqual([]);
+  });
+
+  it('captures a window without a pointer', async () => {
+    const pointerEvents = await begin();
+    await press('{Tab}', '{Tab}', '{Shift>}{Tab}{/Shift}', '{Enter}');
+    await expect.poll(() => document.querySelector('[role="toolbar"]')).not.toBeNull();
+    await press('{ArrowRight}', '{ArrowLeft}', '{Enter}');
+    await expect.poll(() => bridge.finish.mock.calls.length).toBe(1);
+    expect(bridge.finish.mock.calls[0]?.[0]).toMatchObject({
+      rect: { x: 20, y: 10, width: 60, height: 40 },
+      source: 'window',
+    });
+    expect(pointerEvents).toEqual([]);
+  });
+
+  it.each([
+    ['en', 'Window 2 of 2, 120 × 100'],
+    ['tr', 'Pencere 2 / 2, 120 × 100'],
+  ] as const)('tells a screen reader the window or the size in %s', async (locale, text) => {
+    await begin(locale);
+    await expect.poll(status).toBe('');
+    await press('{Tab}', '{Tab}');
+    await expect.poll(status).toBe(text);
+    await press(' ', '{ArrowRight}', '{ArrowDown}');
+    await expect.poll(status).toBe('20 × 20');
+    await press(' ');
+    await expect.poll(() => document.querySelector('[role="toolbar"]')).not.toBeNull();
+    expect(status()).toBe('20 × 20');
+  });
+
+  it('draws the crosshair only during a keyboard start, visible on any frame', async () => {
+    await begin();
+    await expect.poll(() => document.querySelector('[data-segment]')).not.toBeNull();
+    expect(crosshair()).toBeNull();
+    await press('{ArrowRight}');
+    await expect.poll(crosshair).not.toBeNull();
+    expect(crosshair()?.getAttribute('aria-hidden')).toBe('true');
+    const lines = () => [...(crosshair()?.children ?? [])];
+    const centres = () =>
+      lines().map((line) => {
+        const { x, y, width, height } = line.getBoundingClientRect();
+        return width > height ? ['y', y] : ['x', x];
+      });
+    expect(centres()).toEqual([
+      ['x', 50],
+      ['y', 30],
+    ]);
+    for (const line of lines()) {
+      const { backgroundColor, outlineColor, outlineStyle, outlineWidth } = getComputedStyle(line);
+      expect(backgroundColor).toBe('rgb(255, 255, 255)');
+      expect([outlineColor, outlineStyle, outlineWidth]).toEqual([
+        'rgb(22, 23, 27)',
+        'solid',
+        '1px',
+      ]);
+    }
+    await press('{Shift>}{ArrowRight}{ArrowDown}{/Shift}');
+    await expect.poll(centres).toEqual([
+      ['x', 79],
+      ['y', 59],
+    ]);
+    session.pointerMove(at(5, 5));
+    await expect.poll(crosshair).toBeNull();
+  });
+});
+
 describe('overlay keyboard path', () => {
+  beforeEach(async () => {
+    mountInBrowser(OverlayApp, { session }, [createAppI18n('en')]);
+    await session.begin(beginEvent());
+    session.pointerDown(at(20, 20));
+    session.pointerUp(at(50, 40));
+    await expect.poll(() => document.querySelector('[role="toolbar"]')).not.toBeNull();
+  });
+
   it('reaches every enabled toolbar control with Tab and shows the focus ring', async () => {
     const reached: string[] = [];
     const withoutRing: string[] = [];

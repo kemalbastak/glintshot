@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, useTemplateRef } from 'vue';
+import { useI18n } from 'vue-i18n';
 import type { Box } from '../../annotation';
 import { isTextField } from '../../annotation-ui/keys';
+import { sizeLabelValues } from '../../annotation-ui/placement';
+import Crosshair from './components/Crosshair.vue';
 import ErrorBanner from './components/ErrorBanner.vue';
 import HintPill from './components/HintPill.vue';
 import InlineToolbar from './components/InlineToolbar.vue';
@@ -17,8 +20,19 @@ import { useOverlay } from './use-overlay';
 const props = defineProps<{ session: OverlaySession }>();
 
 const stage = useTemplateRef<HTMLElement>('stage');
-const { capture, snapshot, selection, pointer, error, intent, reading, hoveredWindow, phase } =
-  useOverlay(props.session);
+const { t } = useI18n();
+const {
+  capture,
+  snapshot,
+  selection,
+  pointer,
+  error,
+  intent,
+  reading,
+  hoveredWindow,
+  keyboard,
+  phase,
+} = useOverlay(props.session);
 
 function toCss(rect: Box | null): Box | null {
   const scale = capture.value?.scale;
@@ -36,6 +50,19 @@ const toolbarRect = computed(() =>
   phase.value === 'selected' && !reading.value ? cssRect.value : null,
 );
 const highlight = computed(() => toCss(hoveredWindow.value));
+const crosshair = computed(() => {
+  const at = keyboard.value?.at;
+  const scale = capture.value?.scale;
+  return at && scale ? { x: at.x / scale, y: at.y / scale } : null;
+});
+const status = computed(() => {
+  const place = keyboard.value?.window;
+  if (place) return t('overlay.status.window', { ...place });
+  const { rect } = selection.value;
+  if (!rect || (!keyboard.value && phase.value !== 'selected')) return '';
+  const { w: width, h: height } = sizeLabelValues(rect);
+  return t('overlay.status.size', { width, height });
+});
 
 function keepFocus(event: MouseEvent): void {
   if (!isTextField(event.target)) event.preventDefault();
@@ -88,6 +115,8 @@ onBeforeUnmount(() => {
         :monitor="capture.monitor"
         :source="capture.source"
       />
+      <Crosshair v-if="crosshair" :at="crosshair" :monitor="capture.monitor" />
+      <div v-if="!reading" class="status" role="status">{{ status }}</div>
       <HintPill v-if="!reading" :phase="phase" :platform="capture.platform" :intent="intent" />
       <ReadingPill
         v-if="cssRect && reading === 'here'"
@@ -143,5 +172,14 @@ body {
   position: absolute;
   inset: 0;
   touch-action: none;
+}
+
+.overlay .status {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 </style>

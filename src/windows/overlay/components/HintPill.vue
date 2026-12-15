@@ -26,6 +26,7 @@ const segments = computed(() => {
       { id: 'window', key: t('key.click'), text: t('hint.selectWindow') },
       { id: 'area', key: t('key.drag'), text: t('hint.selectArea') },
       { id: 'ratio', key: t('key.shift'), text: t('hint.keepRatio') },
+      { id: 'keyboard', key: t('key.arrows'), text: t('hint.keyboard') },
       cancel,
     ];
   }

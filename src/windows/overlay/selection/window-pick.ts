@@ -8,3 +8,12 @@ function covers(box: Box, p: Pt): boolean {
 export function windowAt(windows: readonly WindowRectView[], p: Pt): WindowRectView | null {
   return windows.find((candidate) => covers(candidate, p)) ?? null;
 }
+
+export function nextWindow(
+  windows: readonly WindowRectView[],
+  current: WindowRectView | null,
+  by: 1 | -1,
+): WindowRectView | null {
+  const from = current ? windows.indexOf(current) : by > 0 ? -1 : 0;
+  return windows.at((from + by) % windows.length) ?? null;
+}

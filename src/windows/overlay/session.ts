@@ -9,6 +9,7 @@ import {
   clampPt,
   emptyDoc,
   exportSelection,
+  normalizeBox,
 } from '../../annotation';
 import type {
   AnnotationDoc,
@@ -42,6 +43,7 @@ import {
 } from '../../annotation-ui/keys';
 import { stageGeometry, type StageGeometry } from '../../annotation-ui/placement';
 import {
+  MIN_SELECTION_PX,
   clearSel,
   handleCursors,
   hitTest,
@@ -71,7 +73,7 @@ import type {
 } from '../../ipc/types';
 import { twoAnimationFrames } from '../animation-frames';
 import { overlayKey, type OverlayKey } from './selection/keyboard';
-import { windowAt } from './selection/window-pick';
+import { nextWindow, windowAt } from './selection/window-pick';
 
 export interface OverlayBridge {
   painted(captureId: number, monitorId: number): Promise<void>;
@@ -92,6 +94,18 @@ export interface OverlayCapture {
 
 export type ReadingPlace = 'here' | 'elsewhere';
 
+export interface WindowPlace {
+  n: number;
+  total: number;
+  width: number;
+  height: number;
+}
+
+export interface KeyboardView {
+  at: Pt;
+  window: WindowPlace | null;
+}
+
 export interface OverlayView {
   capture: OverlayCapture | null;
   snapshot: EngineSnapshot;
@@ -101,6 +115,7 @@ export interface OverlayView {
   intent: CaptureIntent;
   reading: ReadingPlace | null;
   hoveredWindow: Box | null;
+  keyboard: KeyboardView | null;
 }
 
 export interface PointerInput {
@@ -132,7 +147,14 @@ export const idleView: Readonly<OverlayView> = {
   intent: 'capture',
   reading: null,
   hoveredWindow: null,
+  keyboard: null,
 };
+
+interface KeyboardStart {
+  at: Pt;
+  corner: Pt | null;
+  window: WindowRectView | null;
+}
 
 interface Run {
   readonly event: CaptureBeginEvent;
@@ -152,6 +174,7 @@ interface Run {
   cursor: Pt | null;
   pressedAt: Pt | null;
   hovered: WindowRectView | null;
+  keyboard: KeyboardStart | null;
   pickedWindow: Box | null;
   ownsSelection: boolean;
   inserting: boolean;
@@ -163,6 +186,11 @@ interface Run {
 
 const HANDLE_TARGET_CSS_PX = 36;
 const REACH_WHILE_DRAWING_CSS_PX = 9;
+const ONCE_PER_PRESS: ReadonlySet<OverlayKey['kind']> = new Set([
+  'corner',
+  'take-window',
+  'confirm',
+]);
 
 function cursorFor(hit: Hit, tool: ToolId | null): string {
   if (hit.kind === 'handle') return handleCursors[hit.handle];
@@ -180,6 +208,14 @@ function sameBox(a: Box, b: Box): boolean {
 
 function selectedSel(rect: Box): SelState {
   return { ...initialSel, phase: 'selected', rect };
+}
+
+function centreOf({ x, y, width, height }: Box): Pt {
+  return { x: x + width / 2, y: y + height / 2 };
+}
+
+function creatingSel(corner: Pt, at: Pt): SelState {
+  return { ...initialSel, phase: 'creating', anchor: corner, rect: normalizeBox(corner, at) };
 }
 
 function isInactive(error: unknown): boolean {
@@ -491,10 +527,12 @@ export class OverlaySession {
       void this.cancel();
       return;
     }
+    const corner = Boolean(run.keyboard?.corner);
     const action = overlayKey(event, {
-      rect: this.current.selection.rect,
+      rect: corner ? null : this.current.selection.rect,
+      corner,
       bounds: run.bounds,
-      tool: this.activeTool(),
+      tool: corner ? null : this.activeTool(),
       textFocused,
       toolKeys: run.tools.toolKeys,
       platform,
@@ -502,8 +540,8 @@ export class OverlaySession {
       intent: run.event.intent,
     });
     if (action.kind === 'none') return;
-    event.preventDefault();
-    this.perform(run, action);
+    if (event.repeat && ONCE_PER_PRESS.has(action.kind)) return;
+    if (this.perform(run, action)) event.preventDefault();
   }
 
   toggleTool(tool: ToolId): void {
@@ -579,6 +617,7 @@ export class OverlaySession {
       cursor: null,
       pressedAt: null,
       hovered: null,
+      keyboard: null,
       pickedWindow: null,
       ownsSelection: false,
       inserting: false,
@@ -666,9 +705,11 @@ export class OverlaySession {
     });
   }
 
-  private perform(run: Run, action: OverlayKey): void {
+  private perform(run: Run, action: OverlayKey): boolean {
     if (action.kind === 'close') {
       void this.cancel();
+    } else if (action.kind === 'clear-selection' && run.keyboard) {
+      this.aimAt(run, run.keyboard.at, null);
     } else if (action.kind === 'clear-selection') {
       run.drag = 'none';
       this.setSelection(clearSel());
@@ -676,7 +717,19 @@ export class OverlaySession {
       run.drag = 'none';
       run.engine.setTool(null);
     } else if (run.drag !== 'none' || !run.frame) {
-      return;
+      return true;
+    } else if (action.kind === 'aim') {
+      const { x, y } = this.startPoint(run);
+      const at = clampPt({ x: x + action.dx, y: y + action.dy }, run.bounds);
+      this.aimAt(run, at, run.keyboard?.corner ?? null);
+    } else if (action.kind === 'corner') {
+      return this.setCorner(run);
+    } else if (action.kind === 'window') {
+      return this.walkWindows(run, action.by);
+    } else if (action.kind === 'take-window') {
+      if (!run.hovered) return false;
+      void this.claimSelection();
+      this.selectWindow(run, run.hovered);
     } else if (action.kind === 'rect') {
       this.setSelection(selectedSel(action.rect));
     } else if (action.kind === 'confirm') {
@@ -693,6 +746,58 @@ export class OverlaySession {
       if (action.tool === 'image') void this.insertImage();
       else run.engine.setTool(action.tool);
     }
+    return true;
+  }
+
+  private startPoint(run: Run): Pt {
+    return run.keyboard?.at ?? roundPt(run.cursor ?? centreOf(run.bounds));
+  }
+
+  private aimAt(run: Run, at: Pt, corner: Pt | null): void {
+    this.showKeyboard(run, { at, corner, window: corner ? null : this.windowUnder(run, at) });
+  }
+
+  private setCorner(run: Run): boolean {
+    const at = this.startPoint(run);
+    const corner = run.keyboard?.corner;
+    if (!corner) {
+      run.pickedWindow = null;
+      void this.claimSelection();
+      this.aimAt(run, at, at);
+      return true;
+    }
+    const rect = normalizeBox(corner, at);
+    if (Math.min(rect.width, rect.height) < MIN_SELECTION_PX) return false;
+    this.setSelection(selectedSel(rect));
+    return true;
+  }
+
+  private walkWindows(run: Run, by: 1 | -1): boolean {
+    const window = nextWindow(run.event.windows, run.hovered, by);
+    if (!window) return false;
+    const at = clampPt(roundPt(centreOf(window)), run.bounds);
+    this.showKeyboard(run, { at, corner: null, window });
+    return true;
+  }
+
+  private showKeyboard(run: Run, keyboard: KeyboardStart): void {
+    const { at, corner, window } = keyboard;
+    run.keyboard = keyboard;
+    run.pressedAt = null;
+    const selection = corner ? creatingSel(corner, at) : clearSel();
+    const { windows } = run.event;
+    const place = window && {
+      n: windows.indexOf(window) + 1,
+      total: windows.length,
+      width: window.width,
+      height: window.height,
+    };
+    this.update({
+      selection,
+      pointer: null,
+      keyboard: { at, window: place },
+      hoveredWindow: this.highlight(run, selection),
+    });
   }
 
   private interactive(): Run | null {
@@ -717,33 +822,45 @@ export class OverlaySession {
     const { scale } = run.event.monitor;
     run.cursor = clampPt({ x: input.clientX * scale, y: input.clientY * scale }, run.bounds);
     if (run.pressedAt && !isClick(run.pressedAt, run.cursor)) run.pressedAt = null;
+    if (run.keyboard) this.setSelection(clearSel());
     return roundPt(run.cursor);
   }
 
   private setSelection(selection: SelState): void {
-    this.update({ selection, pointer: null });
-    if (!this.run) return;
-    this.refreshHover(this.run);
-    this.renderChrome(this.run, null);
+    const run = this.run;
+    if (!run) return;
+    run.keyboard = null;
+    const hoveredWindow = this.highlight(run, selection);
+    this.update({ selection, pointer: null, keyboard: null, hoveredWindow });
+    this.renderChrome(run, null);
   }
 
-  private isClicking(run: Run): boolean {
-    return this.current.selection.phase === 'creating' && run.pressedAt !== null;
+  private isClicking(run: Run, selection = this.current.selection): boolean {
+    return selection.phase === 'creating' && run.pressedAt !== null;
+  }
+
+  private windowUnder(run: Run, p: Pt): WindowRectView | null {
+    const { x, y, width, height } = run.bounds;
+    const pixels = { x, y, width: width - 1, height: height - 1 };
+    return windowAt(run.event.windows, clampPt(p, pixels));
   }
 
   private windowUnderCursor(run: Run): WindowRectView | null {
-    if (!run.cursor) return null;
-    const { x, y, width, height } = run.bounds;
-    const pixels = { x, y, width: width - 1, height: height - 1 };
-    return windowAt(run.event.windows, clampPt(roundPt(run.cursor), pixels));
+    return run.cursor && this.windowUnder(run, roundPt(run.cursor));
+  }
+
+  private highlight(run: Run, selection: SelState): Box | null {
+    const aiming = !selection.rect || this.isClicking(run, selection);
+    const pointed = aiming ? this.windowUnderCursor(run) : null;
+    const hovered = run.keyboard ? run.keyboard.window : pointed;
+    if (hovered === run.hovered) return this.current.hoveredWindow;
+    run.hovered = hovered;
+    return hovered && boxOf(hovered);
   }
 
   private refreshHover(run: Run): void {
-    const aiming = !this.current.selection.rect || this.isClicking(run);
-    const hovered = aiming ? this.windowUnderCursor(run) : null;
-    if (hovered === run.hovered) return;
-    run.hovered = hovered;
-    this.update({ hoveredWindow: hovered && boxOf(hovered) });
+    const hoveredWindow = this.highlight(run, this.current.selection);
+    if (hoveredWindow !== this.current.hoveredWindow) this.update({ hoveredWindow });
   }
 
   private restoreStart(): void {
@@ -763,7 +880,11 @@ export class OverlaySession {
       void this.cancel();
       return;
     }
-    run.pickedWindow = boxOf(picked);
+    this.selectWindow(run, picked);
+  }
+
+  private selectWindow(run: Run, window: WindowRectView): void {
+    run.pickedWindow = boxOf(window);
     this.setSelection(selectedSel(run.pickedWindow));
   }
 

@@ -13,7 +13,7 @@ import type { Size } from '../../annotation-ui/placement';
 import type { SelState } from '../../annotation-ui/selection-machine';
 import type { GlintError } from '../../ipc/errors';
 import type { CaptureIntent } from '../../ipc/types';
-import type { OverlayCapture, OverlaySession, ReadingPlace } from './session';
+import type { KeyboardView, OverlayCapture, OverlaySession, ReadingPlace } from './session';
 
 export type OverlayPhase = 'selecting' | 'selected';
 
@@ -26,6 +26,7 @@ export interface OverlayBindings {
   intent: ShallowRef<CaptureIntent>;
   reading: ShallowRef<ReadingPlace | null>;
   hoveredWindow: ShallowRef<Box | null>;
+  keyboard: ShallowRef<KeyboardView | null>;
   phase: ComputedRef<OverlayPhase>;
 }
 
@@ -39,6 +40,7 @@ export function useOverlay(session: OverlaySession): OverlayBindings {
   const intent = shallowRef(view.intent);
   const reading = shallowRef(view.reading);
   const hoveredWindow = shallowRef(view.hoveredWindow);
+  const keyboard = shallowRef(view.keyboard);
   const unsubscribe = session.subscribe((next) => {
     capture.value = next.capture;
     snapshot.value = next.snapshot;
@@ -48,6 +50,7 @@ export function useOverlay(session: OverlaySession): OverlayBindings {
     intent.value = next.intent;
     reading.value = next.reading;
     hoveredWindow.value = next.hoveredWindow;
+    keyboard.value = next.keyboard;
   });
   onScopeDispose(unsubscribe);
   const phase = computed<OverlayPhase>(() => {
@@ -63,6 +66,7 @@ export function useOverlay(session: OverlaySession): OverlayBindings {
     intent,
     reading,
     hoveredWindow,
+    keyboard,
     phase,
   };
 }
