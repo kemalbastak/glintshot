@@ -10,16 +10,16 @@ mod schema;
 mod store;
 
 pub use decode::decode;
-pub(crate) use decode::{Obj, Reader, color, named, number};
+pub(crate) use decode::{Obj, Reader, color, named, number, stroke};
 pub use encode::encode;
 pub use migrate::migrate;
-pub(crate) use migrate::migrate_with;
+pub(crate) use migrate::{migrate_with, stroke_name_to_points};
 pub use patch::{FONT_SIZES_PT, SHELF_HEIGHT, SHELF_WIDTH, SettingsPatch, offered_app};
 pub(crate) use schema::named_enum;
 pub use schema::{
     AfterCapture, ArrowStyle, ClipboardSettings, ClipboardTypeKey, ClipboardTypes, Editor,
     ExcludedApp, Extras, General, HexColor, LanguagePref, MosaicMode, SaveSettings, Settings,
-    ShelfPosition, ShortcutPair, Shortcuts, StrokeWidth, ToolKeys, Updates,
+    ShelfPosition, ShortcutPair, Shortcuts, StrokePt, ToolKeys, Updates,
 };
 pub use store::SettingsStore;
 pub(crate) use store::{DefaultsCause, RawFile, read_raw, write_defaults};

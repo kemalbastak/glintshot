@@ -41,7 +41,7 @@
         },
         "rememberLastTool": true,
         "saveRetina2x": true,
-        "strokeWidth": "medium"
+        "strokeWidth": 4
       },
       "general": {
         "afterCapture": {
@@ -156,7 +156,7 @@
         },
         "rememberLastTool": true,
         "saveRetina2x": true,
-        "strokeWidth": "medium"
+        "strokeWidth": 4
       },
       "general": {
         "afterCapture": {
@@ -224,5 +224,227 @@
       "version": 2
     },
     "systemLanguageName": "Türkçe"
+  },
+  {
+    "launchError": null,
+    "permission": {
+      "requestedThisSession": false,
+      "screenRecording": "granted"
+    },
+    "resolvedLocale": "en",
+    "saveFolderName": "Glintshot",
+    "saveFolderParent": "~/Pictures/",
+    "settings": {
+      "clipboard": {
+        "copySound": false,
+        "enabled": true,
+        "excludedApps": [],
+        "maskSensitive": true,
+        "ocrImages": true,
+        "retentionDays": 30,
+        "shelf": {
+          "horizontalHeight": 300,
+          "position": "bottom",
+          "verticalWidth": 380
+        },
+        "skipPasswordManagers": true,
+        "types": {
+          "color": true,
+          "file": true,
+          "image": true,
+          "link": true,
+          "text": true
+        }
+      },
+      "editor": {
+        "arrowStyle": "curved",
+        "closeAfterSave": true,
+        "defaultColor": "#F2B544",
+        "fontSizePt": 18,
+        "mosaic": {
+          "intensity": 6,
+          "mode": "pixelate"
+        },
+        "rememberLastTool": true,
+        "saveRetina2x": true,
+        "strokeWidth": 1
+      },
+      "general": {
+        "afterCapture": {
+          "copyToClipboard": true,
+          "playSound": false,
+          "showQuickCard": true,
+          "shutterEffect": true
+        },
+        "language": "system",
+        "launchAtLogin": true,
+        "save": {
+          "filenamePattern": "Glintshot {date} {time}",
+          "folder": "/Users/me/Pictures/Glintshot",
+          "format": "png"
+        }
+      },
+      "shortcuts": {
+        "captureArea": {
+          "mac": "Cmd+Shift+D",
+          "win": "Ctrl+Shift+D"
+        },
+        "captureFull": {
+          "mac": "Alt+Shift+3",
+          "win": null
+        },
+        "captureText": {
+          "mac": null,
+          "win": null
+        },
+        "clipboardHistory": {
+          "mac": "Cmd+Shift+V",
+          "win": "Ctrl+Shift+V"
+        },
+        "openRecent": {
+          "mac": null,
+          "win": null
+        },
+        "pasteNextQueued": {
+          "mac": null,
+          "win": null
+        },
+        "recaptureLast": {
+          "mac": null,
+          "win": null
+        },
+        "tools": {
+          "arrow": "A",
+          "crop": "C",
+          "ellipse": "E",
+          "highlight": "H",
+          "image": "I",
+          "line": "L",
+          "mosaic": "M",
+          "pen": "P",
+          "rect": "R",
+          "select": "V",
+          "step": "N",
+          "text": "T"
+        }
+      },
+      "updates": {
+        "autoCheck": true,
+        "autoDownload": true
+      },
+      "version": 2
+    },
+    "systemLanguageName": "English"
+  },
+  {
+    "launchError": null,
+    "permission": {
+      "requestedThisSession": false,
+      "screenRecording": "granted"
+    },
+    "resolvedLocale": "en",
+    "saveFolderName": "Glintshot",
+    "saveFolderParent": "~/Pictures/",
+    "settings": {
+      "clipboard": {
+        "copySound": false,
+        "enabled": true,
+        "excludedApps": [],
+        "maskSensitive": true,
+        "ocrImages": true,
+        "retentionDays": 30,
+        "shelf": {
+          "horizontalHeight": 300,
+          "position": "bottom",
+          "verticalWidth": 380
+        },
+        "skipPasswordManagers": true,
+        "types": {
+          "color": true,
+          "file": true,
+          "image": true,
+          "link": true,
+          "text": true
+        }
+      },
+      "editor": {
+        "arrowStyle": "curved",
+        "closeAfterSave": true,
+        "defaultColor": "#F2B544",
+        "fontSizePt": 18,
+        "mosaic": {
+          "intensity": 6,
+          "mode": "pixelate"
+        },
+        "rememberLastTool": true,
+        "saveRetina2x": true,
+        "strokeWidth": 60
+      },
+      "general": {
+        "afterCapture": {
+          "copyToClipboard": true,
+          "playSound": false,
+          "showQuickCard": true,
+          "shutterEffect": true
+        },
+        "language": "system",
+        "launchAtLogin": true,
+        "save": {
+          "filenamePattern": "Glintshot {date} {time}",
+          "folder": "/Users/me/Pictures/Glintshot",
+          "format": "png"
+        }
+      },
+      "shortcuts": {
+        "captureArea": {
+          "mac": "Cmd+Shift+D",
+          "win": "Ctrl+Shift+D"
+        },
+        "captureFull": {
+          "mac": "Alt+Shift+3",
+          "win": null
+        },
+        "captureText": {
+          "mac": null,
+          "win": null
+        },
+        "clipboardHistory": {
+          "mac": "Cmd+Shift+V",
+          "win": "Ctrl+Shift+V"
+        },
+        "openRecent": {
+          "mac": null,
+          "win": null
+        },
+        "pasteNextQueued": {
+          "mac": null,
+          "win": null
+        },
+        "recaptureLast": {
+          "mac": null,
+          "win": null
+        },
+        "tools": {
+          "arrow": "A",
+          "crop": "C",
+          "ellipse": "E",
+          "highlight": "H",
+          "image": "I",
+          "line": "L",
+          "mosaic": "M",
+          "pen": "P",
+          "rect": "R",
+          "select": "V",
+          "step": "N",
+          "text": "T"
+        }
+      },
+      "updates": {
+        "autoCheck": true,
+        "autoDownload": true
+      },
+      "version": 2
+    },
+    "systemLanguageName": "English"
   }
 ]

@@ -5,7 +5,7 @@ import IconButton from '../../../components/IconButton.vue';
 import ArrowStyleControl from '../../../annotation-ui/ArrowStyleControl.vue';
 import ColorStrokePopover from '../../../annotation-ui/ColorStrokePopover.vue';
 import { toolItems } from '../../../annotation-ui/toolbar-items';
-import type { ArrowStyle, Box, EngineSnapshot, StrokeLevel, ToolId } from '../../../annotation';
+import type { ArrowStyle, Box, EngineSnapshot, ToolId } from '../../../annotation';
 import type { FinishAction } from '../../../ipc/types';
 import { OVERLAY_TOOLS } from '../selection/keyboard';
 import FloatingPanel from './FloatingPanel.vue';
@@ -16,7 +16,7 @@ defineEmits<{
   cancel: [];
   tool: [tool: ToolId];
   color: [hex: string];
-  stroke: [stroke: StrokeLevel];
+  stroke: [pt: number];
   arrowStyle: [style: ArrowStyle];
   undo: [];
   finish: [action: FinishAction];

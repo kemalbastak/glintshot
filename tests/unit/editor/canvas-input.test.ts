@@ -288,7 +288,7 @@ describe('tool memory', () => {
     expect(bridge.rememberTool).toHaveBeenLastCalledWith({
       tool: null,
       color: '#4C9AFF',
-      stroke: 'medium',
+      stroke: 4,
     });
     session.selectTool('pen');
     session.selectTool('crop');

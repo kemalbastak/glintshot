@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, shallowRef, useId, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { isHexColor } from '../../../annotation';
+import { STROKE_PT, isHexColor } from '../../../annotation';
 import RangeSlider from '../../../components/RangeSlider.vue';
 import Segmented from '../../../components/Segmented.vue';
 import Select from '../../../components/Select.vue';
@@ -33,12 +33,6 @@ watch(
     hexInvalid.value = false;
   },
 );
-
-const strokes = computed(() => [
-  { value: 'thin' as const, label: t('stroke.thin') },
-  { value: 'medium' as const, label: t('stroke.medium') },
-  { value: 'thick' as const, label: t('stroke.thick') },
-]);
 
 const fontSizes = computed(() =>
   [...new Set([...FONT_SIZES, editor.value.fontSizePt])]
@@ -99,11 +93,13 @@ function setFontSize(value: string): void {
         </span>
       </SettingsRow>
       <SettingsRow :label="t('settings.editor.stroke')">
-        <Segmented
+        <RangeSlider
           :label="t('settings.editor.stroke')"
-          :options="strokes"
-          :model-value="editor.strokeWidth"
-          @update:model-value="store.apply({ op: 'setStrokeWidth', value: $event })"
+          :min="STROKE_PT.min"
+          :max="STROKE_PT.max"
+          :value="editor.strokeWidth"
+          suffix="pt"
+          @change="store.apply({ op: 'setStrokeWidth', value: $event })"
         />
       </SettingsRow>
       <SettingsRow :label="t('settings.editor.fontSize')">

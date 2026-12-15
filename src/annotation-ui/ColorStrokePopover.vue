@@ -1,14 +1,15 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, shallowRef, useId, useTemplateRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { isHexColor, type Box, type StrokeLevel } from '../annotation';
-import StrokeButtons from '../components/StrokeButtons.vue';
+import { STROKE_PT, isHexColor, type Box } from '../annotation';
+import RangeSlider from '../components/RangeSlider.vue';
 import SwatchRow from '../components/SwatchRow.vue';
+import { isSlider } from './keys';
 import { placeToolbar, pxStyle } from './placement';
 
-const props = defineProps<{ color: string; stroke: StrokeLevel; monitor: Box }>();
+const props = defineProps<{ color: string; stroke: number; monitor: Box }>();
 
-const emit = defineEmits<{ color: [hex: string]; stroke: [stroke: StrokeLevel] }>();
+const emit = defineEmits<{ color: [hex: string]; stroke: [pt: number] }>();
 
 const { t } = useI18n();
 const root = useTemplateRef<HTMLElement>('root');
@@ -87,7 +88,7 @@ function commitHex(): void {
 
 function moveFocus(event: KeyboardEvent): void {
   const step = steps[event.key];
-  if (step === undefined) return;
+  if (step === undefined || isSlider(event.target)) return;
   const horizontal = event.key === 'ArrowLeft' || event.key === 'ArrowRight';
   if (horizontal && event.target instanceof HTMLInputElement) return;
   event.preventDefault();
@@ -142,7 +143,14 @@ onBeforeUnmount(close);
         @change="commitHex"
       />
       <p v-if="invalid" :id="errorId" class="hex-error">{{ t('popover.hexInvalid') }}</p>
-      <StrokeButtons :stroke="stroke" @stroke="emit('stroke', $event)" />
+      <RangeSlider
+        :label="t('popover.stroke')"
+        :min="STROKE_PT.min"
+        :max="STROKE_PT.max"
+        :value="stroke"
+        suffix="pt"
+        @change="emit('stroke', $event)"
+      />
     </div>
   </div>
 </template>

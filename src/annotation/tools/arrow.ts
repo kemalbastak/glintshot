@@ -1,5 +1,5 @@
 import { DEFAULT_BEND } from '../arrow';
-import { STROKE_PX, arrowHeadSize } from '../style';
+import { arrowHeadPx, strokePx } from '../style';
 import type { Modifiers, Pt, ShapeDraft } from '../types';
 import { DragTool, type Captured } from './drag';
 import { lineEnd } from './line';
@@ -14,14 +14,13 @@ export class ArrowTool extends DragTool {
     const { arrowStyle: style } = c.style;
     if (!end) return null;
     if (style === 'curved' && Math.hypot(end.x - a.x, end.y - a.y) < MIN_CURVE_PX) return null;
-    const strokeWidth = STROKE_PX[c.style.stroke];
     return {
       kind: 'arrow',
       a,
       b: end,
       color: c.style.color,
-      strokeWidth,
-      headSize: arrowHeadSize(strokeWidth),
+      strokeWidth: strokePx(c.style.stroke, c.scale),
+      headSize: arrowHeadPx(c.style.stroke, c.scale),
       ...(style && { style, bend: DEFAULT_BEND }),
     };
   }

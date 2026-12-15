@@ -366,12 +366,12 @@ describe('overlay session', () => {
     expect(bridge.rememberTool).not.toHaveBeenCalled();
     session.toggleTool('arrow');
     session.setColor('#4C9AFF');
-    session.setStroke('thick');
+    session.setStroke(7);
     session.toggleTool('arrow');
     expect(bridge.rememberTool.mock.calls.map(([state]) => state)).toEqual([
-      { tool: 'arrow', color: '#F2B544', stroke: 'medium' },
-      { tool: 'arrow', color: '#4C9AFF', stroke: 'medium' },
-      { tool: 'arrow', color: '#4C9AFF', stroke: 'thick' },
+      { tool: 'arrow', color: '#F2B544', stroke: 4 },
+      { tool: 'arrow', color: '#4C9AFF', stroke: 4 },
+      { tool: 'arrow', color: '#4C9AFF', stroke: 7 },
     ]);
     const ignored = await withSelection(beginEvent({ toolState: { rememberLastTool: false } }));
     ignored.session.toggleTool('arrow');
@@ -380,11 +380,11 @@ describe('overlay session', () => {
 
   it('starts from the tool, colour and stroke the capture announces', async () => {
     const { session } = await started(
-      beginEvent({ toolState: { tool: 'pen', color: '#3DD68C', stroke: 'thin' } }),
+      beginEvent({ toolState: { tool: 'pen', color: '#3DD68C', stroke: 2 } }),
     );
     expect(session.view.snapshot).toMatchObject({
       tool: 'pen',
-      style: { color: '#3DD68C', stroke: 'thin' },
+      style: { color: '#3DD68C', stroke: 2 },
     });
   });
 

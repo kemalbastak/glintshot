@@ -12,7 +12,7 @@ function setup() {
   const engine = new AnnotationEngine({
     scale: 1,
     bounds: { x: 0, y: 0, width: 200, height: 100 },
-    style: { color: '#F2B544', stroke: 'medium', fontSizePt: 18, mosaicIntensity: 6 },
+    style: { color: '#F2B544', stroke: 4, fontSizePt: 18, mosaicIntensity: 6 },
     tool: 'rect',
     measure: () => ({ width: 10, height: 10 }),
     assets,

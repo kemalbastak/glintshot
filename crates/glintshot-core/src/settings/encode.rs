@@ -147,7 +147,7 @@ pub(crate) fn to_value(s: &Settings) -> Result<Value, SettingsError> {
         "editor",
         vec![
             ("defaultColor", Value::from(e.default_color.as_str())),
-            ("strokeWidth", Value::from(e.stroke_width.as_str())),
+            ("strokeWidth", Value::from(e.stroke_width.get())),
             ("fontSizePt", Value::from(e.font_size_pt)),
             ("arrowStyle", Value::from(e.arrow_style.as_str())),
             (

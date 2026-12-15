@@ -67,7 +67,7 @@ describe('editor page', () => {
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'r' }));
     await vi.waitFor(() => expect(called('remember_tool_state')).toHaveLength(1));
     expect(called('remember_tool_state')[0]?.[1]).toEqual({
-      toolState: { tool: 'rect', color: '#F2B544', stroke: 'medium' },
+      toolState: { tool: 'rect', color: '#F2B544', stroke: 4 },
     });
 
     window.dispatchEvent(new Event('pagehide'));

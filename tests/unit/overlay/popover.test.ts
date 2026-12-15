@@ -14,7 +14,7 @@ const source = readFileSync(
 
 function popover(color: string = PALETTE.gold) {
   const wrapper = mount(ColorStrokePopover, {
-    props: { color, stroke: 'medium', monitor },
+    props: { color, stroke: 4, monitor },
     global: { plugins: [createAppI18n('en')] },
     attachTo: document.body,
   });
@@ -48,13 +48,24 @@ describe('colour and stroke popover', () => {
     await press('ArrowLeft');
     expect(focused()).toBe('Gold');
     await press('ArrowUp');
-    expect(focused()).toBe('Thick');
-    await press('ArrowDown');
-    expect(focused()).toBe('Gold');
+    expect(focused()).toBe('Stroke');
     await press('Escape');
     expect(trigger.attributes('aria-expanded')).toBe('false');
     expect(wrapper.find('[role="group"]').exists()).toBe(false);
     expect(document.activeElement).toBe(trigger.element);
+  });
+
+  it('leaves the arrow, Home and End keys to the stroke slider', async () => {
+    const { wrapper, open } = popover();
+    await open();
+    const { element } = wrapper.get<HTMLInputElement>('input[type="range"]');
+    element.focus();
+    for (const key of ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End']) {
+      const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+      element.dispatchEvent(event);
+      expect(event.defaultPrevented, key).toBe(false);
+      expect(document.activeElement, key).toBe(element);
+    }
   });
 
   it('keeps its keys away from the overlay shortcuts', async () => {
@@ -99,17 +110,24 @@ describe('colour and stroke popover', () => {
     expect(watchers.size).toBe(0);
   });
 
-  it('offers the palette and the three strokes and marks the current ones', async () => {
+  it('offers the palette and the stroke in points and shows the current ones', async () => {
     const { wrapper, trigger, open } = popover('#4c9aff');
     expect((trigger.get('.dot').element as HTMLElement).style.background).toBe('#4c9aff');
     await open();
     const pressed = wrapper.findAll('[aria-pressed="true"]');
-    expect(pressed.map((button) => button.attributes('aria-label'))).toEqual(['Blue', 'Medium']);
-    for (const name of ['Gold', 'Red', 'Blue', 'Green', 'Black', 'Thin', 'Medium', 'Thick']) {
+    expect(pressed.map((button) => button.attributes('aria-label'))).toEqual(['Blue']);
+    const slider = wrapper.get<HTMLInputElement>('input[type="range"]');
+    expect(slider.element.value).toBe('4');
+    expect(slider.attributes()).toMatchObject({ min: '1', max: '60', 'aria-valuetext': '4 pt' });
+    for (const name of ['Gold', 'Red', 'Blue', 'Green', 'Black']) {
       await wrapper.get(`[aria-label="${name}"]`).trigger('click');
     }
+    slider.element.value = '30';
+    await slider.trigger('input');
+    expect(wrapper.emitted('stroke')).toBeUndefined();
+    await slider.trigger('change');
     expect(wrapper.emitted('color')).toEqual(Object.values(PALETTE).map((color) => [color]));
-    expect(wrapper.emitted('stroke')).toEqual([['thin'], ['medium'], ['thick']]);
+    expect(wrapper.emitted('stroke')).toEqual([[30]]);
     expect(source).toMatch(/inline-size:\s*var\(--hit-36\)/);
   });
 

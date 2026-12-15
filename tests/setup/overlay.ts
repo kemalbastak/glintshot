@@ -20,7 +20,7 @@ export function beginEvent(
     tools: {
       tool: null,
       color: '#F2B544',
-      stroke: 'medium',
+      stroke: 4,
       fontSizePt: 18,
       mosaicIntensity: 6,
       mosaicMode: 'pixelate',

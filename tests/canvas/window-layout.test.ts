@@ -208,7 +208,7 @@ describe('shortcuts, editor and clipboard tab layout', () => {
 
   it('every editor setting is reached in order with a visible focus', async () => {
     settingsTab(EditorTab);
-    const { reached, withoutRing } = await tabThrough(20);
+    const { reached, withoutRing } = await tabThrough(18);
     expect(reached).toEqual([
       'Gold',
       'Red',
@@ -216,9 +216,7 @@ describe('shortcuts, editor and clipboard tab layout', () => {
       'Green',
       'Black',
       'Custom color',
-      'Thin',
-      'Medium',
-      'Thick',
+      'Stroke width',
       'Font size',
       'Straight',
       'Curved',

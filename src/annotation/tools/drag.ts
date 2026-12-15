@@ -3,6 +3,8 @@ import { MAX_STROKE_POINTS, simplifyRadial } from '../smoothing';
 import type { Modifiers, Pt, ShapeDraft, ToolId, ToolStyle } from '../types';
 import type { ToolContext, ToolController, ToolOutcome } from './tool';
 
+const MAX_SMOOTHING_PT = 7;
+
 export const NONE: ToolOutcome = Object.freeze({ kind: 'none' });
 
 export interface Captured {
@@ -73,7 +75,8 @@ export abstract class FreehandTool implements ToolController {
       this.append(this.points, q, ctx);
     }
     const captured = this.captured;
-    const points = simplifyRadial(this.points, Math.max(1, this.width(captured) / 4));
+    const smoothing = Math.min(this.width(captured) / 4, MAX_SMOOTHING_PT * captured.scale);
+    const points = simplifyRadial(this.points, Math.max(1, smoothing));
     this.cancel();
     return { kind: 'commit', draft: this.draft(points, captured) };
   }

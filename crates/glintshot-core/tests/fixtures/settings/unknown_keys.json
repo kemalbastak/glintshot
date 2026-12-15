@@ -46,7 +46,7 @@
   },
   "editor": {
     "defaultColor": "#112233",
-    "strokeWidth": "thick",
+    "strokeWidth": 12,
     "fontSizePt": 32,
     "arrowStyle": "double",
     "mosaic": { "mode": "blur", "intensity": 3, "x_mosaic": [] },

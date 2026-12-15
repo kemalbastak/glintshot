@@ -195,13 +195,20 @@ describe('overlay keyboard path', () => {
     await userEvent.keyboard('{Enter}');
     const panel = document.querySelector('.panel') as HTMLElement;
     const names = [...panel.querySelectorAll('button, input')].map(accessibleName);
-    expect(names).toHaveLength(9);
+    expect(names).toHaveLength(7);
     const reached = [focusedName()];
     for (let step = 1; step < names.length; step += 1) {
       await userEvent.tab();
       reached.push(focusedName());
     }
     expect(reached).toEqual(names);
+    const strokes: number[] = [];
+    for (const key of ['ArrowRight', 'ArrowUp', 'ArrowLeft', 'ArrowDown', 'End', 'Home']) {
+      await userEvent.keyboard(`{${key}}`);
+      strokes.push(session.view.snapshot.style.stroke);
+    }
+    expect(strokes).toEqual([5, 6, 5, 4, 60, 1]);
+    expect(focusedName()).toBe('Stroke');
     await userEvent.tab();
     expect(focusedName()).toBe('Copy text');
     expect(document.querySelector('.panel')).toBeNull();

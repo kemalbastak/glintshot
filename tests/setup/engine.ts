@@ -13,7 +13,7 @@ import type {
 import { measure, noMods } from './shapes';
 
 export const bounds = { x: 0, y: 0, width: 400, height: 300 };
-const style: ToolStyle = { color: '#FF5A5F', stroke: 'medium', fontSizePt: 10, mosaicIntensity: 2 };
+const style: ToolStyle = { color: '#FF5A5F', stroke: 4, fontSizePt: 10, mosaicIntensity: 2 };
 
 export function engineWith(
   tool: ToolId | null = 'select',

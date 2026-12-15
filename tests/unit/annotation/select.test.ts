@@ -86,10 +86,10 @@ describe('selecting', () => {
   it('uses the hit tolerance and rejects a bad one', () => {
     const engine = engineWith();
     const id = drawn(engine, 'line', { x: 50, y: 50 }, { x: 150, y: 50 });
-    click(engine, { x: 100, y: 62 });
+    click(engine, { x: 100, y: 64 });
     expect(engine.snapshot.selected).toBeNull();
     engine.setHitTolerance(10);
-    click(engine, { x: 100, y: 62 });
+    click(engine, { x: 100, y: 64 });
     expect(engine.snapshot.selected).toBe(id);
     for (const bad of [-1, Number.NaN, Number.POSITIVE_INFINITY]) {
       expect(() => engine.setHitTolerance(bad)).toThrow(RangeError);

@@ -37,8 +37,18 @@ export function modifiers(input: Omit<KeyLike, 'key' | 'code'>): Modifiers {
   };
 }
 
-export function isTextField(target: EventTarget | null): boolean {
+type Field = HTMLInputElement | HTMLTextAreaElement;
+
+export function isField(target: EventTarget | null): target is Field {
   return target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement;
+}
+
+export function isSlider(target: EventTarget | null): boolean {
+  return isField(target) && target.type === 'range';
+}
+
+export function isTextField(target: EventTarget | null): boolean {
+  return isField(target) && !isSlider(target);
 }
 
 export function activatesButton(event: KeyboardEvent): boolean {

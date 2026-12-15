@@ -17,7 +17,7 @@ function selecting(frame: FramePixels): AnnotationEngine {
   return new AnnotationEngine({
     scale: SCALE,
     bounds: { x: 0, y: 0, width: frame.width, height: frame.height },
-    style: { color: '#FF5A5F', stroke: 'medium', fontSizePt: 18, mosaicIntensity: 2 },
+    style: { color: '#FF5A5F', stroke: 4, fontSizePt: 18, mosaicIntensity: 2 },
     tool: 'select',
   });
 }

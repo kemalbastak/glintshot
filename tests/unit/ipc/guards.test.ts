@@ -49,7 +49,7 @@ const captureBegin = {
   tools: {
     tool: null,
     color: '#F2B544',
-    stroke: 'medium',
+    stroke: 4,
     fontSizePt: 18,
     mosaicIntensity: 6,
     mosaicMode: 'pixelate',
@@ -106,7 +106,7 @@ const settingsJson = {
   },
   editor: {
     defaultColor: '#F2B544',
-    strokeWidth: 'medium',
+    strokeWidth: 4,
     fontSizePt: 18,
     arrowStyle: 'curved',
     mosaic: { mode: 'pixelate', intensity: 6 },

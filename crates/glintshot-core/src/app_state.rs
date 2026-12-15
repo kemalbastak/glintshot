@@ -10,8 +10,9 @@ use crate::fs_port::{FileStamp, FsError, FsPort};
 use crate::geometry::{MonitorId, PhysRect, PhysSize, ScaleFactor, lies_within};
 use crate::recents::MAX_RECENTS;
 use crate::settings::{
-    DefaultsCause, HexColor, LoadReport, Obj, RawFile, Reader, SettingsError, StrokeWidth,
-    WarningReason, color, migrate_with, named, named_enum, number, read_raw, write_defaults,
+    DefaultsCause, HexColor, LoadReport, Obj, RawFile, Reader, SettingsError, StrokePt,
+    WarningReason, color, migrate_with, named, named_enum, number, read_raw, stroke,
+    write_defaults,
 };
 use crate::shots::{ShotId, UNSCALED};
 
@@ -19,7 +20,7 @@ mod migrate;
 
 pub use migrate::STATE_MIGRATIONS;
 
-pub const STATE_VERSION: u32 = 3;
+pub const STATE_VERSION: u32 = 4;
 const MAX_STATE_BYTES: u64 = 64 << 10;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,7 +64,7 @@ named_enum!(ToolId {
 pub struct ToolState {
     pub tool: Option<ToolId>,
     pub color: HexColor,
-    pub stroke: StrokeWidth,
+    pub stroke: StrokePt,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -249,12 +250,7 @@ fn read_last_tool(r: &mut Reader, root: &mut Obj) -> Option<ToolState> {
         other => named(ToolId::from_name)(other).map(ToolId::as_last_tool),
     });
     let color = r.field(&mut obj, "color", HexColor::default(), color);
-    let stroke = r.field(
-        &mut obj,
-        "stroke",
-        StrokeWidth::Medium,
-        named(StrokeWidth::from_name),
-    );
+    let stroke = r.field(&mut obj, "stroke", StrokePt::DEFAULT, stroke);
     Some(ToolState {
         tool,
         color,
@@ -305,7 +301,7 @@ fn encode_state(s: &AppStateFile) -> Result<Vec<u8>, SettingsError> {
         json!({
             "tool": t.tool.map(ToolId::as_str),
             "color": t.color.as_str(),
-            "stroke": t.stroke.as_str(),
+            "stroke": t.stroke.get(),
         })
     });
     let recents: Vec<Value> = s
@@ -435,6 +431,10 @@ mod tests {
         include_str!("../tests/fixtures/state/v3.json").replace("/Users", USERS)
     }
 
+    fn v4() -> String {
+        include_str!("../tests/fixtures/state/v4.json").replace("/Users", USERS)
+    }
+
     fn path() -> PathBuf {
         PathBuf::from("/data/state.json")
     }
@@ -511,13 +511,13 @@ mod tests {
             saved: None,
         };
         AppStateFile {
-            version: 3,
+            version: 4,
             save_counter: 14,
             next_shot_id: 31,
             last_tool: Some(ToolState {
                 tool: Some(ToolId::Arrow),
                 color: HexColor::parse("#F2B544").unwrap(),
-                stroke: StrokeWidth::Medium,
+                stroke: StrokePt::DEFAULT,
             }),
             last_area: None,
             recents: vec![
@@ -549,6 +549,14 @@ mod tests {
             (V1_UNKNOWN_KEYS, 1, fixture_state()),
             (V2_WITHOUT_NEW_KEYS, 2, fixture_state()),
             (v2().as_str(), 2, full_state()),
+            (
+                v3().as_str(),
+                3,
+                AppStateFile {
+                    last_update_check: Some(1_765_500_002_000),
+                    ..full_state()
+                },
+            ),
         ] {
             let fs = with_file(raw);
             let (store, report) = open(&fs);
@@ -563,8 +571,11 @@ mod tests {
             assert_eq!(fs.count(FsOp::WriteAtomic), 0);
 
             store.update(|s| s.save_counter += 1).unwrap();
-            assert_eq!(json_on_disk(&fs)["version"], json!(3));
-            assert_eq!(json_on_disk(&fs).get("lastUpdateCheck"), Some(&Value::Null));
+            assert_eq!(json_on_disk(&fs)["version"], json!(4));
+            assert_eq!(
+                json_on_disk(&fs)["lastUpdateCheck"],
+                json!(expected.last_update_check)
+            );
             assert_eq!(open(&fs).1, LoadReport::default());
         }
     }
@@ -573,7 +584,7 @@ mod tests {
     fn a_file_without_version_migrates_from_0() {
         let (store, report) = open(&with_file(r#"{"saveCounter":7}"#));
         assert_eq!(report.migrated_from, Some(0));
-        assert_eq!(store.snapshot().version, 3);
+        assert_eq!(store.snapshot().version, 4);
         assert_eq!(store.snapshot().save_counter, 7);
     }
 
@@ -587,8 +598,8 @@ mod tests {
     }
 
     #[test]
-    fn version_3_file_round_trips_every_key() {
-        let fs = with_file(&v3());
+    fn version_4_file_round_trips_every_key() {
+        let fs = with_file(&v4());
         let (store, report) = open(&fs);
         assert_eq!(report, LoadReport::default());
         assert_eq!(
@@ -602,7 +613,7 @@ mod tests {
         store.update(|_| ()).unwrap();
         assert_eq!(
             json_on_disk(&fs),
-            serde_json::from_str::<Value>(&v3()).unwrap()
+            serde_json::from_str::<Value>(&v4()).unwrap()
         );
     }
 
@@ -616,7 +627,7 @@ mod tests {
             (Some(json!(-1)), Some(OutOfRange)),
             (Some(json!(1.5)), Some(OutOfRange)),
         ] {
-            let mut file: Value = serde_json::from_str(&v3()).unwrap();
+            let mut file: Value = serde_json::from_str(&v4()).unwrap();
             let root = file.as_object_mut().unwrap();
             root.remove("lastUpdateCheck");
             root.extend(
@@ -784,7 +795,7 @@ mod tests {
             fs.file(Path::new("/data/state.json.corrupt-1800000000000")),
             Some(V1.as_bytes().to_vec())
         );
-        assert_eq!(json_on_disk(&fs)["version"], json!(3));
+        assert_eq!(json_on_disk(&fs)["version"], json!(4));
         store.update(|s| s.save_counter = 5).unwrap();
         assert_eq!(store.snapshot().save_counter, 5);
     }
@@ -850,7 +861,7 @@ mod tests {
                 s.last_tool = Some(ToolState {
                     tool: Some(ToolId::Highlighter),
                     color: HexColor::parse("#00ff00").unwrap(),
-                    stroke: StrokeWidth::Thick,
+                    stroke: StrokePt::new(60).unwrap(),
                 });
                 s.last_area = Some(built_in_area());
                 s.recents = vec![entry(8), entry(7)];
@@ -879,6 +890,46 @@ mod tests {
 
     fn last_tool_name(store: &AppStateStore) -> Option<&'static str> {
         store.snapshot().last_tool.unwrap().tool.map(ToolId::as_str)
+    }
+
+    #[test]
+    fn the_remembered_stroke_is_read_as_points() {
+        use WarningReason::{OutOfRange, WrongType};
+        for (version, stored, points, warned) in [
+            (3, Some(json!("thin")), 2, None),
+            (3, Some(json!("medium")), 4, None),
+            (3, Some(json!("thick")), 7, None),
+            (3, Some(json!("huge")), 4, Some(WrongType)),
+            (3, Some(json!(["thin"])), 4, Some(WrongType)),
+            (3, Some(json!(99)), 4, Some(OutOfRange)),
+            (3, None, 4, None),
+            (4, Some(json!(1)), 1, None),
+            (4, Some(json!(60)), 60, None),
+            (4, Some(json!(61)), 4, Some(OutOfRange)),
+            (4, Some(json!("thick")), 4, Some(WrongType)),
+        ] {
+            let mut tool = json!({"tool": "pen", "color": "#F2B544"});
+            if let Some(stroke) = stored.clone() {
+                tool["stroke"] = stroke;
+            }
+            let file = json!({"version": version, "lastTool": tool});
+            let fs = with_file(&file.to_string());
+            let (store, report) = open(&fs);
+            let warnings: Vec<SettingsWarning> = warned
+                .map(|reason| SettingsWarning {
+                    path: "lastTool.stroke".to_owned(),
+                    reason,
+                })
+                .into_iter()
+                .collect();
+            assert_eq!(report.warnings, warnings, "{version} {stored:?}");
+            store.update(|_| ()).unwrap();
+            assert_eq!(
+                json_on_disk(&fs)["lastTool"],
+                json!({"tool": "pen", "color": "#F2B544", "stroke": points}),
+                "{version} {stored:?}"
+            );
+        }
     }
 
     #[test]
@@ -959,7 +1010,7 @@ mod tests {
             Some(ToolState {
                 tool: None,
                 color: HexColor::parse("#ABCDEF").unwrap(),
-                stroke: StrokeWidth::Thin,
+                stroke: StrokePt::new(2).unwrap(),
             })
         );
         let ids: Vec<u64> = s.recents.iter().map(|e| e.id.0).collect();

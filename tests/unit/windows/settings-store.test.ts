@@ -59,13 +59,13 @@ describe('changing settings', () => {
   });
 
   it('a refused change does not hold up the next one', async () => {
-    const first = store.apply({ op: 'setStrokeWidth', value: 'thick' });
+    const first = store.apply({ op: 'setStrokeWidth', value: 7 });
     const second = store.apply({ op: 'setFontSize', value: 32 });
     await flush();
     waiting[0]?.refuse('internal');
     await expect(first).resolves.toMatchObject({ code: 'internal' });
     await flush();
-    expect(store.view?.settings.editor).toMatchObject({ strokeWidth: 'medium', fontSizePt: 32 });
+    expect(store.view?.settings.editor).toMatchObject({ strokeWidth: 4, fontSizePt: 32 });
     waiting[1]?.answer(settingsView({ editor: { fontSizePt: 32 } }));
     await expect(second).resolves.toBeNull();
     expect(store.error).toBeNull();
@@ -193,7 +193,7 @@ describe('changing settings', () => {
   });
 
   it('a refused change keeps settings that arrived meanwhile', async () => {
-    const outcome = store.apply({ op: 'setStrokeWidth', value: 'thick' });
+    const outcome = store.apply({ op: 'setStrokeWidth', value: 7 });
     await flush();
     const newer = settingsView({ editor: { fontSizePt: 32 } });
     store.view = newer;

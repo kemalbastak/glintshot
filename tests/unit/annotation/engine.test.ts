@@ -5,7 +5,7 @@ import { prepareFrame } from '../../../src/annotation/export';
 import type { Modifiers, Pt, ToolId, ToolStyle } from '../../../src/annotation/types';
 
 const noMods: Modifiers = { shift: false, alt: false, meta: false, ctrl: false };
-const style: ToolStyle = { color: '#FF5A5F', stroke: 'medium', fontSizePt: 18, mosaicIntensity: 6 };
+const style: ToolStyle = { color: '#FF5A5F', stroke: 4, fontSizePt: 18, mosaicIntensity: 6 };
 const bounds = { x: 0, y: 0, width: 200, height: 100 };
 
 function engineWith(tool: ToolId | null = 'rect'): AnnotationEngine {
@@ -153,19 +153,22 @@ describe('AnnotationEngine', () => {
     const engine = engineWith('line');
     drag(engine, { x: 0, y: 0 }, { x: 10, y: 0 });
     engine.setColor('#3DD68C');
-    engine.setStroke('thick');
+    engine.setStroke(7);
     drag(engine, { x: 0, y: 5 }, { x: 10, y: 5 });
     expect(engine.doc.shapes).toMatchObject([
-      { color: '#FF5A5F', strokeWidth: 4 },
-      { color: '#3DD68C', strokeWidth: 7 },
+      { color: '#FF5A5F', strokeWidth: 8 },
+      { color: '#3DD68C', strokeWidth: 14 },
     ]);
-    expect(engine.snapshot.style).toMatchObject({ color: '#3DD68C', stroke: 'thick' });
+    expect(engine.snapshot.style).toMatchObject({ color: '#3DD68C', stroke: 7 });
   });
 
   it('rejects invalid colours, strokes and options', () => {
     const engine = engineWith();
     expect(() => engine.setColor('red')).toThrow(RangeError);
-    expect(() => engine.setStroke('huge' as 'thin')).toThrow(RangeError);
+    for (const stroke of [0, 61, 4.5, Number.NaN]) {
+      expect(() => engine.setStroke(stroke), `${stroke}`).toThrow(RangeError);
+    }
+    expect(engine.snapshot.style.stroke).toBe(4);
     expect(() => new AnnotationEngine({ scale: 0, bounds, style, tool: null })).toThrow(RangeError);
     expect(
       () => new AnnotationEngine({ scale: 1, bounds: { ...bounds, width: 0 }, style, tool: null }),

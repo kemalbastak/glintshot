@@ -4,7 +4,7 @@ import { TextEditorOverlay } from '../../../src/annotation/text-editor';
 import type { TextEditOptions } from '../../../src/annotation/text-editor';
 
 const noMods = { shift: false, alt: false, meta: false, ctrl: false };
-const style = { color: '#4C9AFF', stroke: 'medium' as const, fontSizePt: 18, mosaicIntensity: 6 };
+const style = { color: '#4C9AFF', stroke: 4, fontSizePt: 18, mosaicIntensity: 6 };
 
 function host(): HTMLElement {
   const el = document.createElement('div');

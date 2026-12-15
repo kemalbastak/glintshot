@@ -21,7 +21,7 @@ use glintshot_core::post_capture::{CardAction, EditorSaved};
 use glintshot_core::sensitive::SensitiveKind;
 use glintshot_core::settings::{
     ArrowStyle, ClipboardTypeKey, HexColor, LanguagePref, MosaicMode, Platform, SHELF_HEIGHT,
-    SHELF_WIDTH, Settings, SettingsPatch, ShelfPosition, ShortcutPair, Shortcuts, StrokeWidth,
+    SHELF_WIDTH, Settings, SettingsPatch, ShelfPosition, ShortcutPair, Shortcuts, StrokePt,
     ToolKeys, Updates, encode,
 };
 use glintshot_core::shortcut::ShortcutId;
@@ -100,7 +100,7 @@ impl From<&FrameMeta> for FrameMetaView {
 pub struct ToolDefaultsView {
     pub tool: Option<&'static str>,
     pub color: String,
-    pub stroke: &'static str,
+    pub stroke: u8,
     pub font_size_pt: u8,
     pub mosaic_intensity: u8,
     pub mosaic_mode: &'static str,
@@ -141,9 +141,7 @@ impl ToolDefaultsView {
                 .map_or(&editor.default_color, |s| &s.color)
                 .as_str()
                 .to_owned(),
-            stroke: remembered
-                .map_or(editor.stroke_width, |s| s.stroke)
-                .as_str(),
+            stroke: remembered.map_or(editor.stroke_width, |s| s.stroke).get(),
             font_size_pt: editor.font_size_pt,
             mosaic_intensity: editor.mosaic_intensity,
             mosaic_mode: editor.mosaic_mode.as_str(),
@@ -955,7 +953,7 @@ impl UpdaterView {
 pub struct ToolStateView {
     pub tool: Option<String>,
     pub color: String,
-    pub stroke: String,
+    pub stroke: u64,
 }
 
 impl ToolStateView {
@@ -969,7 +967,7 @@ impl ToolStateView {
         Ok(ToolState {
             tool,
             color: HexColor::parse(&self.color).ok_or_else(CommandError::invalid_input)?,
-            stroke: StrokeWidth::from_name(&self.stroke).ok_or_else(CommandError::invalid_input)?,
+            stroke: StrokePt::new(self.stroke).ok_or_else(CommandError::invalid_input)?,
         })
     }
 }
@@ -1171,7 +1169,7 @@ pub enum SettingsPatchView {
     ResetShortcuts,
     RestoreShortcuts(Box<ShortcutsView>),
     SetDefaultColor(String),
-    SetStrokeWidth(Named<StrokeWidth>),
+    SetStrokeWidth(u64),
     SetFontSize(u8),
     SetArrowStyle(Named<ArrowStyle>),
     SetMosaicMode(Named<MosaicMode>),
@@ -1213,7 +1211,6 @@ macro_rules! from_name {
 from_name!(
     ShortcutId,
     ToolKey,
-    StrokeWidth,
     ArrowStyle,
     MosaicMode,
     ShelfPosition,
@@ -1384,7 +1381,9 @@ impl SettingsPatchView {
                 SettingsPatch::RestoreShortcuts(Box::new(Shortcuts::from(*all)))
             }
             Self::SetDefaultColor(color) => SettingsPatch::SetDefaultColor(color),
-            Self::SetStrokeWidth(stroke) => SettingsPatch::SetStrokeWidth(stroke.0),
+            Self::SetStrokeWidth(pt) => SettingsPatch::SetStrokeWidth(
+                StrokePt::new(pt).ok_or_else(CommandError::invalid_input)?,
+            ),
             Self::SetFontSize(size) => SettingsPatch::SetFontSize(size),
             Self::SetArrowStyle(style) => SettingsPatch::SetArrowStyle(style.0),
             Self::SetMosaicMode(mode) => SettingsPatch::SetMosaicMode(mode.0),
@@ -1524,7 +1523,6 @@ mod tests {
     use glintshot_core::capture::mock::monitor;
     use glintshot_core::geometry::PhysRect;
     use glintshot_core::settings::HexColor;
-    use glintshot_core::settings::StrokeWidth;
     use glintshot_core::shots::ShotId;
     use glintshot_core::store::Counts;
     use glintshot_core::ui_port::ToastId;
@@ -1643,14 +1641,14 @@ mod tests {
         let last = ToolState {
             tool: Some(ToolId::Arrow),
             color: HexColor::parse("#112233").unwrap(),
-            stroke: StrokeWidth::Thick,
+            stroke: StrokePt::new(60).unwrap(),
         };
         settings.editor.remember_last_tool = true;
         let remembered =
             serde_json::to_value(ToolDefaultsView::new(&settings, Some(&last))).unwrap();
         assert_eq!(remembered["tool"], json!("arrow"));
         assert_eq!(remembered["color"], json!("#112233"));
-        assert_eq!(remembered["stroke"], json!("thick"));
+        assert_eq!(remembered["stroke"], json!(60));
         assert_eq!(remembered["toolKeys"].as_object().unwrap().len(), 12);
         assert!(remembered["toolKeys"]["highlighter"].is_string());
         for (tool, key) in [("select", "V"), ("image", "I"), ("crop", "C")] {
@@ -1672,7 +1670,7 @@ mod tests {
         let last = ToolState {
             tool: Some(ToolId::Arrow),
             color: HexColor::default(),
-            stroke: StrokeWidth::Thick,
+            stroke: StrokePt::new(60).unwrap(),
         };
         let mut read = |style: ArrowStyle, mode: MosaicMode| {
             settings.editor.arrow_style = style;
@@ -1697,7 +1695,7 @@ mod tests {
             let view = ToolStateView {
                 tool: Some(tool.to_owned()),
                 color: "#112233".to_owned(),
-                stroke: "thick".to_owned(),
+                stroke: 60,
             };
             view.parse().unwrap()
         };

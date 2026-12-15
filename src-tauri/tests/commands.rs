@@ -1127,31 +1127,49 @@ fn invalid_inputs_table_per_command() {
         (
             "overlay-1",
             "remember_tool_state",
-            json!({"toolState": {"tool": "laser", "color": "#112233", "stroke": "thin"}}),
+            json!({"toolState": {"tool": "laser", "color": "#112233", "stroke": 2}}),
             "invalid-input",
         ),
         (
             "overlay-1",
             "remember_tool_state",
-            json!({"toolState": {"tool": null, "color": "red", "stroke": "thin"}}),
+            json!({"toolState": {"tool": null, "color": "red", "stroke": 2}}),
             "invalid-input",
         ),
         (
             "overlay-1",
             "remember_tool_state",
-            json!({"toolState": {"tool": null, "color": "#112233", "stroke": "huge"}}),
+            json!({"toolState": {"tool": null, "color": "#112233", "stroke": 0}}),
             "invalid-input",
         ),
         (
             "overlay-1",
             "remember_tool_state",
-            json!({"toolState": {"tool": null, "color": "#112233", "stroke": "thin", "path": "../../etc/passwd"}}),
+            json!({"toolState": {"tool": null, "color": "#112233", "stroke": 61}}),
+            "invalid-input",
+        ),
+        (
+            "overlay-1",
+            "remember_tool_state",
+            json!({"toolState": {"tool": null, "color": "#112233", "stroke": 4.5}}),
+            "invalid-input",
+        ),
+        (
+            "overlay-1",
+            "remember_tool_state",
+            json!({"toolState": {"tool": null, "color": "#112233", "stroke": "thin"}}),
+            "invalid-input",
+        ),
+        (
+            "overlay-1",
+            "remember_tool_state",
+            json!({"toolState": {"tool": null, "color": "#112233", "stroke": 2, "path": "../../etc/passwd"}}),
             "invalid-input",
         ),
         (
             "settings",
             "remember_tool_state",
-            json!({"toolState": {"tool": null, "color": "#112233", "stroke": "thin"}}),
+            json!({"toolState": {"tool": null, "color": "#112233", "stroke": 2}}),
             "invalid-input",
         ),
         (
@@ -1404,7 +1422,25 @@ fn invalid_inputs_table_per_command() {
         (
             "settings",
             "settings_update",
-            json!({"patch": {"op": "setStrokeWidth", "value": "huge"}}),
+            json!({"patch": {"op": "setStrokeWidth", "value": 0}}),
+            "invalid-input",
+        ),
+        (
+            "settings",
+            "settings_update",
+            json!({"patch": {"op": "setStrokeWidth", "value": 61}}),
+            "invalid-input",
+        ),
+        (
+            "settings",
+            "settings_update",
+            json!({"patch": {"op": "setStrokeWidth", "value": 4.5}}),
+            "invalid-input",
+        ),
+        (
+            "settings",
+            "settings_update",
+            json!({"patch": {"op": "setStrokeWidth", "value": "thin"}}),
             "invalid-input",
         ),
         (
@@ -2573,7 +2609,7 @@ fn remember_tool_state_is_skipped_when_not_remembered() {
         },
     );
     let before = h.files();
-    let args = json!({"toolState": {"tool": "arrow", "color": "#112233", "stroke": "thick"}});
+    let args = json!({"toolState": {"tool": "arrow", "color": "#112233", "stroke": 60}});
     assert_eq!(
         h.invoke("overlay-1", "remember_tool_state", args),
         Ok(Value::Null)
@@ -2586,7 +2622,7 @@ fn remember_tool_state_is_skipped_when_not_remembered() {
 fn remember_tool_state_writes_only_changes() {
     let h = harness(PermissionState::Granted);
     let state_file = h.dir.path().join("data/state.json");
-    let args = json!({"toolState": {"tool": "arrow", "color": "#112233", "stroke": "thick"}});
+    let args = json!({"toolState": {"tool": "arrow", "color": "#112233", "stroke": 60}});
     assert_eq!(
         h.invoke("overlay-1", "remember_tool_state", args.clone()),
         Ok(Value::Null)
@@ -5283,7 +5319,7 @@ fn an_editor_page_picks_an_image_and_remembers_its_tool() {
         json!("invalid-input")
     );
 
-    let args = json!({"toolState": {"tool": "crop", "color": "#112233", "stroke": "thick"}});
+    let args = json!({"toolState": {"tool": "crop", "color": "#112233", "stroke": 60}});
     assert_eq!(
         h.invoke("editor-1", "remember_tool_state", args.clone()),
         Ok(Value::Null)

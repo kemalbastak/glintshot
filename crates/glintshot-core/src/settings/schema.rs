@@ -208,10 +208,33 @@ impl Shortcuts {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StrokeWidth {
-    Thin,
-    Medium,
-    Thick,
+pub struct StrokePt(u8);
+
+impl StrokePt {
+    pub const MIN: u8 = 1;
+    pub const MAX: u8 = 60;
+    pub const DEFAULT: Self = Self(4);
+
+    pub fn new(pt: u64) -> Option<Self> {
+        u8::try_from(pt)
+            .ok()
+            .filter(|pt| (Self::MIN..=Self::MAX).contains(pt))
+            .map(Self)
+    }
+
+    pub fn get(self) -> u8 {
+        self.0
+    }
+}
+
+/// Files before settings version 2 and state version 4 store a name.
+pub fn stroke_from_name(name: &str) -> Option<StrokePt> {
+    match name {
+        "thin" => Some(StrokePt(2)),
+        "medium" => Some(StrokePt(4)),
+        "thick" => Some(StrokePt(7)),
+        _ => None,
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -257,7 +280,7 @@ impl Default for HexColor {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Editor {
     pub default_color: HexColor,
-    pub stroke_width: StrokeWidth,
+    pub stroke_width: StrokePt,
     pub font_size_pt: u8,
     pub arrow_style: ArrowStyle,
     pub mosaic_mode: MosaicMode,
@@ -376,7 +399,7 @@ impl Settings {
             shortcuts: Shortcuts::defaults(),
             editor: Editor {
                 default_color: HexColor::default(),
-                stroke_width: StrokeWidth::Medium,
+                stroke_width: StrokePt::DEFAULT,
                 font_size_pt: 18,
                 arrow_style: ArrowStyle::Curved,
                 mosaic_mode: MosaicMode::Pixelate,
@@ -437,7 +460,6 @@ macro_rules! named_enum {
 }
 pub(crate) use named_enum;
 
-named_enum!(StrokeWidth { Thin => "thin", Medium => "medium", Thick => "thick" });
 named_enum!(ArrowStyle { Straight => "straight", Curved => "curved", Double => "double" });
 named_enum!(MosaicMode { Pixelate => "pixelate", Blur => "blur", Solid => "solid" });
 named_enum!(ShelfPosition { Bottom => "bottom", Top => "top", Left => "left", Right => "right" });

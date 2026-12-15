@@ -1,4 +1,4 @@
-import type { ArrowStyle, MosaicMode, StrokeLevel } from './types';
+import type { ArrowStyle, MosaicMode, Shape, StrokedShape } from './types';
 
 export const PALETTE: Readonly<{
   gold: '#F2B544';
@@ -14,16 +14,14 @@ export const PALETTE: Readonly<{
   black: '#111214',
 } as const);
 
-export const STROKE_PX: Readonly<Record<StrokeLevel, number>> = Object.freeze({
-  thin: 2,
-  medium: 4,
-  thick: 7,
-});
+export const STROKE_PT = Object.freeze({ min: 1, max: 60, default: 4 } as const);
 
 export const PEN_TENSION = 0.5;
 
-export const HIGHLIGHTER: Readonly<{ alpha: 0.45; widthFactor: 4; blend: 'multiply' }> =
-  Object.freeze({ alpha: 0.45, widthFactor: 4, blend: 'multiply' } as const);
+export const HIGHLIGHTER: Readonly<{ alpha: 0.45; blend: 'multiply' }> = Object.freeze({
+  alpha: 0.45,
+  blend: 'multiply',
+} as const);
 
 export const STEP_TEXT_COLOR = '#FFFFFF';
 export const MOSAIC_PREVIEW_COLOR = '#FFFFFF';
@@ -57,8 +55,31 @@ export const CROP_DIM_COLOR = 'rgba(10, 11, 14, 0.55)';
 
 const hexColor = /^#[0-9a-fA-F]{6}$/;
 
-export function arrowHeadSize(strokeWidth: number): number {
-  return 4 * strokeWidth + 6;
+export function strokePx(pt: number, scale: number): number {
+  return pt * scale;
+}
+
+export function arrowHeadPx(pt: number, scale: number): number {
+  return Math.min(4 * pt + 6, pt + 27) * scale;
+}
+
+export function highlighterPx(pt: number, scale: number): number {
+  return Math.min(4 * pt, 2 * pt + 14) * scale;
+}
+
+export function strokePtOf(s: Shape, scale: number): number | null {
+  if (!('strokeWidth' in s)) return null;
+  const width = s.strokeWidth / scale;
+  const pt = s.kind === 'highlighter' ? Math.max(width / 4, (width - 14) / 2) : width;
+  return Math.min(STROKE_PT.max, Math.max(STROKE_PT.min, Math.round(pt)));
+}
+
+export function withStroke(s: StrokedShape, pt: number, scale: number): StrokedShape {
+  if (s.kind === 'highlighter') return { ...s, strokeWidth: highlighterPx(pt, scale) };
+  const strokeWidth = strokePx(pt, scale);
+  return s.kind === 'arrow'
+    ? { ...s, strokeWidth, headSize: arrowHeadPx(pt, scale) }
+    : { ...s, strokeWidth };
 }
 
 export function stepRadius(scale: number): number {
@@ -79,6 +100,10 @@ export function mosaicBlock(intensity: number, scale: number): number {
 
 export function isHexColor(v: string): boolean {
   return hexColor.test(v);
+}
+
+export function isStrokePt(v: number): boolean {
+  return Number.isInteger(v) && v >= STROKE_PT.min && v <= STROKE_PT.max;
 }
 
 export function isArrowStyle(v: string): boolean {

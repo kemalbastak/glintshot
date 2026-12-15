@@ -4,7 +4,7 @@ import { MAX_SHAPES, addShape, emptyDoc, stepNumbers } from '../../../src/annota
 import type { AnnotationDoc, ShapeDraft } from '../../../src/annotation';
 
 const noMods = { shift: false, alt: false, meta: false, ctrl: false };
-const style = { color: '#FF5A5F', stroke: 'medium' as const, fontSizePt: 18, mosaicIntensity: 6 };
+const style = { color: '#FF5A5F', stroke: 4, fontSizePt: 18, mosaicIntensity: 6 };
 const bounds = { x: 0, y: 0, width: 1000, height: 800 };
 
 function numbers(doc: AnnotationDoc): number[] {

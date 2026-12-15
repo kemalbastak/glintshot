@@ -1,3 +1,4 @@
+import { STROKE_PT } from '../annotation/style';
 import type {
   AppInfoView,
   AppRefView,
@@ -180,7 +181,7 @@ const isLastTool = literal<LastToolId>(
   'step',
   'select',
 );
-const isStroke = literal('thin', 'medium', 'thick');
+const isStroke = intIn(STROKE_PT.min, STROKE_PT.max);
 const isPlatform = literal('macos', 'windows');
 const isLocale = literal('en', 'tr');
 

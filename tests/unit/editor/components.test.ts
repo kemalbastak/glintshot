@@ -20,6 +20,9 @@ const within = (locale: AppLocale = 'en') => ({
   attachTo: document.body,
 });
 
+const sliderOf = (wrapper: ReturnType<typeof toolbar>) =>
+  wrapper.get<HTMLInputElement>('input[type="range"]');
+
 function toolbar(over: Partial<typeof initialState.snapshot> = {}, locale: AppLocale = 'en') {
   return mount(EditorToolbar, {
     props: {
@@ -34,26 +37,28 @@ const names = (wrapper: { findAll(selector: string): Array<{ element: Element }>
   wrapper.findAll('button').map(({ element }) => accessibleName(element));
 
 describe('editor toolbar', () => {
-  it('holds the tools, colours, strokes and history in the order of the design', () => {
-    expect(names(toolbar())).toEqual([
+  it('holds the tools, colours, stroke and history in the order of the design', () => {
+    const controls = (wrapper: ReturnType<typeof toolbar>) =>
+      wrapper.findAll('button, input').map(({ element }) => accessibleName(element));
+    expect(controls(toolbar())).toEqual([
       ...['Select', 'Arrow', 'Rectangle', 'Ellipse', 'Line', 'Pen', 'Text', 'Highlighter'],
       ...['Mosaic', 'Numbered step', 'Insert image', 'Crop'],
       ...['Gold', 'Red', 'Blue', 'Green', 'Black', 'Color and stroke'],
-      ...['Thin', 'Medium', 'Thick', 'Undo', 'Redo'],
+      ...['Stroke', 'Undo', 'Redo'],
     ]);
-    expect(names(toolbar({}, 'tr'))).toEqual([
+    expect(controls(toolbar({}, 'tr'))).toEqual([
       ...['Seç', 'Ok', 'Dikdörtgen', 'Elips', 'Çizgi', 'Kalem', 'Metin', 'Vurgu kalemi'],
       ...['Mozaik', 'Numaralı adım', 'Resim ekle', 'Kırp'],
       ...['Altın', 'Kırmızı', 'Mavi', 'Yeşil', 'Siyah', 'Renk ve kalınlık'],
-      ...['İnce', 'Orta', 'Kalın', 'Geri al', 'Yinele'],
+      ...['Kalınlık', 'Geri al', 'Yinele'],
     ]);
   });
 
-  it('offers the arrow styles after the strokes, only for a selected arrow', async () => {
+  it('offers the arrow styles after the stroke, only for a selected arrow', async () => {
     expect(toolbar({ selected: 4 }).find('[aria-label="Arrow style"]').exists()).toBe(false);
     const wrapper = toolbar({ selected: 4, selectedArrow: 'double' });
     expect(names(wrapper).slice(-6)).toEqual([
-      ...['Thick', 'Straight', 'Curved', 'Double-headed', 'Undo', 'Redo'],
+      ...['Color and stroke', 'Straight', 'Curved', 'Double-headed', 'Undo', 'Redo'],
     ]);
     const buttons = wrapper.get('[aria-label="Arrow style"]').findAll('button');
     expect(buttons.map((b) => b.attributes('aria-pressed'))).toEqual(['false', 'false', 'true']);
@@ -72,21 +77,29 @@ describe('editor toolbar', () => {
     }
   });
 
-  it('marks the active tool, colour and stroke', () => {
-    const style = { ...initialState.snapshot.style, color: '#ff5a5f', stroke: 'thick' } as const;
-    const pressed = toolbar({ tool: 'crop', style }).findAll('[aria-pressed="true"]');
-    expect(pressed.map(({ element }) => accessibleName(element))).toEqual(['Crop', 'Red', 'Thick']);
+  it('shows the active tool, colour and stroke', () => {
+    const style = { ...initialState.snapshot.style, color: '#ff5a5f', stroke: 7 } as const;
+    const wrapper = toolbar({ tool: 'crop', style });
+    const pressed = wrapper.findAll('[aria-pressed="true"]');
+    expect(pressed.map(({ element }) => accessibleName(element))).toEqual(['Crop', 'Red']);
+    expect(sliderOf(wrapper).element.value).toBe('7');
+    expect(sliderOf(wrapper).attributes()).toMatchObject({
+      min: '1',
+      max: '60',
+      'aria-valuetext': '7 pt',
+    });
   });
 
   it('emits one intent per control', async () => {
     const wrapper = toolbar({ canUndo: true, canRedo: true });
     for (const button of wrapper.findAll('button')) await button.trigger('click');
+    await sliderOf(wrapper).setValue('60');
     expect(wrapper.emitted('tool')?.flat()).toEqual([
       ...['select', 'arrow', 'rect', 'ellipse', 'line', 'pen', 'text', 'highlighter'],
       ...['mosaic', 'step', 'image', 'crop'],
     ]);
     expect(wrapper.emitted('color')).toHaveLength(5);
-    expect(wrapper.emitted('stroke')).toEqual([['thin'], ['medium'], ['thick']]);
+    expect(wrapper.emitted('stroke')).toEqual([[60]]);
     expect(wrapper.emitted('undo')).toHaveLength(1);
     expect(wrapper.emitted('redo')).toHaveLength(1);
   });

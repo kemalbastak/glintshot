@@ -1,5 +1,6 @@
 use serde_json::Value;
 
+use super::schema::stroke_from_name;
 use super::{SETTINGS_VERSION, SettingsError};
 use crate::shortcut;
 
@@ -42,8 +43,19 @@ fn migrate_v1_to_v2(v: Value) -> Result<Value, SettingsError> {
             }
         }
     }
+    if let Some(editor) = root.get_mut("editor") {
+        stroke_name_to_points(editor, "strokeWidth");
+    }
     root.insert("version".to_owned(), Value::from(2));
     Ok(Value::Object(root))
+}
+
+pub(crate) fn stroke_name_to_points(owner: &mut Value, key: &str) {
+    if let Some(stroke) = owner.get_mut(key)
+        && let Some(points) = stroke.as_str().and_then(stroke_from_name)
+    {
+        *stroke = Value::from(points.get());
+    }
 }
 
 fn same_keys(a: &str, b: &str) -> bool {

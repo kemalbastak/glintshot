@@ -3,11 +3,13 @@ use std::path::{Path, PathBuf};
 use glintshot_core::image_ops::ImageFormat;
 use glintshot_core::settings::{
     ExcludedApp, LanguagePref, LoadReport, MosaicMode, Platform, Settings, SettingsError,
-    SettingsWarning, WarningReason, decode, encode, migrate,
+    SettingsWarning, StrokePt, WarningReason, decode, encode, migrate,
 };
 use proptest::prelude::*;
 use serde_json::{Value, json};
 
+const SETTINGS_VIEW: &str =
+    include_str!("../../../src-tauri/tests/fixtures/ipc/settings_view.json");
 const PICTURES: &str = "/Users/test/Pictures";
 const DEFAULTS: &str = include_str!("fixtures/settings/defaults_v2.json");
 const V1: &str = include_str!("fixtures/settings/defaults_v1.json");
@@ -113,7 +115,7 @@ fn invalid_values_fall_back_per_field() {
         warning("shortcuts.tools.arrow", OutOfRange),
         warning("shortcuts.tools.rect", OutOfRange),
         warning("editor.defaultColor", OutOfRange),
-        warning("editor.strokeWidth", UnknownVariant),
+        warning("editor.strokeWidth", WrongType),
         warning("editor.fontSizePt", OutOfRange),
         warning("editor.mosaic.intensity", OutOfRange),
         warning("clipboard.retentionDays", OutOfRange),
@@ -271,6 +273,93 @@ fn shortcuts_of_a_wrong_type_pass_the_migration_and_fall_back() {
     );
 }
 
+#[cfg(test)]
+fn stroke_width_of(file: &Value) -> (Value, Vec<SettingsWarning>) {
+    let (settings, report) = load(&file.to_string());
+    (
+        encoded(&settings)["editor"]["strokeWidth"].clone(),
+        report.warnings,
+    )
+}
+
+#[test]
+fn stroke_names_of_version_1_become_points() {
+    for (name, points) in [("thin", 2), ("medium", 4), ("thick", 7)] {
+        let file = json!({"version": 1, "editor": {"strokeWidth": name, "x_future": 1}});
+        assert_eq!(
+            migrate(file.clone()).unwrap().0["editor"],
+            json!({"strokeWidth": points, "x_future": 1})
+        );
+        assert_eq!(stroke_width_of(&file), (json!(points), vec![]), "{name}");
+    }
+}
+
+#[test]
+fn other_stroke_values_of_version_1_pass_the_migration() {
+    use WarningReason::{OutOfRange, WrongType};
+    for (odd, reason) in [
+        (json!("huge"), WrongType),
+        (json!(["thin"]), WrongType),
+        (json!(99), OutOfRange),
+    ] {
+        let file = json!({"version": 1, "editor": {"strokeWidth": odd}});
+        assert_eq!(
+            migrate(file.clone()).unwrap().0["editor"]["strokeWidth"],
+            odd
+        );
+        assert_eq!(
+            stroke_width_of(&file),
+            (json!(4), vec![warning("editor.strokeWidth", reason)]),
+            "{odd}"
+        );
+    }
+    let missing = json!({"version": 1, "editor": {}});
+    assert_eq!(
+        migrate(missing.clone()).unwrap().0["editor"],
+        json!({}),
+        "nothing is invented"
+    );
+    assert_eq!(stroke_width_of(&missing), (json!(4), vec![]));
+}
+
+#[test]
+fn the_stroke_width_is_a_whole_number_from_1_to_60() {
+    use WarningReason::{OutOfRange, WrongType};
+    for points in [1, 60] {
+        let file = json!({"version": 2, "editor": {"strokeWidth": points}});
+        assert_eq!(stroke_width_of(&file), (json!(points), vec![]));
+    }
+    for (bad, reason) in [
+        (json!(0), OutOfRange),
+        (json!(61), OutOfRange),
+        (json!(4.5), OutOfRange),
+        (json!(-1), OutOfRange),
+        (json!("medium"), WrongType),
+    ] {
+        let file = json!({"version": 2, "editor": {"strokeWidth": bad}});
+        assert_eq!(
+            stroke_width_of(&file),
+            (json!(4), vec![warning("editor.strokeWidth", reason)]),
+            "{bad}"
+        );
+    }
+}
+
+#[test]
+fn the_shared_fixture_carries_the_stroke_range() {
+    let views = value(SETTINGS_VIEW);
+    let shown: Vec<u64> = views
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|view| view["settings"]["editor"]["strokeWidth"].as_u64().unwrap())
+        .collect();
+    assert_eq!(shown, [4, 4, 1, 60]);
+    assert_eq!(u64::from(StrokePt::DEFAULT.get()), shown[0]);
+    let points = |pt| StrokePt::new(pt).map(StrokePt::get);
+    assert_eq!([0, 1, 60, 61].map(points), [None, Some(1), Some(60), None]);
+}
+
 #[test]
 fn migrate_leaves_current_version_alone() {
     let mut current = value(DEFAULTS);
@@ -376,6 +465,7 @@ const KEYS: &[&str] = &[
     "arrow",
     "editor",
     "defaultColor",
+    "strokeWidth",
     "fontSizePt",
     "mosaic",
     "mode",

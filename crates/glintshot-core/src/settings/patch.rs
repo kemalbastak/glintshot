@@ -6,7 +6,7 @@ use super::decode::{
 use super::schema::is_language_tag;
 use super::{
     ArrowStyle, ClipboardTypeKey, ExcludedApp, HexColor, LanguagePref, MosaicMode, Platform,
-    Settings, SettingsError, ShelfPosition, Shortcuts, StrokeWidth,
+    Settings, SettingsError, ShelfPosition, Shortcuts, StrokePt,
 };
 use crate::filename::validate_pattern;
 use crate::image_ops::ImageFormat;
@@ -43,7 +43,7 @@ pub enum SettingsPatch {
     ResetShortcuts,
     RestoreShortcuts(Box<Shortcuts>),
     SetDefaultColor(String),
-    SetStrokeWidth(StrokeWidth),
+    SetStrokeWidth(StrokePt),
     SetFontSize(u8),
     SetArrowStyle(ArrowStyle),
     SetMosaicMode(MosaicMode),
@@ -385,10 +385,10 @@ mod tests {
                 json!("#A1B2C3"),
             ),
             (
-                SetStrokeWidth(StrokeWidth::Thin),
+                SetStrokeWidth(StrokePt::new(30).unwrap()),
                 MacOs,
                 "/editor/strokeWidth",
-                json!("thin"),
+                json!(30),
             ),
             (SetFontSize(14), MacOs, "/editor/fontSizePt", json!(14)),
             (

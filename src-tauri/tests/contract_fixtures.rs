@@ -31,7 +31,7 @@ use glintshot_core::ocr::ReadOutcome;
 use glintshot_core::sensitive::SensitiveKind;
 use glintshot_core::settings::{
     ArrowStyle, ClipboardTypeKey, LanguagePref, MosaicMode, Platform, Settings, SettingsPatch,
-    ShelfPosition, Shortcuts, StrokeWidth, Updates, encode,
+    ShelfPosition, Shortcuts, StrokePt, Updates, encode,
 };
 use glintshot_core::shortcut::rules::{ALL_TOOL_KEYS, ToolKey};
 use glintshot_core::shortcut::{ALL_SHORTCUTS, ShortcutId};
@@ -539,6 +539,21 @@ fn fixtures() -> BTreeMap<&'static str, Value> {
     let granted = PermissionView::new(PermissionState::Granted, false, Platform::MacOs);
     let not_granted = PermissionView::new(PermissionState::NotGranted, true, Platform::MacOs);
     let not_required = PermissionView::new(PermissionState::Granted, false, Platform::Windows);
+    let with_stroke = |points: u8| {
+        let mut settings = settings.clone();
+        settings.editor.stroke_width = StrokePt::new(points.into()).unwrap();
+        SettingsView::new(
+            &settings,
+            Some(Path::new("/Users/me")),
+            Platform::MacOs,
+            Locale::En,
+            Some("en-US"),
+            granted.clone(),
+            None,
+        )
+        .unwrap()
+    };
+    let strokes = [with_stroke(StrokePt::MIN), with_stroke(StrokePt::MAX)];
     BTreeMap::from([
         ("command_error_view", samples(&errors)),
         ("quick_card_view", samples(&quick_cards())),
@@ -582,6 +597,8 @@ fn fixtures() -> BTreeMap<&'static str, Value> {
                     }),
                 )
                 .unwrap(),
+                strokes[0].clone(),
+                strokes[1].clone(),
             ]),
         ),
         (
@@ -736,17 +753,17 @@ fn fixtures() -> BTreeMap<&'static str, Value> {
                 ToolStateView {
                     tool: Some("arrow".to_owned()),
                     color: "#F2B544".to_owned(),
-                    stroke: "medium".to_owned(),
+                    stroke: 4,
                 },
                 ToolStateView {
                     tool: Some("select".to_owned()),
                     color: "#4C9AFF".to_owned(),
-                    stroke: "thin".to_owned(),
+                    stroke: 1,
                 },
                 ToolStateView {
                     tool: None,
                     color: "#112233".to_owned(),
-                    stroke: "thick".to_owned(),
+                    stroke: 60,
                 },
             ]),
         ),
@@ -767,7 +784,7 @@ fn fixtures() -> BTreeMap<&'static str, Value> {
                 {"op": "resetShortcuts"},
                 {"op": "restoreShortcuts", "value": settings_json()["shortcuts"]},
                 {"op": "setDefaultColor", "value": "#112233"},
-                {"op": "setStrokeWidth", "value": "thick"},
+                {"op": "setStrokeWidth", "value": 12},
                 {"op": "setFontSize", "value": 32},
                 {"op": "setArrowStyle", "value": "straight"},
                 {"op": "setMosaicMode", "value": "pixelate"},
@@ -1147,7 +1164,7 @@ fn settings_patch_fixture_parses_into_core_patches() {
         ResetShortcuts,
         RestoreShortcuts(Box::new(Shortcuts::defaults())),
         SetDefaultColor("#112233".to_owned()),
-        SetStrokeWidth(StrokeWidth::Thick),
+        SetStrokeWidth(StrokePt::new(12).unwrap()),
         SetFontSize(32),
         SetArrowStyle(ArrowStyle::Straight),
         SetMosaicMode(MosaicMode::Pixelate),

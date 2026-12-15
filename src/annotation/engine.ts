@@ -10,10 +10,10 @@ import { measureText } from './renderer/nodes';
 import {
   HIT_TOLERANCE_CSS_PX,
   MAX_TEXT_LENGTH,
-  STROKE_PX,
   isArrowStyle,
   isHexColor,
   isMosaicMode,
+  isStrokePt,
   textFontPx,
 } from './style';
 import { createTool, type ToolContext, type ToolController, type ToolOutcome } from './tools/tool';
@@ -27,7 +27,6 @@ import type {
   ShapeDraft,
   ShapeId,
   ShapePreview,
-  StrokeLevel,
   ToolId,
   ToolStyle,
 } from './types';
@@ -93,8 +92,8 @@ function assertColor(hex: string): void {
   if (!isHexColor(hex)) throw new RangeError(`colour ${hex}`);
 }
 
-function assertStroke(s: StrokeLevel): void {
-  if (!Object.hasOwn(STROKE_PX, s)) throw new RangeError(`stroke ${s}`);
+function assertStroke(pt: number): void {
+  if (!isStrokePt(pt)) throw new RangeError(`stroke ${pt}`);
 }
 
 function assertArrowStyle(s: ArrowStyle): void {
@@ -212,10 +211,10 @@ export class AnnotationEngine {
     this.emit();
   }
 
-  setStroke(s: StrokeLevel): void {
-    assertStroke(s);
+  setStroke(pt: number): void {
+    assertStroke(pt);
     if (this.disposed) return;
-    this.style = { ...this.style, stroke: s };
+    this.style = { ...this.style, stroke: pt };
     this.emit();
   }
 

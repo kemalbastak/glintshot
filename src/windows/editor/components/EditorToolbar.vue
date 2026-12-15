@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n';
-import type { ArrowStyle, Box, EngineSnapshot, StrokeLevel, ToolId } from '../../../annotation';
+import { STROKE_PT } from '../../../annotation';
+import type { ArrowStyle, Box, EngineSnapshot, ToolId } from '../../../annotation';
 import ArrowStyleControl from '../../../annotation-ui/ArrowStyleControl.vue';
 import ColorStrokePopover from '../../../annotation-ui/ColorStrokePopover.vue';
 import { toolItems } from '../../../annotation-ui/toolbar-items';
 import IconButton from '../../../components/IconButton.vue';
-import StrokeButtons from '../../../components/StrokeButtons.vue';
+import RangeSlider from '../../../components/RangeSlider.vue';
 import SwatchRow from '../../../components/SwatchRow.vue';
 import { EDITOR_TOOLS } from '../keyboard';
 
@@ -14,7 +15,7 @@ defineProps<{ snapshot: EngineSnapshot; windowBox: Box }>();
 defineEmits<{
   tool: [tool: ToolId];
   color: [hex: string];
-  stroke: [stroke: StrokeLevel];
+  stroke: [pt: number];
   arrowStyle: [style: ArrowStyle];
   undo: [];
   redo: [];
@@ -50,7 +51,15 @@ const { t } = useI18n();
         @stroke="$emit('stroke', $event)"
       />
       <span class="separator" aria-hidden="true" />
-      <StrokeButtons :stroke="snapshot.style.stroke" @stroke="$emit('stroke', $event)" />
+      <RangeSlider
+        class="toolbar__stroke"
+        :label="t('popover.stroke')"
+        :min="STROKE_PT.min"
+        :max="STROKE_PT.max"
+        :value="snapshot.style.stroke"
+        suffix="pt"
+        @change="$emit('stroke', $event)"
+      />
       <template v-if="snapshot.selectedArrow">
         <span class="separator" aria-hidden="true" />
         <ArrowStyleControl
@@ -97,6 +106,10 @@ const { t } = useI18n();
 
 .toolbar__row--arrow {
   gap: clamp(0px, (100vw - 1012px) / 22, 4px);
+}
+
+.toolbar__stroke {
+  min-inline-size: 108px;
 }
 
 .separator {

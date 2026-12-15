@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { addShape, emptyDoc, exportSelection } from '../../src/annotation';
+import { AnnotationEngine, addShape, emptyDoc, exportSelection } from '../../src/annotation';
+import type { ExportedBitmap, Pt, ToolId, ToolStyle } from '../../src/annotation';
 import curvedArrow from '../fixtures/arrows/curved.png?url';
 import doubleArrow from '../fixtures/arrows/double.png?url';
 import straightArrow from '../fixtures/arrows/straight.png?url';
 import { pixel, solidFrame, stageFactory } from '../setup/canvas';
 import { drawInSoftware, pixelsOf } from '../setup/screen';
-import { arrowOf, boxOf, docOf, draft } from '../setup/shapes';
+import { alongCurve, arrowOf, boxOf, docOf, draft, noMods } from '../setup/shapes';
 
 const gray = [200, 200, 200, 255];
 const red = [255, 90, 95, 255];
@@ -123,4 +124,83 @@ describe('export golden', () => {
     const { default: Konva } = await import('konva');
     expect(Konva.stages).toHaveLength(0);
   });
+});
+
+const ENDS = [
+  [1, -1],
+  [0, 1],
+] as const;
+
+describe('painted thickness', () => {
+  const size = { width: 1100, height: 700 };
+  const from = { x: 120, y: 500 };
+  const to = { x: 920, y: 260 };
+
+  async function paint(scale: number, style: Partial<ToolStyle>, tool: ToolId, a: Pt, b: Pt) {
+    const engine = new AnnotationEngine({
+      scale,
+      bounds: { x: 0, y: 0, ...size },
+      style: { color: '#FF5A5F', stroke: 10, fontSizePt: 18, mosaicIntensity: 6, ...style },
+      tool,
+    });
+    engine.pointerDown(a, noMods);
+    engine.pointerUp(b, noMods);
+    const frame = solidFrame(size.width, size.height, [255, 255, 255]);
+    const selection = { x: 0, y: 0, ...size };
+    const input = { frame, selection, doc: engine.doc, scale, retina2x: true };
+    const out = await exportSelection(input, stageFactory);
+    return { out, shape: engine.doc.shapes[0] };
+  }
+
+  function across(out: ExportedBitmap, { at, normal }: { at: Pt; normal: Pt }): number {
+    let painted = 0;
+    for (let d = -180; d <= 180; d += 0.5) {
+      const [x, y] = [Math.floor(at.x + normal.x * d), Math.floor(at.y + normal.y * d)];
+      if ((pixel(out, x, y)[2] as number) < 215) painted += 0.5;
+    }
+    return painted;
+  }
+
+  it.each([
+    [1, 10],
+    [2, 20],
+  ])('a 10 pt line at scale %i is %i px wide', async (scale, width) => {
+    const { out } = await paint(scale, {}, 'line', { x: 100, y: 300 }, { x: 900, y: 300 });
+    const painted = across(out, { at: { x: 500, y: 300 }, normal: { x: 0, y: 1 } });
+    expect(Math.abs(painted - width)).toBeLessThanOrEqual(1);
+  });
+
+  it('a 60 pt highlighter is at most 2.5 times as wide as its value', async () => {
+    const [a, b] = [
+      { x: 100, y: 300 },
+      { x: 900, y: 300 },
+    ];
+    const { out } = await paint(2, { stroke: 60, color: '#4C4C4C' }, 'highlighter', a, b);
+    const painted = across(out, { at: { x: 500, y: 300 }, normal: { x: 0, y: 1 } });
+    expect(painted).toBeGreaterThan(2 * 120);
+    expect(painted).toBeLessThanOrEqual(2.5 * 120);
+  });
+
+  it.each(['straight', 'curved', 'double'] as const)(
+    'the heads of a 60 pt %s arrow are 2 to 2.5 times as wide as its shaft',
+    async (arrowStyle) => {
+      const { out, shape } = await paint(1, { stroke: 60, arrowStyle }, 'arrow', from, to);
+      if (shape?.kind !== 'arrow') throw new Error(String(shape?.kind));
+      const path = { ...shape, bend: arrowStyle === 'curved' ? (shape.bend ?? 0) : 0 };
+      const shaft = across(out, alongCurve(path, 0.5));
+      expect(Math.abs(shaft - 60)).toBeLessThanOrEqual(1);
+      for (const [t, inwards] of arrowStyle === 'double' ? ENDS : ENDS.slice(0, 1)) {
+        const { at, normal } = alongCurve(path, t);
+        const widths = Array.from({ length: 120 }, (_, d) =>
+          across(out, {
+            at: { x: at.x + inwards * d * normal.y, y: at.y - inwards * d * normal.x },
+            normal,
+          }),
+        );
+        const ratio = Math.max(...widths) / shaft;
+        expect(ratio).toBeGreaterThanOrEqual(2);
+        expect(ratio).toBeLessThanOrEqual(2.5);
+      }
+    },
+  );
 });

@@ -7,7 +7,7 @@
     "mosaicMode": "pixelate",
     "rememberLastTool": true,
     "saveRetina2x": true,
-    "stroke": "medium",
+    "stroke": 4,
     "tool": null,
     "toolKeys": {
       "arrow": "A",

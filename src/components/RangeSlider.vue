@@ -83,6 +83,7 @@ function commit(event: Event): void {
 }
 
 .range__value {
+  flex: none;
   min-inline-size: 2ch;
   color: var(--text-secondary);
   font-size: 13px;

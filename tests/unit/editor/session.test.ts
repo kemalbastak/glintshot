@@ -141,7 +141,7 @@ describe('opening an editor', () => {
   });
 
   it('starts with the defaults of the settings', async () => {
-    const tools = { color: '#FF5A5F', stroke: 'thick', tool: 'rect' } as const;
+    const tools = { color: '#FF5A5F', stroke: 7, tool: 'rect' } as const;
     const { session } = await openEditor(editorView({ scale: 1, tools }));
     expect(session.view.snapshot).toMatchObject({ tool: 'rect', style: { color: '#FF5A5F' } });
     dragOnImage(session, [20, 20], [60, 50]);
@@ -208,7 +208,7 @@ describe('unsaved changes', () => {
   it('says nothing about a selection or a colour', async () => {
     const made = await openEditor();
     made.session.setColor('#4C9AFF');
-    made.session.setStroke('thin');
+    made.session.setStroke(2);
     made.session.selectTool('select');
     await flush();
     expect(reports(made)).toEqual([]);

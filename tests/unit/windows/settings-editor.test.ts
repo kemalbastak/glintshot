@@ -48,6 +48,8 @@ function toggle(label: string) {
 const hex = () => labelled<HTMLInputElement>('Custom color');
 const size = () => labelled<HTMLSelectElement>('Font size');
 const slider = () => labelled<HTMLInputElement>('Intensity');
+const stroke = () => labelled<HTMLInputElement>('Stroke width');
+const shownIntensity = () => wrapper.findAll('output').at(-1)?.text();
 const swatches = () =>
   labelled('Colors')
     .findAll('button')
@@ -59,11 +61,14 @@ describe('editor tab', () => {
     await open();
     expect(swatches()).toEqual(['Gold']);
     expect(hex().element.value).toBe('#F2B544');
-    expect(group('Stroke width')).toEqual([
-      ['Thin', 'false', null],
-      ['Medium', 'true', null],
-      ['Thick', 'false', null],
-    ]);
+    expect(stroke().attributes()).toMatchObject({
+      type: 'range',
+      min: '1',
+      max: '60',
+      step: '1',
+      'aria-valuetext': '4 pt',
+    });
+    expect(stroke().element.value).toBe('4');
     expect(size().element.value).toBe('18');
     expect(
       size()
@@ -83,7 +88,7 @@ describe('editor tab', () => {
     expect(slider().attributes()).toMatchObject({ type: 'range', min: '1', max: '10', step: '1' });
     expect(slider().element.value).toBe('6');
     expect(slider().element.disabled).toBe(false);
-    expect(wrapper.get('output').text()).toBe('6');
+    expect(shownIntensity()).toBe('6');
     expect(wrapper.text()).not.toContain('0.3');
     expect(
       ['Remember last tool and color', 'Close editor after saving', 'Save at 2× on Retina displays']
@@ -99,7 +104,7 @@ describe('editor tab', () => {
       settingsView({
         editor: {
           defaultColor: '#4C9AFF',
-          strokeWidth: 'thick',
+          strokeWidth: 60,
           fontSizePt: 20,
           arrowStyle: 'straight',
           mosaic: { mode: 'solid', intensity: 9 },
@@ -110,7 +115,7 @@ describe('editor tab', () => {
       }),
     );
     expect(swatches()).toEqual(['Blue']);
-    expect(option('Stroke width', 'Thick').attributes('aria-pressed')).toBe('true');
+    expect(stroke().element.value).toBe('60');
     expect(size().element.value).toBe('20');
     expect(
       size()
@@ -139,9 +144,9 @@ describe('editor tab', () => {
     ],
     [
       'stroke width',
-      () => option('Stroke width', 'Thin').trigger('click'),
-      { op: 'setStrokeWidth', value: 'thin' },
-      () => group('Stroke width'),
+      () => stroke().setValue('12'),
+      { op: 'setStrokeWidth', value: 12 },
+      () => stroke().element.value,
     ],
     [
       'font size',
@@ -159,7 +164,7 @@ describe('editor tab', () => {
       'mosaic intensity',
       () => slider().setValue('9'),
       { op: 'setMosaicIntensity', value: 9 },
-      () => [slider().element.value, wrapper.get('output').text()],
+      () => [slider().element.value, shownIntensity()],
     ],
     [
       'remember last tool',
@@ -203,13 +208,13 @@ describe('editor tab', () => {
   it('follows settings changed elsewhere', async () => {
     await open();
     await hex().setValue('red');
-    const view = settingsView({ editor: { defaultColor: '#12AB9F', strokeWidth: 'thin' } });
+    const view = settingsView({ editor: { defaultColor: '#12AB9F', strokeWidth: 2 } });
     page.events.broadcast('settings:changed', view);
     await flushPromises();
     expect(swatches()).toEqual([]);
     expect(hex().attributes('aria-invalid')).toBe('false');
     expect(hex().element.value).toBe('#12AB9F');
-    expect(option('Stroke width', 'Thin').attributes('aria-pressed')).toBe('true');
+    expect(stroke().element.value).toBe('2');
     expect(page.patches()).toEqual([]);
   });
 
@@ -258,7 +263,7 @@ describe('editor tab', () => {
 
   it('choosing the current option again writes nothing', async () => {
     await open();
-    await option('Stroke width', 'Medium').trigger('click');
+    await stroke().setValue('4');
     await labelled('Gold').trigger('click');
     await flushPromises();
     expect(page.patches()).toEqual([]);
@@ -269,7 +274,7 @@ describe('editor tab', () => {
     for (const value of ['7', '8', '9']) {
       slider().element.value = value;
       await slider().trigger('input');
-      expect(wrapper.get('output').text()).toBe(value);
+      expect(shownIntensity()).toBe(value);
     }
     await flushPromises();
     expect(page.patches()).toEqual([]);

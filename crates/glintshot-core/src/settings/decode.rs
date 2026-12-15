@@ -8,7 +8,7 @@ use super::{
     AfterCapture, ArrowStyle, ClipboardSettings, ClipboardTypes, Editor, ExcludedApp, Extras,
     General, HexColor, LanguagePref, LoadReport, MosaicMode, Platform, SETTINGS_VERSION,
     SaveSettings, Settings, SettingsError, SettingsWarning, ShelfPosition, ShortcutPair, Shortcuts,
-    StrokeWidth, ToolKeys, Updates, WarningReason, migrate,
+    StrokePt, ToolKeys, Updates, WarningReason, migrate,
 };
 use crate::filename::validate_pattern;
 use crate::shortcut;
@@ -167,6 +167,16 @@ pub(crate) fn checked_string(
 pub(crate) fn color(v: Value) -> Parsed<HexColor> {
     match v {
         Value::String(s) => HexColor::parse(&s).ok_or(WarningReason::OutOfRange),
+        _ => Err(WarningReason::WrongType),
+    }
+}
+
+pub(crate) fn stroke(v: Value) -> Parsed<StrokePt> {
+    match v {
+        Value::Number(n) => n
+            .as_u64()
+            .and_then(StrokePt::new)
+            .ok_or(WarningReason::OutOfRange),
         _ => Err(WarningReason::WrongType),
     }
 }
@@ -348,12 +358,7 @@ fn shortcuts(r: &mut Reader, root: &mut Obj, d: Shortcuts) -> Shortcuts {
 fn editor(r: &mut Reader, root: &mut Obj, d: Editor) -> Editor {
     let mut obj = r.child(root, "editor", "editor");
     let default_color = r.field(&mut obj, "defaultColor", d.default_color, color);
-    let stroke_width = r.field(
-        &mut obj,
-        "strokeWidth",
-        d.stroke_width,
-        named(StrokeWidth::from_name),
-    );
+    let stroke_width = r.field(&mut obj, "strokeWidth", d.stroke_width, stroke);
     let font_size_pt = r.field(&mut obj, "fontSizePt", d.font_size_pt, number(8, 96));
     let arrow_style = r.field(
         &mut obj,

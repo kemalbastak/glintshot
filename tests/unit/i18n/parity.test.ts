@@ -135,7 +135,6 @@ const inventory = [
   'popover.hexInvalid',
   ...['label', 'straight', 'curved', 'double'].map((k) => `arrowStyle.${k}`),
   ...['gold', 'red', 'blue', 'green', 'black'].map((c) => `color.${c}`),
-  ...['thin', 'medium', 'thick'].map((s) => `stroke.${s}`),
   ...[
     'selectArea',
     'selectWindow',

@@ -2,6 +2,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { describe, expect, it } from 'vitest';
+import { STROKE_PT } from '../../../src/annotation/style';
 import {
   commandResultGuards,
   isAppInfoView,
@@ -250,6 +251,20 @@ function fixture(name: string): unknown[] {
 }
 
 describe('Rust DTO contract fixtures', () => {
+  it('the stroke range is the one of the core', () => {
+    const views = fixture('settings_view').filter(isSettingsView);
+    const { min, max, default: initial } = STROKE_PT;
+    const widths = views.map((view) => view.settings.editor.strokeWidth);
+    expect(widths).toEqual([initial, initial, min, max]);
+    const [view] = views;
+    if (!view) throw new Error('no sample');
+    for (const strokeWidth of [min - 1, max + 1, 4.5, 'medium']) {
+      const { settings } = view;
+      const editor = { ...settings.editor, strokeWidth };
+      expect(isSettingsView({ ...view, settings: { ...settings, editor } })).toBe(false);
+    }
+  });
+
   it('has a TS guard for every generated fixture file', () => {
     const files = readdirSync(fixtureDir)
       .filter((file) => file.endsWith('.json'))

@@ -40,7 +40,7 @@ export function editing(
     bounds: wholeOf(frame),
     style: {
       color: '#FF5A5F',
-      stroke: 'medium',
+      stroke: 4,
       fontSizePt: 18,
       mosaicIntensity: 2,
       ...(mosaicMode && { mosaicMode }),

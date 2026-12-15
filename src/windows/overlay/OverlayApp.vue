@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, useTemplateRef } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { Box } from '../../annotation';
-import { isTextField } from '../../annotation-ui/keys';
+import { isField } from '../../annotation-ui/keys';
 import { sizeLabelValues } from '../../annotation-ui/placement';
 import Crosshair from './components/Crosshair.vue';
 import ErrorBanner from './components/ErrorBanner.vue';
@@ -65,11 +65,11 @@ const status = computed(() => {
 });
 
 function keepFocus(event: MouseEvent): void {
-  if (!isTextField(event.target)) event.preventDefault();
+  if (!isField(event.target)) event.preventDefault();
 }
 
 function onPointerDown(event: PointerEvent): void {
-  if (event.button !== 0 || isTextField(event.target)) return;
+  if (event.button !== 0 || isField(event.target)) return;
   stage.value?.setPointerCapture(event.pointerId);
   props.session.pointerDown(event);
 }

@@ -1,5 +1,5 @@
 import { snapAngle } from '../geometry';
-import { STROKE_PX } from '../style';
+import { strokePx } from '../style';
 import type { Modifiers, Pt, ShapeDraft } from '../types';
 import { DragTool, type Captured } from './drag';
 
@@ -21,7 +21,7 @@ export class LineTool extends DragTool {
       a,
       b: end,
       color: c.style.color,
-      strokeWidth: STROKE_PX[c.style.stroke],
+      strokeWidth: strokePx(c.style.stroke, c.scale),
     };
   }
 }

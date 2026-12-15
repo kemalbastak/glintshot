@@ -5,6 +5,7 @@ import {
   ChromeRenderer,
   KonvaRenderer,
   PALETTE,
+  STROKE_PT,
   TextEditorOverlay,
   clampPt,
   emptyDoc,
@@ -20,7 +21,6 @@ import type {
   Platform,
   Pt,
   ShapePreview,
-  StrokeLevel,
   ToolId,
 } from '../../annotation';
 import { loadFrame, type LoadedFrame } from '../../annotation-ui/frame-loader';
@@ -131,7 +131,7 @@ export const idleView: Readonly<OverlayView> = {
   capture: null,
   snapshot: {
     tool: null,
-    style: { color: PALETTE.gold, stroke: 'medium', fontSizePt: 18, mosaicIntensity: 6 },
+    style: { color: PALETTE.gold, stroke: STROKE_PT.default, fontSizePt: 18, mosaicIntensity: 6 },
     canUndo: false,
     canRedo: false,
     shapeCount: 0,
@@ -557,8 +557,8 @@ export class OverlaySession {
     this.interactive()?.engine.setColor(hex);
   }
 
-  setStroke(stroke: StrokeLevel): void {
-    this.interactive()?.engine.setStroke(stroke);
+  setStroke(pt: number): void {
+    this.interactive()?.engine.setStroke(pt);
   }
 
   setArrowStyle(style: ArrowStyle): void {

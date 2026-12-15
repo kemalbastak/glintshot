@@ -2,12 +2,14 @@ import { describe, expect, it } from 'vitest';
 import {
   HIGHLIGHTER,
   PALETTE,
-  STROKE_PX,
-  arrowHeadSize,
+  arrowHeadPx,
+  highlighterPx,
   isHexColor,
   mosaicBlock,
   stepRadius,
+  strokePtOf,
   textFontPx,
+  withStroke,
 } from '../../../src/annotation/style';
 import {
   clampPt,
@@ -19,14 +21,21 @@ import {
 import { nodeSpec } from '../../../src/annotation/renderer/nodes';
 import { createTool } from '../../../src/annotation/tools/tool';
 import type { ToolContext, ToolOutcome } from '../../../src/annotation/tools/tool';
-import type { Modifiers, Pt, ShapeDraft, ToolId } from '../../../src/annotation/types';
+import { hitShape } from '../../../src/annotation/hit-test';
+import type {
+  Modifiers,
+  Pt,
+  ShapeDraft,
+  StrokedShape,
+  ToolId,
+} from '../../../src/annotation/types';
 import { emptyDoc } from '../../../src/annotation/document';
-import { measure } from '../../setup/shapes';
+import { boxOf, docOf, draft as shape, measure, shapeOf } from '../../setup/shapes';
 
 const noMods: Modifiers = { shift: false, alt: false, meta: false, ctrl: false };
 const shift: Modifiers = { ...noMods, shift: true };
 const ctx: ToolContext = {
-  style: { color: '#4C9AFF', stroke: 'medium', fontSizePt: 18, mosaicIntensity: 6 },
+  style: { color: '#4C9AFF', stroke: 4, fontSizePt: 18, mosaicIntensity: 6 },
   scale: 2,
   bounds: { x: 0, y: 0, width: 1000, height: 800 },
   frame: { x: 0, y: 0, width: 1000, height: 800 },
@@ -60,17 +69,18 @@ describe('style', () => {
     expect(Object.isFrozen(PALETTE)).toBe(true);
   });
 
-  it('stroke levels are literal image px and the highlighter is 45 % multiply', () => {
-    expect(STROKE_PX).toEqual({ thin: 2, medium: 4, thick: 7 });
-    expect(HIGHLIGHTER).toEqual({ alpha: 0.45, widthFactor: 4, blend: 'multiply' });
+  it('the highlighter is 45 % multiply', () => {
+    expect(HIGHLIGHTER).toEqual({ alpha: 0.45, blend: 'multiply' });
   });
 
-  it('arrow-head-monotonic', () => {
-    const [thin, medium, thick] = [STROKE_PX.thin, STROKE_PX.medium, STROKE_PX.thick].map(
-      arrowHeadSize,
-    );
-    expect(thin).toBeLessThan(medium as number);
-    expect(medium).toBeLessThan(thick as number);
+  it('heads and highlighters grow with the points and flatten above 7', () => {
+    const points = [1, 2, 4, 7, 8, 30, 60];
+    const heads = [10, 14, 22, 34, 35, 57, 87];
+    const markers = [4, 8, 16, 28, 30, 74, 134];
+    expect(points.map((pt) => arrowHeadPx(pt, 1))).toEqual(heads);
+    expect(points.map((pt) => highlighterPx(pt, 1))).toEqual(markers);
+    expect(points.map((pt) => arrowHeadPx(pt, 2))).toEqual(heads.map((px) => px * 2));
+    expect(points.map((pt) => highlighterPx(pt, 2))).toEqual(markers.map((px) => px * 2));
   });
 
   it('scales design sizes by the monitor scale', () => {
@@ -229,7 +239,7 @@ describe('tools', () => {
       kind: 'rect',
       box: { x: 0, y: 0, width: 10, height: 10 },
       color: '#4C9AFF',
-      strokeWidth: 4,
+      strokeWidth: 8,
     });
   });
 
@@ -250,15 +260,15 @@ describe('tools', () => {
     expect(Math.abs(angle - (22 * Math.PI) / 180)).toBeGreaterThan(0.01);
   });
 
-  it('arrow carries a head size from its stroke width', () => {
+  it('arrow carries a head size from its points', () => {
     const draft = committed(drag('arrow', { x: 0, y: 0 }, { x: 50, y: 0 }));
     expect(draft).toEqual({
       kind: 'arrow',
       a: { x: 0, y: 0 },
       b: { x: 50, y: 0 },
       color: '#4C9AFF',
-      strokeWidth: 4,
-      headSize: arrowHeadSize(4),
+      strokeWidth: 8,
+      headSize: 44,
     });
   });
 
@@ -278,17 +288,69 @@ describe('tools', () => {
     expect([5, 6.9, 7].map(curvedTo)).toEqual(['none', 'none', 'commit']);
   });
 
-  it('stroke-2-4-7', () => {
-    const widths = (['thin', 'medium', 'thick'] as const).map((stroke) => {
-      const draft = committed(
-        drag('rect', { x: 0, y: 0 }, { x: 9, y: 9 }, noMods, {
-          ...ctx,
-          style: { ...ctx.style, stroke },
-        }),
-      );
-      return draft.kind === 'rect' ? draft.strokeWidth : -1;
-    });
-    expect(widths).toEqual([2, 4, 7]);
+  const strokeTools = ['rect', 'ellipse', 'line', 'arrow', 'pen', 'highlighter'] as const;
+
+  function drawn(id: ToolId, stroke: number, scale: number): StrokedShape {
+    const context = { ...ctx, scale, style: { ...ctx.style, stroke } };
+    const made = committed(drag(id, { x: 100, y: 100 }, { x: 400, y: 300 }, noMods, context));
+    if (!('strokeWidth' in made)) throw new Error(made.kind);
+    return { ...made, id: 1 };
+  }
+
+  it.each([
+    ['rect', 10, 20],
+    ['ellipse', 10, 20],
+    ['line', 10, 20],
+    ['arrow', 10, 20],
+    ['pen', 10, 20],
+    ['highlighter', 34, 68],
+  ] as const)('%s draws 10 pt as %i px at 1x and %i px at 2x', (id, single, double) => {
+    expect([1, 2].map((scale) => drawn(id, 10, scale).strokeWidth)).toEqual([single, double]);
+  });
+
+  it('every drawn stroke gives its points back', () => {
+    const wrong: string[] = [];
+    for (const id of strokeTools) {
+      for (const scale of [1, 1.25, 1.5, 2]) {
+        for (let pt = 1; pt <= 60; pt += 1) {
+          const read = strokePtOf(drawn(id, pt, scale), scale);
+          if (read !== pt) wrong.push(`${id} ${pt} at ${scale}: ${read}`);
+        }
+      }
+    }
+    expect(wrong).toEqual([]);
+  });
+
+  it('a width from elsewhere reads as the nearest points in the range', () => {
+    const line = (strokeWidth: number) => ({ ...drawn('line', 4, 1), strokeWidth });
+    expect([0.2, 3.4, 500].map((px) => strokePtOf(line(px), 1))).toEqual([1, 3, 60]);
+  });
+
+  it('shapes without a stroke have no points', () => {
+    const box = boxOf(0, 0, 20, 20);
+    const others = [
+      shape.text({ x: 0, y: 0 }, 'a'),
+      shape.step({ x: 5, y: 5 }),
+      shape.mosaic(box),
+      shape.image(box),
+    ];
+    expect(others.map((other) => strokePtOf(shapeOf(other), 2))).toEqual([null, null, null, null]);
+  });
+
+  it.each(strokeTools)('a restyled %s equals one drawn with the new points', (id) => {
+    const before = { ...drawn(id, 4, 2), color: '#123456', id: 9 };
+    const after = withStroke(before, 30, 2);
+    expect(after).toEqual({ ...drawn(id, 30, 2), color: '#123456', id: 9 });
+    expect(before.strokeWidth).not.toBe(after.strokeWidth);
+  });
+
+  it('a thick line is hit on its painted edge and missed beside it', () => {
+    const tool = createTool('line');
+    const context = { ...ctx, style: { ...ctx.style, stroke: 60 } };
+    tool.down({ x: 100, y: 400 }, noMods, context);
+    const line = docOf(committed(tool.up({ x: 700, y: 400 }, noMods, context)));
+    const hit = (y: number) => hitShape(line, { x: 400, y }, ctx.tolerance, measure)?.kind ?? null;
+    expect([458, 470].map(hit)).toEqual(['line', null]);
   });
 
   it('previews while dragging and drops clicks without extent', () => {
@@ -322,7 +384,36 @@ describe('tools', () => {
     expect(draft.points.length).toBeLessThan(200);
     expect(draft.points.slice(0, 2)).toEqual([0, 0]);
     expect(draft.points.slice(-2)).toEqual([20, 0]);
-    expect(draft.strokeWidth).toBe(4);
+    expect(draft.strokeWidth).toBe(8);
+  });
+
+  it.each([
+    [1, 8],
+    [2, 15],
+  ])('a 60 pt pen at scale %i keeps a corner of %i px', (scale, side) => {
+    const context = { ...ctx, scale, style: { ...ctx.style, stroke: 60 } };
+    const corner = [100, 100, 100 + side, 100, 100 + side, 100 + side, 300, 300];
+    const tool = createTool('pen');
+    tool.down({ x: 100, y: 100 }, noMods, context);
+    tool.move({ x: 100 + side, y: 100 }, noMods, context);
+    tool.move({ x: 100 + side, y: 100 + side }, noMods, context);
+    expect(committed(tool.up({ x: 300, y: 300 }, noMods, context))).toMatchObject({
+      points: corner,
+    });
+  });
+
+  it.each([
+    ['pen', 7, 1.75],
+    ['highlighter', 7, 7],
+  ] as const)('a %s of %i pt at 1x still drops points closer than %f px', (id, stroke, gap) => {
+    const context = { ...ctx, scale: 1, style: { ...ctx.style, stroke } };
+    const tool = createTool(id);
+    tool.down({ x: 0, y: 0 }, noMods, context);
+    tool.move({ x: gap - 0.25, y: 0 }, noMods, context);
+    tool.move({ x: gap, y: 0 }, noMods, context);
+    expect(committed(tool.up({ x: 90, y: 0 }, noMods, context))).toMatchObject({
+      points: [0, 0, gap, 0, 90, 0],
+    });
   });
 
   it('a pen click leaves a dot', () => {
@@ -346,7 +437,7 @@ describe('tools', () => {
     expect(draft).toMatchObject({
       kind: 'highlighter',
       color: '#4C9AFF',
-      strokeWidth: STROKE_PX.medium * HIGHLIGHTER.widthFactor,
+      strokeWidth: 32,
     });
   });
 

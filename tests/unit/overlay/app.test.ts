@@ -109,10 +109,10 @@ describe('OverlayApp', () => {
     await click('Rectangle');
     await click('Color and stroke');
     await click('Red');
-    await click('Thick');
+    await wrapper.get('input[type="range"]').setValue('12');
     expect(session.view.snapshot).toMatchObject({
       tool: 'rect',
-      style: { color: '#FF5A5F', stroke: 'thick' },
+      style: { color: '#FF5A5F', stroke: 12 },
     });
     await pointer('pointerdown', 25, 20);
     await pointer('pointermove', 45, 30);
@@ -193,7 +193,7 @@ describe('OverlayApp', () => {
     expect(bridge.cancel).not.toHaveBeenCalled();
   });
 
-  it('keeps the keyboard focus when chrome is pressed, but not in a text field', async () => {
+  it('keeps the keyboard focus when chrome is pressed, but not in a field', async () => {
     const { wrapper, select } = await overlay();
     await select();
     const pressed = (target: Element): boolean => {
@@ -204,6 +204,7 @@ describe('OverlayApp', () => {
     expect(pressed(wrapper.get('[aria-label="Arrow"]').element)).toBe(true);
     await wrapper.get('[aria-label="Color and stroke"]').trigger('click');
     expect(pressed(wrapper.get('input').element)).toBe(false);
+    expect(pressed(wrapper.get('input[type="range"]').element)).toBe(false);
   });
 
   it('stops listening to the session after unmount', () => {

@@ -12,7 +12,7 @@ export type {
   ShapeDraft,
   ShapeId,
   ShapePreview,
-  StrokeLevel,
+  StrokedShape,
   ToolId,
   ToolStyle,
 } from './types';
@@ -23,13 +23,17 @@ export {
   MAX_TEXT_LENGTH,
   MOSAIC_INTENSITY_RANGE,
   PALETTE,
-  STROKE_PX,
+  STROKE_PT,
   TEXT_LINE_HEIGHT,
-  arrowHeadSize,
+  arrowHeadPx,
+  highlighterPx,
   isHexColor,
   mosaicBlock,
   stepRadius,
+  strokePtOf,
+  strokePx,
   textFontPx,
+  withStroke,
 } from './style';
 export { MAX_SHAPES, addShape, emptyDoc, removeShape, replaceShape, stepNumbers } from './document';
 export type { AnnotationDoc } from './document';

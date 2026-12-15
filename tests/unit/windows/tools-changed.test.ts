@@ -111,7 +111,7 @@ describe('tool settings that change during a capture', () => {
       changed({
         rememberLastTool: false,
         color: '#FF5A5F',
-        stroke: 'thick',
+        stroke: 7,
         fontSizePt: 32,
         arrowStyle: 'double',
         mosaicMode: 'solid',
@@ -170,21 +170,21 @@ describe('tool settings that change during a capture', () => {
     expect(bridge.rememberTool).toHaveBeenCalledExactlyOnceWith({
       tool: 'line',
       color: '#F2B544',
-      stroke: 'medium',
+      stroke: 4,
     });
   });
 
   it.each([
-    ['takes a new default color and stroke', {}, { color: '#4C9AFF', stroke: 'thick' }],
+    ['takes a new default color and stroke', {}, { color: '#4C9AFF', stroke: 7 }],
     [
       'keeps the last used color and stroke',
       { rememberLastTool: true },
-      { color: '#F2B544', stroke: 'medium' },
+      { color: '#F2B544', stroke: 4 },
     ],
   ] as const)('%s', async (_name, remember, style) => {
     const { session, bridge } = await capturing({ rememberLastTool: false, ...remember });
     const next = { rememberLastTool: false, ...remember, color: '#4C9AFF' };
-    session.toolsChanged(changed({ ...next, stroke: 'thick' }));
+    session.toolsChanged(changed({ ...next, stroke: 7 }));
     expect(session.view.snapshot.style).toMatchObject(style);
     expect(bridge.rememberTool).not.toHaveBeenCalled();
   });
@@ -192,9 +192,9 @@ describe('tool settings that change during a capture', () => {
   it('a color and stroke chosen in the overlay win over a new default', async () => {
     const { session } = await capturing({ rememberLastTool: false });
     session.setColor('#FF5A5F');
-    session.setStroke('thin');
-    session.toolsChanged(changed({ rememberLastTool: false, color: '#4C9AFF', stroke: 'thick' }));
-    expect(session.view.snapshot.style).toMatchObject({ color: '#FF5A5F', stroke: 'thin' });
+    session.setStroke(2);
+    session.toolsChanged(changed({ rememberLastTool: false, color: '#4C9AFF', stroke: 7 }));
+    expect(session.view.snapshot.style).toMatchObject({ color: '#FF5A5F', stroke: 2 });
   });
 });
 
@@ -251,7 +251,7 @@ describe('tool settings that change while an editor is open', () => {
     const before = session.view;
     const look = area.style.cssText;
     const reported = bridge.dirty.mock.calls.length;
-    session.toolsChanged(changed({ ...next, fontSizePt: 14, color: '#FF5A5F', stroke: 'thick' }));
+    session.toolsChanged(changed({ ...next, fontSizePt: 14, color: '#FF5A5F', stroke: 7 }));
     expect(session.view).toEqual(before);
     expect(textArea(session)).toBe(area);
     expect(area.value).toBe('note');

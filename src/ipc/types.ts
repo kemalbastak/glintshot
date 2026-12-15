@@ -13,7 +13,6 @@ export type ToolId =
   | 'image'
   | 'crop';
 export type LastToolId = Exclude<ToolId, 'image' | 'crop'>;
-export type StrokeLevel = 'thin' | 'medium' | 'thick';
 
 export type ErrorCode =
   | 'invalid-input'
@@ -71,7 +70,7 @@ export interface FrameMetaView {
 export interface ToolDefaultsView {
   tool: LastToolId | null;
   color: string;
-  stroke: StrokeLevel;
+  stroke: number;
   fontSizePt: number;
   mosaicIntensity: number;
   mosaicMode: MosaicMode;
@@ -182,7 +181,7 @@ export type PinAction = 'copy' | 'save' | 'edit' | 'close';
 export interface ToolStateView {
   tool: LastToolId | null;
   color: string;
-  stroke: StrokeLevel;
+  stroke: number;
 }
 export type CardStatusView =
   { kind: 'copied' } | { kind: 'saved'; fileName: string } | { kind: 'plain' };
@@ -261,7 +260,7 @@ export type SettingsPatchView =
   | { op: 'resetShortcuts' }
   | { op: 'restoreShortcuts'; value: SettingsJsonV1['shortcuts'] }
   | { op: 'setDefaultColor'; value: string }
-  | { op: 'setStrokeWidth'; value: StrokeLevel }
+  | { op: 'setStrokeWidth'; value: number }
   | { op: 'setFontSize'; value: FontSizePt }
   | { op: 'setArrowStyle'; value: ArrowStyle }
   | { op: 'setMosaicMode'; value: MosaicMode }
@@ -382,7 +381,7 @@ export interface SettingsJsonV1 {
   shortcuts: Record<ShortcutName, ShortcutPairJson> & { tools: Record<ToolShortcutName, string> };
   editor: {
     defaultColor: string;
-    strokeWidth: StrokeLevel;
+    strokeWidth: number;
     fontSizePt: number;
     arrowStyle: ArrowStyle;
     mosaic: { mode: MosaicMode; intensity: number };

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n';
-import { isTextField } from '../../annotation-ui/keys';
+import { isField } from '../../annotation-ui/keys';
 import Button from '../../components/Button.vue';
 import BottomBar from './components/BottomBar.vue';
 import CropBar from './components/CropBar.vue';
@@ -18,7 +18,7 @@ const windowBox = useWindowBox();
 useEditorKeys(props.session);
 
 function keepFocus(event: MouseEvent): void {
-  if (!isTextField(event.target)) event.preventDefault();
+  if (!isField(event.target)) event.preventDefault();
 }
 </script>
 

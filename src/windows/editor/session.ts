@@ -1,11 +1,10 @@
-import { ANNOTATION_FONT_FAMILY, PALETTE, sameContent } from '../../annotation';
+import { ANNOTATION_FONT_FAMILY, PALETTE, STROKE_PT, sameContent } from '../../annotation';
 import type {
   AnnotationDoc,
   ArrowStyle,
   EngineSnapshot,
   Platform,
   Pt,
-  StrokeLevel,
   ToolId,
   ViewSize,
 } from '../../annotation';
@@ -103,7 +102,7 @@ export const initialState: EditorState = {
   platform: 'macos',
   snapshot: {
     tool: 'select',
-    style: { color: PALETTE.gold, stroke: 'medium', fontSizePt: 18, mosaicIntensity: 6 },
+    style: { color: PALETTE.gold, stroke: STROKE_PT.default, fontSizePt: 18, mosaicIntensity: 6 },
     canUndo: false,
     canRedo: false,
     shapeCount: 0,
@@ -302,8 +301,8 @@ export class EditorSession {
     this.open?.workspace.engine.setColor(hex);
   }
 
-  setStroke(stroke: StrokeLevel): void {
-    this.open?.workspace.engine.setStroke(stroke);
+  setStroke(pt: number): void {
+    this.open?.workspace.engine.setStroke(pt);
   }
 
   setArrowStyle(style: ArrowStyle): void {

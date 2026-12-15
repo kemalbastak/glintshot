@@ -60,7 +60,7 @@ function settingsJson({ general, shortcuts, editor, clipboard, updates }: Change
     },
     editor: {
       defaultColor: '#F2B544',
-      strokeWidth: 'medium',
+      strokeWidth: 4,
       fontSizePt: 18,
       arrowStyle: 'curved',
       mosaic: { mode: 'pixelate', intensity: 6 },

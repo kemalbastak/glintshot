@@ -110,7 +110,7 @@
   },
   {
     "op": "setStrokeWidth",
-    "value": "thick"
+    "value": 12
   },
   {
     "op": "setFontSize",

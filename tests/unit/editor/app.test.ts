@@ -88,13 +88,13 @@ describe('editor window', () => {
     const click = (name: string) => wrapper.get(`[aria-label="${name}"]`).trigger('click');
     await click('Rectangle');
     await click('Red');
-    await click('Thick');
+    await wrapper.get('.toolbar input[type="range"]').setValue('12');
     await pointer('pointerdown', ORIGIN.x + 10, ORIGIN.y + 10);
     await pointer('pointermove', ORIGIN.x + 40, ORIGIN.y + 40);
     await pointer('pointerup', ORIGIN.x + 40, ORIGIN.y + 40);
     expect(session.view.snapshot).toMatchObject({
       tool: 'rect',
-      style: { color: '#FF5A5F', stroke: 'thick' },
+      style: { color: '#FF5A5F', stroke: 12 },
       shapeCount: 1,
     });
     await click('Undo');
@@ -145,7 +145,7 @@ describe('editor window', () => {
       .filter((node) => node.tabIndex === 0 && !(node as HTMLButtonElement).disabled)
       .map(accessibleName);
     expect(stops[0]).toBe('Select');
-    const tail = stops.slice(stops.indexOf('Thick') + 1);
+    const tail = stops.slice(stops.indexOf('Stroke') + 1);
     expect(tail).toEqual([
       ...['Image', 'Cancel', 'Apply', 'Zoom out', 'Fit to window', 'Zoom in'],
       ...['Copy ⌘C', 'Save as… ⇧⌘S', 'Save ⌘S'],
@@ -212,7 +212,7 @@ describe('editor window', () => {
     expect(bridge.exportImage).not.toHaveBeenCalled();
   });
 
-  it('keeps the focus where it is when a control is pressed, except in a text field', async () => {
+  it('keeps the focus where it is when a control is pressed, except in a field', async () => {
     const { wrapper, session } = await editor();
     write(session, 'note');
     const press = (target: Element): boolean => {
@@ -222,6 +222,19 @@ describe('editor window', () => {
     };
     expect(press(wrapper.get('[aria-label="Red"]').element)).toBe(true);
     expect(press(session.root.querySelector('textarea') as Element)).toBe(false);
+    expect(press(wrapper.get('input[type="range"]').element)).toBe(false);
+  });
+
+  it('the stroke slider keeps its own keys and leaves the shortcuts to the editor', async () => {
+    const { wrapper, session } = await editor();
+    const slider = wrapper.get<HTMLInputElement>('.toolbar input[type="range"]').element;
+    slider.focus();
+    for (const name of ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End']) {
+      expect(key(slider, name).defaultPrevented, name).toBe(false);
+    }
+    expect(document.activeElement).toBe(slider);
+    key(slider, 'r');
+    expect(session.view.snapshot.tool).toBe('rect');
   });
 
   it('follows the size of the window and the pixel density of its display', async () => {
