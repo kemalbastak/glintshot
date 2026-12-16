@@ -75,7 +75,7 @@ function settingsTab(
 const tabs = [
   ['shortcuts', ShortcutsTab, 19],
   ['editor', EditorTab, 9],
-  ['clipboard', ClipboardTab, 7],
+  ['clipboard', ClipboardTab, 8],
 ] as const;
 
 async function tabThrough(count: number): Promise<{ reached: string[]; withoutRing: string[] }> {
@@ -104,7 +104,7 @@ describe('settings layout', () => {
     const heights = [...document.querySelectorAll('[data-test="row"]')].map(
       (row) => row.getBoundingClientRect().height,
     );
-    expect(heights).toHaveLength(9);
+    expect(heights).toHaveLength(10);
     expect(heights.filter((height) => height < 44)).toEqual([]);
   });
 
@@ -139,7 +139,7 @@ describe('settings layout', () => {
 
   it('tab-order-focus-visible', async () => {
     settings();
-    const { reached, withoutRing } = await tabThrough(14);
+    const { reached, withoutRing } = await tabThrough(15);
     expect(reached).toEqual([
       'General',
       'Shortcuts',
@@ -148,6 +148,7 @@ describe('settings layout', () => {
       'About',
       'Copy to clipboard automatically',
       'Show preview card',
+      'Show shutter animation',
       'Play shutter sound',
       'Change…',
       'File format',
@@ -275,7 +276,7 @@ describe('clipboard tab in a real page', () => {
       settingsView({ clipboard: { excludedApps: [{ id: 'app.notes', name: 'Notes' }] } }),
     );
     await ready(content);
-    const { reached, withoutRing } = await tabThrough(18);
+    const { reached, withoutRing } = await tabThrough(19);
     expect(reached).toEqual([
       'Bottom',
       'Top',
@@ -290,6 +291,7 @@ describe('clipboard tab in a real page', () => {
       'Links',
       'Files',
       'Colors',
+      'Play a sound when something is copied',
       'Hide card numbers, IBANs and access keys',
       "Don't save items copied from password managers",
       'Remove Notes',

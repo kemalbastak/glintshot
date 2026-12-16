@@ -7,7 +7,7 @@ mod common;
 use std::fs;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, channel};
-use std::sync::{Arc, Barrier};
+use std::sync::{Arc, Barrier, Mutex};
 use std::thread;
 use std::time::Duration;
 
@@ -63,6 +63,10 @@ fn excluding_the_vault(bed: &Bed) {
     bed.set_clipboard(|clipboard| {
         clipboard.excluded_apps = vec![ExcludedApp::new(VAULT.to_owned(), "Vault".to_owned())];
     });
+}
+
+fn play_copies(bed: &Bed, on: bool) {
+    bed.set_clipboard(|clipboard| clipboard.copy_sound = on);
 }
 
 fn image_temp_file(op: &str, path: &std::path::Path) -> bool {
@@ -296,6 +300,7 @@ fn skipped_copy_leaves_nothing() {
     ];
     for (case, arrange) in cases {
         let bed = Bed::watching();
+        play_copies(&bed, true);
         bed.events.tick();
         arrange(&bed);
         bed.drain();
@@ -303,12 +308,120 @@ fn skipped_copy_leaves_nothing() {
         assert_eq!(bed.files(), (0, 0), "{case}");
         assert!(bed.probe.reads().is_empty(), "{case}");
         assert_eq!(bed.all_toasts(), 0, "{case}");
+        assert_eq!(bed.sound.copies(), 0, "{case}");
 
         bed.set_clipboard(|clipboard| clipboard.enabled = true);
         bed.set_front(&app(EDITOR));
         bed.record(text("kept"));
         assert_eq!(bed.texts(), ["kept"], "{case}");
+        assert_eq!(bed.sound.copies(), 1, "{case}");
     }
+}
+
+#[test]
+fn a_stored_copy_plays_one_sound_after_the_store_answered() {
+    let bed = Bed::watching();
+    play_copies(&bed, true);
+    let rows_at_sound = Arc::new(Mutex::new(Vec::new()));
+    let (seen, store) = (rows_at_sound.clone(), bed.store.clone());
+    bed.sound.set_hook(Arc::new(move |_| {
+        seen.lock().unwrap().push(store.counts().unwrap().total);
+    }));
+    for words in ["first", "first", "second"] {
+        bed.record(text(words));
+    }
+    assert_eq!(*rows_at_sound.lock().unwrap(), [1, 1, 2]);
+    assert_eq!((bed.sound.copies(), bed.sound.plays()), (3, 0));
+}
+
+#[test]
+fn the_copy_sound_follows_its_switch_while_running() {
+    let bed = Bed::watching();
+    bed.record(text("by default"));
+    assert_eq!(bed.sound.copies(), 0);
+    for (on, copies) in [(true, 1), (false, 1)] {
+        play_copies(&bed, on);
+        bed.record(text(&format!("switched {on}")));
+        assert_eq!(bed.sound.copies(), copies, "{on}");
+    }
+}
+
+#[test]
+fn a_copy_that_gets_no_row_is_silent() {
+    type Gate = fn(&str, &std::path::Path) -> Result<(), FsError>;
+    type Arrange = fn(&Bed);
+    let open: Gate = |_, _| Ok(());
+    let cases: [(&str, Gate, Arrange); 4] = [
+        ("type off", open, |bed| {
+            bed.set_clipboard(|clipboard| clipboard.types.text = false);
+            bed.record(text("words"));
+        }),
+        (
+            "full disk",
+            |_, _| Err(FsError::NoSpace),
+            |bed| {
+                bed.record(text("words"));
+            },
+        ),
+        ("images full", open, |bed| {
+            fill_the_image_budget(bed);
+            bed.record(picture(1));
+            assert_eq!(bed.toasts(ToastKey::HistoryImagesFull), 1);
+        }),
+        (
+            "damaged database that cannot be replaced",
+            |op, _| match op {
+                "rename" => Err(FsError::PermissionDenied),
+                _ => Ok(()),
+            },
+            |bed| {
+                fs::create_dir_all(&bed.paths.dir).unwrap();
+                fs::write(&bed.paths.db, b"not a database ".repeat(1_000)).unwrap();
+                let ((), trace) = capture_trace(|| bed.record(text("words")));
+                logged_once(&trace.text, "history_record_failed", "DEBUG");
+            },
+        ),
+    ];
+    for (case, gate, arrange) in cases {
+        let bed = Bed::with(Setup {
+            fs: TestFs::gated(gate),
+            ..Setup::default()
+        });
+        bed.watch();
+        play_copies(&bed, true);
+        arrange(&bed);
+        assert_eq!(bed.sound.copies(), 0, "{case}");
+    }
+}
+
+#[test]
+fn a_failing_copy_sound_is_logged_and_the_recorder_goes_on() {
+    let bed = Bed::watching();
+    play_copies(&bed, true);
+    bed.sound.set_fail(true);
+    let ((), trace) = capture_trace(|| bed.record(text(SENTINEL)));
+    logged_once(&trace.text, "sound_failed", "WARN");
+    assert!(!trace.text.contains(SENTINEL), "{}", trace.text);
+    bed.sound.set_fail(false);
+    bed.record(text("next"));
+    assert_eq!(bed.texts(), ["next", SENTINEL]);
+    assert_eq!(bed.sound.copies(), 1);
+}
+
+#[test]
+fn a_burst_plays_once_for_each_stored_state() {
+    let bed = Bed::watching();
+    play_copies(&bed, true);
+    for n in 0..20 {
+        bed.copy(text(&format!("burst {n}")), &app(EDITOR));
+        bed.events.tick();
+        bed.service.step(Wake::Signal);
+        bed.clock.advance(20);
+    }
+    bed.drain();
+    let stored = bed.total();
+    assert!((1..20).contains(&stored), "{stored}");
+    assert_eq!(u64::from(bed.sound.copies()), stored);
 }
 
 #[test]
@@ -643,9 +756,11 @@ fn a_capture_copied_to_the_clipboard_is_one_screenshot_row() {
         .write(&own(ClipboardFormat::Png, shot.png()))
         .unwrap();
     bed.set_front(&app(EDITOR));
+    play_copies(&bed, true);
     bed.service.record_shot(&shot);
     bed.events.tick();
     bed.drain();
+    assert_eq!(bed.sound.copies(), 0);
     let rows = bed.rows();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].kind, ClipboardKind::Screenshot);
@@ -728,9 +843,8 @@ fn text_lost_to_a_full_disk_is_logged_as_an_error() {
     assert_eq!(bed.texts(), ["kept"]);
 }
 
-#[test]
-fn pinned_images_that_fill_the_budget_are_told_once() {
-    let bed = Bed::watching();
+#[cfg(test)]
+fn fill_the_image_budget(bed: &Bed) {
     bed.store.counts().unwrap();
     for dir in [&bed.paths.images, &bed.paths.thumbs] {
         fs::create_dir_all(dir).unwrap();
@@ -745,6 +859,12 @@ fn pinned_images_that_fill_the_budget_are_told_once() {
             params![NOW as i64, IMAGE_BUDGET_BYTES as i64],
         )
         .unwrap();
+}
+
+#[test]
+fn pinned_images_that_fill_the_budget_are_told_once() {
+    let bed = Bed::watching();
+    fill_the_image_budget(&bed);
     for shade in 1..=3 {
         bed.record(picture(shade));
     }

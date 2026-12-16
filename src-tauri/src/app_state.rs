@@ -321,6 +321,7 @@ pub fn assemble_state(parts: StateParts) -> Result<AppState, SetupError> {
         settings: Arc::clone(&settings),
         toasts: Arc::clone(&presenter),
         sink: history_sink,
+        sound: Arc::clone(&services.sound),
         clock: Arc::clone(&clock),
     });
     let post = Arc::new(PostCaptureService::new(PostCaptureDeps {

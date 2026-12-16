@@ -1008,6 +1008,10 @@ mod tests {
             fn play_shutter(&self) -> Result<(), PlatformError> {
                 panic!("sound")
             }
+
+            fn play_copy(&self) -> Result<(), PlatformError> {
+                panic!("sound")
+            }
         }
         let rig = Rig::new();
         rig.post.set_after(after(true));

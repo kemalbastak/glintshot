@@ -7,6 +7,7 @@ import Toggle from '../../../components/Toggle.vue';
 import type { CommandErrorView, ErrorCode, SaveFormat, SettingsView } from '../../../ipc/types';
 import { useSettingsStore } from '../../../stores/settings';
 import { useShortcutText } from '../shortcut-text';
+import { useReducedMotion } from '../use-reduced-motion';
 import FilenamePatternField from './FilenamePatternField.vue';
 import LanguageSelect from './LanguageSelect.vue';
 import PermissionStatus from './PermissionStatus.vue';
@@ -20,6 +21,7 @@ const INLINE_ERRORS: ReadonlySet<ErrorCode> = new Set(['autostart-failed', 'save
 const { t } = useI18n();
 const { commandErrorText } = useShortcutText();
 const store = useSettingsStore();
+const isMotionReduced = useReducedMotion();
 
 const general = computed(() => props.view.settings.general);
 
@@ -72,6 +74,14 @@ async function chooseFolder(): Promise<void> {
           :label="t('settings.general.showQuickCard')"
           :model-value="general.afterCapture.showQuickCard"
           @update:model-value="store.apply({ op: 'setShowQuickCard', value: $event })"
+        />
+      </SettingsRow>
+      <SettingsRow :help="isMotionReduced ? t('settings.general.shutterReduced') : undefined">
+        <Toggle
+          class="general__toggle"
+          :label="t('settings.general.shutterEffect')"
+          :model-value="general.afterCapture.shutterEffect"
+          @update:model-value="store.apply({ op: 'setShutterEffect', value: $event })"
         />
       </SettingsRow>
       <SettingsRow>

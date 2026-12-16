@@ -87,6 +87,7 @@ pub trait SystemEvents: Send + Sync {
 
 pub trait SoundPlayer: Send + Sync {
     fn play_shutter(&self) -> Result<(), PlatformError>;
+    fn play_copy(&self) -> Result<(), PlatformError>;
 }
 
 pub trait ShutterEffect: Send + Sync {

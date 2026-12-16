@@ -305,6 +305,7 @@ impl ShutterEffect for MockShutter {
 #[derive(Debug, Default)]
 pub struct MockSound {
     plays: Mutex<u32>,
+    copies: Mutex<u32>,
     fail: Mutex<bool>,
     calls: Calls,
 }
@@ -321,20 +322,30 @@ impl MockSound {
     pub fn plays(&self) -> u32 {
         *lock(&self.plays)
     }
+
+    pub fn copies(&self) -> u32 {
+        *lock(&self.copies)
+    }
+
+    fn play(&self, operation: &'static str, count: &Mutex<u32>) -> Result<(), PlatformError> {
+        self.calls.tell(operation);
+        timed_main_thread(operation, || {
+            if *lock(&self.fail) {
+                return Err(PlatformError::Unavailable { operation });
+            }
+            *lock(count) += 1;
+            Ok(())
+        })
+    }
 }
 
 impl SoundPlayer for MockSound {
     fn play_shutter(&self) -> Result<(), PlatformError> {
-        self.calls.tell("play_shutter");
-        timed_main_thread("play_shutter", || {
-            if *lock(&self.fail) {
-                return Err(PlatformError::Unavailable {
-                    operation: "play_shutter",
-                });
-            }
-            *lock(&self.plays) += 1;
-            Ok(())
-        })
+        self.play("play_shutter", &self.plays)
+    }
+
+    fn play_copy(&self) -> Result<(), PlatformError> {
+        self.play("play_copy", &self.copies)
     }
 }
 

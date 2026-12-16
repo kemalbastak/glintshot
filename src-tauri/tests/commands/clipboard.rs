@@ -1,11 +1,11 @@
 use std::thread;
 
 use glintshot_app::commands::clipboard::pick_and_exclude;
-use glintshot_core::clipboard::ClipboardKind;
+use glintshot_core::clipboard::{ClipSample, ClipboardBackend, ClipboardFormat, ClipboardKind};
 use glintshot_core::history::{Body, Classified, ClipImage, ClipText, HistoryState, Wake};
 use glintshot_core::settings::{ClipboardSettings, ExcludedApp};
 use glintshot_core::store::{ItemQuery, NewItem, Section};
-use glintshot_core::system::AppRef;
+use glintshot_core::system::{AppIdentity, AppRef};
 
 use super::*;
 
@@ -293,6 +293,51 @@ fn the_recorder_stops_listening_when_saving_is_switched_off() {
         history.step(Wake::Signal);
         assert_eq!(h.clipboard_events.is_subscribed(), on);
     }
+}
+
+#[test]
+fn a_copied_screenshot_has_the_shutter_sound_and_a_copy_of_another_app_the_copy_sound() {
+    let h = harness(PermissionState::Granted);
+    for op in ["setPlaySound", "setCopySound"] {
+        h.patch(json!({"op": op, "value": true})).unwrap();
+    }
+    let history = Arc::clone(&h.state().history);
+    let observe = || {
+        h.clipboard_events.set_sample(Ok(ClipSample {
+            token: h.clipboard.change_token().unwrap(),
+            apps: vec![AppIdentity {
+                pid: 7,
+                name: "Editor".to_owned(),
+                app_id: Some("com.example.editor".to_owned()),
+            }],
+        }));
+        h.clipboard_events.tick();
+        let mut wait = history.step(Wake::Signal);
+        while let Some(ms) = wait {
+            h.clock.advance(ms);
+            wait = history.step(Wake::Timeout);
+        }
+    };
+    observe();
+
+    let before = h.clipboard.change_token().unwrap();
+    let capture = h.start_capture();
+    h.finish(
+        "overlay-1",
+        Some(area_meta(capture, "done")),
+        vec![200; 32],
+        None,
+    )
+    .unwrap();
+    until("the screenshot row", || h.total() == 1);
+    assert_ne!(h.clipboard.change_token().unwrap(), before);
+    observe();
+    assert_eq!((h.sound.plays(), h.sound.copies()), (1, 0));
+
+    h.clipboard
+        .copy(vec![(ClipboardFormat::PlainText, b"words".to_vec())]);
+    observe();
+    assert_eq!((h.total(), h.sound.plays(), h.sound.copies()), (2, 1, 1));
 }
 
 #[test]

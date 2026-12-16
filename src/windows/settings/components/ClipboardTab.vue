@@ -217,6 +217,14 @@ onBeforeUnmount(() => window.clearTimeout(clearedEnds));
           <span class="clipboard__warning">{{ t('settings.clipboard.typesNone') }}</span>
         </template>
       </SettingsRow>
+      <SettingsRow>
+        <Toggle
+          class="clipboard__toggle"
+          :label="t('settings.clipboard.copySound')"
+          :model-value="clipboard.copySound"
+          @update:model-value="store.apply({ op: 'setCopySound', value: $event })"
+        />
+      </SettingsRow>
     </SettingsSection>
 
     <SettingsSection :title="t('settings.clipboard.privacy')">

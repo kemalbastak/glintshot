@@ -11,3 +11,4 @@ pub use windows::AliasSoundPlayer;
 
 pub const SHUTTER_SOUND_PATH: &str = "/System/Library/Components/CoreAudio.component/Contents/SharedSupport/SystemSounds/system/Screen Capture.aif";
 pub const FALLBACK_SOUND_NAME: &str = "Tink";
+pub const COPY_SOUND_NAME: &str = "Pop";

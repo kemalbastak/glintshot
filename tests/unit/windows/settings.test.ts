@@ -4,6 +4,7 @@ import { clearMocks } from '@tauri-apps/api/mocks';
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import { createPinia } from 'pinia';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { nextTick } from 'vue';
 import { createAppI18n } from '../../../src/i18n';
 import type { CommandErrorView, SettingsPatchView, SettingsView } from '../../../src/ipc/types';
 import { useSettingsStore } from '../../../src/stores/settings';
@@ -85,6 +86,7 @@ describe('settings general tab', () => {
     expect({
       copyToClipboard: checked('Copy to clipboard automatically'),
       showQuickCard: checked('Show preview card'),
+      shutterEffect: checked('Show shutter animation'),
       playSound: checked('Play shutter sound'),
       launchAtLogin: checked('Launch at login'),
       format: select('File format').element.value,
@@ -93,6 +95,7 @@ describe('settings general tab', () => {
     }).toEqual({
       copyToClipboard: true,
       showQuickCard: true,
+      shutterEffect: true,
       playSound: false,
       launchAtLogin: true,
       format: 'png',
@@ -121,6 +124,11 @@ describe('settings general tab', () => {
       'preview card',
       () => toggle('Show preview card').setValue(false),
       { op: 'setShowQuickCard', value: false },
+    ],
+    [
+      'shutter animation',
+      () => toggle('Show shutter animation').setValue(false),
+      { op: 'setShutterEffect', value: false },
     ],
     [
       'shutter sound',
@@ -200,6 +208,30 @@ describe('settings general tab', () => {
     await flushPromises();
     expect(pattern().element.value).toBe('');
     expect(alerts()).toEqual(['Enter a file name with at least one valid character']);
+  });
+
+  it('says that the shutter animation is not shown while the system reduces motion', async () => {
+    const help = 'Not shown while your system is set to reduce motion.';
+    const motion = Object.assign(new EventTarget(), { matches: false });
+    const asked = vi.spyOn(window, 'matchMedia').mockReturnValue(motion as MediaQueryList);
+    const changeTo = async (isReduced: boolean): Promise<void> => {
+      motion.matches = isReduced;
+      motion.dispatchEvent(new Event('change'));
+      await nextTick();
+    };
+    await open();
+    expect(asked).toHaveBeenCalledWith('(prefers-reduced-motion: reduce)');
+    expect(wrapper.text()).not.toContain(help);
+    await changeTo(true);
+    expect(wrapper.text()).toContain(help);
+    await changeTo(false);
+    expect(wrapper.text()).not.toContain(help);
+
+    motion.matches = true;
+    wrapper.unmount();
+    await open();
+    expect(wrapper.text()).toContain(help);
+    expect(toggle('Show shutter animation').element.disabled).toBe(false);
   });
 
   it('reverts launch at login and explains a failure inline', async () => {

@@ -17,13 +17,18 @@ pub fn shutter_request() -> SoundRequest {
     }
 }
 
-pub fn played(accepted: bool) -> Result<(), PlatformError> {
+pub fn copy_request() -> SoundRequest {
+    SoundRequest {
+        alias: "SystemDefault",
+        ..shutter_request()
+    }
+}
+
+pub fn played(operation: &'static str, accepted: bool) -> Result<(), PlatformError> {
     if accepted {
         Ok(())
     } else {
-        Err(PlatformError::Unavailable {
-            operation: "play_shutter",
-        })
+        Err(PlatformError::Unavailable { operation })
     }
 }
 
@@ -32,23 +37,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_shutter_is_a_system_sound_that_neither_waits_nor_beeps_instead() {
-        assert_eq!(
-            shutter_request(),
-            SoundRequest {
-                alias: "SystemAsterisk",
-                flags: 0x1 | 0x2 | 0x1_0000,
-            }
-        );
+    fn both_sounds_are_system_sounds_that_neither_wait_nor_beep_instead() {
+        for (request, alias) in [
+            (shutter_request(), "SystemAsterisk"),
+            (copy_request(), "SystemDefault"),
+        ] {
+            let flags = 0x1 | 0x2 | 0x1_0000;
+            assert_eq!(request, SoundRequest { alias, flags });
+        }
     }
 
     #[test]
     fn a_refused_sound_is_an_error() {
-        assert_eq!(played(true), Ok(()));
+        assert_eq!(played("play_copy", true), Ok(()));
         assert_eq!(
-            played(false),
+            played("play_copy", false),
             Err(PlatformError::Unavailable {
-                operation: "play_shutter"
+                operation: "play_copy"
             })
         );
     }

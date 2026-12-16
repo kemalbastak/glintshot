@@ -23,6 +23,7 @@ use glintshot_core::settings::{ClipboardSettings, Platform, SettingsStore};
 use glintshot_core::shots::ShotStore;
 use glintshot_core::store::{HistoryPaths, HistoryStore, ItemQuery, ItemRow, Section};
 use glintshot_core::system::AppIdentity;
+use glintshot_core::system::mock::MockSound;
 use glintshot_core::toasts::{ToastPresenter, ToastRegistry};
 use glintshot_core::ui_port::mock::{MockUi, UiCall};
 use rusqlite::Connection;
@@ -297,6 +298,7 @@ pub struct Bed {
     pub settings: Arc<SettingsStore>,
     pub ui: Arc<MockUi>,
     pub sink: Arc<Sink>,
+    pub sound: Arc<MockSound>,
     pub service: Arc<HistoryService>,
 }
 
@@ -361,6 +363,7 @@ impl Bed {
             LayoutCell::new(layout_of(vec![monitor(1, 0.0, 1440.0, 900.0, 2.0)])),
         ));
         let sink = Arc::new(Sink::default());
+        let sound = Arc::new(MockSound::default());
         let service = HistoryService::new(HistoryDeps {
             clipboard: tracked.clone(),
             events: events.clone(),
@@ -368,6 +371,7 @@ impl Bed {
             settings: settings.clone(),
             toasts,
             sink: sink.clone(),
+            sound: sound.clone(),
             clock: clock.clone(),
         });
         let bed = Self {
@@ -382,6 +386,7 @@ impl Bed {
             settings,
             ui,
             sink,
+            sound,
             service,
         };
         bed.set_front(&app(EDITOR));

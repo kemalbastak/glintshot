@@ -16,7 +16,7 @@ use crate::settings::SettingsStore;
 use crate::shots::Shot;
 use crate::spans::record_clip;
 use crate::store::{Counts, HistoryError, HistoryStore, ImageSkip, NewItem, Recorded, StoreNotice};
-use crate::system::AppIdentity;
+use crate::system::{AppIdentity, SoundPlayer};
 use crate::toasts::ToastPresenter;
 
 use super::classify::Classified;
@@ -39,6 +39,7 @@ pub struct HistoryDeps {
     pub settings: Arc<SettingsStore>,
     pub toasts: Arc<ToastPresenter>,
     pub sink: Arc<dyn HistorySink>,
+    pub sound: Arc<dyn SoundPlayer>,
     pub clock: Arc<dyn Clock>,
 }
 
@@ -425,7 +426,9 @@ impl HistoryService {
             }
             Ok(Capture::Item(item)) => {
                 self.read_succeeded();
-                self.store(*item, settled_ms);
+                if self.store(*item, settled_ms) && settings.copy_sound {
+                    self.play_copy_sound();
+                }
             }
             Err(error) => self.read_failed(&error),
         }
@@ -505,12 +508,19 @@ impl HistoryService {
         self.store(item, started_ms);
     }
 
-    fn store(&self, item: NewItem, started_ms: u64) {
+    fn play_copy_sound(&self) {
+        if let Err(error) = self.deps.sound.play_copy() {
+            tracing::warn!(code = "sound_failed", error = %error);
+        }
+    }
+
+    fn store(&self, item: NewItem, started_ms: u64) -> bool {
         let kind = item.item.kind.as_str();
         let bytes = byte_count(&item.item.body);
         let image = matches!(item.item.body, Body::Image(_));
         let recorded = self.deps.store.record(item);
         record_clip(self.deps.clock.monotonic_ms().saturating_sub(started_ms));
+        let stored = matches!(recorded, Ok(Recorded::Inserted(_) | Recorded::Bumped(_)));
         match recorded {
             Ok(Recorded::Inserted(id) | Recorded::Bumped(id)) => {
                 tracing::info!(code = "history_recorded", id = id.0, kind, bytes);
@@ -531,6 +541,7 @@ impl HistoryService {
             }
         }
         self.tell_store_notices();
+        stored
     }
 
     fn tell_image_skipped(&self, skip: ImageSkip) {
