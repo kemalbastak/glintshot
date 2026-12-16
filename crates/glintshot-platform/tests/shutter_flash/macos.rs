@@ -158,6 +158,7 @@ mod live {
                 "NFR3 first_frame_max_ms={first_ms} ({first_frames}) gone_max_ms={gone_ms} ({ends})"
             );
             before.app.is_some()
+                && before.window.is_some()
                 && (same, shown, left) == (OVERLAY_RUNS, OVERLAY_RUNS, 0)
                 && (first_frames, ends) == (OVERLAY_RUNS, OVERLAY_RUNS)
                 && first_ms <= SHOWN_LIMIT_MS

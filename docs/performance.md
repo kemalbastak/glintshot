@@ -1178,7 +1178,7 @@ How to finish S29:
 
 1. Open Safari in native full screen and a terminal in another Space. Run the command above. When it prints
    `bring the full-screen app to the front now`, go to Safari within 10 s and do not touch the Mac until the
-   test ends, after about 20 s. It prints `same=20/20` and `Pass`.
+   test ends, after about 20 s. It prints `front_window=true`, `same=20/20` and `Pass`.
 2. Start a release build, switch on the shutter sound in Settings, General, and open TextEdit in full screen.
    Press ⌥⇧3 while typing, 20 times: no keystroke is lost and TextEdit stays in front. Click a button under a
    flash: the click arrives.
