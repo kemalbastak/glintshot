@@ -38,6 +38,9 @@ pub enum Recorded {
     ImageSkipped(ImageSkip),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct SectionId(pub i64);
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Section {
     All,
@@ -45,6 +48,13 @@ pub enum Section {
     Screenshots,
     Links,
     Code,
+    User(SectionId),
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct UserSection {
+    pub id: SectionId,
+    pub name: String,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -74,6 +84,7 @@ pub struct ItemRow {
     pub bytes: u64,
     pub file_count: Option<u32>,
     pub plain: bool,
+    pub section: Option<SectionId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -125,6 +136,7 @@ pub struct ItemPreview {
 pub struct Counts {
     pub total: u64,
     pub pinned: u64,
+    pub kept: u64,
     pub old_copy: bool,
 }
 
@@ -152,6 +164,20 @@ pub enum HistoryError {
     Db { code: i32 },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum SectionError {
+    #[error("section or history item not found")]
+    NotFound,
+    #[error("section name is empty, too long or holds a control character")]
+    NameInvalid,
+    #[error("section name is already in use")]
+    NameTaken,
+    #[error("no more sections can be added")]
+    TooMany,
+    #[error(transparent)]
+    History(#[from] HistoryError),
+}
+
 impl From<rusqlite::Error> for HistoryError {
     fn from(error: rusqlite::Error) -> Self {
         let (rusqlite::Error::SqliteFailure(failure, _)
@@ -169,6 +195,15 @@ impl From<rusqlite::Error> for HistoryError {
                 code: failure.extended_code.get(),
             },
         }
+    }
+}
+
+impl fmt::Debug for UserSection {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("UserSection")
+            .field("id", &self.id)
+            .field("name_len", &self.name.len())
+            .finish()
     }
 }
 
@@ -193,6 +228,7 @@ impl fmt::Debug for ItemRow {
             .field("title_len", &self.title.as_ref().map(String::len))
             .field("used_at", &self.used_at)
             .field("pinned", &self.pinned)
+            .field("section", &self.section)
             .field("bytes", &self.bytes)
             .finish_non_exhaustive()
     }

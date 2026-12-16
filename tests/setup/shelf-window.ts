@@ -230,7 +230,7 @@ export function shelfWindow() {
       await flushPromises();
     },
     async changed(): Promise<void> {
-      const state = { total: 3, pinned: 0, oldCopy: false, readDenied: false };
+      const state = { total: 3, pinned: 0, kept: 0, oldCopy: false, readDenied: false };
       events.emitTo('shelf', 'history:changed', state);
       await flushPromises();
     },

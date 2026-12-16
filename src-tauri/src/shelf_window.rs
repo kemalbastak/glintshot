@@ -626,6 +626,7 @@ mod tests {
             bytes: 1,
             file_count: None,
             plain: true,
+            section: None,
         };
         ItemPage {
             rows: vec![row],
@@ -865,6 +866,7 @@ mod tests {
                 counts: Counts {
                     total,
                     pinned: 0,
+                    kept: 0,
                     old_copy: false,
                 },
                 read_denied: false,

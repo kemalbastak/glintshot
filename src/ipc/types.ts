@@ -406,6 +406,7 @@ export interface SettingsJsonV1 {
 export interface HistoryStateView {
   total: number;
   pinned: number;
+  kept: number;
   oldCopy: boolean;
   readDenied: boolean;
 }

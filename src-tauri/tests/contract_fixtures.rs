@@ -125,6 +125,7 @@ fn item(id: i64, kind: ClipboardKind, preview: &str) -> ItemRow {
         bytes: preview.len() as u64,
         file_count: None,
         plain: true,
+        section: None,
     }
 }
 
@@ -843,6 +844,7 @@ fn fixtures() -> BTreeMap<&'static str, Value> {
                 counts: Counts {
                     total: 1_240,
                     pinned: 12,
+                    kept: 15,
                     old_copy: true,
                 },
                 read_denied: false,
@@ -855,6 +857,7 @@ fn fixtures() -> BTreeMap<&'static str, Value> {
                     counts: Counts {
                         total: 1_240,
                         pinned: 12,
+                        kept: 15,
                         old_copy: true,
                     },
                     read_denied: true,

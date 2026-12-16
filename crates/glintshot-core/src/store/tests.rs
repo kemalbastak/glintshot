@@ -175,6 +175,33 @@ fn statement_budgets() {
 }
 
 #[test]
+fn a_section_change_takes_at_most_two_statements() {
+    let bed = bed();
+    let item = inserted(bed.store.record(text("a note")));
+    let (created, statements, commits) = bed.statements(|| bed.store.create_section("Work"));
+    let work = created.unwrap().id;
+    assert_eq!((statements, commits), (2, 1), "create");
+    type Change<'a> = &'a dyn Fn() -> Result<(), SectionError>;
+    let store = &bed.store;
+    let changes: [(&str, usize, Change<'_>); 4] = [
+        ("rename", 2, &|| store.rename_section(work, "Home")),
+        ("move", 2, &|| store.move_section(work, 5)),
+        ("set", 1, &|| store.set_item_section(item, Some(work))),
+        ("delete and take the items out", 2, &|| {
+            store.delete_section(work)
+        }),
+    ];
+    for (name, expected, change) in changes {
+        let (changed, statements, commits) = bed.statements(change);
+        assert_eq!(
+            (changed, statements, commits),
+            (Ok(()), expected, 1),
+            "{name}"
+        );
+    }
+}
+
+#[test]
 fn clean_takes_the_lock_once_per_200_rows() {
     let bed = bed();
     bed.add_rows(450, 1, Some(10));
@@ -222,6 +249,7 @@ fn pages_read_their_index_in_order() {
         (Section::Screenshots, "idx_items_kind"),
         (Section::Links, "idx_items_kind"),
         (Section::Code, "idx_items_kind"),
+        (Section::User(SectionId(1)), "idx_items_section"),
     ] {
         let plan: Vec<String> = reader
             .prepare(&format!(
@@ -229,11 +257,8 @@ fn pages_read_their_index_in_order() {
                 query::rows_sql(section, false)
             ))
             .unwrap()
-            .query_map(
-                rusqlite::named_params! { ":used_at": 1, ":id": 1, ":limit": 1 },
-                |row| row.get(3),
-            )
-            .unwrap()
+            .raw_query()
+            .mapped(|row| row.get(3))
             .map(Result::unwrap)
             .collect();
         assert_eq!(plan.len(), 1, "{section:?} {plan:?}");
@@ -242,26 +267,19 @@ fn pages_read_their_index_in_order() {
 }
 
 #[test]
-fn unread_pictures_and_sections_are_read_from_their_index() {
+fn unread_pictures_are_read_from_their_index() {
     let bed = bed();
     let session = bed.session();
     let reader = lock(&opened(&session).reader);
-    let of_section = "SELECT id FROM items WHERE section_id = ?1
-         ORDER BY last_used_at DESC, id DESC";
-    for (sql, index) in [
-        (query::UNREAD, "idx_items_unread"),
-        (of_section, "idx_items_section"),
-    ] {
-        let plan: Vec<String> = reader
-            .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
-            .unwrap()
-            .query_map([1], |row| row.get(3))
-            .unwrap()
-            .map(Result::unwrap)
-            .collect();
-        assert_eq!(plan.len(), 1, "{plan:?}");
-        assert!(plan[0].contains(index), "{plan:?}");
-    }
+    let plan: Vec<String> = reader
+        .prepare(&format!("EXPLAIN QUERY PLAN {}", query::UNREAD))
+        .unwrap()
+        .query_map([1], |row| row.get(3))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(plan.len(), 1, "{plan:?}");
+    assert!(plan[0].contains("idx_items_unread"), "{plan:?}");
 }
 
 #[test]

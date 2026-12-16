@@ -104,6 +104,7 @@ export function settingsView(
 export const clipboardOverview = (over: Partial<ClipboardOverview> = {}): ClipboardOverview => ({
   total: 12,
   pinned: 2,
+  kept: 2,
   oldCopy: false,
   readDenied: false,
   horizontal: { min: 220, max: 640 },

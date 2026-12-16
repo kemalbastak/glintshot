@@ -26,7 +26,13 @@ const notes = { id: 'com.example.notes', name: 'Notes' };
 const bank = { id: 'com.example.bank', name: 'Bank' };
 const mail = { id: 'com.example.mail', name: 'Mail' };
 
-const empty: HistoryStateView = { total: 0, pinned: 0, oldCopy: false, readDenied: false };
+const empty: HistoryStateView = {
+  total: 0,
+  pinned: 0,
+  kept: 0,
+  oldCopy: false,
+  readDenied: false,
+};
 const view = (clipboard: Partial<Clipboard> = {}): SettingsView => settingsView({ clipboard });
 const failure = (code: string, messageKey = `error.${code}`) => ({ code, messageKey, params: {} });
 
@@ -351,12 +357,12 @@ describe('clear history', () => {
   const box = () => dialog().get<HTMLInputElement>('input[type="checkbox"]');
   const deletes = (items: string) => `This deletes ${items} files. You can't undo this.`;
 
-  it('counts what goes, with and without the pinned items', async () => {
-    page.responses.clipboard_overview = () => overview({ total: 3, pinned: 2 });
+  it('counts what goes, with and without the kept items', async () => {
+    page.responses.clipboard_overview = () => overview({ total: 3, pinned: 1, kept: 2 });
     await open();
     await click(CLEAR);
     expect(focusedName()).toBe('Cancel');
-    expect(dialog().text()).toContain('Keep pinned items (2)');
+    expect(dialog().text()).toContain('Keep pinned items and sections (2)');
     expect(box().element.checked).toBe(true);
     expect(dialog().text()).toContain(deletes('1 item and its'));
     expect(dialog().text()).not.toContain(OLD_COPY);
@@ -366,8 +372,8 @@ describe('clear history', () => {
     expect(page.callsTo('clipboard_clear')).toEqual([{ keepPinned: false }]);
   });
 
-  it('has no checkbox if nothing is pinned', async () => {
-    page.responses.clipboard_overview = () => overview({ pinned: 0, oldCopy: true });
+  it('has no checkbox if nothing is kept', async () => {
+    page.responses.clipboard_overview = () => overview({ pinned: 0, kept: 0, oldCopy: true });
     await open();
     await click(CLEAR);
     expect(dialog().find('input').exists()).toBe(false);
@@ -425,7 +431,7 @@ describe('clear history', () => {
       "Couldn't clear all of the history. Try again.",
     );
     expect(disabled('Clear history')).toBe(false);
-    page.responses.clipboard_clear = () => overview({ total: 2, pinned: 2 });
+    page.responses.clipboard_clear = () => overview({ total: 2, pinned: 2, kept: 2 });
     await click('Clear history');
     expect(dialog().exists()).toBe(false);
     expect(page.alerts()).toEqual([]);

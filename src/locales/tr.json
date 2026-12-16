@@ -246,7 +246,7 @@
   "settings.clipboard.clearTitle": "Pano geçmişi temizlensin mi?",
   "settings.clipboard.clearBody": "{n} öğe ve dosyaları silinecek. Bu işlem geri alınamaz.",
   "settings.clipboard.clearOldCopy": "Burada açılamayan geçmiş, görselleriyle birlikte silinecek. Bu işlem geri alınamaz.",
-  "settings.clipboard.keepPinned": "Sabitlenen öğeleri koru ({n})",
+  "settings.clipboard.keepPinned": "Sabitlenenleri ve bölümleri koru ({n})",
   "settings.clipboard.clearConfirm": "Geçmişi temizle",
   "settings.clipboard.clearing": "Temizleniyor…",
   "settings.clipboard.cleared": "Geçmiş temizlendi",

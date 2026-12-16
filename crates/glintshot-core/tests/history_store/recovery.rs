@@ -479,6 +479,9 @@ impl Bed {
         assert_eq!(self.files(), (1, 1), "{case}");
         assert_eq!(self.ids(Section::All, "note 0").len(), 1, "{case}");
         assert_eq!(self.page(Section::All, "today").total, 0, "{case}");
+        let work = self.store.sections().unwrap().remove(0);
+        assert_eq!(work.name, "work", "{case}");
+        assert_eq!(self.ids(Section::User(work.id), ""), [ItemId(1)], "{case}");
         let sections_and_card = 2;
         assert_eq!(
             self.indexed_rows(),
@@ -877,6 +880,7 @@ fn newer_untouched() {
     let counts = Counts {
         total: 0,
         pinned: 0,
+        kept: 0,
         old_copy: true,
     };
     assert_eq!(bed.store.counts(), Ok(counts));

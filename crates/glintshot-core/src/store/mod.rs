@@ -3,6 +3,7 @@ mod model;
 mod query;
 mod recover;
 mod schema;
+mod sections;
 
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -30,7 +31,8 @@ use query::{ImageColumns, IndexedText, ItemFiles, NewRow};
 
 pub use model::{
     Counts, HistoryError, HistoryPaths, ImageSkip, ItemContent, ItemPage, ItemPreview, ItemQuery,
-    ItemRow, NewItem, OcrState, PictureText, Recorded, Section, StoreNotice,
+    ItemRow, NewItem, OcrState, PictureText, Recorded, Section, SectionError, SectionId,
+    StoreNotice, UserSection,
 };
 
 pub const MAX_PAGE: u16 = 100;
@@ -214,14 +216,14 @@ impl HistoryStore {
         image: ClipImage,
         scale: Option<f64>,
     ) -> Result<Recorded, HistoryError> {
-        let (known, pinned_bytes) =
-            self.read(|reader| query::known_and_pinned_bytes(reader, row.hash))?;
+        let (known, kept_bytes) =
+            self.read(|reader| query::known_and_kept_bytes(reader, row.hash))?;
         if known && let Some(id) = self.write(|tx| query::bump(tx, &row))? {
             return Ok(Recorded::Bumped(id));
         }
         let encoded = EncodedImage::from_clip(image).map_err(image_failed)?;
         row.bytes = encoded.byte_len();
-        if plan_image_room(pinned_bytes, row.bytes, IMAGE_BUDGET_BYTES, &[]).is_none() {
+        if plan_image_room(kept_bytes, row.bytes, IMAGE_BUDGET_BYTES, &[]).is_none() {
             return Ok(Recorded::ImageSkipped(ImageSkip::PinnedFull));
         }
         let name = format!("{}.png", row.hash);
@@ -442,6 +444,7 @@ impl HistoryStore {
             Err(HistoryError::Newer) => Ok(Counts {
                 total: 0,
                 pinned: 0,
+                kept: 0,
                 old_copy: true,
             }),
             Err(error) => Err(error),
@@ -739,16 +742,16 @@ fn room_for(tx: &Connection, incoming: u64) -> Result<Option<Vec<ItemId>>, Histo
     let total = images
         .iter()
         .fold(0_u64, |sum, image| sum.saturating_add(image.bytes));
-    let unpinned: Vec<(ItemId, u64)> = images
+    let removable: Vec<(ItemId, u64)> = images
         .iter()
-        .filter(|image| !image.pinned)
+        .filter(|image| !image.kept)
         .map(|image| (image.id, image.bytes))
         .collect();
     Ok(plan_image_room(
         total,
         incoming,
         IMAGE_BUDGET_BYTES,
-        &unpinned,
+        &removable,
     ))
 }
 

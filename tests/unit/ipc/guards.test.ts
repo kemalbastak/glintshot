@@ -162,7 +162,7 @@ const updaterView = {
   lastCheck: 1_765_500_002_000,
 };
 
-const historyState = { total: 1_240, pinned: 12, oldCopy: true, readDenied: false };
+const historyState = { total: 1_240, pinned: 12, kept: 15, oldCopy: true, readDenied: false };
 
 const shelfItem = {
   id: 21,
@@ -252,6 +252,7 @@ const pinView = {
 const clipboardOverview = {
   total: 3,
   pinned: 1,
+  kept: 2,
   oldCopy: false,
   readDenied: false,
   horizontal: { min: 220, max: 540 },
@@ -350,6 +351,7 @@ describe('event guards', () => {
     const guard = eventGuards['history:changed'];
     expect(guard({ ...historyState, total: -1 })).toBe(false);
     expect(guard({ ...historyState, pinned: -1 })).toBe(false);
+    expect(guard({ ...historyState, kept: -1 })).toBe(false);
   });
 
   it('shelf:show refuses the open state and its page', () => {

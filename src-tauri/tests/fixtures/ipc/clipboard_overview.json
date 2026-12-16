@@ -4,6 +4,7 @@
       "max": 540.0,
       "min": 220.0
     },
+    "kept": 15,
     "oldCopy": true,
     "pinned": 12,
     "readDenied": true,

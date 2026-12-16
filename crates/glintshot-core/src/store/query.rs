@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use rusqlite::types::Type;
-use rusqlite::{Connection, OptionalExtension, Row, named_params, params};
+use rusqlite::{Connection, OptionalExtension, Row, ToSql, named_params, params};
 
 use crate::clipboard::ClipboardKind;
 use crate::geometry::PhysSize;
@@ -11,14 +11,18 @@ use crate::sensitive::{Finding, SensitiveKind};
 use crate::system::AppIdentity;
 
 use super::first_chars;
-use super::model::{Counts, ItemContent, ItemPreview, ItemRow, OcrState, PictureText, Section};
+use super::model::{
+    Counts, ItemContent, ItemPreview, ItemRow, OcrState, PictureText, Section, SectionId,
+};
 
-type Sql<T> = rusqlite::Result<T>;
+pub(super) type Sql<T> = rusqlite::Result<T>;
 
 const ROW_COLUMNS: &str = "items.id, items.kind, items.is_sensitive, items.sensitive_kind, \
     items.sensitive_tail, items.preview, items.title, items.source_app_name, items.last_used_at, \
     items.is_pinned, items.truncated, items.downscaled, items.width, items.height, \
-    items.char_count, items.byte_size, items.file_count";
+    items.char_count, items.byte_size, items.file_count, items.section_id";
+
+const KEPT: &str = "(items.is_pinned = 1 OR items.section_id IS NOT NULL)";
 
 pub(super) const UNREAD: &str = "SELECT id, image_path FROM items WHERE ocr_status = 'pending'
      ORDER BY last_used_at DESC, id DESC LIMIT ?1";
@@ -76,11 +80,11 @@ impl IndexedText {
 
 pub(super) struct StoredImage {
     pub(super) id: ItemId,
-    pub(super) pinned: bool,
+    pub(super) kept: bool,
     pub(super) bytes: u64,
 }
 
-fn to_db(value: u64) -> i64 {
+pub(super) fn to_db(value: u64) -> i64 {
     i64::try_from(value).unwrap_or(i64::MAX)
 }
 
@@ -129,7 +133,11 @@ fn kind_of(row: &Row<'_>, index: usize) -> Sql<ClipboardKind> {
 }
 
 fn id_list(ids: &[ItemId]) -> String {
-    let ids: Vec<String> = ids.iter().map(|id| id.0.to_string()).collect();
+    json_list(ids.iter().map(|id| id.0))
+}
+
+pub(super) fn json_list(ids: impl IntoIterator<Item = i64>) -> String {
+    let ids: Vec<String> = ids.into_iter().map(|id| id.to_string()).collect();
     format!("[{}]", ids.join(","))
 }
 
@@ -147,6 +155,7 @@ fn section_filter(section: Section) -> &'static str {
         Section::Screenshots => "items.kind = 'screenshot'",
         Section::Links => "items.kind = 'link'",
         Section::Code => "items.kind = 'code'",
+        Section::User(_) => "items.section_id = :section",
     }
 }
 
@@ -177,6 +186,20 @@ pub(super) fn total_sql(section: Section, searching: bool) -> String {
     )
 }
 
+fn source_params<'a>(
+    section: &'a Section,
+    words: &'a Option<&str>,
+) -> Vec<(&'static str, &'a dyn ToSql)> {
+    let mut params: Vec<(&'static str, &dyn ToSql)> = Vec::new();
+    if let Section::User(SectionId(id)) = section {
+        params.push((":section", id));
+    }
+    if let Some(words) = words {
+        params.push((":words", words));
+    }
+    params
+}
+
 pub(super) fn rows(
     db: &Connection,
     section: Section,
@@ -187,25 +210,16 @@ pub(super) fn rows(
     let (used_at, id) = after.map_or((i64::MAX, i64::MAX), |(at, id)| (to_db(at), id.0));
     let limit = to_db(limit as u64);
     let mut statement = db.prepare_cached(&rows_sql(section, words.is_some()))?;
-    let found = match words {
-        Some(words) => statement.query(named_params! {
-            ":words": words, ":used_at": used_at, ":id": id, ":limit": limit
-        })?,
-        None => {
-            statement.query(named_params! { ":used_at": used_at, ":id": id, ":limit": limit })?
-        }
-    };
-    found.mapped(item_row).collect()
+    let mut params = source_params(&section, &words);
+    params.extend(named_params! { ":used_at": used_at, ":id": id, ":limit": limit });
+    statement.query_map(params.as_slice(), item_row)?.collect()
 }
 
 pub(super) fn total(db: &Connection, section: Section, words: Option<&str>) -> Sql<u64> {
-    let mut statement = db.prepare_cached(&total_sql(section, words.is_some()))?;
-    match words {
-        Some(words) => {
-            statement.query_row(named_params! { ":words": words }, |row| from_db(row, 0))
-        }
-        None => statement.query_row([], |row| from_db(row, 0)),
-    }
+    db.prepare_cached(&total_sql(section, words.is_some()))?
+        .query_row(source_params(&section, &words).as_slice(), |row| {
+            from_db(row, 0)
+        })
 }
 
 fn item_row(row: &Row<'_>) -> Sql<ItemRow> {
@@ -236,6 +250,7 @@ fn item_row(row: &Row<'_>) -> Sql<ItemRow> {
         bytes: from_db(row, 15)?,
         file_count: row.get(16)?,
         plain: !matches!(kind, ClipboardKind::Image | ClipboardKind::Screenshot),
+        section: row.get::<_, Option<i64>>(17)?.map(SectionId),
     })
 }
 
@@ -271,14 +286,14 @@ pub(super) fn item_preview(db: &Connection, id: ItemId) -> Sql<Option<ItemPrevie
          FROM items WHERE items.id = ?1"
     ))?
     .query_row([id.0], |row| {
-        let (text, text_cut) = lossy_start(row, 18)?.unzip();
+        let (text, text_cut) = lossy_start(row, 19)?.unzip();
         Ok(ItemPreview {
             row: item_row(row)?,
-            created_at: from_db(row, 17)?,
+            created_at: from_db(row, 18)?,
             text,
             text_cut: text_cut.unwrap_or(false),
-            ocr: ocr_state(row, 19, 20)?,
-            scale: row.get(21)?,
+            ocr: ocr_state(row, 20, 21)?,
+            scale: row.get(22)?,
         })
     })
     .optional()
@@ -385,24 +400,26 @@ pub(super) fn files(db: &Connection, id: ItemId) -> Sql<Option<ItemFiles>> {
 }
 
 pub(super) fn counts(db: &Connection) -> Sql<Counts> {
-    db.prepare_cached(
-        "SELECT (SELECT count(*) FROM items), (SELECT count(*) FROM items WHERE is_pinned = 1)",
-    )?
+    db.prepare_cached(&format!(
+        "SELECT (SELECT count(*) FROM items), (SELECT count(*) FROM items WHERE is_pinned = 1),
+            (SELECT count(*) FROM items WHERE {KEPT})"
+    ))?
     .query_row([], |row| {
         Ok(Counts {
             total: from_db(row, 0)?,
             pinned: from_db(row, 1)?,
+            kept: from_db(row, 2)?,
             old_copy: false,
         })
     })
 }
 
-pub(super) fn known_and_pinned_bytes(db: &Connection, hash: &str) -> Sql<(bool, u64)> {
-    db.prepare_cached(
+pub(super) fn known_and_kept_bytes(db: &Connection, hash: &str) -> Sql<(bool, u64)> {
+    db.prepare_cached(&format!(
         "SELECT EXISTS (SELECT 1 FROM items WHERE content_hash = ?1),
             (SELECT coalesce(sum(byte_size), 0) FROM items
-             WHERE is_pinned = 1 AND image_path IS NOT NULL)",
-    )?
+             WHERE {KEPT} AND image_path IS NOT NULL)"
+    ))?
     .query_row([hash], |row| Ok((row.get(0)?, from_db(row, 1)?)))
 }
 
@@ -439,14 +456,14 @@ pub(super) fn set_pinned(tx: &Connection, id: ItemId, on: bool) -> Sql<bool> {
 }
 
 pub(super) fn images_oldest_first(tx: &Connection) -> Sql<Vec<StoredImage>> {
-    tx.prepare_cached(
-        "SELECT id, is_pinned, byte_size FROM items WHERE image_path IS NOT NULL
-         ORDER BY is_pinned, last_used_at",
-    )?
+    tx.prepare_cached(&format!(
+        "SELECT id, {KEPT}, byte_size FROM items WHERE image_path IS NOT NULL
+         ORDER BY last_used_at"
+    ))?
     .query_map([], |row| {
         Ok(StoredImage {
             id: ItemId(row.get(0)?),
-            pinned: row.get(1)?,
+            kept: row.get(1)?,
             bytes: from_db(row, 2)?,
         })
     })?
@@ -585,7 +602,7 @@ pub(super) fn delete_all(tx: &Connection, ids: &[ItemId]) -> Sql<()> {
 
 pub(super) fn delete_for_clear(tx: &Connection, keep_pinned: bool) -> Sql<()> {
     tx.execute(
-        "DELETE FROM items WHERE NOT (?1 AND is_pinned)",
+        &format!("DELETE FROM items WHERE NOT (?1 AND {KEPT})"),
         [keep_pinned],
     )?;
     if !keep_pinned {
@@ -609,16 +626,16 @@ pub(super) fn evict(
     newest: ItemId,
     max_items: u32,
 ) -> Sql<Vec<ItemFiles>> {
-    tx.prepare_cached(
+    tx.prepare_cached(&format!(
         "DELETE FROM items
          WHERE id IN (SELECT value FROM json_each(?1))
             OR id IN (
                 SELECT id FROM items
-                WHERE is_pinned = 0 AND id <> ?2 AND id NOT IN (SELECT value FROM json_each(?1))
+                WHERE NOT {KEPT} AND id <> ?2 AND id NOT IN (SELECT value FROM json_each(?1))
                 ORDER BY last_used_at, id
                 LIMIT max(0, (SELECT count(*) FROM items) - json_array_length(?1) - ?3))
-         RETURNING image_path, thumb_path",
-    )?
+         RETURNING image_path, thumb_path"
+    ))?
     .query_map(params![id_list(planned), newest.0, max_items], files_of)?
     .collect()
 }
@@ -629,18 +646,18 @@ pub(super) fn delete_unused_before(
     max_rows: usize,
     max_bytes: u64,
 ) -> Sql<Vec<ItemFiles>> {
-    tx.prepare_cached(
+    tx.prepare_cached(&format!(
         "WITH oldest AS (
             SELECT id, last_used_at, byte_size FROM items
-            WHERE is_pinned = 0 AND last_used_at < ?1
+            WHERE NOT {KEPT} AND last_used_at < ?1
             ORDER BY last_used_at, id LIMIT ?2),
          summed AS (
             SELECT id, row_number() OVER by_age AS place, sum(byte_size) OVER by_age AS bytes
             FROM oldest WINDOW by_age AS (ORDER BY last_used_at, id))
          DELETE FROM items
          WHERE id IN (SELECT id FROM summed WHERE place = 1 OR bytes <= ?3)
-         RETURNING image_path, thumb_path",
-    )?
+         RETURNING image_path, thumb_path"
+    ))?
     .query_map(
         params![to_db(cutoff), to_db(max_rows as u64), to_db(max_bytes)],
         files_of,

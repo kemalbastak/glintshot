@@ -415,6 +415,7 @@ impl From<CheckFailure> for UpdaterProblem {
 pub struct HistoryStateView {
     pub total: u64,
     pub pinned: u64,
+    pub kept: u64,
     pub old_copy: bool,
     pub read_denied: bool,
 }
@@ -424,6 +425,7 @@ impl From<&HistoryState> for HistoryStateView {
         Self {
             total: state.counts.total,
             pinned: state.counts.pinned,
+            kept: state.counts.kept,
             old_copy: state.counts.old_copy,
             read_denied: state.read_denied,
         }
@@ -1561,6 +1563,7 @@ mod tests {
             counts: Counts {
                 total: 0,
                 pinned: 0,
+                kept: 0,
                 old_copy: false,
             },
             read_denied: false,
@@ -1752,6 +1755,7 @@ mod tests {
             bytes: preview.len() as u64,
             file_count: None,
             plain: true,
+            section: None,
         }
     }
 

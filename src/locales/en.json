@@ -246,7 +246,7 @@
   "settings.clipboard.clearTitle": "Clear clipboard history?",
   "settings.clipboard.clearBody": "This deletes {n} item and its files. You can't undo this. | This deletes {n} items and their files. You can't undo this.",
   "settings.clipboard.clearOldCopy": "History that can't be opened here will be deleted, including its images. You can't undo this.",
-  "settings.clipboard.keepPinned": "Keep pinned items ({n})",
+  "settings.clipboard.keepPinned": "Keep pinned items and sections ({n})",
   "settings.clipboard.clearConfirm": "Clear history",
   "settings.clipboard.clearing": "Clearing…",
   "settings.clipboard.cleared": "History cleared",

@@ -7,6 +7,8 @@ mod migration;
 mod pictures;
 #[path = "history_store/recovery.rs"]
 mod recovery;
+#[path = "history_store/sections.rs"]
+mod sections;
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -19,13 +21,15 @@ use std::time::Duration;
 use glintshot_core::clipboard::ClipboardKind;
 use glintshot_core::clock::{Clock, EPOCH, MockClock};
 use glintshot_core::fs_port::FsError;
-use glintshot_core::history::limits::{IMAGE_BUDGET_BYTES, MAX_IMAGE_PIXELS, TEXT_MAX_BYTES};
+use glintshot_core::history::limits::{
+    IMAGE_BUDGET_BYTES, MAX_IMAGE_PIXELS, MAX_SECTIONS, TEXT_MAX_BYTES,
+};
 use glintshot_core::history::{Body, Classified, ClipImage, ClipText, ItemId, Snapshot, classify};
 use glintshot_core::image_probe::probe_image;
 use glintshot_core::sensitive::{SensitiveKind, detect};
 use glintshot_core::store::{
     Counts, HistoryError, HistoryPaths, HistoryStore, ImageSkip, ItemPage, ItemPreview, ItemQuery,
-    NewItem, OcrState, PictureText, Recorded, Section,
+    NewItem, OcrState, PictureText, Recorded, Section, SectionError, SectionId,
 };
 use glintshot_core::system::AppIdentity;
 use rusqlite::{Connection, params};
@@ -250,6 +254,7 @@ fn migrate_from_empty() {
             Ok(Counts {
                 total: 0,
                 pinned: 0,
+                kept: 0,
                 old_copy: false
             })
         );
@@ -787,19 +792,24 @@ fn image_budget() {
 }
 
 #[test]
-fn pinned_images_that_fill_the_budget_skip_new_ones_before_any_write() {
+fn kept_images_that_fill_the_budget_skip_new_ones_before_any_write() {
     let bed = bed_on(TestFs::gated(|op, path| {
         let image = op == "write_new" && path.extension().is_some_and(|end| end == "tmp");
         if image { Err(FsError::NoSpace) } else { Ok(()) }
     }));
     bed.store.counts().unwrap();
-    bed.add_row("pinned", 1, true, Some(IMAGE_BUDGET_BYTES));
+    let half = Some(IMAGE_BUDGET_BYTES / 2);
+    bed.add_row("pinned", 1, true, half);
+    let in_section = bed.add_row("in section", 1, false, half);
+    let section = bed.store.create_section("Work").unwrap().id;
+    let put = bed.store.set_item_section(in_section, Some(section));
+    assert_eq!(put, Ok(()));
     let small = bed.add_row("small", 2, false, Some(1));
     let skipped = Ok(Recorded::ImageSkipped(ImageSkip::PinnedFull));
     assert_eq!(bed.store.record(picture(1, 8, 8)), skipped);
-    assert_eq!(bed.store.counts().unwrap().total, 2);
+    assert_eq!(bed.store.counts().unwrap().total, 3);
     assert!(bed.store.touch(small).is_ok());
-    assert_eq!(bed.files(), (2, 2));
+    assert_eq!(bed.files(), (3, 3));
 }
 
 #[test]

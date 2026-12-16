@@ -550,6 +550,7 @@ export const isUpdaterView = exact<UpdaterView>({
 const historyStateShape: Shape<HistoryStateView> = {
   total: isUint,
   pinned: isUint,
+  kept: isUint,
   oldCopy: isBool,
   readDenied: isBool,
 };

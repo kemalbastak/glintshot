@@ -13,12 +13,14 @@ pub const TITLE_MAX_CHARS: usize = 200;
 pub const MAX_ITEMS: u32 = 5_000;
 pub const MAX_FILES_PER_ITEM: usize = 1_000;
 pub const THUMB_MAX_EDGE: u32 = 560;
+pub const MAX_SECTIONS: usize = 20;
+pub const SECTION_NAME_MAX_CHARS: usize = 40;
 
 pub fn plan_image_room(
     total: u64,
     incoming: u64,
     budget: u64,
-    unpinned_oldest_first: &[(ItemId, u64)],
+    removable_oldest_first: &[(ItemId, u64)],
 ) -> Option<Vec<ItemId>> {
     if incoming > budget {
         return None;
@@ -26,7 +28,7 @@ pub fn plan_image_room(
     let needed = total.saturating_add(incoming).saturating_sub(budget);
     let mut freed = 0_u64;
     let mut evicted = Vec::new();
-    for (id, bytes) in unpinned_oldest_first {
+    for (id, bytes) in removable_oldest_first {
         if freed >= needed {
             break;
         }

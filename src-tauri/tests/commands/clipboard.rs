@@ -385,6 +385,7 @@ fn the_overview_holds_the_counts_and_the_limits_of_the_monitor_with_the_settings
     let first = json!({
         "total": 2,
         "pinned": 1,
+        "kept": 1,
         "oldCopy": false,
         "readDenied": false,
         "horizontal": {"min": 52.0, "max": 52.0},

@@ -581,6 +581,7 @@ impl HistoryService {
             Counts {
                 total: 0,
                 pinned: 0,
+                kept: 0,
                 old_copy: false,
             }
         });

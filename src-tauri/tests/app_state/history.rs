@@ -442,6 +442,7 @@ fn history_state(total: u64) -> HistoryState {
         counts: Counts {
             total,
             pinned: 1,
+            kept: 2,
             old_copy: false,
         },
         read_denied: true,
@@ -482,7 +483,7 @@ fn a_change_is_told_to_an_open_settings_window_only() {
     until("the event", || !heard.lock().unwrap().is_empty());
     assert_eq!(
         *heard.lock().unwrap(),
-        [json!({"total": 1, "pinned": 0, "oldCopy": false, "readDenied": false})]
+        [json!({"total": 1, "pinned": 0, "kept": 0, "oldCopy": false, "readDenied": false})]
     );
 }
 
@@ -497,7 +498,7 @@ fn many_changes_are_told_at_most_every_100_ms_and_the_last_one_always() {
         events.changed(&history_state(total));
         thread::sleep(Duration::from_millis(5));
     }
-    let last = json!({"total": 50, "pinned": 1, "oldCopy": false, "readDenied": true});
+    let last = json!({"total": 50, "pinned": 1, "kept": 2, "oldCopy": false, "readDenied": true});
     until("the last state", || {
         heard.lock().unwrap().last() == Some(&last)
     });

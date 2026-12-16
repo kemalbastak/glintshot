@@ -12,8 +12,8 @@ const emit = defineEmits<{ confirm: [keepPinned: boolean]; cancel: [] }>();
 const { t } = useI18n();
 const wantsPinned = shallowRef(true);
 
-const keepsPinned = computed(() => wantsPinned.value && props.history.pinned > 0);
-const count = computed(() => props.history.total - (keepsPinned.value ? props.history.pinned : 0));
+const keepsPinned = computed(() => wantsPinned.value && props.history.kept > 0);
+const count = computed(() => props.history.total - (keepsPinned.value ? props.history.kept : 0));
 </script>
 
 <template>
@@ -29,10 +29,10 @@ const count = computed(() => props.history.total - (keepsPinned.value ? props.hi
   >
     <p v-if="history.oldCopy" class="clear__old">{{ t('settings.clipboard.clearOldCopy') }}</p>
     <Toggle
-      v-if="history.pinned > 0"
+      v-if="history.kept > 0"
       v-model="wantsPinned"
       class="clear__pinned"
-      :label="t('settings.clipboard.keepPinned', { n: history.pinned })"
+      :label="t('settings.clipboard.keepPinned', { n: history.kept })"
       :disabled="busy"
     />
   </ModalDialog>
