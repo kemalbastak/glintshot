@@ -553,6 +553,7 @@ mod tests {
             saving_images: false,
             mask_sensitive: true,
             page: None,
+            sections: Vec::new(),
         };
         let call_all = || {
             [

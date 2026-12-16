@@ -27,7 +27,7 @@ use glintshot_core::settings::{
 use glintshot_core::shortcut::ShortcutId;
 use glintshot_core::shortcut::rules::ToolKey;
 use glintshot_core::store::{
-    ItemPage, ItemPreview, ItemQuery, ItemRow, MAX_PAGE, OcrState, Section,
+    ItemPage, ItemPreview, ItemQuery, ItemRow, MAX_PAGE, OcrState, Section, SectionId, UserSection,
 };
 use glintshot_core::system::{AppRef, AutostartError, PermissionState};
 use glintshot_core::ui_port::{ShelfFrame, ShelfOpen, ToastAction, ToastSpec};
@@ -535,6 +535,7 @@ pub struct ShelfItem {
     pub bytes: Option<u64>,
     pub file_count: Option<u32>,
     pub plain: bool,
+    pub section: Option<i64>,
 }
 
 impl fmt::Debug for ShelfItem {
@@ -596,6 +597,7 @@ impl From<(&ItemRow, bool)> for ShelfItem {
             bytes: (!view.masked).then_some(row.bytes),
             file_count: row.file_count,
             plain: row.plain,
+            section: row.section.map(|SectionId(id)| id),
         }
     }
 }
@@ -607,6 +609,10 @@ pub struct ShelfCursor {
     pub id: i64,
 }
 
+fn row_id(id: i64) -> Result<i64, &'static str> {
+    (id > 0).then_some(id).ok_or("not a row id")
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "i64")]
 pub struct ShelfItemId(pub ItemId);
@@ -615,10 +621,7 @@ impl TryFrom<i64> for ShelfItemId {
     type Error = &'static str;
 
     fn try_from(id: i64) -> Result<Self, Self::Error> {
-        if id < 1 {
-            return Err("not a row id");
-        }
-        Ok(Self(ItemId(id)))
+        row_id(id).map(|id| Self(ItemId(id)))
     }
 }
 
@@ -630,6 +633,54 @@ pub enum ShelfSection {
     Screenshots,
     Links,
     Code,
+    User(ShelfSectionId),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "i64")]
+pub struct ShelfSectionId(pub SectionId);
+
+impl TryFrom<i64> for ShelfSectionId {
+    type Error = &'static str;
+
+    fn try_from(id: i64) -> Result<Self, Self::Error> {
+        row_id(id).map(|id| Self(SectionId(id)))
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Deserialize)]
+pub struct TypedSectionName(pub String);
+
+impl fmt::Debug for TypedSectionName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("TypedSectionName")
+            .field(&self.0.len())
+            .finish()
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize)]
+pub struct ShelfSectionView {
+    pub id: i64,
+    pub name: String,
+}
+
+impl fmt::Debug for ShelfSectionView {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ShelfSectionView")
+            .field("id", &self.id)
+            .field("name_len", &self.name.len())
+            .finish()
+    }
+}
+
+impl From<&UserSection> for ShelfSectionView {
+    fn from(section: &UserSection) -> Self {
+        Self {
+            id: section.id.0,
+            name: section.name.clone(),
+        }
+    }
 }
 
 impl From<ShelfSection> for Section {
@@ -640,6 +691,7 @@ impl From<ShelfSection> for Section {
             ShelfSection::Screenshots => Self::Screenshots,
             ShelfSection::Links => Self::Links,
             ShelfSection::Code => Self::Code,
+            ShelfSection::User(ShelfSectionId(id)) => Self::User(id),
         }
     }
 }
@@ -929,6 +981,7 @@ pub struct ShelfView {
     pub saving_images: bool,
     pub mask_sensitive: bool,
     pub page: Option<ShelfPage>,
+    pub sections: Vec<ShelfSectionView>,
 }
 
 impl From<&ShelfOpen> for ShelfView {
@@ -944,6 +997,7 @@ impl From<&ShelfOpen> for ShelfView {
                 .page
                 .as_ref()
                 .map(|page| ShelfPage::from((page, open.mask_sensitive))),
+            sections: open.sections.iter().map(ShelfSectionView::from).collect(),
         }
     }
 }

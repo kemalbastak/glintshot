@@ -365,7 +365,26 @@ const inventory = [
     'paste',
     'pastePlain',
     'unpin',
-    ...['pinned', 'unpinned', 'deleted', 'count'].map((said) => `announce.${said}`),
+    ...['pinned', 'unpinned', 'deleted', 'count', 'section', 'noSection'].map(
+      (said) => `announce.${said}`,
+    ),
+    ...[
+      'new',
+      'newItem',
+      'name',
+      'none',
+      'choose',
+      'current',
+      'menu',
+      'rename',
+      'moveLeft',
+      'moveRight',
+      'delete',
+      'deleteHelp',
+      'invalid',
+      'taken',
+      'limit',
+    ].map((k) => `section.${k}`),
     ...['all', 'pinned', 'screenshots', 'links', 'code'].map((tab) => `tab.${tab}`),
     ...['text', 'link', 'image', 'screenshot', 'color', 'file', 'code'].map((k) => `kind.${k}`),
     ...['card', 'iban', 'accessKey', 'token', 'privateKey', 'secret'].map((k) => `sensitive.${k}`),
@@ -393,7 +412,7 @@ const inventory = [
       'pictureFailed',
       'textCut',
     ].map((note) => `preview.${note}`),
-    ...['all', 'off', 'pinned', 'screenshots', 'links', 'code'].flatMap((section) => [
+    ...['all', 'off', 'pinned', 'screenshots', 'links', 'code', 'section'].flatMap((section) => [
       `empty.${section}`,
       `empty.${section}Help`,
     ]),
@@ -402,7 +421,7 @@ const inventory = [
     'noResults',
     'noResultsAll',
     'noResultsSection',
-    ...['load', 'paste', 'pin', 'delete', 'reveal', 'position', 'preview'].map(
+    ...['load', 'paste', 'pin', 'delete', 'reveal', 'position', 'preview', 'section'].map(
       (failed) => `error.${failed}`,
     ),
   ].map((k) => `shelf.${k}`),

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-shelf-set-section"
+description = "Enables the shelf_set_section command without any pre-configured scope."
+commands.allow = ["shelf_set_section"]
+
+[[permission]]
+identifier = "deny-shelf-set-section"
+description = "Denies the shelf_set_section command without any pre-configured scope."
+commands.deny = ["shelf_set_section"]

@@ -12,7 +12,7 @@ use crate::pin::{PinEntry, PinId};
 use crate::quick_card::QuickCardView;
 use crate::settings::ShelfPosition;
 use crate::shots::{EditorId, Shot, ShotId};
-use crate::store::ItemPage;
+use crate::store::{ItemPage, UserSection};
 
 #[cfg(any(test, feature = "mock"))]
 pub mod mock;
@@ -59,6 +59,7 @@ pub struct ShelfOpen {
     pub saving_images: bool,
     pub mask_sensitive: bool,
     pub page: Option<ItemPage>,
+    pub sections: Vec<UserSection>,
 }
 
 pub trait UiPort: Send + Sync {

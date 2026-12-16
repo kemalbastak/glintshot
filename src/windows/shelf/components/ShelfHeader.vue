@@ -1,14 +1,20 @@
 <script setup lang="ts">
-import { computed, useTemplateRef, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, shallowRef, useTemplateRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import Icon from '../../../components/Icon.vue';
 import IconButton from '../../../components/IconButton.vue';
-import type { ShelfPosition, ShelfSection } from '../../../ipc/types';
-import { SECTIONS } from '../list-state';
+import type { ShelfPosition, ShelfSection, ShelfSectionView } from '../../../ipc/types';
+import { keyOf, nameOf, tabsOf, userOf } from '../list-state';
+import type { Naming } from '../use-sections';
 import DockMenu from './DockMenu.vue';
+import SectionNameField from './SectionNameField.vue';
+import TabMenu from './TabMenu.vue';
 
 const props = defineProps<{
   section: ShelfSection;
+  sections: readonly ShelfSectionView[];
+  naming: Naming | null;
+  nameError: string | null;
   query: string;
   position: ShelfPosition;
   paused: boolean;
@@ -22,6 +28,11 @@ const emit = defineEmits<{
   section: [section: ShelfSection];
   query: [text: string];
   position: [position: ShelfPosition];
+  name: [section: number | null];
+  saveName: [name: string];
+  dropName: [];
+  move: [section: number, by: 1 | -1];
+  remove: [section: number];
 }>();
 
 const MAX_SEARCH_CHARS = 200;
@@ -29,6 +40,21 @@ const MAX_SEARCH_CHARS = 200;
 const { t } = useI18n();
 const field = useTemplateRef<HTMLInputElement>('field');
 const tabs = useTemplateRef<HTMLElement>('tabs');
+const plus = useTemplateRef('plus');
+const menu = shallowRef<{ section: number; anchor: HTMLElement } | null>(null);
+const hasMore = shallowRef({ before: false, after: false });
+
+const tabList = computed(() =>
+  tabsOf(props.sections).map((section) => ({
+    section,
+    key: keyOf(section),
+    label: nameOf(section, props.sections, t),
+    user: userOf(section),
+  })),
+);
+const openKey = computed(() => keyOf(props.section));
+const openUser = computed(() => userOf(props.section));
+const menuPlace = computed(() => props.sections.findIndex(({ id }) => id === menu.value?.section));
 
 const text = computed({ get: () => props.query, set: (typed) => emit('query', typed) });
 const isSide = computed(() => props.position === 'left' || props.position === 'right');
@@ -40,11 +66,83 @@ function clear(): void {
   focusSearch();
 }
 
+const show = (tab: Element | null | undefined): void =>
+  tab?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+
+function measure(): void {
+  const box = tabs.value;
+  if (!box) return;
+  const before = box.scrollLeft > 0;
+  const after = box.scrollLeft + box.clientWidth < box.scrollWidth - 1;
+  if (before === hasMore.value.before && after === hasMore.value.after) return;
+  hasMore.value = { before, after };
+}
+
+const buttonOfPlus = (): HTMLElement | null => plus.value?.$el ?? null;
+
+function nameAnchor(): HTMLElement | null {
+  const section = props.naming?.section ?? null;
+  const tab = section === null ? null : tabs.value?.querySelector(`[data-user="${section}"]`);
+  return tab instanceof HTMLElement ? tab : buttonOfPlus();
+}
+
+const nameBefore = (): string =>
+  props.sections.find(({ id }) => id === props.naming?.section)?.name ?? '';
+
+function dropName(): void {
+  const anchor = nameAnchor();
+  emit('dropName');
+  anchor?.focus();
+}
+
+function press(section: ShelfSection): void {
+  if (props.naming) emit('dropName');
+  menu.value = null;
+  emit('section', section);
+}
+
+function openMenu(section: number | null, anchor: EventTarget | null): void {
+  if (section === null || !(anchor instanceof HTMLElement)) return;
+  if (props.naming) emit('dropName');
+  menu.value = menu.value?.anchor === anchor ? null : { section, anchor };
+}
+
+function closeMenu(): void {
+  const anchor = menu.value?.anchor;
+  menu.value = null;
+  if (anchor?.isConnected) anchor.focus();
+  else focusSearch();
+}
+
+function rename(section: number): void {
+  menu.value = null;
+  emit('name', section);
+}
+
+function move(section: number, by: 1 | -1): void {
+  menu.value = null;
+  focusSearch();
+  emit('move', section, by);
+}
+
+function remove(section: number): void {
+  menu.value = null;
+  focusSearch();
+  emit('remove', section);
+}
+
+const resized = new ResizeObserver(measure);
+onMounted(() => {
+  if (tabs.value) resized.observe(tabs.value);
+  measure();
+});
+onBeforeUnmount(() => resized.disconnect());
+
 watch(
-  () => props.section,
+  [openKey, () => props.sections],
   () => {
-    const selected = tabs.value?.querySelector('[aria-selected="true"]');
-    selected?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    show(tabs.value?.querySelector('[aria-selected="true"]'));
+    measure();
   },
   { flush: 'post' },
 );
@@ -85,22 +183,57 @@ defineExpose({ focusSearch, search: field });
       />
     </div>
     <div class="header__sections">
-      <div ref="tabs" class="header__tabs" role="tablist" :aria-label="t('shelf.sections')">
+      <div
+        ref="tabs"
+        class="header__tabs"
+        :class="{
+          'header__tabs--before': hasMore.before,
+          'header__tabs--after': hasMore.after,
+        }"
+        role="tablist"
+        :aria-label="t('shelf.sections')"
+        @scroll.passive="measure"
+      >
         <button
-          v-for="one in SECTIONS"
-          :key="one"
+          v-for="one in tabList"
+          :key="one.key"
           type="button"
           tabindex="0"
           class="header__tab"
           role="tab"
-          :aria-selected="one === section"
+          :data-user="one.user ?? undefined"
+          :title="one.label"
+          :aria-selected="one.key === openKey"
           :aria-controls="hasList ? 'shelf-list' : undefined"
           @mousedown.prevent
-          @click="emit('section', one)"
+          @click="press(one.section)"
+          @focus="show($event.currentTarget as Element)"
+          @contextmenu.prevent="openMenu(one.user, $event.currentTarget)"
         >
-          {{ t(`shelf.tab.${one}`) }}
+          <span class="header__tab-name">{{ one.label }}</span>
         </button>
       </div>
+      <IconButton
+        v-if="openUser !== null"
+        data-region
+        icon="more"
+        :label="t('shelf.section.menu')"
+        :title="t('shelf.section.menu')"
+        aria-haspopup="menu"
+        :aria-expanded="menu?.section === openUser"
+        @mousedown.prevent
+        @click="openMenu(openUser, $event.currentTarget)"
+      />
+      <IconButton
+        ref="plus"
+        data-region
+        icon="plus"
+        :label="t('shelf.section.new')"
+        :title="t('shelf.section.new')"
+        :aria-expanded="naming !== null && naming.section === null"
+        @mousedown.prevent
+        @click="naming ? dropName() : emit('name', null)"
+      />
       <span v-if="paused" class="header__paused" :title="t('shelf.paused')">
         <Icon name="pause" :size="14" />
         <span class="header__paused-text">{{ t('shelf.paused') }}</span>
@@ -112,6 +245,29 @@ defineExpose({ focusSearch, search: field });
       :moving="moving"
       @change="emit('position', $event)"
       @leave="focusSearch"
+    />
+    <TabMenu
+      v-if="menu && menuPlace >= 0"
+      :key="menu.section"
+      :anchor="menu.anchor"
+      :name="sections[menuPlace]?.name ?? ''"
+      :is-first="menuPlace === 0"
+      :is-last="menuPlace === sections.length - 1"
+      @rename="rename(menu.section)"
+      @move="move(menu.section, $event)"
+      @remove="remove(menu.section)"
+      @dismiss="closeMenu"
+      @lost="menu = null"
+    />
+    <SectionNameField
+      v-if="naming"
+      :key="naming.section ?? 'new'"
+      :anchor="nameAnchor()"
+      :name="nameBefore()"
+      :error="nameError"
+      @save="emit('saveName', $event)"
+      @dismiss="dropName"
+      @lost="emit('dropName')"
     />
   </div>
 </template>
@@ -202,6 +358,7 @@ defineExpose({ focusSearch, search: field });
 .header--side .header__sections {
   flex-wrap: wrap;
   order: 1;
+  align-items: flex-start;
   gap: 4px;
   inline-size: 100%;
 }
@@ -213,8 +370,27 @@ defineExpose({ focusSearch, search: field });
 }
 
 .header--wide .header__tabs {
+  --fade-before: 0px;
+  --fade-after: 0px;
+
   overflow-x: auto;
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    black var(--fade-before),
+    black calc(100% - var(--fade-after)),
+    transparent
+  );
+  scroll-padding-inline: 24px;
   scrollbar-width: none;
+}
+
+.header--wide .header__tabs--before {
+  --fade-before: 24px;
+}
+
+.header--wide .header__tabs--after {
+  --fade-after: 24px;
 }
 
 .header--wide .header__tabs::-webkit-scrollbar {
@@ -222,13 +398,25 @@ defineExpose({ focusSearch, search: field });
 }
 
 .header--side .header__tabs {
-  display: contents;
+  flex: 1 1 calc(100% - 2 * (var(--hit-36) + 4px));
+  flex-wrap: wrap;
+  max-block-size: calc(3 * var(--hit-36) + 2 * 4px);
+  overflow-y: auto;
+}
+
+.header--side .header__tabs::-webkit-scrollbar {
+  inline-size: 6px;
+}
+
+.header--side .header__tabs::-webkit-scrollbar-thumb {
+  border-radius: var(--r-pill);
+  background: var(--border-strong);
 }
 
 .header__tab {
   flex: none;
-  max-inline-size: 100%;
-  min-block-size: var(--hit-36);
+  max-inline-size: min(160px, 100%);
+  block-size: var(--hit-36);
   padding-block: 0;
   padding-inline: 14px;
   border: 0;
@@ -238,6 +426,12 @@ defineExpose({ focusSearch, search: field });
   font-size: 13px;
   white-space: nowrap;
   cursor: pointer;
+}
+
+.header__tab-name {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .header--side .header__tab {

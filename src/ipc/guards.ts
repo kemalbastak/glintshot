@@ -2,6 +2,7 @@ import { STROKE_PT } from '../annotation/style';
 import type {
   AppInfoView,
   AppRefView,
+  BuiltInSection,
   CaptureBeginEvent,
   CaptureEndEvent,
   CaptureReadingEvent,
@@ -50,6 +51,8 @@ import type {
   ShelfPosition,
   ShelfPreview,
   ShelfRevealView,
+  ShelfSection,
+  ShelfSectionView,
   ShelfShowEvent,
   ShelfView,
   ShortcutPairJson,
@@ -64,6 +67,7 @@ import type {
   ToolId,
   ToolStateView,
   UpdaterView,
+  UserSection,
   WindowRectView,
 } from './types';
 
@@ -73,6 +77,7 @@ type Shape<T> = { [K in keyof T]-?: Guard<T[K]> };
 const MAX_EXPORT_DIM = 16_384;
 const MAX_WINDOWS = 256;
 const MAX_SHELF_PAGE = 100;
+const MAX_SECTIONS = 20;
 const MAX_FILE_STATUSES = 50;
 const MAX_PREVIEW_CHARS = 20_000;
 const MAX_RUNNING_APPS = 10_000;
@@ -579,6 +584,7 @@ const shelfFrameShape: Shape<ShelfFrameView> = {
   min: isPositive,
   max: isPositive,
 };
+const isRowId = intIn(1, Number.MAX_SAFE_INTEGER);
 const isShelfItem = exact<ShelfItem>({
   id: isUint,
   kind: literal('text', 'richText', 'link', 'image', 'screenshot', 'file', 'color', 'code'),
@@ -598,7 +604,16 @@ const isShelfItem = exact<ShelfItem>({
   bytes: nullable(isUint),
   fileCount: nullable(isUint),
   plain: isBool,
+  section: nullable(isRowId),
 });
+export const isShelfSection = oneOf<ShelfSection>(
+  literal<BuiltInSection>('all', 'pinned', 'screenshots', 'links', 'code'),
+  exact<UserSection>({ user: isRowId }),
+);
+export const isShelfSections = arrayOf(
+  exact<ShelfSectionView>({ id: isRowId, name: isString }),
+  MAX_SECTIONS,
+);
 export const isShelfPage = exact<ShelfPage>({
   items: arrayOf(isShelfItem, MAX_SHELF_PAGE),
   total: isUint,
@@ -613,6 +628,7 @@ export const isShelfView = exact<ShelfView>({
   savingImages: isBool,
   maskSensitive: isBool,
   page: nullable(isShelfPage),
+  sections: isShelfSections,
 });
 export const isHistoryTextEvent = exact<HistoryTextEvent>({ id: isUint });
 export const isShelfShowEvent = exact<ShelfShowEvent>({ generation: isUint });
@@ -733,4 +749,9 @@ export const commandResultGuards: { [K in CommandName]: Guard<CommandResult[K]> 
   shelf_edit: isShelfEditResult,
   shelf_resize: isShelfFrameView,
   shelf_set_position: isShelfFrameView,
+  shelf_section_create: isShelfSections,
+  shelf_section_rename: isShelfSections,
+  shelf_section_delete: isShelfSections,
+  shelf_section_move: isShelfSections,
+  shelf_set_section: isNull,
 };

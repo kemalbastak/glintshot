@@ -168,6 +168,11 @@ fn statement_budgets() {
         assert!(page.unwrap().total > 0);
         assert_eq!(statements, 2, "page {typed:?}");
     }
+    let work = bed.store.create_section("Work").unwrap();
+    let (opening, statements, _) = bed.statements(|| bed.store.page_and_sections(&query("")));
+    let (page, sections) = opening.unwrap();
+    assert_eq!((page.total, sections), (2, vec![work]));
+    assert_eq!(statements, 3, "page and sections");
     let (pinned, statements, commits) = bed.statements(|| bed.store.set_pinned(id, true));
     assert_eq!((pinned, statements, commits), (Ok(()), 1, 1), "pin");
     let (deleted, statements, commits) = bed.statements(|| bed.store.delete(id));

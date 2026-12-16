@@ -59,7 +59,7 @@ fn is_taken<'a>(name: &str, mut others: impl Iterator<Item = &'a UserSection>) -
     others.any(|other| fold(&other.name) == folded)
 }
 
-fn all(db: &Connection) -> Sql<Vec<UserSection>> {
+pub(super) fn all(db: &Connection) -> Sql<Vec<UserSection>> {
     db.prepare_cached("SELECT id, name FROM sections ORDER BY sort_order, id")?
         .query_map([], |row| {
             Ok(UserSection {

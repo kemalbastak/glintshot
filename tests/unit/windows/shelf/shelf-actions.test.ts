@@ -30,6 +30,7 @@ const everyAction = [
   [{ kind: 'paste', plain: false }],
   [{ kind: 'paste', plain: true }],
   [{ kind: 'pin' }],
+  [{ kind: 'assign' }],
   [{ kind: 'delete' }],
   [{ kind: 'close' }],
 ];
@@ -37,18 +38,32 @@ const everyAction = [
 describe('shelf actions', () => {
   it('has one button per action', async () => {
     actions();
-    expect(names('button')).toEqual(['Paste', 'Paste as plain text', 'Pin', 'Delete', 'Close']);
+    expect(names('button')).toEqual([
+      'Paste',
+      'Paste as plain text',
+      'Pin',
+      'Add to section',
+      'Delete',
+      'Close',
+    ]);
     await pressAll();
     expect(wrapper.emitted('press')).toEqual(everyAction);
   });
 
   it.each([
-    ['macos', ['Enter', '⇧Enter', '⌘P', '⌘⌫', 'Esc']],
-    ['windows', ['Enter', 'Shift+Enter', 'Ctrl+P', 'Ctrl+Backspace', 'Esc']],
+    ['macos', ['Enter', '⇧Enter', '⌘P', '⌘S', '⌘⌫', 'Esc']],
+    ['windows', ['Enter', 'Shift+Enter', 'Ctrl+P', 'Ctrl+S', 'Ctrl+Backspace', 'Esc']],
   ] as const)('shows the keys of %s', (platform, keys) => {
     actions({}, platform);
     const shown = wrapper.findAll('button [aria-hidden="true"]').map((key) => key.text());
     expect(shown).toEqual(keys);
+  });
+
+  it('names the section of the item in full', () => {
+    const sectionName = 'A long name of a section';
+    actions({ item: shelfItem({ section: 3 }), sectionName });
+    expect(names('button')[3]).toBe(`Section: ${sectionName}`);
+    expect(wrapper.findAll('.actions__label')[3]?.text()).toBe(sectionName);
   });
 
   it('offers to unpin a pinned item', () => {
@@ -57,7 +72,12 @@ describe('shelf actions', () => {
   });
 
   it.each<[string, Props['item'], string[], unknown[][]]>([
-    ['no item', null, ['Paste', 'Paste as plain text', 'Pin', 'Delete'], everyAction.slice(4)],
+    [
+      'no item',
+      null,
+      ['Paste', 'Paste as plain text', 'Pin', 'Add to section', 'Delete'],
+      everyAction.slice(5),
+    ],
     [
       'an image',
       imageItem(),

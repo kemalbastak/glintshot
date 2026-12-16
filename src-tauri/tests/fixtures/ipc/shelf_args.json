@@ -83,6 +83,19 @@
   },
   {
     "args": {
+      "query": {
+        "after": null,
+        "limit": 1,
+        "section": {
+          "user": 3
+        },
+        "text": ""
+      }
+    },
+    "command": "shelf_items"
+  },
+  {
+    "args": {
       "ids": []
     },
     "command": "shelf_file_status"
@@ -149,5 +162,45 @@
       "position": "left"
     },
     "command": "shelf_set_position"
+  },
+  {
+    "args": {
+      "name": "Work"
+    },
+    "command": "shelf_section_create"
+  },
+  {
+    "args": {
+      "id": 3,
+      "name": "Job"
+    },
+    "command": "shelf_section_rename"
+  },
+  {
+    "args": {
+      "id": 3
+    },
+    "command": "shelf_section_delete"
+  },
+  {
+    "args": {
+      "id": 3,
+      "index": 1
+    },
+    "command": "shelf_section_move"
+  },
+  {
+    "args": {
+      "id": 21,
+      "section": 3
+    },
+    "command": "shelf_set_section"
+  },
+  {
+    "args": {
+      "id": 21,
+      "section": null
+    },
+    "command": "shelf_set_section"
   }
 ]

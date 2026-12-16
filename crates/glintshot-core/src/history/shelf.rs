@@ -7,7 +7,7 @@ use crate::capture::layout_cell::LayoutCell;
 use crate::clipboard::PasteInjector;
 use crate::settings::{Platform, SettingsError, SettingsPatch, SettingsStore, ShelfPosition};
 use crate::spans::record_shelf_open;
-use crate::store::{HistoryStore, ItemPage, ItemQuery, Section};
+use crate::store::{HistoryStore, ItemPage, ItemQuery, Section, UserSection};
 use crate::system::{AppIdentity, AppInfoProvider, PermissionProbe};
 use crate::toasts::ToastPresenter;
 use crate::ui_port::{Scheduler, ShelfFrame, ShelfOpen, UiError, UiPort};
@@ -313,11 +313,17 @@ impl ShelfService {
             return;
         };
         let clipboard = self.deps.settings.get().clipboard;
-        let page = self.first_page(generation);
+        let (page, sections) = self.first_page(generation).unzip();
         let size = f64::from(dock_size(&clipboard));
         let frame = fit(clipboard.shelf_position, size, monitor);
         let session = Session {
-            open: opened(generation, frame, &clipboard, page),
+            open: opened(
+                generation,
+                frame,
+                &clipboard,
+                page,
+                sections.unwrap_or_default(),
+            ),
             monitor: monitor.clone(),
             target,
             asked,
@@ -344,7 +350,7 @@ impl ShelfService {
             .filter(|app| app.pid != app_info.own_pid())
     }
 
-    fn first_page(&self, generation: u64) -> Option<ItemPage> {
+    fn first_page(&self, generation: u64) -> Option<(ItemPage, Vec<UserSection>)> {
         let newest = ItemQuery {
             section: Section::All,
             text: String::new(),
@@ -353,7 +359,7 @@ impl ShelfService {
         };
         self.deps
             .store
-            .page(&newest)
+            .page_and_sections(&newest)
             .inspect_err(|error| {
                 tracing::warn!(code = "shelf_page_failed", generation, error = %error);
             })

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-shelf-section-move"
+description = "Enables the shelf_section_move command without any pre-configured scope."
+commands.allow = ["shelf_section_move"]
+
+[[permission]]
+identifier = "deny-shelf-section-move"
+description = "Denies the shelf_section_move command without any pre-configured scope."
+commands.deny = ["shelf_section_move"]

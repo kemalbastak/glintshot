@@ -19,6 +19,7 @@
           "plain": true,
           "preview": "A copied line",
           "reduced": false,
+          "section": 3,
           "sensitive": null,
           "tail": null,
           "title": null,
@@ -39,6 +40,7 @@
           "plain": true,
           "preview": "A bold line",
           "reduced": false,
+          "section": null,
           "sensitive": null,
           "tail": null,
           "title": null,
@@ -59,6 +61,7 @@
           "plain": true,
           "preview": "https://example.com/",
           "reduced": false,
+          "section": null,
           "sensitive": null,
           "tail": null,
           "title": "Example",
@@ -79,6 +82,7 @@
           "plain": false,
           "preview": null,
           "reduced": true,
+          "section": null,
           "sensitive": null,
           "tail": null,
           "title": null,
@@ -99,6 +103,7 @@
           "plain": false,
           "preview": null,
           "reduced": false,
+          "section": null,
           "sensitive": null,
           "tail": null,
           "title": null,
@@ -119,6 +124,7 @@
           "plain": true,
           "preview": "report.pdf",
           "reduced": false,
+          "section": null,
           "sensitive": null,
           "tail": null,
           "title": null,
@@ -139,6 +145,7 @@
           "plain": true,
           "preview": "#F2B544",
           "reduced": false,
+          "section": null,
           "sensitive": null,
           "tail": null,
           "title": null,
@@ -159,6 +166,7 @@
           "plain": true,
           "preview": "let x = 1;",
           "reduced": false,
+          "section": null,
           "sensitive": null,
           "tail": null,
           "title": null,
@@ -179,6 +187,7 @@
           "plain": true,
           "preview": null,
           "reduced": false,
+          "section": null,
           "sensitive": "card",
           "tail": "1111",
           "title": null,
@@ -199,6 +208,7 @@
           "plain": true,
           "preview": null,
           "reduced": false,
+          "section": null,
           "sensitive": "iban",
           "tail": "3000",
           "title": null,
@@ -219,6 +229,7 @@
           "plain": true,
           "preview": null,
           "reduced": false,
+          "section": null,
           "sensitive": "accessKey",
           "tail": "x9Qz",
           "title": null,
@@ -239,6 +250,7 @@
           "plain": true,
           "preview": null,
           "reduced": false,
+          "section": null,
           "sensitive": "token",
           "tail": "w5cQ",
           "title": null,
@@ -259,6 +271,7 @@
           "plain": true,
           "preview": null,
           "reduced": false,
+          "section": null,
           "sensitive": "privateKey",
           "tail": "----",
           "title": null,
@@ -279,6 +292,7 @@
           "plain": true,
           "preview": null,
           "reduced": false,
+          "section": null,
           "sensitive": "secret",
           "tail": "7f",
           "title": null,
@@ -297,6 +311,16 @@
     "saving": true,
     "savingAny": true,
     "savingImages": true,
+    "sections": [
+      {
+        "id": 3,
+        "name": "Work"
+      },
+      {
+        "id": 1,
+        "name": "İş notları"
+      }
+    ],
     "size": 300.0
   },
   {
@@ -319,6 +343,7 @@
           "plain": true,
           "preview": "hidden text",
           "reduced": false,
+          "section": null,
           "sensitive": "card",
           "tail": null,
           "title": null,
@@ -334,6 +359,16 @@
     "saving": true,
     "savingAny": true,
     "savingImages": true,
+    "sections": [
+      {
+        "id": 3,
+        "name": "Work"
+      },
+      {
+        "id": 1,
+        "name": "İş notları"
+      }
+    ],
     "size": 300.0
   },
   {
@@ -346,6 +381,7 @@
     "saving": false,
     "savingAny": false,
     "savingImages": false,
+    "sections": [],
     "size": 380.0
   }
 ]

@@ -384,7 +384,7 @@ mod tests {
     use glintshot_core::geometry::{shelf_frame, shelf_range};
     use glintshot_core::history::{HistorySink, HistoryState, ItemId};
     use glintshot_core::settings::ShelfPosition;
-    use glintshot_core::store::{Counts, ItemPage, ItemRow};
+    use glintshot_core::store::{Counts, ItemPage, ItemRow, SectionId, UserSection};
     use glintshot_core::ui_port::UiPort;
     use serde_json::{Value, json};
     use tauri::test::{MockRuntime, mock_app};
@@ -534,6 +534,7 @@ mod tests {
             saving_images: true,
             mask_sensitive: true,
             page: None,
+            sections: Vec::new(),
         }
     }
 
@@ -648,6 +649,10 @@ mod tests {
         }
         let open = ShelfOpen {
             page: Some(copied("SENTINEL-7f3a")),
+            sections: vec![UserSection {
+                id: SectionId(1),
+                name: "SENTINEL-7f3a".to_owned(),
+            }],
             ..open(3)
         };
         bed.shelf.show(&open, &screen()).unwrap();

@@ -135,6 +135,28 @@ fn first_chars(text: &str, max: usize) -> &str {
         .map_or(text, |(end, _)| &text[..end])
 }
 
+fn page_of(reader: &Connection, query: &ItemQuery) -> rusqlite::Result<ItemPage> {
+    let words = match_query(&query.text);
+    let words = words.as_deref();
+    if words.is_none() && !query.text.trim().is_empty() {
+        return Ok(ItemPage {
+            rows: Vec::new(),
+            total: 0,
+            next: None,
+        });
+    }
+    let limit = usize::from(query.limit.clamp(1, MAX_PAGE));
+    let mut rows = query::rows(reader, query.section, words, query.after, limit + 1)?;
+    let total = query::total(reader, query.section, words)?;
+    let has_more = rows.len() > limit;
+    rows.truncate(limit);
+    let next = rows
+        .last()
+        .filter(|_| has_more)
+        .map(|row| (row.used_at, row.id));
+    Ok(ItemPage { rows, total, next })
+}
+
 impl HistoryStore {
     pub fn new(paths: HistoryPaths, fs: Arc<dyn FsPort>, clock: Arc<dyn Clock>) -> Self {
         Self {
@@ -278,28 +300,14 @@ impl HistoryStore {
     }
 
     pub fn page(&self, query: &ItemQuery) -> Result<ItemPage, HistoryError> {
-        let words = match_query(&query.text);
-        let words = words.as_deref();
-        let nothing_to_find = words.is_none() && !query.text.trim().is_empty();
-        let limit = usize::from(query.limit.clamp(1, MAX_PAGE));
-        self.read(|reader| {
-            if nothing_to_find {
-                return Ok(ItemPage {
-                    rows: Vec::new(),
-                    total: 0,
-                    next: None,
-                });
-            }
-            let mut rows = query::rows(reader, query.section, words, query.after, limit + 1)?;
-            let total = query::total(reader, query.section, words)?;
-            let has_more = rows.len() > limit;
-            rows.truncate(limit);
-            let next = rows
-                .last()
-                .filter(|_| has_more)
-                .map(|row| (row.used_at, row.id));
-            Ok(ItemPage { rows, total, next })
-        })
+        self.read(|reader| page_of(reader, query))
+    }
+
+    pub fn page_and_sections(
+        &self,
+        query: &ItemQuery,
+    ) -> Result<(ItemPage, Vec<UserSection>), HistoryError> {
+        self.read(|reader| Ok((page_of(reader, query)?, sections::all(reader)?)))
     }
 
     pub fn content(&self, id: ItemId) -> Result<ItemContent, HistoryError> {

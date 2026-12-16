@@ -15,6 +15,7 @@ import {
   isQuickCardView,
   isSettingsJsonV1,
   isSettingsView,
+  isShelfSection,
   isToastResultView,
   isToastView,
   isUpdaterView,
@@ -183,6 +184,7 @@ const shelfItem = {
   bytes: null,
   fileCount: null,
   plain: true,
+  section: 3,
 };
 const shelfPage = { items: [shelfItem], total: 1_240, next: { usedAt: 1_765_500_002_000, id: 21 } };
 const shelfPreview = {
@@ -192,6 +194,7 @@ const shelfPreview = {
   textCut: false,
   picture: { state: 'done', text: 'lantern' },
 };
+const shelfSections = [{ id: 3, name: 'Work' }];
 const shelfFrame = { position: 'left', size: 380.5, min: 300, max: 720 };
 const shelfView = {
   generation: 3,
@@ -201,6 +204,7 @@ const shelfView = {
   savingImages: false,
   maskSensitive: true,
   page: shelfPage,
+  sections: shelfSections,
 };
 
 const validEvents: Record<EventName, unknown> = {
@@ -338,6 +342,11 @@ const validResults: Record<CommandName, unknown> = {
   shelf_edit: { kind: 'limit' },
   shelf_resize: shelfFrame,
   shelf_set_position: shelfFrame,
+  shelf_section_create: shelfSections,
+  shelf_section_rename: shelfSections,
+  shelf_section_delete: [],
+  shelf_section_move: shelfSections,
+  shelf_set_section: null,
 };
 
 function without(value: Record<string, unknown>, key: string): Record<string, unknown> {
@@ -390,6 +399,7 @@ describe('event guards', () => {
     ['a negative size', { bytes: -1 }],
     ['a negative id', { id: -1 }],
     ['a negative width', { width: -1 }],
+    ['a section that is no row', { section: 0 }],
     ['an extra field', { path: '/Users/me' }],
   ])('shelf_ready refuses an item with %s', (_, wrong) => {
     const items = [{ ...shelfItem, ...wrong }];
@@ -415,6 +425,22 @@ describe('event guards', () => {
     expect(withPage(rows(101))).toBe(false);
     expect(withPage({ next: { usedAt: 1 } })).toBe(false);
     expect(withPage({ total: -1 })).toBe(false);
+  });
+
+  it('a section is a built-in name or the row of a user section', () => {
+    expect(['all', 'code', { user: 3 }].filter(isShelfSection)).toHaveLength(3);
+    const wrong = ['mine', 'user', { user: 0 }, { user: '3' }, { user: 1, x: 1 }, {}, null];
+    expect(wrong.filter(isShelfSection)).toEqual([]);
+  });
+
+  it('shelf_section_create answers with 20 named sections at most', () => {
+    const guard = commandResultGuards.shelf_section_create;
+    const sections = (count: number) =>
+      Array.from({ length: count }, (_, n) => ({ id: n + 1, name: `Section ${n}` }));
+    expect(guard(sections(20))).toBe(true);
+    expect(guard(sections(21))).toBe(false);
+    expect(guard([{ id: 0, name: 'Work' }])).toBe(false);
+    expect(guard([{ id: 1, name: 'Work', count: 2 }])).toBe(false);
   });
 
   it('shelf_file_status accepts the size of 50 files at most', () => {

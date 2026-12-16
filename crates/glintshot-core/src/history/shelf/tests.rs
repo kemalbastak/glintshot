@@ -417,6 +417,30 @@ fn the_shelf_is_told_what_is_saved() {
 }
 
 #[test]
+fn every_opening_has_the_sections_of_that_moment() {
+    let bed = Bed::new();
+    let names = || -> Vec<String> {
+        let open = bed.shelf.current().unwrap();
+        assert!(open.page.is_some());
+        open.sections
+            .into_iter()
+            .map(|section| section.name)
+            .collect()
+    };
+    bed.shelf.toggle();
+    assert_eq!(names(), [] as [&str; 0]);
+    bed.shelf.deps.store.create_section("Work").unwrap();
+    bed.shelf.deps.store.create_section("Home").unwrap();
+    bed.shelf.painted(1);
+    bed.shelf.close(ShelfClose::Paste);
+    bed.shelf.toggle();
+    assert_eq!(names(), ["Work", "Home"]);
+    bed.set(|clipboard| clipboard.mask_sensitive = false);
+    bed.shelf.follow_settings();
+    assert_eq!(names(), ["Work", "Home"]);
+}
+
+#[test]
 fn nothing_opens_while_a_capture_runs() {
     let bed = Bed::new();
     bed.capturing.store(true, Ordering::SeqCst);

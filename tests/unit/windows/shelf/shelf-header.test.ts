@@ -18,6 +18,9 @@ function header(over: Partial<Props> = {}): void {
   wrapper = mount(ShelfHeader, {
     props: {
       section: 'all',
+      sections: [],
+      naming: null,
+      nameError: null,
       query: '',
       position: 'bottom',
       paused: false,

@@ -507,10 +507,40 @@
           "markdownDescription": "Enables the shelf_reveal command without any pre-configured scope."
         },
         {
+          "description": "Enables the shelf_section_create command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-shelf-section-create",
+          "markdownDescription": "Enables the shelf_section_create command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the shelf_section_delete command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-shelf-section-delete",
+          "markdownDescription": "Enables the shelf_section_delete command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the shelf_section_move command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-shelf-section-move",
+          "markdownDescription": "Enables the shelf_section_move command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the shelf_section_rename command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-shelf-section-rename",
+          "markdownDescription": "Enables the shelf_section_rename command without any pre-configured scope."
+        },
+        {
           "description": "Enables the shelf_set_position command without any pre-configured scope.",
           "type": "string",
           "const": "allow-shelf-set-position",
           "markdownDescription": "Enables the shelf_set_position command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the shelf_set_section command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-shelf-set-section",
+          "markdownDescription": "Enables the shelf_set_section command without any pre-configured scope."
         },
         {
           "description": "Enables the shortcut_recording command without any pre-configured scope.",
@@ -885,10 +915,40 @@
           "markdownDescription": "Denies the shelf_reveal command without any pre-configured scope."
         },
         {
+          "description": "Denies the shelf_section_create command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-shelf-section-create",
+          "markdownDescription": "Denies the shelf_section_create command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the shelf_section_delete command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-shelf-section-delete",
+          "markdownDescription": "Denies the shelf_section_delete command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the shelf_section_move command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-shelf-section-move",
+          "markdownDescription": "Denies the shelf_section_move command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the shelf_section_rename command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-shelf-section-rename",
+          "markdownDescription": "Denies the shelf_section_rename command without any pre-configured scope."
+        },
+        {
           "description": "Denies the shelf_set_position command without any pre-configured scope.",
           "type": "string",
           "const": "deny-shelf-set-position",
           "markdownDescription": "Denies the shelf_set_position command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the shelf_set_section command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-shelf-set-section",
+          "markdownDescription": "Denies the shelf_set_section command without any pre-configured scope."
         },
         {
           "description": "Denies the shortcut_recording command without any pre-configured scope.",

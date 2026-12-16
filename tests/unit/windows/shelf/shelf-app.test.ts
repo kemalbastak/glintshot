@@ -171,7 +171,7 @@ describe('walking through the regions', () => {
   it('goes from the search to the dock, the grip and the buttons and back', async () => {
     await shelf.open();
     const walked: string[] = [];
-    for (let turn = 0; turn < 4; turn += 1) {
+    for (let turn = 0; turn < 5; turn += 1) {
       await shelf.press('F6');
       walked.push(focused());
     }
@@ -181,6 +181,7 @@ describe('walking through the regions', () => {
     }
     const search = 'Search clipboard history';
     expect(walked).toEqual([
+      'New section',
       'Change panel position',
       'Resize panel',
       'Paste',
@@ -194,6 +195,7 @@ describe('walking through the regions', () => {
     await shelf.open();
     await shelf.press('F6');
     expect((await shelf.press('Enter')).defaultPrevented).toBe(false);
+    await shelf.press('F6');
     await shelf.press('F6');
     await shelf.press('ArrowRight');
     expect(shelf.selected()).toBe(1);
@@ -466,10 +468,11 @@ describe('the keys and the focus of the preview', () => {
     await shelf.open();
     await shelf.press(' ');
     const walked: string[] = [];
-    for (let turn = 0; turn < 4; turn += 1) {
+    for (let turn = 0; turn < 5; turn += 1) {
       await shelf.press('F6');
       walked.push(focused());
     }
-    expect(walked).toEqual(['Change panel position', 'Text', 'Paste', 'Search clipboard history']);
+    const search = 'Search clipboard history';
+    expect(walked).toEqual(['New section', 'Change panel position', 'Text', 'Paste', search]);
   });
 });

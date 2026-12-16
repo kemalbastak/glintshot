@@ -29,6 +29,7 @@ export type ShelfAction =
   | { kind: 'reveal' }
   | { kind: 'preview' }
   | { kind: 'edit' }
+  | { kind: 'assign' }
   | { kind: 'copyText' }
   | { kind: 'leaveField' }
   | { kind: 'number' }
@@ -40,6 +41,8 @@ const NONE: ShelfAction = { kind: 'none' };
 const PREVIEW: ShelfAction = { kind: 'preview' };
 const PIN_LETTER = 'P';
 const EDIT_LETTER = 'E';
+const SECTION_LETTER = 'S';
+const COMPOSITION_KEY_CODE = 229;
 const DIGIT = /^(?:Digit)?([1-9])$/;
 
 type Keys = Readonly<Record<string, ShelfAction>>;
@@ -58,6 +61,9 @@ const arrows: Record<Orientation, Keys> = {
 
 const repeatable: ReadonlySet<ShelfAction['kind']> = new Set(['type', 'move', 'section']);
 
+export const isComposed = (event: KeyboardEvent): boolean =>
+  event.isComposing || event.keyCode === COMPOSITION_KEY_CODE;
+
 function digitOf({ key, code }: KeyFacts): number | null {
   const digit = DIGIT.exec(key) ?? DIGIT.exec(code);
   return digit ? Number(digit[1]) : null;
@@ -70,6 +76,7 @@ function withPrimary(event: KeyFacts, { platform, isPreview }: KeyContext): Shel
   if (pressesLetter(event, PIN_LETTER)) return { kind: 'pin' };
   if (pressesLetter(event, EDIT_LETTER)) return { kind: 'edit' };
   if (isPreview && pressesLetter(event, COPY_LETTER)) return { kind: 'copyText' };
+  if (!isPreview && pressesLetter(event, SECTION_LETTER)) return { kind: 'assign' };
   const digit = digitOf(event);
   return digit === null ? null : { kind: 'pasteNth', index: digit - 1 };
 }

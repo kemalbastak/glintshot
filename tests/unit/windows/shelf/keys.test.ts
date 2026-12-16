@@ -90,6 +90,8 @@ const withPrimary = (platform: Platform): Row[] => {
     ['a held Backspace', key('Backspace', { repeat: true }), none],
     ['a held P', key('p', { repeat: true }), none],
     ['a held digit', key('1', { repeat: true }), none],
+    ['S', key('s'), { kind: 'assign' }],
+    ['a held S', key('s', { repeat: true }), none],
     ['the modifier alone', key(platform === 'macos' ? 'Meta' : 'Control'), { kind: 'number' }],
     ['P and Shift', key('p', { shiftKey: true }), null],
     ['Backspace and Alt', key('Backspace', { altKey: true }), null],
@@ -154,6 +156,7 @@ describe('the list, the preview and the four kinds of focus', () => {
   const left: ShelfAction = { kind: 'move', by: -1 };
   const right: ShelfAction = { kind: 'move', by: 1 };
   const section: ShelfAction = { kind: 'section', by: 1 };
+  const assign: ShelfAction = { kind: 'assign' };
   const command = { metaKey: true };
 
   type Cell = ShelfAction | null;
@@ -193,7 +196,7 @@ describe('the list, the preview and the four kinds of focus', () => {
     ],
     ['Command C', press('c', command), [null, null, null, null], [copy, copy, copy]],
     ['Command K', press('k', command), [null, null, null, null], [null, null, null]],
-    ['Command S', press('s', command), [null, null, null, null], [null, null, null]],
+    ['Command S', press('s', command), [assign, assign, assign, assign], [null, null, null]],
     ['Escape', press('Escape'), [escape, escape, escape, escape], [preview, preview, preview]],
     ['Tab', press('Tab'), [section, section, section, section], [null, null, null]],
     ['Left', press('ArrowLeft'), [left, left, left, left], [left, left, left]],

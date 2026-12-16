@@ -9,9 +9,9 @@ use glintshot_app::dto::{
     MonitorView, PasteResult, PermissionView, PictureReading, PinView, PinZoomView, PixelRectView,
     QuickCardHideEvent, QuickCardView, SelectionClaimedEvent, SettingsPatchView, SettingsView,
     ShelfEditResult, ShelfFileStatus, ShelfFrameView, ShelfHideEvent, ShelfPage, ShelfPreview,
-    ShelfRevealView, ShelfShowEvent, ShelfView, ShortcutPressedEvent, ShowTabEvent, ToastHideEvent,
-    ToastResultView, ToastView, ToolDefaultsView, ToolStateView, UpdaterView, capture_intent_name,
-    close_reason_name, windows_on,
+    ShelfRevealView, ShelfSectionView, ShelfShowEvent, ShelfView, ShortcutPressedEvent,
+    ShowTabEvent, ToastHideEvent, ToastResultView, ToastView, ToolDefaultsView, ToolStateView,
+    UpdaterView, capture_intent_name, close_reason_name, windows_on,
 };
 use glintshot_app::error::{CommandError, ErrorCode};
 use glintshot_core::capture::CaptureId;
@@ -38,7 +38,9 @@ use glintshot_core::settings::{
 use glintshot_core::shortcut::rules::{ALL_TOOL_KEYS, ToolKey};
 use glintshot_core::shortcut::{ALL_SHORTCUTS, ShortcutId};
 use glintshot_core::shots::{EditorId, ShotId};
-use glintshot_core::store::{Counts, ItemPage, ItemPreview, ItemRow, OcrState};
+use glintshot_core::store::{
+    Counts, ItemPage, ItemPreview, ItemRow, OcrState, SectionId, UserSection,
+};
 use glintshot_core::system::{AppRef, AutostartError, PermissionState};
 use glintshot_core::tray_model::SettingsTab;
 use glintshot_core::ui_port::{ShelfFrame, ShelfOpen, ToastAction, ToastId, ToastSpec};
@@ -157,6 +159,7 @@ fn shelf_rows() -> Vec<ItemRow> {
         ItemRow {
             pinned: true,
             truncated: true,
+            section: Some(SectionId(3)),
             ..item(21, ClipboardKind::Text, "A copied line")
         },
         item(20, ClipboardKind::RichText, "A bold line"),
@@ -187,6 +190,15 @@ fn shelf_rows() -> Vec<ItemRow> {
     ]
 }
 
+fn user_sections() -> Vec<UserSection> {
+    [(3, "Work"), (1, "İş notları")]
+        .map(|(id, name)| UserSection {
+            id: SectionId(id),
+            name: name.to_owned(),
+        })
+        .to_vec()
+}
+
 fn shelf_views() -> Vec<ShelfView> {
     let first = ShelfOpen {
         generation: 3,
@@ -200,6 +212,7 @@ fn shelf_views() -> Vec<ShelfView> {
             total: 1_240,
             next: Some((1_765_500_002_000, ItemId(8))),
         }),
+        sections: user_sections(),
     };
     let unmasked = ShelfOpen {
         generation: 4,
@@ -218,6 +231,7 @@ fn shelf_views() -> Vec<ShelfView> {
         saving_any: false,
         saving_images: false,
         page: None,
+        sections: Vec::new(),
         ..first.clone()
     };
     [first, unmasked, failed]
@@ -952,6 +966,13 @@ fn fixtures() -> BTreeMap<&'static str, Value> {
         ("shelf_show", samples(&[ShelfShowEvent { generation: 3 }])),
         ("shelf_view", samples(&shelf_views())),
         (
+            "shelf_sections",
+            samples(&[
+                user_sections().iter().map(ShelfSectionView::from).collect(),
+                Vec::new(),
+            ]),
+        ),
+        (
             "shelf_hide",
             samples(&[true, false].map(|animate| ShelfHideEvent {
                 generation: 3,
@@ -1038,6 +1059,7 @@ fn fixtures() -> BTreeMap<&'static str, Value> {
                 {"command": "shelf_items", "args": {"query": {"section": "screenshots", "text": "", "after": null, "limit": 1}}},
                 {"command": "shelf_items", "args": {"query": {"section": "links", "text": "", "after": null, "limit": 1}}},
                 {"command": "shelf_items", "args": {"query": {"section": "code", "text": "", "after": null, "limit": 1}}},
+                {"command": "shelf_items", "args": {"query": {"section": {"user": 3}, "text": "", "after": null, "limit": 1}}},
                 {"command": "shelf_file_status", "args": {"ids": []}},
                 {"command": "shelf_paste", "args": {"id": 21, "plain": true}},
                 {"command": "shelf_pin", "args": {"id": 21, "pinned": true}},
@@ -1048,7 +1070,13 @@ fn fixtures() -> BTreeMap<&'static str, Value> {
                 {"command": "shelf_copy_text", "args": {"id": 21}},
                 {"command": "shelf_edit", "args": {"id": 21}},
                 {"command": "shelf_resize", "args": {"size": 380.5, "commit": false}},
-                {"command": "shelf_set_position", "args": {"position": "left"}}
+                {"command": "shelf_set_position", "args": {"position": "left"}},
+                {"command": "shelf_section_create", "args": {"name": "Work"}},
+                {"command": "shelf_section_rename", "args": {"id": 3, "name": "Job"}},
+                {"command": "shelf_section_delete", "args": {"id": 3}},
+                {"command": "shelf_section_move", "args": {"id": 3, "index": 1}},
+                {"command": "shelf_set_section", "args": {"id": 21, "section": 3}},
+                {"command": "shelf_set_section", "args": {"id": 21, "section": null}}
             ]),
         ),
         (

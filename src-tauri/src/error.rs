@@ -11,7 +11,7 @@ use glintshot_core::history::{PasteFailed, ShelfError};
 use glintshot_core::post_capture::PostCaptureError;
 use glintshot_core::save::SaveError;
 use glintshot_core::settings::SettingsError;
-use glintshot_core::store::HistoryError;
+use glintshot_core::store::{HistoryError, SectionError};
 use glintshot_core::system::AutostartError;
 use glintshot_core::ui_port::UiError;
 use glintshot_core::updater::RequestRefused;
@@ -276,6 +276,19 @@ impl From<HistoryError> for CommandError {
         }
         tracing::warn!(code = "history_failed", error = %error);
         Self::new(ErrorCode::HistoryFailed)
+    }
+}
+
+impl From<SectionError> for CommandError {
+    fn from(error: SectionError) -> Self {
+        let refused = |key| Self::with_key(ErrorCode::InvalidInput, key);
+        match error {
+            SectionError::NotFound => Self::not_found(),
+            SectionError::NameInvalid => refused("shelf.section.invalid"),
+            SectionError::NameTaken => refused("shelf.section.taken"),
+            SectionError::TooMany => refused("shelf.section.limit"),
+            SectionError::History(error) => Self::from(error),
+        }
     }
 }
 

@@ -64,6 +64,11 @@ const COMMANDS: &[&str] = &[
     "shelf_edit",
     "shelf_resize",
     "shelf_set_position",
+    "shelf_section_create",
+    "shelf_section_rename",
+    "shelf_section_delete",
+    "shelf_section_move",
+    "shelf_set_section",
 ];
 
 fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {

@@ -123,10 +123,11 @@ function cut(host: Element): string[] {
 
 function overlapping(host: Element): string[] {
   const tabs = host.querySelector('[role="tablist"]') as Element;
-  const isScrolled = getComputedStyle(tabs).display !== 'contents';
   const parts = [
-    ...host.querySelectorAll('.header__search, .header__paused, .dock__button, .actions__button'),
-    ...(isScrolled ? [tabs] : host.querySelectorAll('[role="tab"]')),
+    ...host.querySelectorAll(
+      '.header__search, .header__paused, .header__sections > button, .dock__button, .actions__button',
+    ),
+    tabs,
     host.querySelector('[role="listbox"]') as Element,
   ].filter(isSeen);
   const boxes = parts.map((node) => ({ node, box: node.getBoundingClientRect() }));
@@ -202,10 +203,8 @@ describe.each(texts)('layout with %s texts', (_name, i18n, platform) => {
 
 describe('layout by width', () => {
   it.each([
-    [899, ['Paste', 'Unpin', 'Delete'], false],
-    [900, ['Paste', 'Paste as plain text', 'Unpin', 'Delete', 'Close'], false],
-    [1099, ['Paste', 'Paste as plain text', 'Unpin', 'Delete', 'Close'], false],
-    [1100, ['Paste', 'Paste as plain text', 'Unpin', 'Delete', 'Close'], true],
+    [1099, ['Paste', 'Unpin', 'Add to section', 'Delete'], false],
+    [1100, ['Paste', 'Paste as plain text', 'Unpin', 'Add to section', 'Delete', 'Close'], true],
   ])('%i px shows the buttons %j and the words of the chip: %s', async (width, buttons, words) => {
     const { host } = await open('bottom', { width, height: 300 }, { saving: false });
     const shown = [...host.querySelectorAll('.actions button')].filter(isSeen).map(accessibleName);
@@ -249,6 +248,124 @@ describe('layout by width', () => {
   });
 });
 
+describe('sections of the user', () => {
+  const sections = Array.from({ length: 20 }, (_, n) => ({
+    id: n + 1,
+    name: `${n + 1} ${'long name '.repeat(4)}`.slice(0, 40),
+  }));
+  const tabsOf = (host: Element): HTMLElement =>
+    host.querySelector('[role="tablist"]') as HTMLElement;
+  const tabNamed = (host: Element, name: string): HTMLElement =>
+    [...tabsOf(host).querySelectorAll<HTMLElement>('[role="tab"]')].find(
+      (tab) => accessibleName(tab) === name,
+    ) as HTMLElement;
+  const isWithin = (inner: Element, outer: Element): boolean => {
+    const [a, b] = [inner.getBoundingClientRect(), outer.getBoundingClientRect()];
+    return (
+      a.left >= b.left - 0.5 &&
+      a.right <= b.right + 0.5 &&
+      a.top >= b.top - 0.5 &&
+      a.bottom <= b.bottom + 0.5
+    );
+  };
+  const fades = (host: Element): [string, string] => {
+    const style = getComputedStyle(tabsOf(host));
+    return [style.getPropertyValue('--fade-before'), style.getPropertyValue('--fade-after')];
+  };
+  const last = sections.at(-1)?.name.trim() ?? '';
+  const docks = [
+    ['left', { width: 280, height: 620 }],
+    ['right', { width: 380, height: 620 }],
+    ['bottom', { width: 900, height: 300 }],
+    ['top', { width: 1232, height: 220 }],
+  ] as const;
+
+  it.each(docks)('25 tabs fit a %s shelf of %j', async (position, size) => {
+    const { host } = await open(position, size, { sections, saving: false });
+    await expect.poll(() => isAtRest(host)).toBe(true);
+    const tabs = tabsOf(host);
+    expect(tabs.querySelectorAll('[role="tab"]')).toHaveLength(25);
+    for (const tab of tabs.querySelectorAll('[role="tab"]')) {
+      expect(tab.getBoundingClientRect().width).toBeLessThanOrEqual(160);
+    }
+    expect(tabNamed(host, last).title.trim()).toBe(last);
+    for (const name of ['New section', 'Change panel position']) {
+      expect(isWithin(named(host, name), panelOf(host)), name).toBe(true);
+    }
+    expect(overlapping(host)).toEqual([]);
+    expect(tabs.getBoundingClientRect().height).toBe(isSide(position) ? 3 * 36 + 2 * 4 : 36);
+    if (isSide(position)) {
+      expect(tabs.scrollHeight).toBeGreaterThan(tabs.clientHeight);
+      expect(tabs.offsetWidth - tabs.clientWidth).toBe(6);
+      expect(tabs.scrollWidth).toBeLessThanOrEqual(tabs.clientWidth);
+    }
+
+    await userEvent.keyboard('{Shift>}{Tab}{/Shift}');
+    await expect.poll(() => isWithin(tabNamed(host, last), tabs)).toBe(true);
+    expect(isWithin(named(host, 'Section options'), panelOf(host))).toBe(true);
+    tabNamed(host, 'All').focus();
+    await expect.poll(() => isWithin(tabNamed(host, 'All'), tabs)).toBe(true);
+  });
+
+  it('shows a long name in the row of actions without pushing a button out', async () => {
+    const page = shelfPage([shelfItem({ pinned: true, section: 1 }), ...items.slice(1)]);
+    for (const width of [560, 1100]) {
+      const size = { width, height: 300 };
+      const { host } = await open('bottom', size, { sections, page }, { i18n: pseudoI18n() });
+      await expect.poll(() => isAtRest(host)).toBe(true);
+      const label = host.querySelector('.actions [aria-haspopup="menu"] .actions__label');
+      expect(label?.textContent).toBe(sections[0]?.name);
+      expect(label?.getBoundingClientRect().width).toBe(160);
+      expect(escaping(host)).toEqual([]);
+      host.remove();
+    }
+  });
+
+  it('fades only the side of a wide shelf that has more', async () => {
+    const { host } = await open('bottom', { width: 900, height: 300 }, { sections });
+    const tabs = tabsOf(host);
+    await expect.poll(() => fades(host)).toEqual(['0px', '24px']);
+    tabs.scrollLeft = 200;
+    await expect.poll(() => fades(host)).toEqual(['24px', '24px']);
+    tabs.scrollLeft = tabs.scrollWidth;
+    await expect.poll(() => fades(host)).toEqual(['24px', '0px']);
+    const few = await open('bottom', { width: 1232, height: 300 });
+    await expect.poll(() => fades(few.host)).toEqual(['0px', '0px']);
+  });
+
+  it.each(docks)('every popover stays inside a %s shelf of %j', async (position, size) => {
+    const { host } = await open(position, size, { sections }, { i18n: pseudoI18n() }, (name) => {
+      if (name === 'shelf_items') return shelfPage(items);
+      if (name !== 'shelf_section_create') return undefined;
+      throw { code: 'invalid-input', messageKey: 'shelf.section.limit', params: {} };
+    });
+    await expect.poll(() => isAtRest(host)).toBe(true);
+    const popover = (): Element => host.querySelector('.popover') as Element;
+    const inside = (): boolean => isWithin(popover(), panelOf(host));
+    const plus = host.querySelector('.header__sections > button:last-of-type') as HTMLElement;
+
+    await userEvent.click(plus);
+    await userEvent.keyboard('Work{Enter}');
+    await expect.poll(() => popover().querySelector('[role="alert"]')).not.toBeNull();
+    expect(inside()).toBe(true);
+    await userEvent.keyboard('{Escape}');
+    expect(document.activeElement).toBe(plus);
+
+    await userEvent.keyboard('{Shift>}{Tab}{/Shift}');
+    await userEvent.click(plus.previousElementSibling as Element);
+    expect(inside()).toBe(true);
+    await userEvent.click(popover().querySelector('[role="menuitem"]:last-of-type') as Element);
+    await expect.poll(() => popover().querySelector('[role="alertdialog"]')).not.toBeNull();
+    expect(inside()).toBe(true);
+    await userEvent.keyboard('{Escape}');
+
+    await userEvent.keyboard('{Meta>}s{/Meta}');
+    await expect.poll(() => popover()?.querySelectorAll('[role^="menuitem"]').length).toBe(22);
+    expect(inside()).toBe(true);
+    await expect.poll(() => isWithin(document.activeElement as Element, popover())).toBe(true);
+  });
+});
+
 describe('the mouse and the keys', () => {
   const size = { width: 1232, height: 300 };
 
@@ -265,7 +382,7 @@ describe('the mouse and the keys', () => {
 
   it('opens the dock menu and picks with the keys alone', async () => {
     const { host, calls } = await open('bottom', size);
-    await userEvent.keyboard('{F6}{Enter}');
+    await userEvent.keyboard('{F6}{F6}{Enter}');
     await expect.poll(() => accessibleName(document.activeElement as Element)).toBe('Bottom');
     await userEvent.keyboard('{ArrowDown}{Enter}');
     await expect.poll(() => calls.some(({ name }) => name === 'shelf_set_position')).toBe(true);

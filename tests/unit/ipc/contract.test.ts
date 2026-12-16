@@ -38,6 +38,7 @@ import {
   isShelfPage,
   isShelfPreview,
   isShelfRevealView,
+  isShelfSections,
   isShelfShowEvent,
   isShelfView,
   isShortcutPressedEvent,
@@ -203,6 +204,10 @@ const SHELF_CALLS: ShelfCall[] = [
     command: 'shelf_items',
     args: { query: { section: 'code', text: '', after: null, limit: 1 } },
   },
+  {
+    command: 'shelf_items',
+    args: { query: { section: { user: 3 }, text: '', after: null, limit: 1 } },
+  },
   { command: 'shelf_file_status', args: { ids: [] } },
   { command: 'shelf_paste', args: { id: 21, plain: true } },
   { command: 'shelf_pin', args: { id: 21, pinned: true } },
@@ -214,6 +219,12 @@ const SHELF_CALLS: ShelfCall[] = [
   { command: 'shelf_edit', args: { id: 21 } },
   { command: 'shelf_resize', args: { size: 380.5, commit: false } },
   { command: 'shelf_set_position', args: { position: 'left' } },
+  { command: 'shelf_section_create', args: { name: 'Work' } },
+  { command: 'shelf_section_rename', args: { id: 3, name: 'Job' } },
+  { command: 'shelf_section_delete', args: { id: 3 } },
+  { command: 'shelf_section_move', args: { id: 3, index: 1 } },
+  { command: 'shelf_set_section', args: { id: 21, section: 3 } },
+  { command: 'shelf_set_section', args: { id: 21, section: null } },
 ];
 const isShelfCall: Guard<ShelfCall> = (value): value is ShelfCall =>
   SHELF_CALLS.some((call) => isDeepStrictEqual(call, value));
@@ -253,6 +264,7 @@ const guards: Record<string, Guard<unknown>> = {
   shelf_paste_result: isPasteResult,
   shelf_preview: isShelfPreview,
   shelf_reveal: isShelfRevealView,
+  shelf_sections: isShelfSections,
   shelf_show: isShelfShowEvent,
   shelf_view: isShelfView,
   shortcut_pressed_event: isShortcutPressedEvent,

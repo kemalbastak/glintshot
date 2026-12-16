@@ -1,4 +1,12 @@
-import { computed, nextTick, onMounted, onScopeDispose, shallowRef, type ShallowRef } from 'vue';
+import {
+  computed,
+  nextTick,
+  onMounted,
+  onScopeDispose,
+  shallowRef,
+  watch,
+  type ShallowRef,
+} from 'vue';
 import { useI18n } from 'vue-i18n';
 import { invokeCommand } from '../../ipc/commands';
 import { shownError } from '../../ipc/errors';
@@ -16,12 +24,22 @@ import { useEvent } from '../../ipc/use-event';
 import { twoAnimationFramesWithin } from '../animation-frames';
 import type { Orientation, ShelfAction } from './keys';
 import { ListQuery, type Ask, type Scope } from './list-query';
-import { SECTIONS, buttonOf, emptyList, type ListState, type Saving } from './list-state';
+import {
+  buttonOf,
+  emptyList,
+  keyOf,
+  nameOf,
+  tabsOf,
+  userOf,
+  type ListState,
+  type Saving,
+} from './list-state';
 import { motionEnd, type Motion } from './motion';
 import { ResizeCalls } from './resize-calls';
 import { isPicture, pictureNote } from './preview-facts';
 import { useFileStatus } from './use-file-status';
 import { usePreview } from './use-preview';
+import { useSections } from './use-sections';
 
 type Phase = 'blank' | 'loading' | 'failed' | 'ready';
 
@@ -75,7 +93,16 @@ export function useShelf(panel: Readonly<ShallowRef<Element | null>>) {
   const now = shallowRef(Date.now());
   const error = shallowRef<string | null>(null);
   const announcement = shallowRef<{ id: number; text: string } | null>(null);
+  const isAssigning = shallowRef(false);
   const files = useFileStatus(failure);
+  const { sections, ...sectionChanges } = useSections({
+    failed: showError,
+    created: (id, item) => {
+      if (item === null) showSection({ user: id });
+      else assignTo(item, id);
+    },
+    deleted: leaveSection,
+  });
 
   const orientation = computed<Orientation>(() => {
     const position = frame.value?.position ?? 'bottom';
@@ -179,6 +206,14 @@ export function useShelf(panel: Readonly<ShallowRef<Element | null>>) {
     mask();
   }
 
+  watch(
+    selectedId,
+    () => {
+      isAssigning.value = false;
+    },
+    { flush: 'sync' },
+  );
+
   function setItems(list: readonly ShelfItem[]): void {
     const chosen = survivor(items.value, list, selectedId.value);
     items.value = list;
@@ -201,6 +236,8 @@ export function useShelf(panel: Readonly<ShallowRef<Element | null>>) {
   function reset(): void {
     stopWork();
     preview.drop();
+    sectionChanges.stopNaming();
+    isAssigning.value = false;
     leaving.value = null;
     files.clear();
     items.value = [];
@@ -267,6 +304,7 @@ export function useShelf(panel: Readonly<ShallowRef<Element | null>>) {
     setFrame(moved ?? { position, size, min, max });
     isPaused.value = !view.saving;
     saving.value = { savingAny, savingImages };
+    sections.value = view.sections;
     listQuery.restart(page?.next ?? null);
     if (page) takeSearch(page, { section: 'all', text: '' });
     else setPhase('failed');
@@ -304,7 +342,7 @@ export function useShelf(panel: Readonly<ShallowRef<Element | null>>) {
   function countSoon(counted: ShelfSection, n: number): void {
     window.clearTimeout(countTimer);
     const count = (): void =>
-      announce(t('shelf.announce.count', { section: t(`shelf.tab.${counted}`), n }, n));
+      announce(t('shelf.announce.count', { section: nameOf(counted, sections.value, t), n }, n));
     if (countAfterMs === 0) count();
     else countTimer = window.setTimeout(count, countAfterMs);
   }
@@ -360,15 +398,22 @@ export function useShelf(panel: Readonly<ShallowRef<Element | null>>) {
   }
 
   function showSection(next: ShelfSection): void {
-    if (next === section.value) return;
+    if (keyOf(next) === keyOf(section.value)) return;
     section.value = next;
     countAfterMs = 0;
     request('search');
   }
 
   function turnSection(by: 1 | -1): void {
-    const at = SECTIONS.indexOf(section.value) + by;
-    showSection(SECTIONS.at(at % SECTIONS.length) ?? 'all');
+    const tabs = tabsOf(sections.value);
+    const open = keyOf(section.value);
+    const at = tabs.findIndex((tab) => keyOf(tab) === open) + by;
+    showSection(tabs.at(at % tabs.length) ?? 'all');
+  }
+
+  function leaveSection(id: number): void {
+    items.value = items.value.map((one) => (one.section === id ? { ...one, section: null } : one));
+    if (userOf(section.value) === id) showSection('all');
   }
 
   function retry(): void {
@@ -508,6 +553,28 @@ export function useShelf(panel: Readonly<ShallowRef<Element | null>>) {
     });
   }
 
+  function assignTo(id: number, next: number | null): void {
+    const item = items.value.find((one) => one.id === id);
+    if (!item || item.section === next) return;
+    const command = () => invokeCommand('shelf_set_section', { id, section: next });
+    void act(item, t('shelf.error.section'), command, () => {
+      const name = next === null ? '' : nameOf({ user: next }, sections.value, t);
+      announce(
+        next === null ? t('shelf.announce.noSection') : t('shelf.announce.section', { name }),
+      );
+      const open = userOf(answered.value.section);
+      if (open !== null && open !== next) remove(id);
+      else {
+        items.value = items.value.map((one) => (one.id === id ? { ...one, section: next } : one));
+      }
+    });
+  }
+
+  function assign(next: number | null): void {
+    isAssigning.value = false;
+    if (selectedId.value !== null) assignTo(selectedId.value, next);
+  }
+
   function removeSelected(): void {
     const item = selected.value;
     if (!item) return;
@@ -586,6 +653,9 @@ export function useShelf(panel: Readonly<ShallowRef<Element | null>>) {
         return edit();
       case 'copyText':
         return copyText();
+      case 'assign':
+        isAssigning.value = selected.value !== null;
+        return;
       case 'number':
         return holdNumbers();
       case 'escape':
@@ -647,6 +717,13 @@ export function useShelf(panel: Readonly<ShallowRef<Element | null>>) {
     frame,
     orientation,
     section,
+    sections,
+    ...sectionChanges,
+    isAssigning,
+    assign,
+    stopAssigning: () => {
+      isAssigning.value = false;
+    },
     query,
     items,
     total,

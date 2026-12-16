@@ -14,6 +14,7 @@ const props = defineProps<{
   orientation: Orientation;
   overlay: boolean;
   preview?: boolean;
+  sectionName?: string | null;
 }>();
 
 const emit = defineEmits<{ press: [action: ShelfAction] }>();
@@ -24,10 +25,12 @@ interface ActionButton {
   labelKey: string;
   isOff: boolean;
   isExtra?: boolean;
+  name?: string | null;
 }
 
 const COPY_TEXT: ShelfAction = { kind: 'copyText' };
 const EDIT: ShelfAction = { kind: 'edit' };
+const ASSIGN: ShelfAction = { kind: 'assign' };
 
 const { t } = useI18n();
 const platform = usePlatform();
@@ -53,6 +56,13 @@ const previewActions = computed<readonly ActionButton[]>(() => {
   ];
 });
 
+const sectionActions = computed<readonly ActionButton[]>(() => {
+  if (props.preview) return [];
+  const name = props.sectionName ?? null;
+  const labelKey = name === null ? 'shelf.section.choose' : 'shelf.section.current';
+  return [{ action: ASSIGN, keys: ['mod', 'S'], labelKey, name, isOff: props.item === null }];
+});
+
 const actions = computed<readonly ActionButton[]>(() => {
   const { item } = props;
   const isOff = item === null;
@@ -68,6 +78,7 @@ const actions = computed<readonly ActionButton[]>(() => {
     },
     ...previewActions.value,
     { action: { kind: 'pin' }, keys: ['mod', 'P'], ...pin, isOff },
+    ...sectionActions.value,
     { action: { kind: 'delete' }, keys: ['mod', 'backspace'], labelKey: 'action.delete', isOff },
     {
       action: { kind: props.preview ? 'preview' : 'close' },
@@ -118,13 +129,16 @@ function walk(event: KeyboardEvent): void {
         class="actions__button"
         :class="{ 'actions__button--extra': button.isExtra }"
         :aria-disabled="button.isOff || undefined"
+        :aria-haspopup="button.action === ASSIGN ? 'menu' : undefined"
+        :aria-label="button.name ? t(button.labelKey, { name: button.name }) : undefined"
+        :title="button.name ?? undefined"
         @mousedown.prevent
         @click="press(button)"
       >
         <span class="actions__key" aria-hidden="true">{{
           formatShortcut(button.keys, platform)
         }}</span>
-        <span class="actions__label">{{ t(button.labelKey) }}</span>
+        <span class="actions__label">{{ button.name ?? t(button.labelKey) }}</span>
       </button>
     </template>
   </div>
@@ -184,6 +198,13 @@ function walk(event: KeyboardEvent): void {
   color: var(--text-muted);
 }
 
+.actions__button[title] .actions__label {
+  max-inline-size: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .actions__button:hover {
   background: var(--surface-selected);
 }
@@ -214,7 +235,7 @@ function walk(event: KeyboardEvent): void {
   color: var(--danger-text);
 }
 
-@container shelf (inline-size < 900px) {
+@container shelf (inline-size < 1100px) {
   .actions--horizontal .actions__button--extra {
     display: none;
   }

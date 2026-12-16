@@ -4,12 +4,17 @@ import { useI18n } from 'vue-i18n';
 import Button from '../../../components/Button.vue';
 import Icon from '../../../components/Icon.vue';
 import type { IconName } from '../../../components/icons';
+import type { ShelfSectionView } from '../../../ipc/types';
 import { formatShortcut } from '../../../i18n/shortcuts';
 import { usePlatform } from '../../platform';
 import type { Orientation } from '../keys';
-import { buttonOf, type EmptyState, type ListState, type StateButton } from '../list-state';
+import { buttonOf, nameOf, type EmptyState, type ListState, type StateButton } from '../list-state';
 
-const props = defineProps<{ state: ListState; orientation: Orientation }>();
+const props = defineProps<{
+  state: ListState;
+  orientation: Orientation;
+  sections: readonly ShelfSectionView[];
+}>();
 
 defineEmits<{ press: [] }>();
 
@@ -28,6 +33,7 @@ const emptyIcons: Record<EmptyState, IconName> = {
   screenshotsOff: 'image',
   links: 'link',
   code: 'text',
+  section: 'clipboardHistory',
 };
 
 const { t } = useI18n();
@@ -44,7 +50,7 @@ const notice = computed<{ icon: IconName; title: string; help: string } | null>(
       const help =
         state.section === 'all'
           ? t('shelf.noResultsAll')
-          : t('shelf.noResultsSection', { section: t(`shelf.tab.${state.section}`) });
+          : t('shelf.noResultsSection', { section: nameOf(state.section, props.sections, t) });
       return { icon: 'clipboardHistory', title: t('shelf.noResults', { query: state.text }), help };
     }
     case 'empty': {
@@ -53,7 +59,7 @@ const notice = computed<{ icon: IconName; title: string; help: string } | null>(
       if (why === 'screenshotsOff') {
         return { icon, title: t('shelf.empty.screenshots'), help: t('shelf.empty.screenshotsOff') };
       }
-      const key = formatShortcut(['mod', 'P'], platform);
+      const key = formatShortcut(['mod', why === 'section' ? 'S' : 'P'], platform);
       return { icon, title: t(`shelf.empty.${why}`), help: t(`shelf.empty.${why}Help`, { key }) };
     }
     default:

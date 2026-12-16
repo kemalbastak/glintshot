@@ -23,6 +23,11 @@
     "allow-shelf-edit",
     "allow-shelf-resize",
     "allow-shelf-set-position",
+    "allow-shelf-section-create",
+    "allow-shelf-section-rename",
+    "allow-shelf-section-delete",
+    "allow-shelf-section-move",
+    "allow-shelf-set-section",
     "allow-app-info",
     "allow-report-frontend-error"
   ]

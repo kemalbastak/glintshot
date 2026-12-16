@@ -7,7 +7,7 @@ use crate::geometry::{
     MonitorId, MonitorInfo, MonitorLayout, preview_rect, shelf_frame, shelf_range,
 };
 use crate::settings::{ClipboardSettings, SHELF_HEIGHT, SHELF_WIDTH, SettingsPatch, ShelfPosition};
-use crate::store::ItemPage;
+use crate::store::{ItemPage, UserSection};
 use crate::system::AppIdentity;
 use crate::ui_port::{ScheduledEvent, ShelfFrame, ShelfOpen, UiError};
 
@@ -180,6 +180,7 @@ pub(super) fn opened(
     frame: ShelfFrame,
     clipboard: &ClipboardSettings,
     page: Option<ItemPage>,
+    sections: Vec<UserSection>,
 ) -> ShelfOpen {
     let types = clipboard.types;
     let is_any_on = types.text || types.image || types.link || types.file || types.color;
@@ -191,6 +192,7 @@ pub(super) fn opened(
         saving_images: clipboard.enabled && types.image,
         mask_sensitive: clipboard.mask_sensitive,
         page,
+        sections,
     }
 }
 
@@ -525,7 +527,9 @@ impl Machine {
             self.hide(generation, false, None);
             return Followed::MonitorGone(generation);
         };
-        session.open = opened(generation, frame, clipboard, session.open.page.take());
+        let page = session.open.page.take();
+        let sections = std::mem::take(&mut session.open.sections);
+        session.open = opened(generation, frame, clipboard, page, sections);
         let is_in_place = session.monitor == *monitor
             && frame.position == clipboard.shelf_position
             && stored_size(&frame) == dock_size(clipboard);

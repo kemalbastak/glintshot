@@ -1,7 +1,7 @@
 use std::os::unix::fs::symlink;
 use std::thread;
 
-use glintshot_app::dto::{PictureReading, ShelfPreview};
+use glintshot_app::dto::{PictureReading, ShelfPreview, ShelfView};
 use glintshot_core::clipboard::{ClipboardKind, PasteError, PasteMode};
 use glintshot_core::history::{Body, ClipImage, ItemId, ShelfClose, Wake};
 use glintshot_core::sensitive::{Finding, SensitiveKind};
@@ -11,7 +11,7 @@ use glintshot_core::system::AppIdentity;
 use super::clipboard::{item, picture, read_until_stopped, text, until};
 use super::*;
 
-pub(super) const SHELF_COMMANDS: [&str; 17] = [
+pub(super) const SHELF_COMMANDS: [&str; 22] = [
     "shelf_ready",
     "shelf_close",
     "shelf_open_settings",
@@ -29,6 +29,11 @@ pub(super) const SHELF_COMMANDS: [&str; 17] = [
     "shelf_edit",
     "shelf_resize",
     "shelf_set_position",
+    "shelf_section_create",
+    "shelf_section_rename",
+    "shelf_section_delete",
+    "shelf_section_move",
+    "shelf_set_section",
 ];
 const ARGS: &str = include_str!("../fixtures/ipc/shelf_args.json");
 const SENTINEL: &str = "SENTINEL-7f3a";
@@ -206,6 +211,7 @@ fn a_query_outside_of_its_limits_is_refused() {
         with("text", json!("ğ".repeat(200))),
         with("limit", json!(1)),
         with("limit", json!(100)),
+        with("section", json!({"user": 3})),
         after(0, 0),
     ] {
         assert!(h.items(accepted.clone()).is_ok(), "{accepted}");
@@ -216,6 +222,10 @@ fn a_query_outside_of_its_limits_is_refused() {
         with("limit", json!(101)),
         with("limit", json!(65_537)),
         with("section", json!("trash")),
+        with("section", json!("user")),
+        with("section", json!({"user": 0})),
+        with("section", json!({"user": "3"})),
+        with("section", json!({"user": 1, "x": 1})),
         after(0, -1),
         after(-1, 0),
         with("path", json!("/etc/passwd")),
@@ -577,7 +587,16 @@ fn the_editor_leaves_the_history_alone_and_outlives_its_item() {
 #[test]
 fn an_id_that_is_no_row_id_is_refused() {
     let h = harness(PermissionState::Granted);
-    for cmd in ["shelf_preview", "shelf_copy_text", "shelf_edit"] {
+    for (cmd, key, args) in [
+        ("shelf_preview", "id", json!({})),
+        ("shelf_copy_text", "id", json!({})),
+        ("shelf_edit", "id", json!({})),
+        ("shelf_section_rename", "id", json!({"name": "Work"})),
+        ("shelf_section_delete", "id", json!({})),
+        ("shelf_section_move", "id", json!({"index": 0})),
+        ("shelf_set_section", "id", json!({"section": null})),
+        ("shelf_set_section", "section", json!({"id": 1})),
+    ] {
         for id in [
             json!(0),
             json!(-1),
@@ -585,8 +604,10 @@ fn an_id_that_is_no_row_id_is_refused() {
             json!("1"),
             json!({"id": 1, "path": "/etc/passwd"}),
         ] {
-            let refused = h.shelf(cmd, json!({ "id": id }));
-            assert_eq!(code(refused), "invalid-input", "{cmd} {id}");
+            let mut wrong = args.clone();
+            wrong[key] = id.clone();
+            let refused = h.shelf(cmd, wrong);
+            assert_eq!(code(refused), "invalid-input", "{cmd} {key} {id}");
         }
     }
 }
@@ -736,6 +757,104 @@ fn a_pinned_and_a_deleted_item_are_told_and_the_deleted_text_is_scrubbed() {
     assert_eq!(history.step(Wake::Timeout), Some(500));
 }
 
+fn names(answer: &Value) -> Vec<&str> {
+    let sections = answer.as_array().unwrap();
+    sections
+        .iter()
+        .map(|section| section["name"].as_str().unwrap())
+        .collect()
+}
+
+#[test]
+fn every_change_of_a_section_answers_with_all_sections_in_order() {
+    let h = harness(PermissionState::Granted);
+    let create = |name: &str| h.shelf("shelf_section_create", json!({ "name": name }));
+    let one = create(" Work ").unwrap();
+    let work = one[0]["id"].clone();
+    assert_eq!(one, json!([{"id": work, "name": "Work"}]));
+    create("Home").unwrap();
+    assert_eq!(names(&create("Trips").unwrap()), ["Work", "Home", "Trips"]);
+
+    let renamed = h.shelf("shelf_section_rename", json!({"id": work, "name": "Job"}));
+    assert_eq!(names(&renamed.unwrap()), ["Job", "Home", "Trips"]);
+    let to = |index: i64| h.shelf("shelf_section_move", json!({"id": work, "index": index}));
+    assert_eq!(names(&to(1).unwrap()), ["Home", "Job", "Trips"]);
+    assert_eq!(names(&to(20).unwrap()), ["Home", "Trips", "Job"]);
+    for index in [21, -1] {
+        assert_eq!(code(to(index)), "invalid-input", "{index}");
+    }
+    let deleted = h.shelf("shelf_section_delete", json!({ "id": work }));
+    assert_eq!(names(&deleted.unwrap()), ["Home", "Trips"]);
+    for (cmd, args) in [
+        ("shelf_section_rename", json!({"id": work, "name": "Job"})),
+        ("shelf_section_move", json!({"id": work, "index": 0})),
+        ("shelf_section_delete", json!({ "id": work })),
+    ] {
+        assert_eq!(code(h.shelf(cmd, args)), "not-found", "{cmd}");
+    }
+}
+
+#[test]
+fn a_refused_name_of_a_section_says_why_and_changes_nothing() {
+    let h = harness(PermissionState::Granted);
+    let create = |name: &str| h.shelf("shelf_section_create", json!({ "name": name }));
+    let refused = |answer: Result<Value, Value>| {
+        let error = answer.unwrap_err();
+        assert_eq!(error["code"], json!("invalid-input"));
+        error["messageKey"].as_str().unwrap().to_owned()
+    };
+    let id = create("Work").unwrap()[0]["id"].clone();
+    create("Home").unwrap();
+    let rename = |name: &str| h.shelf("shelf_section_rename", json!({"id": id, "name": name}));
+    let huge = "x".repeat(10_000);
+    for (name, key) in [
+        ("", "shelf.section.invalid"),
+        (huge.as_str(), "shelf.section.invalid"),
+        ("HOME", "shelf.section.taken"),
+    ] {
+        assert_eq!(refused(create(name)), key);
+        assert_eq!(refused(rename(name)), key);
+    }
+    for n in 3..=20 {
+        create(&format!("Section {n}")).unwrap();
+    }
+    assert_eq!(refused(create("One more")), "shelf.section.limit");
+    assert_eq!(h.state().store.sections().unwrap().len(), 20);
+}
+
+#[test]
+fn an_item_is_put_into_a_section_and_taken_out_and_both_are_told() {
+    let h = harness(PermissionState::Granted);
+    let id = h.add(text("a note"));
+    h.add(text("another"));
+    let created = h.shelf("shelf_section_create", json!({"name": "Work"}));
+    let work = created.unwrap()[0]["id"].clone();
+    let put = |id: i64, section: &Value| {
+        h.shelf("shelf_set_section", json!({"id": id, "section": section}))
+    };
+    let kept = || -> Vec<u64> {
+        let states = h.history.states();
+        states.iter().map(|state| state.counts.kept).collect()
+    };
+    let section = changed(query("all", ""), "", "section", json!({ "user": work }));
+
+    assert_eq!(put(id, &work), Ok(Value::Null));
+    let page = h.items(section.clone()).unwrap();
+    assert_eq!(previews(&page), ["a note"]);
+    assert_eq!(page["items"][0]["section"], work);
+    assert_eq!(put(id, &Value::Null), Ok(Value::Null));
+    assert_eq!(h.items(section).unwrap()["total"], json!(0));
+    assert_eq!(code(put(UNKNOWN_ID, &work)), "not-found");
+    assert_eq!(code(put(id, &json!(UNKNOWN_ID))), "not-found");
+    assert_eq!(kept(), [1, 0]);
+
+    put(id, &work).unwrap();
+    h.shelf("shelf_section_delete", json!({ "id": work }))
+        .unwrap();
+    assert_eq!(kept(), [1, 0, 1, 0]);
+    assert_eq!(h.total(), 2);
+}
+
 #[test]
 fn deleting_a_picture_ends_its_read() {
     let h = harness(PermissionState::Granted);
@@ -763,6 +882,11 @@ fn a_history_that_cannot_open_fails_every_command_that_reads_it() {
         ("shelf_preview", json!({"id": 1})),
         ("shelf_copy_text", json!({"id": 1})),
         ("shelf_edit", json!({"id": 1})),
+        ("shelf_section_create", json!({"name": "Work"})),
+        ("shelf_section_rename", json!({"id": 1, "name": "Work"})),
+        ("shelf_section_delete", json!({"id": 1})),
+        ("shelf_section_move", json!({"id": 1, "index": 0})),
+        ("shelf_set_section", json!({"id": 1, "section": null})),
     ] {
         assert_eq!(code(h.shelf(cmd, args)), "history-failed", "{cmd}");
     }
@@ -1042,6 +1166,27 @@ fn copied_content_is_in_no_error_and_in_no_log_line() {
         send(&h, "shelf_reveal", json!({ "id": id }));
         send(&h, "shelf_pin", json!({"id": id, "pinned": true}));
     }
+    let named = json!({ "name": SENTINEL });
+    let created = h.shelf("shelf_section_create", named.clone()).unwrap();
+    let section = created[0]["id"].clone();
+    send(&h, "shelf_section_create", named);
+    for name in [SENTINEL.to_owned(), SENTINEL.repeat(9)] {
+        let args = json!({"id": section, "name": name});
+        send(&h, "shelf_section_rename", args);
+    }
+    send(&h, "shelf_section_move", json!({"id": section, "index": 0}));
+    send(
+        &h,
+        "shelf_set_section",
+        json!({"id": ids[1], "section": section}),
+    );
+    h.state().shelf.close(ShelfClose::Paste);
+    h.open_shelf();
+    let open = h.state().shelf.current().unwrap();
+    assert_eq!(open.sections.len(), 1);
+    let printed = format!("{open:?} {:?}", ShelfView::from(&open));
+    assert!(!printed.contains(SENTINEL), "{printed}");
+    send(&h, "shelf_section_delete", json!({ "id": section }));
     send(&h, "shelf_file_status", json!({ "ids": ids }));
     send(&h, "shelf_items", json!({"query": query("all", SENTINEL)}));
     send(&h, "shelf_delete", json!({"id": ids[0]}));

@@ -40,6 +40,7 @@ export const shelfItem = (over: Partial<ShelfItem> = {}): ShelfItem => ({
   bytes: 13,
   fileCount: null,
   plain: true,
+  section: null,
   ...over,
 });
 
@@ -88,6 +89,7 @@ export const shelfView = (over: Partial<ShelfView> = {}): ShelfView => ({
   savingImages: true,
   maskSensitive: true,
   page: shelfPage(shelfItems(3)),
+  sections: [],
   ...over,
 });
 

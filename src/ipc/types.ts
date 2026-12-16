@@ -441,6 +441,11 @@ export interface ShelfItem {
   bytes: number | null;
   fileCount: number | null;
   plain: boolean;
+  section: number | null;
+}
+export interface ShelfSectionView {
+  id: number;
+  name: string;
 }
 export interface ShelfCursor {
   usedAt: number;
@@ -464,6 +469,7 @@ export interface ShelfView extends ShelfFrameView {
   savingImages: boolean;
   maskSensitive: boolean;
   page: ShelfPage | null;
+  sections: ShelfSectionView[];
 }
 export interface HistoryTextEvent {
   id: number;
@@ -475,7 +481,11 @@ export interface ShelfHideEvent {
   generation: number;
   animate: boolean;
 }
-export type ShelfSection = 'all' | 'pinned' | 'screenshots' | 'links' | 'code';
+export type BuiltInSection = 'all' | 'pinned' | 'screenshots' | 'links' | 'code';
+export interface UserSection {
+  user: number;
+}
+export type ShelfSection = BuiltInSection | UserSection;
 export interface ShelfQuery {
   section: ShelfSection;
   text: string;
@@ -577,6 +587,11 @@ export interface CommandSpec {
   shelf_edit: { args: { id: number }; result: ShelfEditResult };
   shelf_resize: { args: { size: number; commit: boolean }; result: ShelfFrameView };
   shelf_set_position: { args: { position: ShelfPosition }; result: ShelfFrameView };
+  shelf_section_create: { args: { name: string }; result: ShelfSectionView[] };
+  shelf_section_rename: { args: { id: number; name: string }; result: ShelfSectionView[] };
+  shelf_section_delete: { args: { id: number }; result: ShelfSectionView[] };
+  shelf_section_move: { args: { id: number; index: number }; result: ShelfSectionView[] };
+  shelf_set_section: { args: { id: number; section: number | null }; result: null };
 }
 export type CommandName = keyof CommandSpec;
 export type CommandArgs = { [K in CommandName]: CommandSpec[K]['args'] };

@@ -72,6 +72,8 @@ export const icons = {
     rect(8, 8, 12, 12, { rx: '2' }),
     path('M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3'),
   ],
+  plus: [path('M12 5v14M5 12h14')],
+  more: [5, 12, 19].map((x) => circle(x, 12, 1)),
   close: [path('M6 6l12 12M18 6L6 18')],
   check: [path('M5 12l5 5 9-10')],
   chevronDown: [path('M6 9l6 6 6-6')],

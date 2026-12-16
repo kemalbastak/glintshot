@@ -5,14 +5,15 @@ import { usePlatform } from '../platform';
 import ListNotice from './components/ListNotice.vue';
 import PreviewPane from './components/PreviewPane.vue';
 import ResizeGrip from './components/ResizeGrip.vue';
+import SectionMenu from './components/SectionMenu.vue';
 import ShelfActions from './components/ShelfActions.vue';
 import ShelfHeader from './components/ShelfHeader.vue';
 import ShelfList from './components/ShelfList.vue';
-import { actionFor, type KeyContext } from './keys';
+import { actionFor, isComposed, type KeyContext } from './keys';
+import { nameOf } from './list-state';
 import { turnRegion } from './regions';
 import { useShelf } from './use-shelf';
 
-const COMPOSITION_KEY_CODE = 229;
 const ACTIONS_FROM_HEIGHT = 260;
 const PRESSED_BY_KEYS = 'button, a[href], [role^="menuitem"]';
 
@@ -31,6 +32,17 @@ const {
   frame,
   orientation,
   section,
+  sections,
+  naming,
+  nameError,
+  startNaming,
+  stopNaming,
+  saveName,
+  moveSection,
+  deleteSection,
+  isAssigning,
+  assign,
+  stopAssigning,
   query,
   items,
   total,
@@ -78,7 +90,28 @@ const dockSize = computed(() =>
   frame.value === null ? {} : { '--dock-size': `${frame.value.size}px` },
 );
 
+const sectionName = computed(() => {
+  const user = selected.value?.section ?? null;
+  return user === null ? null : nameOf({ user }, sections.value, t) || null;
+});
+
 const focusSearch = (): void => header.value?.focusSearch();
+const cardOf = (id: number): HTMLElement | null => document.getElementById(`shelf-item-${id}`);
+
+function dropAssigning(): void {
+  stopAssigning();
+  focusSearch();
+}
+
+function pickSection(next: number | null): void {
+  focusSearch();
+  assign(next);
+}
+
+function nameForItem(item: number): void {
+  stopAssigning();
+  startNaming({ section: null, item });
+}
 
 function focusOf(target: EventTarget | null): KeyContext['focus'] {
   if (!(target instanceof HTMLElement)) return 'other';
@@ -100,7 +133,7 @@ function keepFocus(): void {
 }
 
 function keyDown(event: KeyboardEvent): void {
-  if (!isOpen.value || isLeaving.value || event.keyCode === COMPOSITION_KEY_CODE) return;
+  if (!isOpen.value || isLeaving.value || isComposed(event)) return;
   dropNumbers();
   const action = actionFor(event, {
     platform,
@@ -115,6 +148,10 @@ function keyDown(event: KeyboardEvent): void {
     return;
   }
   event.preventDefault();
+  if (action.kind === 'leaveField') {
+    if (event.target instanceof HTMLElement) event.target.blur();
+    return;
+  }
   if (action.kind === 'region') {
     if (panel.value) turnRegion(panel.value, action.by);
     return;
@@ -130,7 +167,7 @@ watch(opening, focusSearch, { flush: 'post' });
 watch(error, () => {
   if (document.activeElement?.closest('.shelf__actions')) focusSearch();
 });
-watch([isPreviewOpen, selectedId], keepFocus, { flush: 'post' });
+watch([isPreviewOpen, selectedId, naming], keepFocus, { flush: 'post' });
 
 onMounted(() => {
   window.addEventListener('keydown', keyDown);
@@ -161,6 +198,9 @@ onBeforeUnmount(() => {
           <ShelfHeader
             ref="header"
             :section="section"
+            :sections="sections"
+            :naming="naming"
+            :name-error="nameError"
             :query="query"
             :position="position"
             :paused="isPaused"
@@ -171,6 +211,11 @@ onBeforeUnmount(() => {
             @section="showSection"
             @query="search"
             @position="setPosition"
+            @name="startNaming({ section: $event, item: null })"
+            @save-name="saveName"
+            @drop-name="stopNaming"
+            @move="moveSection"
+            @remove="deleteSection"
           />
           <ResizeGrip
             v-if="frame"
@@ -186,6 +231,7 @@ onBeforeUnmount(() => {
             v-if="listState"
             :state="listState"
             :orientation="orientation"
+            :sections="sections"
             @press="pressStateButton"
           />
           <ShelfList
@@ -211,8 +257,19 @@ onBeforeUnmount(() => {
             :error="error"
             :orientation="orientation"
             :overlay="isLow"
+            :section-name="sectionName"
             :inert="isPreviewOpen && !error"
             @press="run"
+          />
+          <SectionMenu
+            v-if="isAssigning && selected"
+            :anchor="cardOf(selected.id)"
+            :sections="sections"
+            :current="selected.section"
+            @pick="pickSection"
+            @create="nameForItem(selected.id)"
+            @dismiss="dropAssigning"
+            @lost="stopAssigning"
           />
         </div>
       </div>

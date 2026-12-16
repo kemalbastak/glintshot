@@ -3,11 +3,12 @@ use std::sync::Arc;
 
 use glintshot_core::clipboard::{ClipboardKind, PasteMode};
 use glintshot_core::fs_port::{FsError, FsPort};
+use glintshot_core::history::limits::MAX_SECTIONS;
 use glintshot_core::history::{ItemId, ShelfClose, ShelfError, ShelfService};
 use glintshot_core::post_capture::{EditOutcome, HistoryPicture, PostCaptureError};
 use glintshot_core::settings::ShelfPosition;
 use glintshot_core::shots::UNSCALED;
-use glintshot_core::store::{HistoryError, HistoryStore};
+use glintshot_core::store::{HistoryError, HistoryStore, SectionError};
 use glintshot_core::system::AppIdentity;
 use glintshot_core::tray_model::SettingsTab;
 use glintshot_core::ui_port::ShelfFrame;
@@ -18,7 +19,8 @@ use super::{Arg, CommandResult, WindowKind, app_state, blocking, require};
 use crate::app_state::AppState;
 use crate::dto::{
     Named, PasteResult, PictureReading, ShelfEditResult, ShelfFileStatus, ShelfFrameView,
-    ShelfItemId, ShelfPage, ShelfPreview, ShelfQuery, ShelfRevealView, ShelfView,
+    ShelfItemId, ShelfPage, ShelfPreview, ShelfQuery, ShelfRevealView, ShelfSectionId,
+    ShelfSectionView, ShelfView, TypedSectionName,
 };
 use crate::error::{CommandError, ErrorCode};
 use crate::window_manager::{WindowManager, open_settings_from};
@@ -64,6 +66,19 @@ fn change_frame<R: Runtime>(
         publish_settings(app, state)?;
     }
     Ok(ShelfFrameView::from(&framed?))
+}
+
+async fn change_sections<R: Runtime>(
+    window: &WebviewWindow<R>,
+    op: &'static str,
+    change: impl FnOnce(&AppState) -> Result<(), SectionError> + Send + 'static,
+) -> CommandResult<Vec<ShelfSectionView>> {
+    with_state(window, op, move |_, state| {
+        change(state)?;
+        let sections = state.store.sections()?;
+        Ok(sections.iter().map(ShelfSectionView::from).collect())
+    })
+    .await
 }
 
 fn history_picture(store: &HistoryStore, id: ItemId) -> CommandResult<HistoryPicture> {
@@ -365,6 +380,84 @@ pub async fn shelf_set_position<R: Runtime>(
     let Named(position) = position.get()?;
     with_state(&window, "shelf_set_position", move |app, state| {
         change_frame(app, state, |shelf| shelf.set_position(position))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn shelf_section_create<R: Runtime>(
+    window: WebviewWindow<R>,
+    name: Arg<TypedSectionName>,
+) -> CommandResult<Vec<ShelfSectionView>> {
+    require(&window, &[WindowKind::Shelf])?;
+    let TypedSectionName(name) = name.get()?;
+    change_sections(&window, "shelf_section_create", move |state| {
+        state.store.create_section(&name).map(|_| ())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn shelf_section_rename<R: Runtime>(
+    window: WebviewWindow<R>,
+    id: Arg<ShelfSectionId>,
+    name: Arg<TypedSectionName>,
+) -> CommandResult<Vec<ShelfSectionView>> {
+    require(&window, &[WindowKind::Shelf])?;
+    let ShelfSectionId(id) = id.get()?;
+    let TypedSectionName(name) = name.get()?;
+    change_sections(&window, "shelf_section_rename", move |state| {
+        state.store.rename_section(id, &name)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn shelf_section_delete<R: Runtime>(
+    window: WebviewWindow<R>,
+    id: Arg<ShelfSectionId>,
+) -> CommandResult<Vec<ShelfSectionView>> {
+    require(&window, &[WindowKind::Shelf])?;
+    let ShelfSectionId(id) = id.get()?;
+    change_sections(&window, "shelf_section_delete", move |state| {
+        state.store.delete_section(id)?;
+        state.history.publish();
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn shelf_section_move<R: Runtime>(
+    window: WebviewWindow<R>,
+    id: Arg<ShelfSectionId>,
+    index: Arg<usize>,
+) -> CommandResult<Vec<ShelfSectionView>> {
+    require(&window, &[WindowKind::Shelf])?;
+    let ShelfSectionId(id) = id.get()?;
+    let index = index.get()?;
+    if index > MAX_SECTIONS {
+        return Err(CommandError::invalid_input());
+    }
+    change_sections(&window, "shelf_section_move", move |state| {
+        state.store.move_section(id, index)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn shelf_set_section<R: Runtime>(
+    window: WebviewWindow<R>,
+    id: Arg<ShelfItemId>,
+    section: Arg<Option<ShelfSectionId>>,
+) -> CommandResult<()> {
+    require(&window, &[WindowKind::Shelf])?;
+    let ShelfItemId(id) = id.get()?;
+    let section = section.get()?.map(|ShelfSectionId(section)| section);
+    with_state(&window, "shelf_set_section", move |_, state| {
+        state.store.set_item_section(id, section)?;
+        state.history.publish();
+        Ok(())
     })
     .await
 }
