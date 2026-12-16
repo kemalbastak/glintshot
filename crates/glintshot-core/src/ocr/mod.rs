@@ -10,6 +10,7 @@ mod lines;
 #[cfg(any(test, feature = "mock"))]
 pub mod mock;
 mod reader;
+mod scan;
 mod tiles;
 
 pub use languages::{OCR_MAX_LANGUAGES, request_languages};
@@ -17,6 +18,7 @@ pub use lines::{OCR_MAX_BOXES_PER_TILE, OCR_MAX_TEXT_BYTES, join_lines, merge_li
 pub use reader::{
     ExportedPixels, OCR_STUCK_MS, ReadOutcome, TextReader, TextReaderDeps, read_limit_ms,
 };
+pub use scan::{FoundText, ScanStop, read_tiles};
 pub use tiles::{OCR_MAX_TILES, Tile, TilePlan, TilePlanError, tile_plan, time_limit_ms};
 
 pub const OCR_MAX_PIXELS: u64 = 100_000_000;

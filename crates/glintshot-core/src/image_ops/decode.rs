@@ -105,7 +105,7 @@ fn pixels_of(
     Ok((image.into_rgba8().into_raw(), width, height))
 }
 
-pub(crate) fn png_size(png: &[u8]) -> Result<(u32, u32), ImageOpsError> {
+pub fn png_size(png: &[u8]) -> Result<(u32, u32), ImageOpsError> {
     open_png(png).map(|decoder| decoder.dimensions())
 }
 

@@ -7,8 +7,8 @@ use std::time::Duration;
 use tracing::dispatcher;
 
 use super::{
-    OCR_MIN_SIDE, OCR_TILE_SIDE, OcrEngine, OcrError, OcrRequest, TilePlanError, join_lines,
-    merge_lines, request_languages, tile_plan, time_limit_ms,
+    FoundText, OCR_MIN_SIDE, OCR_TILE_SIDE, OcrEngine, OcrError, ScanStop, TilePlanError,
+    read_tiles, tile_plan, time_limit_ms,
 };
 use crate::capture::CaptureId;
 use crate::capture::controller::{ReadState, ToastKey};
@@ -169,12 +169,6 @@ fn still_reading(driver: &CaptureDriver, capture: CaptureId) -> Result<(), ReadO
     }
 }
 
-struct FoundText {
-    text: Option<Redacted<String>>,
-    tiles: usize,
-    lines: usize,
-}
-
 struct EngineJob {
     engine: Arc<dyn OcrEngine>,
     driver: Arc<CaptureDriver>,
@@ -187,48 +181,30 @@ struct EngineJob {
 
 impl EngineJob {
     fn run(&self, slot: &SlotHold) -> Result<FoundText, ReadOutcome> {
-        let ExportedPixels {
-            width,
-            height,
-            rgba,
-        } = &self.image;
-        let supported = self.logged(self.engine.supported_languages())?;
-        let languages = request_languages(self.app_language, &self.system_languages, &supported);
-        let side = self.logged(self.engine.max_side())?;
-        let plan = tile_plan(*width, *height, side)?;
-        let mut parts = Vec::with_capacity(plan.tiles.len());
-        for tile in &plan.tiles {
-            self.still_reading()?;
-            slot.tile_started(self.clock.monotonic_ms());
-            let request = OcrRequest {
-                pixels: rgba,
-                stride: *width * 4,
-                tile: tile.rect,
-                languages: &languages,
-                word_seams: &tile.word_seams(*width),
-            };
-            let is_cancelled = || self.still_reading().is_err();
-            let answer = self.engine.recognize(&request, &is_cancelled);
-            self.still_reading()?;
-            parts.push((*tile, self.logged(answer)?));
-        }
-        let lines = merge_lines(parts);
-        Ok(FoundText {
-            text: join_lines(&lines),
-            tiles: plan.tiles.len(),
-            lines: lines.len(),
-        })
+        read_tiles(
+            self.engine.as_ref(),
+            &self.image,
+            self.app_language,
+            &self.system_languages,
+            &|| self.still_reading().is_ok(),
+            &|| slot.tile_started(self.clock.monotonic_ms()),
+        )
+        .map_err(|stop| self.outcome_of(stop))
     }
 
     fn still_reading(&self) -> Result<(), ReadOutcome> {
         still_reading(&self.driver, self.capture)
     }
 
-    fn logged<T>(&self, answer: Result<T, OcrError>) -> Result<T, ReadOutcome> {
-        answer.map_err(|error| {
-            tracing::warn!(code = "ocr_failed", error = %error);
-            error.into()
-        })
+    fn outcome_of(&self, stop: ScanStop) -> ReadOutcome {
+        match stop {
+            ScanStop::Stopped => self.still_reading().err().unwrap_or(ReadOutcome::Cancelled),
+            ScanStop::Plan(error) => error.into(),
+            ScanStop::Ocr(error) => {
+                tracing::warn!(code = "ocr_failed", error = %error);
+                error.into()
+            }
+        }
     }
 }
 

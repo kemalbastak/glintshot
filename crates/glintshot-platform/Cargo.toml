@@ -25,6 +25,11 @@ required-features = ["contract"]
 name = "ocr_macos"
 path = "tests/ocr/macos.rs"
 
+[[test]]
+name = "ocr_child"
+path = "tests/ocr_child/macos.rs"
+harness = false
+
 [dependencies]
 glintshot-core = { path = "../glintshot-core" }
 tracing = "0.1.44"

@@ -1,15 +1,17 @@
 use glintshot_core::errors::PlatformError;
 use glintshot_core::ocr::{OCR_MIN_SIDE, OcrError, OcrRequest};
 
+mod child;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(any(target_os = "windows", test))]
 mod windows;
 
+pub use child::{ChildReader, is_child_call, run_child, run_child_within};
 #[cfg(target_os = "macos")]
-pub use macos::VisionOcr;
+pub use macos::{VisionOcr, VisionOcr as SystemOcr};
 #[cfg(target_os = "windows")]
-pub use windows::WinRtOcr;
+pub use windows::{WinRtOcr, WinRtOcr as SystemOcr};
 
 const UNUSABLE_TILE: PlatformError = PlatformError::Unavailable {
     operation: "ocr_tile",

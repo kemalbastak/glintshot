@@ -1146,6 +1146,25 @@ The app does not rely on this order. It reads the app in front again
 
 Every other tick uses the app of the last read.
 
+## Spike S28: read a picture in a child process
+
+Status: **pass**. A signed copy of the release build reads a picture as a child process, without an app
+object, a window or a permission, and the memory of the text engine ends with the child.
+
+Machine: Apple M5 Pro, 48 GB, macOS 26.7.3 (25G342), 2026-12-16. The release build of the app was copied to a
+new folder in `$TMPDIR` and signed ad hoc with the hardened runtime and an identifier of its own. The parent
+was a small release program around `ChildReader`, not the app: it started the copy with `--read-text` 20
+times, 10 times for each picture. Both pictures are synthetic, 3024 × 1964, with English and Turkish words.
+
+| Question                                                  | Pass rule     | Result                                     |
+| --------------------------------------------------------- | ------------- | ------------------------------------------ |
+| Time for a shot with 26 px text, 84 lines, 10 runs        | at most 3 s   | pass: 1.11 to 1.20 s, the first run 1.61 s |
+| Time for a dense page with 15 px text, 146 lines, 10 runs | no rule       | 1.95 to 2.11 s                             |
+| Footprint of the parent 60 s after the 20 reads           | at most +5 MB | pass: +1.1 MB (1.8 MB to 2.9 MB)           |
+
+The time is the whole read: start of the process, PNG through the pipe, decoding, Vision and the answer.
+The idle memory of the app itself with this reader is not part of this spike.
+
 ## Spike S29: the shutter flash over a full-screen app
 
 Status: **PENDING (manual)**, row `M5-FLASH`. Question: does a native window that covers the display for 180 ms

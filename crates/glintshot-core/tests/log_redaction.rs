@@ -694,6 +694,64 @@ fn sentinel_never_logged_by_the_text_reader() {
     assert!(!calls.contains("SENTINEL"), "{calls}");
 }
 
+#[cfg(feature = "mock")]
+#[test]
+fn sentinel_never_logged_by_the_types_of_the_picture_reader() {
+    use std::sync::Arc;
+
+    use glintshot_core::geometry::PhysRect;
+    use glintshot_core::history::PictureLanguages;
+    use glintshot_core::i18n::Locale;
+    use glintshot_core::ocr::mock::{MockOcr, OcrScript};
+    use glintshot_core::ocr::{ExportedPixels, OcrError, OcrLine, OcrOutput, read_tiles};
+
+    const SENTINEL: &str = "SENTINEL-TEXT-7f3a";
+    const LANGUAGE: &str = "en-SENTINEL-7f3a";
+
+    let bounds = PhysRect {
+        x: 0,
+        y: 0,
+        width: 18,
+        height: 4,
+    };
+    let output = OcrOutput {
+        lines: vec![OcrLine {
+            text: Redacted::new(SENTINEL.to_owned()),
+            bounds,
+            words: Vec::new(),
+        }],
+    };
+    let engine = MockOcr::new(vec![LANGUAGE.to_owned()], Ok(output));
+    let image = ExportedPixels {
+        width: 18,
+        height: 4,
+        rgba: Arc::new(SENTINEL.as_bytes().repeat(16)),
+    };
+    let languages = PictureLanguages {
+        app: Locale::En,
+        system: vec![LANGUAGE.to_owned()],
+    };
+    let (found, trace) = common::capture_trace(|| {
+        let read = || {
+            let (app, system) = (languages.app, &languages.system);
+            let found = read_tiles(&engine, &image, app, system, &|| true, &|| {});
+            tracing::info!(found = ?found, languages = ?languages, "read");
+            found
+        };
+        let found = read();
+        engine.push_script(OcrScript::Answer(Err(OcrError::NoEngine)));
+        assert!(read().is_err());
+        found
+    });
+
+    let text = found.ok().and_then(|found| found.text);
+    assert_eq!(text, Some(Redacted::new(SENTINEL.to_owned())));
+    assert!(trace.text.contains("system: 1"), "{}", trace.text);
+    for secret in ["SENTINEL", "7f3a"] {
+        assert!(!trace.text.contains(secret), "{secret}: {}", trace.text);
+    }
+}
+
 #[test]
 fn sentinel_never_logged_by_the_check_of_picture_text() {
     use glintshot_core::history::keep_safe_lines;
