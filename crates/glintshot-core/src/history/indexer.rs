@@ -215,8 +215,14 @@ impl Worker {
         std::mem::take(&mut turn.is_dropped)
     }
 
+    fn ask_again(&self, asked: Option<ItemId>) {
+        let mut turn = lock(&self.turn);
+        turn.first = turn.first.or(asked);
+    }
+
     fn read_next(&self, first: Option<ItemId>) -> Pause {
         if !(self.can_read.load(Ordering::SeqCst) && self.is_allowed()) {
+            self.ask_again(first);
             return Pause::UntilWoken;
         }
         let (id, png) = match self.deps.store.next_unread(first) {
@@ -244,6 +250,7 @@ impl Worker {
             Ok(None) => PictureText::Empty,
             Err(PictureFailed::Stopped) => {
                 tracing::debug!(code = "picture_stopped", id = id.0, ms);
+                self.ask_again(first);
                 return Pause::UntilWoken;
             }
             Err(PictureFailed::NoEngine) => return self.engine_gone(Trouble::NoEngine),

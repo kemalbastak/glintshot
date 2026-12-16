@@ -336,6 +336,34 @@ fn a_capture_stops_the_read_and_the_same_picture_is_read_after_it() {
 }
 
 #[test]
+fn a_picture_asked_for_is_still_the_first_one_after_a_capture() {
+    for is_asked_during_the_capture in [false, true] {
+        let pictures = Pictures::new();
+        let [asked, newer] = [1, 2].map(|shade| pictures.add(shade));
+        let hold = Arc::new(Hold::default());
+        pictures.reader.answer(like_a_child(&hold));
+
+        if is_asked_during_the_capture {
+            pictures.set_capturing(true);
+            pictures.indexer.read_first(asked);
+            pictures.until_checked(1);
+            pictures.indexer.wake();
+            pictures.until_checked(2);
+        } else {
+            pictures.indexer.read_first(asked);
+            until("the read", || hold.entered() == 1);
+            pictures.set_capturing(true);
+            until("the read was stopped", || hold.left() == 1);
+        }
+
+        pictures.set_capturing(false);
+        hold.release();
+        pictures.indexer.wake();
+        pictures.until_told(&[asked, newer]);
+    }
+}
+
+#[test]
 fn switched_off_no_picture_is_read_and_the_text_read_before_is_still_found() {
     let pictures = Pictures::new();
     let old = pictures.add(1);
