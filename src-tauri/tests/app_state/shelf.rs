@@ -2,11 +2,13 @@ use std::sync::Mutex;
 use std::sync::mpsc::channel;
 use std::thread;
 
+use glintshot_app::hotkeys::paste_next_or_tell;
 use glintshot_app::setup::subscribe_system_events;
 use glintshot_app::shelf_window::on_window_event;
-use glintshot_core::clipboard::{ClipboardFormat, ClipboardKind, PasteMode};
+use glintshot_core::capture::controller::ToastKey;
+use glintshot_core::clipboard::{ClipboardError, ClipboardFormat, ClipboardKind, PasteMode};
 use glintshot_core::history::{
-    Body, Classified, ClipText, CopyOnlyCause, PasteOutcome, ShelfClose,
+    Body, Classified, ClipText, CopyOnlyCause, ItemId, PasteOutcome, ShelfClose,
 };
 use glintshot_core::store::{NewItem, Recorded};
 use glintshot_core::system::{AppIdentity, SystemEvent};
@@ -98,6 +100,48 @@ impl Bed {
         self.app.state::<AppState>()
     }
 
+    fn record(&self, words: &str) -> ItemId {
+        let item = Classified {
+            kind: ClipboardKind::Text,
+            body: Body::Text(ClipText::limited(words.to_owned(), words.len())),
+            html: None,
+            rtf: None,
+            title: None,
+        };
+        let recorded = self.state().store.record(NewItem {
+            item,
+            source: None,
+            sensitive: None,
+            scale: None,
+        });
+        let inserted = match recorded {
+            Ok(Recorded::Inserted(id)) => Some(id),
+            _ => None,
+        };
+        inserted.unwrap()
+    }
+
+    fn with_queue(words: &[&str]) -> Self {
+        let bed = Self::new();
+        for word in words {
+            bed.state().shelf.toggle_queued(bed.record(word)).unwrap();
+        }
+        bed.permissions
+            .set_accessibility(Ok(PermissionState::Granted));
+        bed.front.set_frontmost(Ok(Some(app(412))));
+        bed
+    }
+
+    fn toasts(&self) -> Vec<ToastKey> {
+        let calls = self.ui.calls().into_iter();
+        calls
+            .filter_map(|call| match call {
+                UiCall::Toast { spec, .. } => Some(spec.key),
+                _ => None,
+            })
+            .collect()
+    }
+
     fn capture(&self) {
         shortcut_pressed(self.app.handle(), ShortcutId::CaptureArea);
         until("the overlays are shown", || {
@@ -144,6 +188,78 @@ fn the_hotkey_and_the_tray_row_open_the_shelf_at_the_cursor_and_close_it_again()
         });
         assert_eq!(bed.ui.count(UiMethod::ShowShelf), 1, "{name}");
     }
+}
+
+const NEXT: [(&str, Opener); 2] = [
+    ("hotkey", |app| {
+        shortcut_pressed(app, ShortcutId::PasteNextQueued);
+    }),
+    ("tray row", |app| {
+        tray::on_menu(app, MenuId::new("paste-next-queued"));
+    }),
+];
+
+#[test]
+fn the_hotkey_and_the_tray_row_paste_the_next_item_into_the_app_in_front() {
+    for (name, next) in NEXT {
+        let bed = Bed::with_queue(&["alpha", "beta"]);
+        next(bed.app.handle());
+        until("the item leaves the queue", || {
+            bed.state().shelf.queue().len() == 1
+        });
+        assert_eq!(bed.injector.pastes(), [(412, PasteMode::Normal)], "{name}");
+        let text = (ClipboardFormat::PlainText, b"alpha".to_vec());
+        assert_eq!(bed.clipboard.writes()[0].entries, [text], "{name}");
+        assert_eq!(bed.toasts(), [], "{name}");
+    }
+}
+
+#[test]
+fn a_paste_of_the_next_item_that_fails_away_from_the_shelf_is_told_by_a_toast() {
+    for (name, next) in NEXT {
+        let bed = Bed::with_queue(&["alpha"]);
+        bed.clipboard.set_fail(Some(ClipboardError::Busy));
+        next(bed.app.handle());
+        until("the failure is told", || !bed.toasts().is_empty());
+        assert_eq!(bed.toasts(), [ToastKey::ActionFailed], "{name}");
+        assert_eq!(bed.state().shelf.queue().len(), 1, "{name}");
+    }
+}
+
+#[test]
+fn a_second_press_during_a_paste_tells_nothing() {
+    let bed = Bed::with_queue(&["alpha"]);
+    let handle = bed.app.handle().clone();
+    let (done, second) = channel();
+    let done = Mutex::new(Some(done));
+    bed.injector.set_hook(Arc::new(move |_| {
+        let Some(done) = done.lock().unwrap().take() else {
+            return;
+        };
+        let state = handle.state::<AppState>();
+        paste_next_or_tell(&state);
+        done.send(()).unwrap();
+    }));
+    shortcut_pressed(bed.app.handle(), ShortcutId::PasteNextQueued);
+    assert_eq!(second.recv_timeout(PATIENCE), Ok(()));
+    until("the item leaves the queue", || {
+        bed.state().shelf.queue().is_empty()
+    });
+    assert_eq!(bed.injector.pastes().len(), 1);
+    assert_eq!(bed.toasts(), []);
+}
+
+#[test]
+fn a_press_meant_for_the_recorder_pastes_nothing() {
+    let bed = Bed::with_queue(&["alpha"]);
+    let state = bed.state();
+    assert!(state.flags.shortcut_recording.start());
+    shortcut_pressed(bed.app.handle(), ShortcutId::PasteNextQueued);
+    state.flags.shortcut_recording.stop();
+    shortcut_pressed(bed.app.handle(), ShortcutId::ClipboardHistory);
+    until("the next press is heard", || state.shelf.is_open());
+    assert_eq!(bed.clipboard.writes().len(), 0);
+    assert_eq!(state.shelf.queue().len(), 1);
 }
 
 #[test]
@@ -252,22 +368,7 @@ fn the_shelf_closes_when_its_monitor_goes_away() {
 fn a_paste_reaches_the_app_below_the_shelf_after_a_real_wait() {
     let bed = Bed::open_over(412);
     let state = bed.state();
-    let item = Classified {
-        kind: ClipboardKind::Text,
-        body: Body::Text(ClipText::limited("alpha".to_owned(), 5)),
-        html: None,
-        rtf: None,
-        title: None,
-    };
-    let recorded = state.store.record(NewItem {
-        item,
-        source: None,
-        sensitive: None,
-        scale: None,
-    });
-    let Ok(Recorded::Inserted(id)) = recorded else {
-        panic!("{recorded:?}");
-    };
+    let id = bed.record("alpha");
     bed.front.set_frontmost(Ok(Some(app(412))));
     let granted = PermissionState::Granted;
     bed.permissions.set_accessibility(Ok(granted));

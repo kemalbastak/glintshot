@@ -55,6 +55,11 @@ pub async fn clipboard_clear<R: Runtime>(
         let state = app_state(&app)?;
         let cleared = state.history.clear(keep_pinned);
         state.pictures.forget(None);
+        if keep_pinned || cleared.is_err() {
+            state.shelf.drop_gone();
+        } else {
+            state.shelf.clear_queue();
+        }
         overview(&app, &state, &cleared?)
     })
     .await?

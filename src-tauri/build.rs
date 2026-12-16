@@ -69,6 +69,9 @@ const COMMANDS: &[&str] = &[
     "shelf_section_delete",
     "shelf_section_move",
     "shelf_set_section",
+    "shelf_queue_toggle",
+    "shelf_queue_clear",
+    "shelf_queue_paste",
 ];
 
 fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {

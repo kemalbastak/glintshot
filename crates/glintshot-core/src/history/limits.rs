@@ -14,6 +14,7 @@ pub const MAX_ITEMS: u32 = 5_000;
 pub const MAX_FILES_PER_ITEM: usize = 1_000;
 pub const THUMB_MAX_EDGE: u32 = 560;
 pub const MAX_SECTIONS: usize = 20;
+pub const MAX_QUEUED: usize = 100;
 pub const SECTION_NAME_MAX_CHARS: usize = 40;
 
 pub fn plan_image_room(

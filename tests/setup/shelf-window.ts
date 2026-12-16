@@ -90,6 +90,7 @@ export const shelfView = (over: Partial<ShelfView> = {}): ShelfView => ({
   maskSensitive: true,
   page: shelfPage(shelfItems(3)),
   sections: [],
+  queue: [],
   ...over,
 });
 

@@ -29,10 +29,6 @@ const TOOL_LABELS = {
   image: 'tool.image',
 } as const satisfies Record<ToolShortcutName, string>;
 
-const AVAILABLE_FROM: Partial<Record<ShortcutName, string>> = {
-  pasteNextQueued: '0.5',
-};
-
 const META: HeldKeys = { meta: true, ctrl: false, alt: false, shift: false };
 
 export const SHORTCUT_ROWS = Object.keys(SHORTCUT_KEYS) as ShortcutName[];
@@ -50,11 +46,8 @@ export function useShortcutText() {
   const shortcutName = (id: ShortcutName): string => t(SHORTCUT_KEYS[id]);
   const toolName = (tool: ToolShortcutName): string => t(TOOL_LABELS[tool]);
 
-  function note(id: ShortcutName): string | undefined {
-    const version = AVAILABLE_FROM[id];
-    if (version !== undefined) return t('shortcuts.activeIn', { version });
-    return id === 'openRecent' ? t('shortcuts.notActive') : undefined;
-  }
+  const note = (id: ShortcutName): string | undefined =>
+    id === 'openRecent' ? t('shortcuts.notActive') : undefined;
 
   function commandErrorText({ messageKey, params }: CommandErrorView): string {
     const { id, tool } = params;

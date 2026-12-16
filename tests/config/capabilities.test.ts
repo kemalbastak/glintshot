@@ -120,6 +120,9 @@ const EXPECTED: Record<string, string[]> = {
     'allow-shelf-section-delete',
     'allow-shelf-section-move',
     'allow-shelf-set-section',
+    'allow-shelf-queue-toggle',
+    'allow-shelf-queue-clear',
+    'allow-shelf-queue-paste',
   ],
 };
 
@@ -201,7 +204,7 @@ describe('capabilities', () => {
   });
 
   it('maps every app permission to a build.rs command and every command to a window', () => {
-    expect(buildCommands).toHaveLength(68);
+    expect(buildCommands).toHaveLength(71);
     const granted = new Set(
       capabilities.flatMap((c) => c.permissions).filter((p) => p.startsWith('allow-')),
     );

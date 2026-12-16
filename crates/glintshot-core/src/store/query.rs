@@ -393,6 +393,11 @@ pub(super) fn file_paths(db: &Connection, ids: &[ItemId]) -> Sql<Vec<(ItemId, Ve
     .collect()
 }
 
+pub(super) fn contains(db: &Connection, id: ItemId) -> Sql<bool> {
+    db.prepare_cached("SELECT EXISTS (SELECT 1 FROM items WHERE id = ?1)")?
+        .query_row([id.0], |row| row.get(0))
+}
+
 pub(super) fn files(db: &Connection, id: ItemId) -> Sql<Option<ItemFiles>> {
     db.prepare_cached("SELECT image_path, thumb_path FROM items WHERE id = ?1")?
         .query_row([id.0], files_of)

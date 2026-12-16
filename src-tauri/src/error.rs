@@ -7,7 +7,7 @@ use glintshot_core::clipboard::ClipboardError;
 use glintshot_core::drag_out::DragOutError;
 use glintshot_core::errors::PlatformError;
 use glintshot_core::fs_port::FsError;
-use glintshot_core::history::{PasteFailed, ShelfError};
+use glintshot_core::history::{PasteFailed, QueueFull, ShelfError};
 use glintshot_core::post_capture::PostCaptureError;
 use glintshot_core::save::SaveError;
 use glintshot_core::settings::SettingsError;
@@ -303,6 +303,12 @@ impl From<PasteFailed> for CommandError {
             PasteFailed::Clipboard(_) => Self::new(ErrorCode::ClipboardFailed),
             PasteFailed::History(error) => Self::from(error),
         }
+    }
+}
+
+impl From<QueueFull> for CommandError {
+    fn from(_: QueueFull) -> Self {
+        Self::with_key(ErrorCode::LimitReached, "shelf.queue.full")
     }
 }
 

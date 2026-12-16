@@ -29,6 +29,7 @@ fn full_state() -> TrayState {
             recent(2, 3_600_000),
             recent(1, 172_800_000),
         ],
+        queued: 3,
     }
 }
 
@@ -146,7 +147,7 @@ fn rust_keys_list_every_tray_time_window_dialog_and_pin_key() {
 fn tray_labels_resolve_in_en_and_tr() {
     let en = labels(Locale::En);
     let tr = labels(Locale::Tr);
-    assert_eq!(en.len(), 16);
+    assert_eq!(en.len(), 17);
     assert_eq!(
         en.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
         tr.iter().map(|(id, _)| *id).collect::<Vec<_>>()

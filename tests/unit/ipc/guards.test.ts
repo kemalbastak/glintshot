@@ -205,6 +205,7 @@ const shelfView = {
   maskSensitive: true,
   page: shelfPage,
   sections: shelfSections,
+  queue: [21, 8],
 };
 
 const validEvents: Record<EventName, unknown> = {
@@ -347,6 +348,9 @@ const validResults: Record<CommandName, unknown> = {
   shelf_section_delete: [],
   shelf_section_move: shelfSections,
   shelf_set_section: null,
+  shelf_queue_toggle: [21, 8],
+  shelf_queue_clear: [],
+  shelf_queue_paste: { kind: 'pasted' },
 };
 
 function without(value: Record<string, unknown>, key: string): Record<string, unknown> {
@@ -441,6 +445,21 @@ describe('event guards', () => {
     expect(guard(sections(21))).toBe(false);
     expect(guard([{ id: 0, name: 'Work' }])).toBe(false);
     expect(guard([{ id: 1, name: 'Work', count: 2 }])).toBe(false);
+  });
+
+  it('the queue is a list of 100 rows at most', () => {
+    const ids = (count: number) => Array.from({ length: count }, (_, n) => n + 1);
+    const guard = commandResultGuards.shelf_queue_toggle;
+    expect(guard(ids(100))).toBe(true);
+    for (const wrong of [ids(101), [0], ['1'], [1.5], null]) {
+      expect(guard(wrong)).toBe(false);
+      expect(commandResultGuards.shelf_ready({ ...shelfView, queue: wrong })).toBe(false);
+    }
+  });
+
+  it('shelf_queue_paste answers null when nothing was pasted', () => {
+    expect(commandResultGuards.shelf_queue_paste(null)).toBe(true);
+    expect(commandResultGuards.shelf_queue_paste({ kind: 'limit' })).toBe(false);
   });
 
   it('shelf_file_status accepts the size of 50 files at most', () => {

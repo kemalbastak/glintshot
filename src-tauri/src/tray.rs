@@ -23,6 +23,7 @@ pub fn menu_model(state: &AppState, version: String) -> Vec<MenuEntry> {
         hotkey_failed: state.flags.hotkey_failed.any(),
         screen_recording: state.platform.permissions.screen_recording(),
         recents: state.recents.list(),
+        queued: state.shelf.queue().len(),
     };
     let translator = state
         .translator
@@ -119,6 +120,7 @@ pub fn on_menu<R: Runtime>(app: &AppHandle<R>, id: MenuId) {
             });
         }
         MenuAction::OpenShelf => hotkeys::toggle_shelf(app),
+        MenuAction::PasteNext => hotkeys::paste_next(app),
         MenuAction::Exit => quit::request_quit(app),
         MenuAction::None => {}
     }

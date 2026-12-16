@@ -29,7 +29,7 @@ use crate::window_manager::{
     ONBOARDING_LABEL, QUICK_CARD_LABEL, SETTINGS_LABEL, WindowShell, overlay_label,
 };
 
-pub const COMMANDS: [&str; 68] = [
+pub const COMMANDS: [&str; 71] = [
     "overlay_ready",
     "overlay_painted",
     "overlay_cancel",
@@ -98,6 +98,9 @@ pub const COMMANDS: [&str; 68] = [
     "shelf_section_delete",
     "shelf_section_move",
     "shelf_set_section",
+    "shelf_queue_toggle",
+    "shelf_queue_clear",
+    "shelf_queue_paste",
 ];
 
 pub type CommandResult<T> = Result<T, CommandError>;
@@ -288,6 +291,9 @@ pub fn handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + 
         shelf::shelf_section_delete,
         shelf::shelf_section_move,
         shelf::shelf_set_section,
+        shelf::shelf_queue_toggle,
+        shelf::shelf_queue_clear,
+        shelf::shelf_queue_paste,
     ]
 }
 

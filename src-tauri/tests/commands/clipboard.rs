@@ -3,7 +3,7 @@ use std::thread;
 use glintshot_app::commands::clipboard::pick_and_exclude;
 use glintshot_core::clipboard::{ClipSample, ClipboardBackend, ClipboardFormat, ClipboardKind};
 use glintshot_core::history::{
-    Body, Classified, ClipImage, ClipText, HistoryState, PictureFailed, Wake,
+    Body, Classified, ClipImage, ClipText, HistoryState, ItemId, PictureFailed, Wake,
 };
 use glintshot_core::settings::{ClipboardSettings, ExcludedApp};
 use glintshot_core::store::{ItemQuery, NewItem, Section};
@@ -482,6 +482,20 @@ fn clearing_the_history_removes_rows_and_files_and_tells_what_is_left() {
         let totals: Vec<u64> = states.iter().map(|state| state.counts.total).collect();
         assert_eq!(totals, [left]);
     }
+}
+
+#[test]
+fn a_clear_takes_out_of_the_queue_what_is_gone_and_a_full_one_empties_it() {
+    let h = harness(PermissionState::Granted);
+    h.record_pinned_text();
+    h.record(text("not pinned"));
+    for id in [1, 2] {
+        h.state().shelf.toggle_queued(ItemId(id)).unwrap();
+    }
+    h.clear_history(true).unwrap();
+    assert_eq!(h.state().shelf.queue(), [ItemId(1)]);
+    h.clear_history(false).unwrap();
+    assert_eq!(h.state().shelf.queue(), []);
 }
 
 #[test]

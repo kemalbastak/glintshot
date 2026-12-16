@@ -324,12 +324,13 @@ pub trait ShortcutRegistrar: Send + Sync {
     fn unregister_all(&self) -> Result<(), HotkeyError>;
 }
 
-pub const REGISTERED_SHORTCUTS: [ShortcutId; 5] = [
+pub const REGISTERED_SHORTCUTS: [ShortcutId; 6] = [
     ShortcutId::CaptureArea,
     ShortcutId::CaptureFull,
     ShortcutId::RecaptureLast,
     ShortcutId::CaptureText,
     ShortcutId::ClipboardHistory,
+    ShortcutId::PasteNextQueued,
 ];
 
 pub fn is_registered_now(id: ShortcutId) -> bool {
@@ -383,6 +384,7 @@ mod tests {
         let mut all = shortcuts();
         all.recapture_last.mac = Some("Alt+Shift+4".to_owned());
         all.capture_text.mac = Some("Alt+Shift+5".to_owned());
+        all.paste_next_queued.mac = Some("Alt+Shift+6".to_owned());
         all
     }
 
@@ -550,9 +552,8 @@ mod tests {
 
     #[test]
     fn every_shortcut_with_a_handler_is_registered_now() {
-        use ShortcutId::{OpenRecent, PasteNextQueued};
         for id in ALL_SHORTCUTS {
-            let is_planned = matches!(id, OpenRecent | PasteNextQueued);
+            let is_planned = id == ShortcutId::OpenRecent;
             assert_eq!(is_registered_now(id), !is_planned, "{id:?}");
         }
         assert_eq!(
@@ -669,7 +670,8 @@ mod tests {
                 ShortcutId::CaptureArea,
                 ShortcutId::CaptureFull,
                 ShortcutId::RecaptureLast,
-                ShortcutId::ClipboardHistory
+                ShortcutId::ClipboardHistory,
+                ShortcutId::PasteNextQueued
             ]
         );
         assert_eq!(
@@ -682,7 +684,7 @@ mod tests {
                 }
             )]
         );
-        assert_eq!(reg.registered().len(), 4);
+        assert_eq!(reg.registered().len(), 5);
     }
 
     #[test]
@@ -709,7 +711,7 @@ mod tests {
             )]
         );
         assert_eq!(report.registered, REGISTERED_SHORTCUTS[1..]);
-        assert_eq!(reg.registered().len(), 4);
+        assert_eq!(reg.registered().len(), 5);
     }
 
     #[test]

@@ -11,7 +11,7 @@ use glintshot_core::system::AppIdentity;
 use super::clipboard::{item, picture, read_until_stopped, text, until};
 use super::*;
 
-pub(super) const SHELF_COMMANDS: [&str; 22] = [
+pub(super) const SHELF_COMMANDS: [&str; 25] = [
     "shelf_ready",
     "shelf_close",
     "shelf_open_settings",
@@ -34,6 +34,9 @@ pub(super) const SHELF_COMMANDS: [&str; 22] = [
     "shelf_section_delete",
     "shelf_section_move",
     "shelf_set_section",
+    "shelf_queue_toggle",
+    "shelf_queue_clear",
+    "shelf_queue_paste",
 ];
 const ARGS: &str = include_str!("../fixtures/ipc/shelf_args.json");
 const SENTINEL: &str = "SENTINEL-7f3a";
@@ -146,6 +149,7 @@ fn only_the_shelf_may_use_its_commands() {
     let h = harness(PermissionState::Granted);
     let id = h.add(text("stays"));
     let file = h.add(files(&[h.dir.path().join("a.txt")]));
+    h.state().shelf.toggle_queued(ItemId(file)).unwrap();
     h.open_shelf();
     let before = (h.rows(), h.ui.calls(), h.files(), h.history.states());
     let others = LABELS
@@ -165,6 +169,7 @@ fn only_the_shelf_may_use_its_commands() {
     }
     let after = (h.rows(), h.ui.calls(), h.files(), h.history.states());
     assert!(before == after);
+    assert_eq!(h.state().shelf.queue(), [ItemId(file)]);
     assert_eq!(h.clipboard.writes().len(), 0);
     assert!(h.fs.stamped.lock().unwrap().is_empty());
 }
@@ -596,6 +601,7 @@ fn an_id_that_is_no_row_id_is_refused() {
         ("shelf_section_move", "id", json!({"index": 0})),
         ("shelf_set_section", "id", json!({"section": null})),
         ("shelf_set_section", "section", json!({"id": 1})),
+        ("shelf_queue_toggle", "id", json!({})),
     ] {
         for id in [
             json!(0),
@@ -757,6 +763,94 @@ fn a_pinned_and_a_deleted_item_are_told_and_the_deleted_text_is_scrubbed() {
     assert_eq!(history.step(Wake::Timeout), Some(500));
 }
 
+impl Harness {
+    fn queue(&self, cmd: &str) -> Result<Value, Value> {
+        self.shelf(cmd, json!({}))
+    }
+
+    fn toggle_queued(&self, id: i64) -> Result<Value, Value> {
+        self.shelf("shelf_queue_toggle", json!({ "id": id }))
+    }
+
+    fn queued_row(&self) -> Option<String> {
+        tray::menu_model(&self.state(), "0.1.0".to_owned())
+            .into_iter()
+            .find_map(|entry| match entry {
+                MenuEntry::Item {
+                    id: MenuItemId::PasteNextQueued,
+                    label,
+                    ..
+                } => Some(label),
+                _ => None,
+            })
+    }
+}
+
+#[test]
+fn every_change_of_the_queue_answers_with_its_items_in_order() {
+    let h = harness(PermissionState::Granted);
+    let [first, second] = ["first", "second"].map(|words| h.add(text(words)));
+    assert_eq!(h.toggle_queued(second), Ok(json!([second])));
+    assert_eq!(h.toggle_queued(first), Ok(json!([second, first])));
+    assert_eq!(code(h.toggle_queued(UNKNOWN_ID)), "not-found");
+    h.open_shelf();
+    assert_eq!(
+        h.queue("shelf_ready").unwrap()["queue"],
+        json!([second, first])
+    );
+    assert_eq!(h.queued_row().as_deref(), Some("Paste next from queue (2)"));
+
+    assert_eq!(h.toggle_queued(second), Ok(json!([first])));
+    assert_eq!(h.queue("shelf_queue_clear"), Ok(json!([])));
+    assert_eq!(h.state().shelf.queue(), []);
+    assert_eq!(h.queued_row(), None);
+}
+
+#[test]
+fn a_full_queue_says_so_and_keeps_its_items() {
+    let h = harness(PermissionState::Granted);
+    let id = h.add(text("one too many"));
+    let queued: Vec<ItemId> = (1_000..1_100).map(ItemId).collect();
+    for id in &queued {
+        h.state().shelf.toggle_queued(*id).unwrap();
+    }
+    let full = json!({"code": "limit-reached", "messageKey": "shelf.queue.full", "params": {}});
+    assert_eq!(h.toggle_queued(id), Err(full));
+    assert_eq!(h.state().shelf.queue(), queued);
+}
+
+#[test]
+fn the_next_item_is_pasted_from_the_shelf_and_a_failure_is_told_to_it_alone() {
+    let h = harness(PermissionState::Granted);
+    h.permissions
+        .set_accessibility(Ok(PermissionState::Granted));
+    let id = h.add(text("queued"));
+    h.toggle_queued(id).unwrap();
+    h.open_shelf();
+    h.clipboard.set_fail(Some(ClipboardError::Busy));
+    assert_eq!(code(h.queue("shelf_queue_paste")), "clipboard-busy");
+    assert_eq!(h.state().shelf.queue(), [ItemId(id)]);
+    assert!(h.state().shelf.is_open());
+    assert_eq!(h.ui.count(UiMethod::Toast), 0);
+
+    h.clipboard.set_fail(None);
+    let pasted = h.queue("shelf_queue_paste");
+    assert_eq!(pasted, Ok(json!({"kind": "pasted"})));
+    assert_eq!(h.paste.pastes(), [(BELOW, PasteMode::Normal)]);
+    assert_eq!(h.queue("shelf_queue_paste"), Ok(Value::Null));
+}
+
+#[test]
+fn a_deleted_item_leaves_the_queue() {
+    let h = harness(PermissionState::Granted);
+    let ids = ["first", "second"].map(|words| h.add(text(words)));
+    for id in ids {
+        h.state().shelf.toggle_queued(ItemId(id)).unwrap();
+    }
+    h.shelf("shelf_delete", json!({"id": ids[0]})).unwrap();
+    assert_eq!(h.state().shelf.queue(), [ItemId(ids[1])]);
+}
+
 fn names(answer: &Value) -> Vec<&str> {
     let sections = answer.as_array().unwrap();
     sections
@@ -887,6 +981,7 @@ fn a_history_that_cannot_open_fails_every_command_that_reads_it() {
         ("shelf_section_delete", json!({"id": 1})),
         ("shelf_section_move", json!({"id": 1, "index": 0})),
         ("shelf_set_section", json!({"id": 1, "section": null})),
+        ("shelf_queue_toggle", json!({"id": 1})),
     ] {
         assert_eq!(code(h.shelf(cmd, args)), "history-failed", "{cmd}");
     }
@@ -1184,7 +1279,7 @@ fn copied_content_is_in_no_error_and_in_no_log_line() {
     h.open_shelf();
     let open = h.state().shelf.current().unwrap();
     assert_eq!(open.sections.len(), 1);
-    let printed = format!("{open:?} {:?}", ShelfView::from(&open));
+    let printed = format!("{open:?} {:?}", ShelfView::new(&open, &[]));
     assert!(!printed.contains(SENTINEL), "{printed}");
     send(&h, "shelf_section_delete", json!({ "id": section }));
     send(&h, "shelf_file_status", json!({ "ids": ids }));

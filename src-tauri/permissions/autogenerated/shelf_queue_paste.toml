@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-shelf-queue-paste"
+description = "Enables the shelf_queue_paste command without any pre-configured scope."
+commands.allow = ["shelf_queue_paste"]
+
+[[permission]]
+identifier = "deny-shelf-queue-paste"
+description = "Denies the shelf_queue_paste command without any pre-configured scope."
+commands.deny = ["shelf_queue_paste"]

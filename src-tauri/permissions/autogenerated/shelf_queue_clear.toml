@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-shelf-queue-clear"
+description = "Enables the shelf_queue_clear command without any pre-configured scope."
+commands.allow = ["shelf_queue_clear"]
+
+[[permission]]
+identifier = "deny-shelf-queue-clear"
+description = "Denies the shelf_queue_clear command without any pre-configured scope."
+commands.deny = ["shelf_queue_clear"]

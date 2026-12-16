@@ -7,6 +7,8 @@ mod flow_bed;
 mod history_bed;
 #[path = "history_flow/pictures.rs"]
 mod pictures;
+#[path = "history_flow/queue.rs"]
+mod queue;
 
 use std::sync::{Arc, Mutex};
 

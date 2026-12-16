@@ -14,6 +14,7 @@ use crate::ui_port::{Scheduler, ShelfFrame, ShelfOpen, UiError, UiPort};
 
 use super::own_writes::TrackedClipboard;
 use super::paste::PasteSession;
+use super::queue::Queued;
 use state::{
     Effect, Followed, Left, Machine, Session, Toggled, dock_size, fit, is_at_once, monitor_for,
     opened, size_patch, tell,
@@ -65,6 +66,7 @@ const FIRST_PAGE: u16 = 50;
 pub struct ShelfService {
     pub(super) deps: ShelfDeps,
     pub(super) pasting: Mutex<PasteSession>,
+    pub(super) queued: Mutex<Queued>,
     machine: Mutex<Machine>,
 }
 
@@ -83,6 +85,7 @@ impl ShelfService {
         Arc::new(Self {
             deps,
             pasting: Mutex::default(),
+            queued: Mutex::default(),
             machine: Mutex::default(),
         })
     }
@@ -339,7 +342,7 @@ impl ShelfService {
         self.step(|machine| machine.show(session));
     }
 
-    fn app_in_front(&self) -> Option<AppIdentity> {
+    pub(super) fn app_in_front(&self) -> Option<AppIdentity> {
         let app_info = &self.deps.app_info;
         app_info
             .frontmost_app()

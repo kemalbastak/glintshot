@@ -354,6 +354,14 @@ impl HistoryStore {
         self.write(|tx| query::set_picture_text(tx, id, text))
     }
 
+    pub fn contains(&self, id: ItemId) -> Result<bool, HistoryError> {
+        self.read(|reader| query::contains(reader, id))
+    }
+
+    pub fn resets(&self) -> u64 {
+        self.set_asides.load(Ordering::Relaxed)
+    }
+
     pub fn picture_text(&self, id: ItemId) -> Result<Option<String>, HistoryError> {
         self.read(|reader| query::picture_text(reader, id))?
             .ok_or(HistoryError::NotFound)

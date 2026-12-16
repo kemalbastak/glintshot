@@ -18,6 +18,7 @@ pub enum MenuItemId {
     RecaptureLast,
     CaptureText,
     ClipboardHistory,
+    PasteNextQueued,
     RecentHeader,
     Recent(ShotId),
     ShowAll,
@@ -44,6 +45,7 @@ pub struct TrayState {
     pub hotkey_failed: bool,
     pub screen_recording: PermissionState,
     pub recents: Vec<RecentEntry>,
+    pub queued: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -70,6 +72,7 @@ pub enum MenuAction {
     OpenOnboarding,
     OpenRecent(ShotId),
     OpenShelf,
+    PasteNext,
     Exit,
     None,
 }
@@ -161,6 +164,14 @@ pub fn build_menu(
     for (id, key, pair) in shortcut_rows {
         menu.push(item(id, t.t(key), true, accel(pair)));
     }
+    if state.queued > 0 {
+        menu.push(item(
+            MenuItemId::PasteNextQueued,
+            t.t_with("tray.pasteNextQueued", &[("n", &state.queued.to_string())]),
+            true,
+            accel(&shortcuts.paste_next_queued),
+        ));
+    }
     menu.push(MenuEntry::Separator);
     if !state.recents.is_empty() {
         menu.push(item(
@@ -215,6 +226,7 @@ pub fn menu_action(id: &MenuItemId) -> MenuAction {
         MenuItemId::Recent(shot) => MenuAction::OpenRecent(*shot),
         MenuItemId::ClipboardHistory => MenuAction::OpenShelf,
         MenuItemId::Quit => MenuAction::Exit,
+        MenuItemId::PasteNextQueued => MenuAction::PasteNext,
         MenuItemId::Header | MenuItemId::RecentHeader | MenuItemId::ShowAll => MenuAction::None,
     }
 }
@@ -244,6 +256,7 @@ pub fn menu_id_string(id: &MenuItemId) -> String {
         MenuItemId::RecaptureLast => "recapture-last",
         MenuItemId::CaptureText => "capture-text",
         MenuItemId::ClipboardHistory => "clipboard-history",
+        MenuItemId::PasteNextQueued => "paste-next-queued",
         MenuItemId::RecentHeader => "recent-header",
         MenuItemId::ShowAll => "show-all",
         MenuItemId::Settings => "settings",
@@ -263,6 +276,7 @@ pub fn parse_menu_id(s: &str) -> Option<MenuItemId> {
         "recapture-last" => MenuItemId::RecaptureLast,
         "capture-text" => MenuItemId::CaptureText,
         "clipboard-history" => MenuItemId::ClipboardHistory,
+        "paste-next-queued" => MenuItemId::PasteNextQueued,
         "recent-header" => MenuItemId::RecentHeader,
         "show-all" => MenuItemId::ShowAll,
         "settings" => MenuItemId::Settings,
@@ -331,6 +345,7 @@ mod tests {
             hotkey_failed: false,
             screen_recording: PermissionState::Granted,
             recents: vec![recent(2, NOW - 10_000), recent(1, NOW - 5 * MINUTE)],
+            queued: 0,
         }
     }
 
@@ -533,12 +548,13 @@ mod tests {
                 recent(2, NOW - 3 * HOUR),
                 recent(1, NOW - 5 * MINUTE),
             ],
+            queued: 3,
             ..state(Platform::MacOs)
         };
         for language in ["en", "tr"] {
             let t = translator(&LanguagePref::Tag(language.to_owned()));
             let all = labels(&build_menu(&everything, &t, &shortcuts(), NOW));
-            assert_eq!(all.len(), 16, "{language}");
+            assert_eq!(all.len(), 17, "{language}");
             for label in all {
                 assert!(!label.is_empty());
                 assert!(
@@ -607,6 +623,39 @@ mod tests {
     }
 
     #[test]
+    fn a_queue_with_items_has_a_row_after_the_clipboard_history() {
+        let menu = |queued, shortcuts: &Shortcuts, t: &Translator| {
+            let s = TrayState {
+                queued,
+                ..state(Platform::MacOs)
+            };
+            build_menu(&s, t, shortcuts, NOW)
+        };
+        let mut assigned = shortcuts();
+        assigned.paste_next_queued.mac = Some("Cmd+Alt+V".to_owned());
+        let without = menu(0, &assigned, &en());
+        assert!(!ids(&without).contains(&Some(MenuItemId::PasteNextQueued)));
+        let after_history = 1 + ids(&without)
+            .iter()
+            .position(|id| *id == Some(MenuItemId::ClipboardHistory))
+            .unwrap();
+
+        let tr = translator(&LanguagePref::Tag("tr".to_owned()));
+        let english = "Paste next from queue (3)";
+        for (shortcuts, t, label, accelerator) in [
+            (&assigned, &en(), english, Some("CmdOrCtrl+Alt+V")),
+            (&shortcuts(), &en(), english, None),
+            (&shortcuts(), &tr, "Kuyruktakini yapıştır (3)", None),
+        ] {
+            let mut with = menu(3, shortcuts, t);
+            let row = with.remove(after_history);
+            let expected = item(MenuItemId::PasteNextQueued, label, true, accelerator);
+            assert_eq!(row, expected);
+            assert_eq!(with, menu(0, shortcuts, t));
+        }
+    }
+
+    #[test]
     fn recent_rows_capped_at_three() {
         let s = TrayState {
             recents: (1..=4).map(|id| recent(id, NOW)).collect(),
@@ -646,6 +695,7 @@ mod tests {
             (RecaptureLast, MenuAction::Trigger(CaptureMode::Recapture)),
             (CaptureText, MenuAction::Trigger(CaptureMode::Text)),
             (ClipboardHistory, MenuAction::OpenShelf),
+            (PasteNextQueued, MenuAction::PasteNext),
             (RecentHeader, MenuAction::None),
             (Recent(ShotId(7)), MenuAction::OpenRecent(ShotId(7))),
             (ShowAll, MenuAction::None),
@@ -702,6 +752,7 @@ mod tests {
             (RecaptureLast, "recapture-last"),
             (CaptureText, "capture-text"),
             (ClipboardHistory, "clipboard-history"),
+            (PasteNextQueued, "paste-next-queued"),
             (RecentHeader, "recent-header"),
             (Recent(ShotId(42)), "recent-42"),
             (Recent(ShotId(u64::MAX)), "recent-18446744073709551615"),

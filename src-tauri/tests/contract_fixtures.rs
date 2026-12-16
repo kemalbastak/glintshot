@@ -236,7 +236,7 @@ fn shelf_views() -> Vec<ShelfView> {
     };
     [first, unmasked, failed]
         .iter()
-        .map(ShelfView::from)
+        .map(|open| ShelfView::new(open, &[]))
         .collect()
 }
 
@@ -1076,7 +1076,10 @@ fn fixtures() -> BTreeMap<&'static str, Value> {
                 {"command": "shelf_section_delete", "args": {"id": 3}},
                 {"command": "shelf_section_move", "args": {"id": 3, "index": 1}},
                 {"command": "shelf_set_section", "args": {"id": 21, "section": 3}},
-                {"command": "shelf_set_section", "args": {"id": 21, "section": null}}
+                {"command": "shelf_set_section", "args": {"id": 21, "section": null}},
+                {"command": "shelf_queue_toggle", "args": {"id": 21}},
+                {"command": "shelf_queue_clear", "args": {}},
+                {"command": "shelf_queue_paste", "args": {}}
             ]),
         ),
         (

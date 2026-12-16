@@ -202,5 +202,19 @@
       "section": null
     },
     "command": "shelf_set_section"
+  },
+  {
+    "args": {
+      "id": 21
+    },
+    "command": "shelf_queue_toggle"
+  },
+  {
+    "args": {},
+    "command": "shelf_queue_clear"
+  },
+  {
+    "args": {},
+    "command": "shelf_queue_paste"
   }
 ]

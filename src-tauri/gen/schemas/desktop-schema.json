@@ -489,6 +489,24 @@
           "markdownDescription": "Enables the shelf_preview_frame command without any pre-configured scope."
         },
         {
+          "description": "Enables the shelf_queue_clear command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-shelf-queue-clear",
+          "markdownDescription": "Enables the shelf_queue_clear command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the shelf_queue_paste command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-shelf-queue-paste",
+          "markdownDescription": "Enables the shelf_queue_paste command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the shelf_queue_toggle command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-shelf-queue-toggle",
+          "markdownDescription": "Enables the shelf_queue_toggle command without any pre-configured scope."
+        },
+        {
           "description": "Enables the shelf_ready command without any pre-configured scope.",
           "type": "string",
           "const": "allow-shelf-ready",
@@ -895,6 +913,24 @@
           "type": "string",
           "const": "deny-shelf-preview-frame",
           "markdownDescription": "Denies the shelf_preview_frame command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the shelf_queue_clear command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-shelf-queue-clear",
+          "markdownDescription": "Denies the shelf_queue_clear command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the shelf_queue_paste command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-shelf-queue-paste",
+          "markdownDescription": "Denies the shelf_queue_paste command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the shelf_queue_toggle command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-shelf-queue-toggle",
+          "markdownDescription": "Denies the shelf_queue_toggle command without any pre-configured scope."
         },
         {
           "description": "Denies the shelf_ready command without any pre-configured scope.",

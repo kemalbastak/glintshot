@@ -308,6 +308,7 @@
       "total": 1240
     },
     "position": "bottom",
+    "queue": [],
     "saving": true,
     "savingAny": true,
     "savingImages": true,
@@ -356,6 +357,7 @@
       "total": 1
     },
     "position": "bottom",
+    "queue": [],
     "saving": true,
     "savingAny": true,
     "savingImages": true,
@@ -378,6 +380,7 @@
     "min": 300.0,
     "page": null,
     "position": "right",
+    "queue": [],
     "saving": false,
     "savingAny": false,
     "savingImages": false,

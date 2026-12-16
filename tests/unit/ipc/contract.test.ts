@@ -225,6 +225,9 @@ const SHELF_CALLS: ShelfCall[] = [
   { command: 'shelf_section_move', args: { id: 3, index: 1 } },
   { command: 'shelf_set_section', args: { id: 21, section: 3 } },
   { command: 'shelf_set_section', args: { id: 21, section: null } },
+  { command: 'shelf_queue_toggle', args: { id: 21 } },
+  { command: 'shelf_queue_clear', args: {} },
+  { command: 'shelf_queue_paste', args: {} },
 ];
 const isShelfCall: Guard<ShelfCall> = (value): value is ShelfCall =>
   SHELF_CALLS.some((call) => isDeepStrictEqual(call, value));

@@ -78,6 +78,7 @@ const MAX_EXPORT_DIM = 16_384;
 const MAX_WINDOWS = 256;
 const MAX_SHELF_PAGE = 100;
 const MAX_SECTIONS = 20;
+const MAX_QUEUED = 100;
 const MAX_FILE_STATUSES = 50;
 const MAX_PREVIEW_CHARS = 20_000;
 const MAX_RUNNING_APPS = 10_000;
@@ -614,6 +615,7 @@ export const isShelfSections = arrayOf(
   exact<ShelfSectionView>({ id: isRowId, name: isString }),
   MAX_SECTIONS,
 );
+const isQueue = arrayOf(isRowId, MAX_QUEUED);
 export const isShelfPage = exact<ShelfPage>({
   items: arrayOf(isShelfItem, MAX_SHELF_PAGE),
   total: isUint,
@@ -629,6 +631,7 @@ export const isShelfView = exact<ShelfView>({
   maskSensitive: isBool,
   page: nullable(isShelfPage),
   sections: isShelfSections,
+  queue: isQueue,
 });
 export const isHistoryTextEvent = exact<HistoryTextEvent>({ id: isUint });
 export const isShelfShowEvent = exact<ShelfShowEvent>({ generation: isUint });
@@ -754,4 +757,7 @@ export const commandResultGuards: { [K in CommandName]: Guard<CommandResult[K]> 
   shelf_section_delete: isShelfSections,
   shelf_section_move: isShelfSections,
   shelf_set_section: isNull,
+  shelf_queue_toggle: isQueue,
+  shelf_queue_clear: isQueue,
+  shelf_queue_paste: nullable(isPasteResult),
 };

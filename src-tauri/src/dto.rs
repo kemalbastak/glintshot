@@ -982,10 +982,15 @@ pub struct ShelfView {
     pub mask_sensitive: bool,
     pub page: Option<ShelfPage>,
     pub sections: Vec<ShelfSectionView>,
+    pub queue: Vec<i64>,
 }
 
-impl From<&ShelfOpen> for ShelfView {
-    fn from(open: &ShelfOpen) -> Self {
+pub fn queued_ids(queue: &[ItemId]) -> Vec<i64> {
+    queue.iter().map(|id| id.0).collect()
+}
+
+impl ShelfView {
+    pub fn new(open: &ShelfOpen, queue: &[ItemId]) -> Self {
         Self {
             generation: open.generation,
             frame: ShelfFrameView::from(&open.frame),
@@ -998,6 +1003,7 @@ impl From<&ShelfOpen> for ShelfView {
                 .as_ref()
                 .map(|page| ShelfPage::from((page, open.mask_sensitive))),
             sections: open.sections.iter().map(ShelfSectionView::from).collect(),
+            queue: queued_ids(queue),
         }
     }
 }

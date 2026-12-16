@@ -1,6 +1,7 @@
 #![allow(dead_code)]
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use glintshot_core::capture::controller::ToastKey;
@@ -48,6 +49,7 @@ pub struct Flow {
     pub front: Arc<MockAppInfo>,
     pub injector: Arc<MockPasteInjector>,
     pub permissions: Arc<MockPermissions>,
+    pub capturing: Arc<AtomicBool>,
     journal: Arc<Mutex<Vec<String>>>,
     after_reactivation: Arc<Mutex<Front>>,
     hooks: Hooks,
@@ -90,6 +92,7 @@ impl Flow {
         bed.ui
             .set_hook(UiMethod::HideShelf, Arc::new(move || hidden("hide_shelf")));
         let layout = LayoutCell::new(layout_of(vec![monitor(1, 0.0, 1440.0, 900.0, 2.0)]));
+        let capturing = Arc::new(AtomicBool::new(false));
         let shelf = ShelfService::new(ShelfDeps {
             store: bed.store.clone(),
             settings: bed.settings.clone(),
@@ -97,7 +100,10 @@ impl Flow {
             app_info: front.clone(),
             scheduler: Arc::new(MockScheduler::new()),
             layout: layout.clone(),
-            is_capturing: Arc::new(|| false),
+            is_capturing: {
+                let capturing = Arc::clone(&capturing);
+                Arc::new(move || capturing.load(Ordering::SeqCst))
+            },
             clipboard: bed.tracked.clone(),
             paste: injector.clone(),
             permissions: permissions.clone(),
@@ -121,6 +127,7 @@ impl Flow {
             front,
             injector,
             permissions,
+            capturing,
             journal,
             after_reactivation,
             hooks,

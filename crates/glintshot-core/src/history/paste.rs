@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 use std::mem;
-use std::sync::TryLockError;
+use std::sync::{MutexGuard, TryLockError};
 
 use crate::capture::controller::ToastKey;
 use crate::clipboard::{
@@ -70,6 +70,19 @@ pub(super) struct PasteSession {
     is_permission_asked: bool,
 }
 
+#[derive(Debug)]
+enum PasteTarget {
+    Shelf(Option<u64>),
+    Front(Option<AppIdentity>),
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Sent {
+    id: ItemId,
+    not_pressed: Option<NotPressed>,
+    is_truncated: bool,
+}
+
 type Entries = Vec<(ClipboardFormat, Vec<u8>)>;
 
 impl From<HistoryError> for PasteFailed {
@@ -100,6 +113,15 @@ impl ShelfService {
             .inspect_err(|error| tracing::warn!(code = "shelf_paste_failed", error = %error))
     }
 
+    pub fn paste_next(&self) -> Result<Option<PasteOutcome>, PasteFailed> {
+        self.paste_front()
+            .inspect(|outcome| tracing::debug!(code = "queued_pasted", outcome = ?outcome))
+            .inspect_err(|error| match error {
+                PasteFailed::Busy => tracing::debug!(code = "queued_paste_busy"),
+                error => tracing::warn!(code = "queued_paste_failed", error = %error),
+            })
+    }
+
     pub fn copy_text(&self, id: ItemId) -> Result<(), PasteFailed> {
         self.text_of(id)
             .and_then(|content| self.put_on_clipboard(content, PasteMode::PlainText))
@@ -128,28 +150,88 @@ impl ShelfService {
     }
 
     fn paste_item(&self, id: ItemId, mode: PasteMode) -> Result<PasteOutcome, PasteFailed> {
-        let mut session = match self.pasting.try_lock() {
-            Ok(session) => session,
-            Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
-            Err(TryLockError::WouldBlock) => return Err(PasteFailed::Busy),
-        };
-        let generation = self.generation();
+        let mut session = self.start_paste()?;
+        let target = PasteTarget::Shelf(self.generation());
+        let sent = self.paste_to(id, mode, target, &mut session)?;
+        drop(session);
+        Ok(self.finish_paste(sent))
+    }
+
+    fn paste_front(&self) -> Result<Option<PasteOutcome>, PasteFailed> {
+        let mut session = self.start_paste()?;
+        if self.queue().is_empty() || (self.deps.is_capturing)() {
+            return Ok(None);
+        }
+        let sent = self.send_front(&mut session);
+        drop(session);
+        self.tell_queue();
+        Ok(sent?.map(|sent| self.finish_paste(sent)))
+    }
+
+    fn send_front(&self, session: &mut PasteSession) -> Result<Option<Sent>, PasteFailed> {
+        for _ in 0..self.queue().len() {
+            let Some(id) = self.queued().queue.front() else {
+                break;
+            };
+            let target = match self.generation() {
+                None => PasteTarget::Front(self.app_in_front()),
+                open => PasteTarget::Shelf(open),
+            };
+            let sent = self.paste_to(id, PasteMode::Normal, target, session);
+            if matches!(sent, Ok(_) | Err(PasteFailed::NotFound)) {
+                self.queued().queue.remove(id);
+            }
+            match sent {
+                Err(PasteFailed::NotFound) => {
+                    tracing::debug!(code = "queued_item_missing", id = id.0);
+                }
+                sent => return sent.map(Some),
+            }
+        }
+        Ok(None)
+    }
+
+    fn start_paste(&self) -> Result<MutexGuard<'_, PasteSession>, PasteFailed> {
+        match self.pasting.try_lock() {
+            Ok(session) => Ok(session),
+            Err(TryLockError::Poisoned(poisoned)) => Ok(poisoned.into_inner()),
+            Err(TryLockError::WouldBlock) => Err(PasteFailed::Busy),
+        }
+    }
+
+    fn paste_to(
+        &self,
+        id: ItemId,
+        mode: PasteMode,
+        target: PasteTarget,
+        session: &mut PasteSession,
+    ) -> Result<Sent, PasteFailed> {
         let content = self.deps.store.content(id)?;
         let is_truncated = content.truncated;
         let pasted = self.put_on_clipboard(content, mode)?;
-        let target = self.leave_to_paste(generation);
+        let target = match target {
+            PasteTarget::Shelf(generation) => self.leave_to_paste(generation),
+            PasteTarget::Front(app) => app,
+        };
         let not_pressed = self
-            .press_paste(target, pasted, mode, &mut session)
+            .press_paste(target, pasted, mode, session)
             .inspect_err(|error| tracing::warn!(code = "shelf_paste_not_sent", error = %error))
             .err();
-        drop(session);
-        self.announce(not_pressed, is_truncated);
-        if let Err(error) = self.deps.store.touch(id) {
+        Ok(Sent {
+            id,
+            not_pressed,
+            is_truncated,
+        })
+    }
+
+    fn finish_paste(&self, sent: Sent) -> PasteOutcome {
+        self.announce(sent.not_pressed, sent.is_truncated);
+        if let Err(error) = self.deps.store.touch(sent.id) {
             tracing::warn!(code = "paste_not_noted", error = %error);
         }
-        Ok(not_pressed.map_or(PasteOutcome::Pasted, |why| {
+        sent.not_pressed.map_or(PasteOutcome::Pasted, |why| {
             PasteOutcome::CopiedOnly(why.cause())
-        }))
+        })
     }
 
     fn put_on_clipboard(

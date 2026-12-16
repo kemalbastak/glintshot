@@ -28,6 +28,9 @@
     "allow-shelf-section-delete",
     "allow-shelf-section-move",
     "allow-shelf-set-section",
+    "allow-shelf-queue-toggle",
+    "allow-shelf-queue-clear",
+    "allow-shelf-queue-paste",
     "allow-app-info",
     "allow-report-frontend-error"
   ]

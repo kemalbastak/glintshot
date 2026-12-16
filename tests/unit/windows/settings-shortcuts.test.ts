@@ -88,7 +88,7 @@ describe('shortcut list', () => {
       ['Metni yakala (OCR)', 'Kısayol ata'],
       ['Pano geçmişi', 'Ctrl+Shift+V'],
       ['Son çekimleri aç', 'Kısayol ata'],
-      ['Sıradakini yapıştır', 'Kısayol ata'],
+      ['Kuyruktakini yapıştır', 'Kısayol ata'],
     ]);
   });
 
@@ -98,15 +98,7 @@ describe('shortcut list', () => {
       .findAll('section')[0]
       ?.findAll('[data-test="row"]')
       .map((row) => (row.find('.row__help').exists() ? row.get('.row__help').text() : null));
-    expect(notes).toEqual([
-      null,
-      null,
-      null,
-      null,
-      null,
-      'Not active yet',
-      'Works from version 0.5',
-    ]);
+    expect(notes).toEqual([null, null, null, null, null, 'Not active yet', null]);
   });
 
   it('shows the twelve tool keys', async () => {

@@ -1,8 +1,9 @@
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use glintshot_core::capture::controller::{CaptureMode, ControllerEvent};
+use glintshot_core::capture::controller::{CaptureMode, ControllerEvent, ToastKey};
 use glintshot_core::capture::driver::{CaptureDriver, DriverError, HotkeyService};
-use glintshot_core::history::ShelfClose;
+use glintshot_core::history::{PasteFailed, ShelfClose};
 use glintshot_core::settings::{Platform, Settings, SettingsError, SettingsPatch, SettingsStore};
 use glintshot_core::shortcut::{
     Accelerator, HotkeyError, HotkeyReport, ShortcutId, ShortcutRegistrar, UnavailableReason,
@@ -86,6 +87,8 @@ pub fn shortcut_pressed<R: Runtime>(app: &AppHandle<R>, id: ShortcutId) {
         start_capture(&state, move |driver| driver.dispatch_hotkey(press, mode));
     } else if id == ShortcutId::ClipboardHistory {
         toggle_shelf(app);
+    } else if id == ShortcutId::PasteNextQueued {
+        paste_next(app);
     }
 }
 
@@ -93,6 +96,26 @@ pub fn toggle_shelf<R: Runtime>(app: &AppHandle<R>) {
     if let Some(state) = managed_state(app) {
         let shelf = Arc::clone(&state.shelf);
         run_blocking("toggle_shelf", move || shelf.toggle());
+    }
+}
+
+pub fn paste_next<R: Runtime>(app: &AppHandle<R>) {
+    let app = app.clone();
+    run_blocking("paste_next", move || {
+        if let Some(state) = managed_state(&app) {
+            paste_next_or_tell(&state);
+        }
+    });
+}
+
+pub fn paste_next_or_tell(state: &AppState) {
+    match state.shelf.paste_next() {
+        Ok(_) | Err(PasteFailed::Busy) => {}
+        Err(_) => {
+            let toasts = &state.presenter;
+            let monitor = toasts.cursor_monitor();
+            toasts.show(ToastKey::ActionFailed, BTreeMap::new(), None, monitor);
+        }
     }
 }
 
@@ -439,6 +462,7 @@ mod tests {
         live_with(&json!({
             "recaptureLast": {"mac": "Alt+Shift+4"},
             "captureText": {"mac": "Alt+Shift+5"},
+            "pasteNextQueued": {"mac": "Alt+Shift+6"},
         }))
     }
 
@@ -575,7 +599,9 @@ mod tests {
         result
     }
 
-    use ShortcutId::{CaptureArea, CaptureFull, CaptureText, OpenRecent, RecaptureLast};
+    use ShortcutId::{
+        CaptureArea, CaptureFull, CaptureText, OpenRecent, PasteNextQueued, RecaptureLast,
+    };
 
     const AREA: &str = "super+shift+KeyD";
     const AREA_X: &str = "super+shift+KeyX";
@@ -704,7 +730,7 @@ mod tests {
                 }
             )
         ));
-        assert_eq!(live.active().len(), 4);
+        assert_eq!(live.active().len(), 5);
         assert!(live.shortcuts.flags.hotkey_failed.contains(CaptureText));
         assert!(!live.shortcuts.flags.hotkey_failed.contains(CaptureArea));
     }
@@ -720,7 +746,7 @@ mod tests {
         registrar.set_fail(None);
         for _ in 0..2 {
             assert_eq!(service.reregister().registered, REGISTERED_SHORTCUTS);
-            assert_eq!(live.active().len(), 5);
+            assert_eq!(live.active().len(), 6);
         }
         assert!(!live.warns());
         assert_eq!(registrar.unregister_calls(), 3);
@@ -858,6 +884,18 @@ mod tests {
             .unwrap();
         assert_eq!(live.stored(OpenRecent).as_deref(), Some("Cmd+Shift+X"));
         assert!(live.probe.inner.calls().is_empty());
+    }
+
+    #[test]
+    fn the_paste_of_the_next_item_has_no_shortcut_until_one_is_chosen() {
+        let live = live(Platform::MacOs);
+        live.shortcuts.register();
+        let has_one = || live.active().iter().any(|(id, _)| *id == PasteNextQueued);
+        assert!(!has_one());
+        live.shortcuts
+            .patch(set(PasteNextQueued, Some("Cmd+Alt+V")))
+            .unwrap();
+        assert!(has_one());
     }
 
     #[test]
@@ -1032,7 +1070,7 @@ mod tests {
             .patch(SettingsPatch::RestoreShortcuts(Box::new(previous.clone())))
             .unwrap();
         assert!(live.active().contains(&(CaptureArea, AREA_X.to_owned())));
-        assert_eq!(live.active().len(), 5);
+        assert_eq!(live.active().len(), 6);
         assert_eq!(live.shortcuts.settings.get().shortcuts, previous);
     }
 
@@ -1057,7 +1095,7 @@ mod tests {
             Err(SettingsError::Io(FsError::NoSpace).into())
         );
         assert!(live.probe.inner.calls().is_empty());
-        assert_eq!(live.active().len(), 5);
+        assert_eq!(live.active().len(), 6);
     }
 
     #[test]
@@ -1109,7 +1147,7 @@ mod tests {
         assert_eq!(report.registered, REGISTERED_SHORTCUTS);
         assert_eq!(live.stored(CaptureArea).as_deref(), Some("Cmd+Shift+X"));
         assert!(live.active().contains(&(CaptureArea, AREA_X.to_owned())));
-        assert_eq!(live.active().len(), 5);
+        assert_eq!(live.active().len(), 6);
         assert!(live.probe.always_locked());
     }
 

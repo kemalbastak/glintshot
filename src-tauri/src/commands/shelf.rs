@@ -20,7 +20,7 @@ use crate::app_state::AppState;
 use crate::dto::{
     Named, PasteResult, PictureReading, ShelfEditResult, ShelfFileStatus, ShelfFrameView,
     ShelfItemId, ShelfPage, ShelfPreview, ShelfQuery, ShelfRevealView, ShelfSectionId,
-    ShelfSectionView, ShelfView, TypedSectionName,
+    ShelfSectionView, ShelfView, TypedSectionName, queued_ids,
 };
 use crate::error::{CommandError, ErrorCode};
 use crate::window_manager::{WindowManager, open_settings_from};
@@ -122,7 +122,8 @@ pub async fn shelf_ready<R: Runtime>(window: WebviewWindow<R>) -> CommandResult<
         if is_spare {
             return Ok(None);
         }
-        Ok(state.shelf.current().as_ref().map(ShelfView::from))
+        let open = state.shelf.current();
+        Ok(open.map(|open| ShelfView::new(&open, &state.shelf.queue())))
     })
     .await
 }
@@ -261,6 +262,7 @@ pub async fn shelf_delete<R: Runtime>(
     let ShelfItemId(id) = id.get()?;
     with_state(&window, "shelf_delete", move |_, state| {
         state.store.delete(id)?;
+        state.shelf.drop_queued(id);
         state.pictures.forget(Some(id));
         state.history.publish();
         state.history.removed();
@@ -458,6 +460,43 @@ pub async fn shelf_set_section<R: Runtime>(
         state.store.set_item_section(id, section)?;
         state.history.publish();
         Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn shelf_queue_toggle<R: Runtime>(
+    window: WebviewWindow<R>,
+    id: Arg<ShelfItemId>,
+) -> CommandResult<Vec<i64>> {
+    require(&window, &[WindowKind::Shelf])?;
+    let ShelfItemId(id) = id.get()?;
+    with_state(&window, "shelf_queue_toggle", move |_, state| {
+        if !state.store.contains(id)? {
+            return Err(CommandError::not_found());
+        }
+        Ok(queued_ids(&state.shelf.toggle_queued(id)?))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn shelf_queue_clear<R: Runtime>(window: WebviewWindow<R>) -> CommandResult<Vec<i64>> {
+    require(&window, &[WindowKind::Shelf])?;
+    with_state(&window, "shelf_queue_clear", |_, state| {
+        state.shelf.clear_queue();
+        Ok(queued_ids(&state.shelf.queue()))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn shelf_queue_paste<R: Runtime>(
+    window: WebviewWindow<R>,
+) -> CommandResult<Option<PasteResult>> {
+    require(&window, &[WindowKind::Shelf])?;
+    with_state(&window, "shelf_queue_paste", |_, state| {
+        Ok(state.shelf.paste_next()?.map(PasteResult::from))
     })
     .await
 }

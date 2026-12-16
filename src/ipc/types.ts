@@ -470,6 +470,7 @@ export interface ShelfView extends ShelfFrameView {
   maskSensitive: boolean;
   page: ShelfPage | null;
   sections: ShelfSectionView[];
+  queue: number[];
 }
 export interface HistoryTextEvent {
   id: number;
@@ -592,6 +593,9 @@ export interface CommandSpec {
   shelf_section_delete: { args: { id: number }; result: ShelfSectionView[] };
   shelf_section_move: { args: { id: number; index: number }; result: ShelfSectionView[] };
   shelf_set_section: { args: { id: number; section: number | null }; result: null };
+  shelf_queue_toggle: { args: { id: number }; result: number[] };
+  shelf_queue_clear: { args: NoArgs; result: number[] };
+  shelf_queue_paste: { args: NoArgs; result: PasteResult | null };
 }
 export type CommandName = keyof CommandSpec;
 export type CommandArgs = { [K in CommandName]: CommandSpec[K]['args'] };

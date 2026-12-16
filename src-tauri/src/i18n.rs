@@ -11,6 +11,7 @@ pub const RUST_KEYS: &[&str] = &[
     "tray.recaptureLast",
     "tray.captureText",
     "tray.clipboardHistory",
+    "tray.pasteNextQueued",
     "tray.recentCaptures",
     "tray.recentItem",
     "tray.showAll",
