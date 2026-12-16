@@ -166,6 +166,13 @@ impl Flow {
         lock(&self.hooks).insert(call, Box::new(act));
     }
 
+    pub fn once_after_key(&self, act: impl FnOnce() + Send + 'static) {
+        let hooks = Arc::clone(&self.hooks);
+        self.once_at("paste", move || {
+            lock(&hooks).insert("slept", Box::new(act));
+        });
+    }
+
     pub fn journal(&self) -> Vec<String> {
         let seen = lock(&self.journal).clone();
         seen.into_iter().filter(|call| call != "slept").collect()

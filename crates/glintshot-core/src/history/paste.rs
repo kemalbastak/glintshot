@@ -18,6 +18,7 @@ use super::content::encode_files;
 use super::shelf::ShelfService;
 
 const FOCUS_WAIT_MS: u64 = 60;
+const READ_WAIT_MS: u64 = 150;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CopyOnlyCause {
@@ -275,7 +276,9 @@ impl ShelfService {
         if self.deps.clipboard.change_token() != Ok(pasted) {
             return Err(NotPressed::ClipboardTaken);
         }
-        Ok(self.deps.paste.paste(&target, mode)?)
+        self.deps.paste.paste(&target, mode)?;
+        (self.deps.sleep)(READ_WAIT_MS);
+        Ok(())
     }
 
     fn announce(&self, not_pressed: Option<NotPressed>, is_truncated: bool) {

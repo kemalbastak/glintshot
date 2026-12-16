@@ -101,7 +101,8 @@ fn a_paste_runs_each_step_once_and_in_order() {
             "reactivate",
             "sleep 60",
             "frontmost_app",
-            "paste"
+            "paste",
+            "sleep 150"
         ]
     );
     let hidden = UiCall::HideShelf {

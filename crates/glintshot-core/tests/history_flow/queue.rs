@@ -234,6 +234,26 @@ fn a_press_during_a_paste_is_busy_and_keeps_the_queue() {
 }
 
 #[test]
+fn a_press_while_the_app_reads_the_clipboard_after_the_key_is_busy() {
+    let (flow, ids) = queued(&["alpha", "beta"]);
+    for paste in [
+        |shelf: &ShelfService, id| shelf.paste(id, PasteMode::Normal).map(Some),
+        |shelf: &ShelfService, _| shelf.paste_next(),
+    ] {
+        flow.open_over(TARGET);
+        let during = Arc::new(Mutex::new(None));
+        let (seen, shelf) = (Arc::clone(&during), Arc::clone(&flow.shelf));
+        flow.once_after_key(move || {
+            *seen.lock().unwrap() = Some((shelf.paste_next(), shelf.queue()));
+        });
+        assert_eq!(paste(&flow.shelf, ids[0]), PASTED);
+        let expected = (Err(PasteFailed::Busy), ids.clone());
+        assert_eq!(*during.lock().unwrap(), Some(expected));
+    }
+    assert_eq!(written(&flow), ["alpha", "alpha"]);
+}
+
+#[test]
 fn an_item_taken_out_during_its_paste_is_not_pasted_again() {
     let changes: [(&str, Change); 3] = [
         ("toggle", |flow, id| {
