@@ -130,8 +130,8 @@ from the editor no longer shows it. Copies that were made before the edit still 
   until the retention time ends (30 days by default) or you delete the item. To remove it, delete it in the
   shelf (⌘⌫), or use Settings, Clipboard, "Clear all history". Switching Images off, or saving off, stops
   new captures from being added but keeps the ones that are there. Opening such an item in the editor
-  (⌘E in the list, or "Open in editor" in the preview) works on a copy: the item stays as it was, and so does
-  the text that was read from it (see `L-OCR-SECRET-LINES`).
+  (⌘E, or "Open in editor" in the row of actions or the preview) works on a copy: the item stays as it was, and
+  so does the text that was read from it (see `L-OCR-SECRET-LINES`).
 - The clipboard. With "Copy to clipboard automatically" on, which is the default, or after Copy, the capture
   from before the edit stays on the clipboard until something else is copied. Copy in the editor replaces it
   with the edited image. A clipboard manager, or a clipboard history of the system, can keep the older image

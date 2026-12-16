@@ -39,15 +39,15 @@ clipboard history on your computer. Read "What changes for you" before you updat
 - Preview. Space on a card opens a large view of the item with its details and, for a picture, "Text in image"
   with a Copy button. The arrow keys move to the next item, Space and Esc close it. With text in the search,
   Space types a space.
-- Open in editor. Command-E in the list, or E or the button in the preview, opens a picture of the history in
-  the editor. The item itself is not changed.
+- Open in editor. Command-E in the list, E in the preview, or the button in either one opens a picture of the
+  history in the editor. The item itself is not changed.
 - Sections of your own. Up to 20, named with 1 to 40 characters, created with "+" in the header, renamed, moved
   and deleted from the menu of the tab. Deleting a section keeps its items. Items in a section are not deleted
   for age, for the limit of items or for the budget of images.
 - Paste queue. Command-K, or "Add to queue" in the row of actions, adds the selected item to the queue. The same
-  key or "Remove from queue" takes it out again. The chip in the header shows the count. "Paste next from queue" pastes the first item into the app in front: assign a shortcut,
-  or use the tray row (shown while the queue holds items) or the chip menu. The queue holds up to 100 items and
-  is empty after a restart.
+  key or "Remove from queue" takes it out again. The chip in the header shows the count. "Paste next from queue"
+  pastes the first item into the app in front: assign a shortcut, or use the tray row (shown while the queue
+  holds items) or the chip menu. The queue holds up to 100 items and is empty after a restart.
 - Apple Passwords is left out of the history while "Don't save items copied from password managers" is on.
 - Large images (over 50 megapixels) are stored with less memory, and a copy whose text is not valid UTF-8 stays
   listed, previewed and pasteable, with the bad bytes shown as the replacement character.

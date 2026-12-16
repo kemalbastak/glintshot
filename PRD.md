@@ -346,7 +346,7 @@ Quick card:
 - Canvas: dark backdrop, image centered, zoom (fit / 100% / ⌘+ / ⌘−), pan with Space-drag.
 - Bottom bar: `W × H · zoom%` · **Copy ⌘C** · **Save as…** · **Save ⌘S** (primary).
 - Close with unsaved changes → confirm dialog.
-- Opening sources: quick card "Edit", tray recent captures, clipboard shelf (`⌘E` in the list, `E` or the button in the preview) on an image item, drag & drop an image file onto the tray icon (MAY).
+- Opening sources: quick card "Edit", tray recent captures, clipboard shelf (`⌘E` or the button in the list, `E` or the button in the preview) on an image item, drag & drop an image file onto the tray icon (MAY).
 
 ### 7.7 Pin to screen
 - Borderless always-on-top window with the image at 1:1 logical size.
