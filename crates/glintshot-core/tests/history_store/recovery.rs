@@ -94,6 +94,14 @@ fn tree(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
 }
 
 #[cfg(test)]
+fn make_readers_look_again(db: &Connection) {
+    let version: i64 = db
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .unwrap();
+    db.pragma_update(None, "user_version", version).unwrap();
+}
+
+#[cfg(test)]
 fn overwrite_page(bed: &Bed, page: impl FnOnce(&Connection) -> i64) {
     let db = bed.db();
     db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
@@ -109,7 +117,7 @@ fn overwrite_page(bed: &Bed, page: impl FnOnce(&Connection) -> i64) {
     file.seek(SeekFrom::Start((page - 1) * page_size as u64))
         .unwrap();
     file.write_all(&vec![0xAA; page_size as usize]).unwrap();
-    db.execute_batch("PRAGMA user_version = 1").unwrap();
+    make_readers_look_again(&db);
 }
 
 #[cfg(test)]
@@ -530,6 +538,44 @@ fn index_page_damage() {
     }
 }
 
+#[test]
+fn salvage_copies_columns_by_name() {
+    let bed = bed();
+    bed.fill_for_salvage(20);
+    let mut shot = picture(2, 8, 8);
+    shot.scale = Some(2.0);
+    let shot = bed.insert(shot);
+    bed.db()
+        .execute_batch(
+            "ALTER TABLE items DROP COLUMN ocr_text;
+             ALTER TABLE items ADD COLUMN ocr_text TEXT;",
+        )
+        .unwrap();
+    let read = PictureText::Text("lantern".to_owned());
+    assert_eq!(bed.store.set_picture_text(shot, &read), Ok(true));
+    let by_name = |bed: &Bed| -> Vec<Vec<Value>> {
+        bed.db()
+            .prepare(
+                "SELECT id, kind, text, section_id, is_pinned, ocr_status, ocr_text, scale
+                 FROM items ORDER BY id",
+            )
+            .unwrap()
+            .query_map([], |row| (0..8).map(|at| row.get(at)).collect())
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    };
+    let before = by_name(&bed);
+    damage_root(&bed, "items_fts_data");
+
+    assert_eq!(bed.store.clean(None), Ok(0));
+    assert_eq!(by_name(&bed), before);
+    assert_eq!(bed.ids(Section::All, "lantern"), [shot]);
+    assert_eq!(bed.store.item_preview(shot).unwrap().scale, Some(2.0));
+    assert_eq!(bed.store.take_notice(), None);
+    assert!(!bed.old_copy());
+}
+
 #[cfg(test)]
 impl Bed {
     fn stored_bytes(&self) -> Vec<Vec<Value>> {
@@ -730,7 +776,7 @@ fn overwrite_bytes(bed: &Bed, from: &[u8], to: &[u8]) {
         .open(&bed.paths.db)
         .unwrap();
     file.write_all(&bytes).unwrap();
-    db.execute_batch("PRAGMA user_version = 1").unwrap();
+    make_readers_look_again(&db);
 }
 
 #[test]
@@ -809,7 +855,7 @@ fn newer_bed(fs: TestFs) -> Bed {
     }
     bed.db()
         .execute_batch(
-            "PRAGMA journal_mode = WAL; CREATE TABLE future (x); PRAGMA user_version = 2;",
+            "PRAGMA journal_mode = WAL; CREATE TABLE future (x); PRAGMA user_version = 3;",
         )
         .unwrap();
     bed

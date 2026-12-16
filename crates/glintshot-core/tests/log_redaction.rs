@@ -790,6 +790,7 @@ fn sentinel_never_logged_by_history() {
     use glintshot_core::image_ops::{PngSpeed, encode_png};
     use glintshot_core::settings::ExcludedApp;
     use glintshot_core::shots::{Shot, ShotId, ShotInit, ShotSource};
+    use glintshot_core::store::PictureText;
     use glintshot_core::system::AppIdentity;
 
     use history_bed::{Bed, EDITOR, NOW, Step, app};
@@ -905,6 +906,22 @@ fn sentinel_never_logged_by_history() {
             rgba: [84, 78, 83, 255].repeat(6),
             png,
         }));
+        let mut previews = String::new();
+        let read = PictureText::Text(format!("{SENTINEL} in a picture"));
+        while let Some((id, _)) = bed.store.next_unread(None).unwrap() {
+            assert_eq!(bed.store.set_picture_text(id, &read), Ok(true));
+            bed.store.image(id).unwrap();
+            bed.store.picture_text(id).unwrap();
+        }
+        for row in bed.rows() {
+            previews += &format!("{:?}", bed.store.item_preview(row.id).unwrap());
+        }
+        let unread = "UPDATE items SET ocr_status = 'pending' WHERE image_path IS NOT NULL";
+        assert_eq!(bed.db().execute(unread, []), Ok(2));
+        for entry in std::fs::read_dir(&bed.paths.images).unwrap() {
+            std::fs::remove_file(entry.unwrap().path()).unwrap();
+        }
+        assert_eq!(bed.store.next_unread(None), Ok(None));
         bed.db()
             .execute_batch(&format!(
                 "CREATE TRIGGER refuse BEFORE INSERT ON items
@@ -923,7 +940,7 @@ fn sentinel_never_logged_by_history() {
         let cleared = bed.store.clear(false);
         bed.service.stop();
         format!(
-            "{cleared:?} {:?} {:?} {:?}",
+            "{cleared:?} {previews} {read:?} {:?} {:?} {:?}",
             bed.sink.states(),
             bed.ui.calls(),
             bed.service
@@ -940,6 +957,7 @@ fn sentinel_never_logged_by_history() {
         "history_record_failed",
         "history_cleaned",
         "history_scrubbed",
+        "history_pictures_without_file",
     ] {
         assert!(trace.text.contains(code), "{code}: {}", trace.text);
     }

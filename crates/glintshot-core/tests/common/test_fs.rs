@@ -79,6 +79,7 @@ impl FsPort for TestFs {
     }
 
     fn read(&self, path: &Path, max_len: u64) -> Result<Vec<u8>, FsError> {
+        self.pass("read", path)?;
         let mut out = Vec::new();
         fs::File::open(path)?.take(max_len).read_to_end(&mut out)?;
         Ok(out)

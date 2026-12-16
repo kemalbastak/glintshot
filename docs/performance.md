@@ -1258,9 +1258,10 @@ The rows of these checks are in the Windows list at the end of this file, with t
 ## NFR-M4-2: search
 
 Target: p95 ≤ 30 ms for a search over 10,000 items, 200 searches. `crates/glintshot-core/benches/history.rs`
-fills a history file with 10,000 texts of 41 words each, a mix of Turkish and English. Then it runs 200
-searches of 2 to 6 typed letters through `HistoryStore::page`, about a third of them with a whole word in front,
-and asks for 100 rows and the total. The bench fails when the p95 is over 30 ms.
+fills a history file with 10,000 items, a mix of Turkish and English: 8,000 texts of 41 words each and 2,000
+pictures with 2 KB of recognized text each (NFR 6 of version 0.5). Then it runs 200 searches of 2 to 6 typed
+letters through `HistoryStore::page`, about a third of them with a whole word in front, and asks for 100 rows
+and the total. The bench fails when the p95 is over 30 ms.
 
 ```sh
 cargo bench -p glintshot-core --bench history
@@ -1269,6 +1270,20 @@ cargo bench -p glintshot-core --bench history
 | Date       | Machine                    | Hits per search (mean) | p50 ms | p95 ms | Max ms |
 | ---------- | -------------------------- | ---------------------- | ------ | ------ | ------ |
 | 2026-12-14 | Apple M5 Pro, macOS 26.7.3 | 4,522                  | 8.5    | 9.7    | 11.2   |
+| 2026-12-16 | Apple M5 Pro, macOS 26.7.3 | 5,492                  | 9.5    | 11.1   | 12.3   |
+
+The row of 2026-12-14 is from the bench before it had pictures: 10,000 texts.
+
+### Opening a history of version 0.4 (NFR 12 of version 0.5)
+
+The same bench first opens a version 1 file with 5,000 rows, 1,000 of them pictures. The first open adds the
+column and the two indexes of version 2 and marks the pictures as not read yet. The bench fails when that open
+takes longer than 1 s. At its start the app opens the history on the recorder thread or in a blocking task, not
+on the main thread.
+
+| Date       | Machine                    | First open, with the migration | Next open |
+| ---------- | -------------------------- | ------------------------------ | --------- |
+| 2026-12-16 | Apple M5 Pro, macOS 26.7.3 | 23.8 ms                        | 5.7 ms    |
 
 ## NFR-M1-1: hotkey to painted overlay
 

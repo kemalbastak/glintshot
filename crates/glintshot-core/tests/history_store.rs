@@ -1,6 +1,10 @@
 #![cfg(unix)]
 
 mod common;
+#[path = "history_store/migration.rs"]
+mod migration;
+#[path = "history_store/pictures.rs"]
+mod pictures;
 #[path = "history_store/recovery.rs"]
 mod recovery;
 
@@ -20,8 +24,8 @@ use glintshot_core::history::{Body, Classified, ClipImage, ClipText, ItemId, Sna
 use glintshot_core::image_probe::probe_image;
 use glintshot_core::sensitive::{SensitiveKind, detect};
 use glintshot_core::store::{
-    Counts, HistoryError, HistoryPaths, HistoryStore, ImageSkip, ItemPage, ItemQuery, NewItem,
-    Recorded, Section,
+    Counts, HistoryError, HistoryPaths, HistoryStore, ImageSkip, ItemPage, ItemPreview, ItemQuery,
+    NewItem, OcrState, PictureText, Recorded, Section,
 };
 use glintshot_core::system::AppIdentity;
 use rusqlite::{Connection, params};
@@ -197,6 +201,7 @@ fn new_item(snapshot: Snapshot) -> NewItem {
         item: classify(snapshot, None).unwrap(),
         source: None,
         sensitive,
+        scale: None,
     }
 }
 
@@ -274,9 +279,9 @@ fn migrate_from_empty() {
             )
         };
         let first = schema();
-        assert_eq!((first.0.as_str(), first.1.as_str()), ("1", "wal"));
+        assert_eq!((first.0.as_str(), first.1.as_str()), ("2", "wal"));
         let count = |kind: &str| first.3.iter().filter(|(of, _)| of == kind).count();
-        assert_eq!((count("index"), count("trigger")), (4, 1), "{:?}", first.3);
+        assert_eq!((count("index"), count("trigger")), (6, 1), "{:?}", first.3);
         for table in ["items", "sections", "items_fts"] {
             assert!(first.3.contains(&("table".to_owned(), table.to_owned())));
         }

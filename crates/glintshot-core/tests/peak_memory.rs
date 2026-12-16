@@ -98,6 +98,7 @@ fn item(kind: ClipboardKind, body: Body) -> NewItem {
         },
         source: None,
         sensitive: None,
+        scale: None,
     }
 }
 

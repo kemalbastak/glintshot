@@ -90,7 +90,7 @@ fn shot(shade: u8) -> Shot {
         created_unix_ms: NOW,
         source_app: Some(app("com.example.browser")),
         source: ShotSource::Area,
-        scale: 1.0,
+        scale: 2.0,
         place: None,
         png: encode_png(&rgba, 3, 2, PngSpeed::Default).unwrap(),
         rgba,
@@ -742,6 +742,7 @@ fn shot_rows() {
             let stored = bed.store.content(row.id).unwrap().png.unwrap();
             assert_ne!(shot.png(), png(40, 3, 2));
             assert_eq!(stored, shot.png());
+            assert_eq!(bed.store.item_preview(row.id).unwrap().scale, Some(2.0));
             assert_eq!(bed.sink.states().last().unwrap().counts.total, 1);
         }
     }
@@ -889,7 +890,7 @@ fn a_reset_or_newer_history_is_told_once() {
     newer
         .db()
         .execute_batch(
-            "PRAGMA journal_mode = WAL; CREATE TABLE future (x); PRAGMA user_version = 2;",
+            "PRAGMA journal_mode = WAL; CREATE TABLE future (x); PRAGMA user_version = 3;",
         )
         .unwrap();
     for n in 0..3 {

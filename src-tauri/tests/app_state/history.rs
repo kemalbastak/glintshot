@@ -153,6 +153,7 @@ fn old_text() -> NewItem {
         },
         source: None,
         sensitive: None,
+        scale: None,
     }
 }
 

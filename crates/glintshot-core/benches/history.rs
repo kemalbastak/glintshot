@@ -6,7 +6,9 @@ mod test_fs;
 #[cfg(unix)]
 mod search {
     use std::error::Error;
+    use std::fs;
     use std::io::{Write, stdout};
+    use std::path::Path;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::{Duration, Instant};
@@ -14,14 +16,20 @@ mod search {
     use criterion::Criterion;
     use glintshot_core::clock::{Clock, EPOCH, LocalDateTime};
     use glintshot_core::errors::PlatformError;
-    use glintshot_core::history::{ClipText, Snapshot, classify};
+    use glintshot_core::history::{ClipImage, ClipText, ItemId, Snapshot, classify};
     use glintshot_core::store::{
-        HistoryPaths, HistoryStore, ItemQuery, NewItem, Recorded, Section,
+        HistoryPaths, HistoryStore, ItemQuery, NewItem, PictureText, Recorded, Section,
     };
+    use rusqlite::{Connection, params};
 
     use super::test_fs::TestFs;
 
     const ROWS: usize = 10_000;
+    const PICTURE_EVERY: usize = 5;
+    const PICTURE_TEXT_BYTES: usize = 2_048;
+    const VERSION_1: &str = include_str!("../src/store/migrations/001_init.sql");
+    const VERSION_1_ROWS: usize = 5_000;
+    const MIGRATION_LIMIT: Duration = Duration::from_secs(1);
     const QUERIES: usize = 200;
     const WORDS_PER_ROW: usize = 40;
     const P95_LIMIT: Duration = Duration::from_millis(30);
@@ -101,31 +109,144 @@ mod search {
         }
     }
 
+    fn words(dice: &mut Dice, row: usize) -> String {
+        let mut words: Vec<String> = (0..WORDS_PER_ROW).map(|_| dice.word()).collect();
+        words.push(format!("no{row}"));
+        words.join(" ")
+    }
+
+    fn add(store: &HistoryStore, snapshot: Snapshot) -> Result<ItemId, Box<dyn Error>> {
+        let recorded = store.record(NewItem {
+            item: classify(snapshot, None).ok_or("every row is an item")?,
+            source: None,
+            sensitive: None,
+            scale: None,
+        })?;
+        let Recorded::Inserted(id) = recorded else {
+            return Err("every row is new".into());
+        };
+        store.set_pinned(id, true)?;
+        Ok(id)
+    }
+
+    fn add_picture(
+        store: &HistoryStore,
+        dice: &mut Dice,
+        row: usize,
+    ) -> Result<(), Box<dyn Error>> {
+        let [.., high, low] = row.to_be_bytes();
+        let image = ClipImage {
+            rgba: [high, low, 0, 255].repeat(64),
+            width: 8,
+            height: 8,
+            png: None,
+        };
+        let id = add(
+            store,
+            Snapshot {
+                image: Some(image),
+                ..Snapshot::default()
+            },
+        )?;
+        let mut text = String::new();
+        while text.len() < PICTURE_TEXT_BYTES {
+            text += &dice.word();
+            text.push(' ');
+        }
+        if !store.set_picture_text(id, &PictureText::Text(text))? {
+            return Err("every picture has a row".into());
+        }
+        Ok(())
+    }
+
     fn fill(store: &HistoryStore, dice: &mut Dice) -> Result<(), Box<dyn Error>> {
         for row in 0..ROWS {
-            let mut words: Vec<String> = (0..WORDS_PER_ROW).map(|_| dice.word()).collect();
-            words.push(format!("no{row}"));
-            let text = words.join(" ");
-            let item = classify(
+            if row % PICTURE_EVERY == 0 {
+                add_picture(store, dice, row)?;
+                continue;
+            }
+            let text = words(dice, row);
+            let text = ClipText {
+                full_len: text.len(),
+                text,
+            };
+            add(
+                store,
                 Snapshot {
-                    text: Some(ClipText {
-                        full_len: text.len(),
-                        text,
-                    }),
+                    text: Some(text),
                     ..Snapshot::default()
                 },
-                None,
-            )
-            .ok_or("a text is an item")?;
-            let recorded = store.record(NewItem {
-                item,
-                source: None,
-                sensitive: None,
-            })?;
-            let Recorded::Inserted(id) = recorded else {
-                return Err("every row is new".into());
-            };
-            store.set_pinned(id, true)?;
+            )?;
+        }
+        Ok(())
+    }
+
+    fn paths_in(root: &Path) -> HistoryPaths {
+        let dir = root.join("history");
+        HistoryPaths {
+            db: dir.join("history.db"),
+            images: dir.join("images"),
+            thumbs: dir.join("thumbs"),
+            dir,
+        }
+    }
+
+    fn opened(paths: &HistoryPaths) -> HistoryStore {
+        let clock = Arc::new(Ticks(AtomicU64::new(1)));
+        HistoryStore::new(paths.clone(), Arc::new(TestFs::default()), clock)
+    }
+
+    fn version_1_file(paths: &HistoryPaths, dice: &mut Dice) -> Result<(), Box<dyn Error>> {
+        fs::create_dir_all(&paths.images)?;
+        fs::create_dir_all(&paths.thumbs)?;
+        let mut db = Connection::open(&paths.db)?;
+        db.execute_batch(VERSION_1)?;
+        let tx = db.transaction()?;
+        for row in 0..VERSION_1_ROWS {
+            let is_picture = row % PICTURE_EVERY == 0;
+            let file = is_picture.then(|| format!("{row}.png"));
+            for dir in [&paths.images, &paths.thumbs] {
+                if let Some(file) = &file {
+                    fs::write(dir.join(file), b"picture")?;
+                }
+            }
+            let text = (!is_picture).then(|| words(dice, row));
+            tx.execute(
+                "INSERT INTO items (kind, created_at, last_used_at, content_hash, image_path,
+                    thumb_path, preview, text)
+                 VALUES (iif(?2 IS NULL, 'text', 'image'), ?1, ?1, ?1, ?2, ?2, ?3, ?3)",
+                params![row as i64, file, text],
+            )?;
+            tx.execute(
+                "INSERT INTO items_fts (rowid, search_text) VALUES (?1, ?2)",
+                params![tx.last_insert_rowid(), text],
+            )?;
+        }
+        tx.pragma_update(None, "user_version", 1)?;
+        Ok(tx.commit()?)
+    }
+
+    pub fn migrate() -> Result<(), Box<dyn Error>> {
+        let root = tempfile::tempdir()?;
+        let paths = paths_in(root.path());
+        version_1_file(&paths, &mut Dice(0x9E37_79B9_7F4A_7C15))?;
+        let open = || -> Result<Duration, Box<dyn Error>> {
+            let store = opened(&paths);
+            let started = Instant::now();
+            let total = store.counts()?.total;
+            let time = started.elapsed();
+            if total != VERSION_1_ROWS as u64 {
+                return Err(format!("{total} rows instead of {VERSION_1_ROWS}").into());
+            }
+            Ok(time)
+        };
+        let (first, second) = (open()?, open()?);
+        writeln!(
+            stdout(),
+            "history_migration rows={VERSION_1_ROWS} first_open={first:?} second_open={second:?}"
+        )?;
+        if first > MIGRATION_LIMIT {
+            return Err(format!("first open {first:?} is over {MIGRATION_LIMIT:?}").into());
         }
         Ok(())
     }
@@ -147,15 +268,7 @@ mod search {
 
     pub fn run() -> Result<(), Box<dyn Error>> {
         let root = tempfile::tempdir()?;
-        let dir = root.path().join("history");
-        let paths = HistoryPaths {
-            db: dir.join("history.db"),
-            images: dir.join("images"),
-            thumbs: dir.join("thumbs"),
-            dir,
-        };
-        let clock = Arc::new(Ticks(AtomicU64::new(1)));
-        let store = HistoryStore::new(paths, Arc::new(TestFs::default()), clock);
+        let store = opened(&paths_in(root.path()));
         let mut dice = Dice(0x9E37_79B9_7F4A_7C15);
         fill(&store, &mut dice)?;
         let total = store.counts()?.total;
@@ -201,6 +314,7 @@ mod search {
 #[cfg(unix)]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     if std::env::args().any(|arg| arg == "--bench") {
+        search::migrate()?;
         search::run()?;
     }
     Ok(())

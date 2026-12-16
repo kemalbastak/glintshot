@@ -5,11 +5,13 @@ use rusqlite::{Connection, OptionalExtension, Row, named_params, params};
 
 use crate::clipboard::ClipboardKind;
 use crate::geometry::PhysSize;
+use crate::history::limits::{ITEM_PREVIEW_MAX_CHARS, PICTURE_TEXT_MAX_BYTES};
 use crate::history::{ItemId, decode_files, fold};
 use crate::sensitive::{Finding, SensitiveKind};
 use crate::system::AppIdentity;
 
-use super::model::{Counts, ItemContent, ItemRow, Section};
+use super::first_chars;
+use super::model::{Counts, ItemContent, ItemPreview, ItemRow, OcrState, PictureText, Section};
 
 type Sql<T> = rusqlite::Result<T>;
 
@@ -17,6 +19,9 @@ const ROW_COLUMNS: &str = "items.id, items.kind, items.is_sensitive, items.sensi
     items.sensitive_tail, items.preview, items.title, items.source_app_name, items.last_used_at, \
     items.is_pinned, items.truncated, items.downscaled, items.width, items.height, \
     items.char_count, items.byte_size, items.file_count";
+
+pub(super) const UNREAD: &str = "SELECT id, image_path FROM items WHERE ocr_status = 'pending'
+     ORDER BY last_used_at DESC, id DESC LIMIT ?1";
 
 pub(super) struct NewRow<'a> {
     pub(super) kind: ClipboardKind,
@@ -40,6 +45,7 @@ pub(super) struct ImageColumns {
     pub(super) files: ItemFiles,
     pub(super) size: PhysSize,
     pub(super) reduced: bool,
+    pub(super) scale: Option<f64>,
 }
 
 pub(super) struct ItemFiles {
@@ -86,6 +92,34 @@ fn from_db(row: &Row<'_>, index: usize) -> Sql<u64> {
 pub(super) fn lossy(row: &Row<'_>, index: usize) -> Sql<Option<String>> {
     let stored = row.get_ref(index)?.as_bytes_or_null()?;
     Ok(stored.map(|bytes| String::from_utf8_lossy(bytes).into_owned()))
+}
+
+fn lossy_start(row: &Row<'_>, index: usize) -> Sql<Option<(String, bool)>> {
+    let stored = row.get_ref(index)?.as_bytes_or_null()?;
+    Ok(stored.map(|bytes| {
+        let text = String::from_utf8_lossy(bytes);
+        let start = first_chars(&text, ITEM_PREVIEW_MAX_CHARS);
+        (start.to_owned(), start.len() < text.len())
+    }))
+}
+
+fn ocr_state(row: &Row<'_>, status: usize, text: usize) -> Sql<OcrState> {
+    let name: String = row.get(status)?;
+    Ok(match name.as_str() {
+        "none" => OcrState::None,
+        "pending" => OcrState::Pending,
+        "done" => OcrState::Done(lossy_start(row, text)?.map(|(text, _)| text)),
+        "failed" => OcrState::Failed,
+        "skipped" => OcrState::Skipped,
+        _ => {
+            let column = "ocr_status".to_owned();
+            return Err(rusqlite::Error::InvalidColumnType(
+                status,
+                column,
+                Type::Text,
+            ));
+        }
+    })
 }
 
 fn kind_of(row: &Row<'_>, index: usize) -> Sql<ClipboardKind> {
@@ -230,6 +264,100 @@ pub(super) fn content(db: &Connection, id: ItemId) -> Sql<Option<(ItemContent, O
     .optional()
 }
 
+pub(super) fn item_preview(db: &Connection, id: ItemId) -> Sql<Option<ItemPreview>> {
+    db.prepare_cached(&format!(
+        "SELECT {ROW_COLUMNS}, items.created_at, items.text, items.ocr_status, items.ocr_text,
+            items.scale
+         FROM items WHERE items.id = ?1"
+    ))?
+    .query_row([id.0], |row| {
+        let (text, text_cut) = lossy_start(row, 18)?.unzip();
+        Ok(ItemPreview {
+            row: item_row(row)?,
+            created_at: from_db(row, 17)?,
+            text,
+            text_cut: text_cut.unwrap_or(false),
+            ocr: ocr_state(row, 19, 20)?,
+            scale: row.get(21)?,
+        })
+    })
+    .optional()
+}
+
+pub(super) fn unread(
+    db: &Connection,
+    first: Option<ItemId>,
+    limit: usize,
+) -> Sql<Vec<(ItemId, Option<String>)>> {
+    let picture = |row: &Row<'_>| Ok((ItemId(row.get(0)?), row.get(1)?));
+    let mut found = Vec::new();
+    if let Some(id) = first {
+        found.extend(
+            db.prepare_cached(
+                "SELECT id, image_path FROM items WHERE id = ?1 AND ocr_status = 'pending'",
+            )?
+            .query_row([id.0], picture)
+            .optional()?,
+        );
+    }
+    let mut newest = db.prepare_cached(UNREAD)?;
+    for listed in newest.query_map([to_db(limit as u64)], picture)? {
+        let listed = listed?;
+        if found.len() < limit && Some(listed.0) != first {
+            found.push(listed);
+        }
+    }
+    Ok(found)
+}
+
+pub(super) fn fail_unread(tx: &Connection, ids: &[ItemId]) -> Sql<()> {
+    tx.prepare_cached(
+        "UPDATE items SET ocr_status = 'failed'
+         WHERE ocr_status = 'pending' AND id IN (SELECT value FROM json_each(?1))",
+    )?
+    .execute([id_list(ids)])?;
+    Ok(())
+}
+
+pub(super) fn picture_text(db: &Connection, id: ItemId) -> Sql<Option<Option<String>>> {
+    db.prepare_cached("SELECT ocr_text FROM items WHERE id = ?1")?
+        .query_row([id.0], |row| lossy(row, 0))
+        .optional()
+}
+
+pub(super) fn set_picture_text(tx: &Connection, id: ItemId, read: &PictureText) -> Sql<bool> {
+    let (status, text) = match read {
+        PictureText::Text(text) => {
+            let end = text.floor_char_boundary(PICTURE_TEXT_MAX_BYTES);
+            ("done", Some(&text[..end]))
+        }
+        PictureText::Empty => ("done", None),
+        PictureText::Hidden => ("skipped", None),
+        PictureText::Failed => ("failed", None),
+    };
+    let words = tx
+        .prepare_cached(
+            "UPDATE items SET ocr_status = iif(is_sensitive, 'skipped', ?2),
+                ocr_text = iif(is_sensitive, NULL, ?3)
+             WHERE id = ?1 RETURNING is_sensitive, text, source_app_name",
+        )?
+        .query_row(params![id.0, status, text], |row| {
+            let (own, app) = (lossy(row, 1)?, lossy(row, 2)?);
+            Ok(IndexedText::of(
+                row.get(0)?,
+                own.as_deref(),
+                text,
+                app.as_deref(),
+            ))
+        })
+        .optional()?;
+    if let Some(Some(words)) = &words {
+        unindex(tx, id)?;
+        index(tx, id, words)?;
+    }
+    Ok(words.is_some())
+}
+
 pub(super) fn preview(db: &Connection, id: ItemId) -> Sql<Option<String>> {
     let preview = db
         .prepare_cached("SELECT preview FROM items WHERE id = ?1 AND kind <> 'file'")?
@@ -291,8 +419,7 @@ pub(super) fn bump(tx: &Connection, row: &NewRow<'_>) -> Sql<Option<ItemId>> {
              WHERE id = ?1",
         )?
         .execute(params![id.0, finding.kind.as_str(), finding.tail])?;
-        tx.prepare_cached("DELETE FROM items_fts WHERE rowid = ?1")?
-            .execute([id.0])?;
+        unindex(tx, id)?;
     }
     Ok(found)
 }
@@ -331,10 +458,11 @@ pub(super) fn insert(tx: &Connection, row: &NewRow<'_>) -> Sql<ItemId> {
     tx.prepare_cached(
         "INSERT INTO items (kind, created_at, last_used_at, source_app_id, source_app_name,
             content_hash, image_path, thumb_path, width, height, byte_size, char_count, file_count,
-            downscaled, is_sensitive, sensitive_kind, sensitive_tail, truncated, title, preview,
-            text, html, rtf)
+            downscaled, scale, ocr_status, is_sensitive, sensitive_kind, sensitive_tail, truncated,
+            title, preview, text, html, rtf)
          VALUES (:kind, :now, :now, :app_id, :app_name, :hash, :image, :thumb, :width, :height,
-            :bytes, :chars, :file_count, :reduced, :is_sensitive, :sensitive_kind, :tail,
+            :bytes, :chars, :file_count, :reduced, :scale,
+            iif(:image IS NULL, 'none', 'pending'), :is_sensitive, :sensitive_kind, :tail,
             :truncated, :title, :preview, :text, :html, :rtf)",
     )?
     .execute(named_params! {
@@ -351,6 +479,7 @@ pub(super) fn insert(tx: &Connection, row: &NewRow<'_>) -> Sql<ItemId> {
         ":chars": row.chars.map(|count| to_db(count as u64)),
         ":file_count": row.file_count.map(|count| to_db(count as u64)),
         ":reduced": image.is_some_and(|image| image.reduced),
+        ":scale": image.and_then(|image| image.scale),
         ":is_sensitive": row.sensitive.is_some(),
         ":sensitive_kind": row.sensitive.map(|finding| finding.kind.as_str()),
         ":tail": row.sensitive.map(|finding| finding.tail.as_str()),
@@ -362,6 +491,12 @@ pub(super) fn insert(tx: &Connection, row: &NewRow<'_>) -> Sql<ItemId> {
         ":rtf": row.rtf,
     })?;
     Ok(ItemId(tx.last_insert_rowid()))
+}
+
+fn unindex(tx: &Connection, id: ItemId) -> Sql<()> {
+    tx.prepare_cached("DELETE FROM items_fts WHERE rowid = ?1")?
+        .execute([id.0])?;
+    Ok(())
 }
 
 pub(super) fn index(tx: &Connection, id: ItemId, words: &IndexedText) -> Sql<()> {
@@ -413,8 +548,9 @@ pub(super) fn copy_all(old: &Connection, tx: &Connection) -> Sql<()> {
 fn copy_table(old: &Connection, tx: &Connection, table: &str) -> Sql<()> {
     let mut select = old.prepare(&format!("SELECT * FROM {table}"))?;
     let columns = select.column_count();
+    let names = select.column_names().collect::<Vec<_>>().join(", ");
     let places = vec!["?"; columns].join(", ");
-    let mut insert = tx.prepare(&format!("INSERT INTO {table} VALUES ({places})"))?;
+    let mut insert = tx.prepare(&format!("INSERT INTO {table} ({names}) VALUES ({places})"))?;
     let mut rows = select.query([])?;
     while let Some(row) = rows.next()? {
         for column in 0..columns {

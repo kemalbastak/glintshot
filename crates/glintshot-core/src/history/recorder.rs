@@ -76,6 +76,7 @@ pub(super) fn capture(
         item,
         source: copied.source.cloned(),
         sensitive,
+        scale: None,
     })))
 }
 

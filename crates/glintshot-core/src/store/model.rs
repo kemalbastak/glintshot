@@ -22,6 +22,7 @@ pub struct NewItem {
     pub item: Classified,
     pub source: Option<AppIdentity>,
     pub sensitive: Option<Finding>,
+    pub scale: Option<f64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -91,6 +92,33 @@ pub struct ItemContent {
     pub png: Option<Vec<u8>>,
     pub files: Vec<PathBuf>,
     pub truncated: bool,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub enum PictureText {
+    Text(String),
+    Empty,
+    Hidden,
+    Failed,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub enum OcrState {
+    None,
+    Pending,
+    Done(Option<String>),
+    Failed,
+    Skipped,
+}
+
+#[derive(Clone, PartialEq)]
+pub struct ItemPreview {
+    pub row: ItemRow,
+    pub created_at: u64,
+    pub text: Option<String>,
+    pub text_cut: bool,
+    pub ocr: OcrState,
+    pub scale: Option<f64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -180,6 +208,48 @@ impl fmt::Debug for ItemContent {
             .field("png_len", &self.png.as_ref().map(Vec::len))
             .field("file_count", &self.files.len())
             .field("truncated", &self.truncated)
+            .finish()
+    }
+}
+
+impl fmt::Debug for PictureText {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Text(text) => f
+                .debug_struct("Text")
+                .field("text_len", &text.len())
+                .finish(),
+            Self::Empty => f.write_str("Empty"),
+            Self::Hidden => f.write_str("Hidden"),
+            Self::Failed => f.write_str("Failed"),
+        }
+    }
+}
+
+impl fmt::Debug for OcrState {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::None => f.write_str("None"),
+            Self::Pending => f.write_str("Pending"),
+            Self::Done(text) => f
+                .debug_struct("Done")
+                .field("text_len", &text.as_ref().map(String::len))
+                .finish(),
+            Self::Failed => f.write_str("Failed"),
+            Self::Skipped => f.write_str("Skipped"),
+        }
+    }
+}
+
+impl fmt::Debug for ItemPreview {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ItemPreview")
+            .field("row", &self.row)
+            .field("created_at", &self.created_at)
+            .field("text_len", &self.text.as_ref().map(String::len))
+            .field("text_cut", &self.text_cut)
+            .field("ocr", &self.ocr)
+            .field("scale", &self.scale)
             .finish()
     }
 }

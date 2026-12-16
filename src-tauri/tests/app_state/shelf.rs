@@ -263,6 +263,7 @@ fn a_paste_reaches_the_app_below_the_shelf_after_a_real_wait() {
         item,
         source: None,
         sensitive: None,
+        scale: None,
     });
     let Ok(Recorded::Inserted(id)) = recorded else {
         panic!("{recorded:?}");

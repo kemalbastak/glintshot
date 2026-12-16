@@ -39,6 +39,7 @@ fn item(snapshot: Snapshot) -> NewItem {
         item: classify(snapshot, None).unwrap(),
         source: None,
         sensitive: None,
+        scale: None,
     }
 }
 
@@ -237,6 +238,29 @@ fn pages_read_their_index_in_order() {
             .collect();
         assert_eq!(plan.len(), 1, "{section:?} {plan:?}");
         assert!(plan[0].contains(index), "{section:?} {plan:?}");
+    }
+}
+
+#[test]
+fn unread_pictures_and_sections_are_read_from_their_index() {
+    let bed = bed();
+    let session = bed.session();
+    let reader = lock(&opened(&session).reader);
+    let of_section = "SELECT id FROM items WHERE section_id = ?1
+         ORDER BY last_used_at DESC, id DESC";
+    for (sql, index) in [
+        (query::UNREAD, "idx_items_unread"),
+        (of_section, "idx_items_section"),
+    ] {
+        let plan: Vec<String> = reader
+            .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+            .unwrap()
+            .query_map([1], |row| row.get(3))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(plan.len(), 1, "{plan:?}");
+        assert!(plan[0].contains(index), "{plan:?}");
     }
 }
 

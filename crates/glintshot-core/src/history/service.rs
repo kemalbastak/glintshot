@@ -504,6 +504,7 @@ impl HistoryService {
             },
             source: shot.source_app.clone(),
             sensitive: None,
+            scale: Some(shot.scale),
         };
         self.store(item, started_ms);
     }

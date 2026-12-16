@@ -7,7 +7,10 @@ use crate::fs_port::{FsError, FsPort};
 
 use super::model::{HistoryError, HistoryPaths};
 
-const MIGRATIONS: [&str; 1] = [include_str!("migrations/001_init.sql")];
+const MIGRATIONS: [&str; 2] = [
+    include_str!("migrations/001_init.sql"),
+    include_str!("migrations/002_v05.sql"),
+];
 pub(super) const BUSY_TIMEOUT: Duration = Duration::from_secs(2);
 
 pub(super) struct Connections {

@@ -852,5 +852,6 @@ fn note(text: &str) -> NewItem {
         item: classify(snapshot, None).unwrap(),
         source: Some(app(NOTES_PID)),
         sensitive: None,
+        scale: None,
     }
 }

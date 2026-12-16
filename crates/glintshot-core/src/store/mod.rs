@@ -29,13 +29,14 @@ use files::{EncodedImage, StagedImage, stage_thumb, thumb_of, unlink};
 use query::{ImageColumns, IndexedText, ItemFiles, NewRow};
 
 pub use model::{
-    Counts, HistoryError, HistoryPaths, ImageSkip, ItemContent, ItemPage, ItemQuery, ItemRow,
-    NewItem, Recorded, Section, StoreNotice,
+    Counts, HistoryError, HistoryPaths, ImageSkip, ItemContent, ItemPage, ItemPreview, ItemQuery,
+    ItemRow, NewItem, OcrState, PictureText, Recorded, Section, StoreNotice,
 };
 
 pub const MAX_PAGE: u16 = 100;
 const CLEAN_BATCH: usize = 200;
 const CLEAN_BATCH_BYTES: u64 = 2 * 1_048_576;
+const UNREAD_PER_CALL: usize = 50;
 const LOCK_GAP: Duration = Duration::from_millis(1);
 const DAY_MS: u64 = 86_400_000;
 const THUMB_MAX_LEN: u64 = THUMB_MAX_EDGE as u64 * THUMB_MAX_EDGE as u64 * 8;
@@ -153,6 +154,7 @@ impl HistoryStore {
             item,
             source,
             sensitive,
+            scale,
         } = item;
         let hash = content_hash(&item.body.primary());
         let mut row = NewRow {
@@ -173,7 +175,7 @@ impl HistoryStore {
             rtf: item.rtf.as_deref(),
         };
         let text = match item.body {
-            Body::Image(image) => return self.record_image(row, image),
+            Body::Image(image) => return self.record_image(row, image, scale),
             Body::Text(text) => {
                 row.truncated = text.full_len > text.text.len();
                 text.text
@@ -210,6 +212,7 @@ impl HistoryStore {
         &self,
         mut row: NewRow<'_>,
         image: ClipImage,
+        scale: Option<f64>,
     ) -> Result<Recorded, HistoryError> {
         let (known, pinned_bytes) =
             self.read(|reader| query::known_and_pinned_bytes(reader, row.hash))?;
@@ -229,6 +232,7 @@ impl HistoryStore {
             },
             size: encoded.size,
             reduced: encoded.reduced,
+            scale: scale.filter(|scale| scale.is_finite() && *scale > 0.0),
         });
         let fs = self.fs.as_ref();
         let _staging = self.staging.read().unwrap_or_else(PoisonError::into_inner);
@@ -303,6 +307,57 @@ impl HistoryStore {
             content.png = Some(self.read_image(&image)?);
         }
         Ok(content)
+    }
+
+    pub fn next_unread(
+        &self,
+        first: Option<ItemId>,
+    ) -> Result<Option<(ItemId, Vec<u8>)>, HistoryError> {
+        let unread = self.read(|reader| query::unread(reader, first, UNREAD_PER_CALL))?;
+        let mut next = None;
+        let mut refused = None;
+        let mut lost = Vec::new();
+        for (id, image) in unread {
+            match image.map_or(Err(HistoryError::NotFound), |image| self.read_image(&image)) {
+                Ok(png) => {
+                    next = Some((id, png));
+                    break;
+                }
+                Err(HistoryError::NotFound) => lost.push(id),
+                Err(error) => {
+                    tracing::warn!(code = "history_picture_unreadable", id = id.0, error = %error);
+                    refused.get_or_insert(error);
+                }
+            }
+        }
+        if !lost.is_empty() {
+            self.write(|tx| query::fail_unread(tx, &lost))?;
+            tracing::warn!(code = "history_pictures_without_file", rows = lost.len());
+        }
+        match (next, refused) {
+            (None, Some(error)) => Err(error),
+            (next, _) => Ok(next),
+        }
+    }
+
+    pub fn set_picture_text(&self, id: ItemId, text: &PictureText) -> Result<bool, HistoryError> {
+        self.write(|tx| query::set_picture_text(tx, id, text))
+    }
+
+    pub fn picture_text(&self, id: ItemId) -> Result<Option<String>, HistoryError> {
+        self.read(|reader| query::picture_text(reader, id))?
+            .ok_or(HistoryError::NotFound)
+    }
+
+    pub fn item_preview(&self, id: ItemId) -> Result<ItemPreview, HistoryError> {
+        self.read(|reader| query::item_preview(reader, id))?
+            .ok_or(HistoryError::NotFound)
+    }
+
+    pub fn image(&self, id: ItemId) -> Result<Vec<u8>, HistoryError> {
+        let found = self.read(|reader| query::files(reader, id))?;
+        let image = found.and_then(|files| files.image);
+        self.read_image(&image.ok_or(HistoryError::NotFound)?)
     }
 
     pub fn reveal(&self, id: ItemId) -> Result<Redacted<String>, HistoryError> {
