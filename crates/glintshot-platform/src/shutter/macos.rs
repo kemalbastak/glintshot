@@ -13,6 +13,7 @@ use objc2_app_kit::{
     NSBackingStoreType, NSColor, NSWindow, NSWindowSharingType, NSWindowStyleMask, NSWorkspace,
 };
 use objc2_foundation::NSRect;
+use objc2_quartz_core::CATransaction;
 
 use super::motion_reduced;
 use super::steps::{FlashDeps, FlashWindow, SteppedFlash};
@@ -58,6 +59,7 @@ impl FlashWindow for MainWindow {
         handle.set_frame_exact(area);
         handle.set_alpha(alpha);
         handle.order_front_regardless();
+        CATransaction::flush();
         FLASH.set(Some(window));
         true
     }

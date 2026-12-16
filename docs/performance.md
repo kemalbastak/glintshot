@@ -1154,12 +1154,15 @@ Pass rule: 20 of 20 flashes. Decision rule: if it fails, no flash while the fron
 
 The window is borderless, white, on the level of the overlay (1000), joins every Space, ignores the mouse, is
 left out of captures and is ordered to the front without activating the app. The main thread opens, fades and
-closes it; a thread `glintshot-flash` keeps the time and ends with the flash.
+closes it; a thread `glintshot-flash` keeps the time and ends with the flash. The job that opens the window is
+queued before the shutter sound is asked for, and it commits the window itself (`CATransaction::flush`): the first
+sound can hold the main thread for 80 ms, and without the commit the first frame would wait for it. The time of the
+first frame is read after this commit.
 
 `shutter_flash_over_the_front_app` (`crates/glintshot-platform/tests/shutter_flash/macos.rs`) does 20 flashes,
 one stop in the middle of a flash and 100 calls of `PostCaptureService::shutter` with the real window. It starts
-only with `GLINTSHOT_REAL_FLASH=silent` or `=sound` (100 shutter sounds) and needs no permission. It reads the
-session and the display before and after, and without an unlocked, lit display it ends with `Pending`.
+only with `GLINTSHOT_REAL_FLASH=silent` or `=sound` (a shutter sound with each of the 20 flashes and the 100
+calls) and needs no permission. It reads the session and the display before and after, and without an unlocked, lit display it ends with `Pending`.
 
 ```sh
 . "$HOME/.cargo/env" && export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer && GLINTSHOT_REAL_FLASH=silent cargo test -p glintshot-platform --features contract --locked --test shutter_flash -- --ignored
@@ -1168,17 +1171,20 @@ session and the display before and after, and without an unlocked, lit display i
 | Date       | Session        | Same app and window | Click-through, never key | First frame, max | Gone, max | `shutter()` p95, 100 calls | Verdict |
 | ---------- | -------------- | ------------------- | ------------------------ | ---------------- | --------- | -------------------------- | ------- |
 | 2026-12-16 | locked, asleep | not valid           | 20 of 20 windows         | 16 ms            | 204 ms    | 0.14 ms, sound off         | Pending |
+| 2026-12-16 | locked, asleep | not valid           | 20 of 20 windows         | 22 ms            | 203 ms    | 0.15 ms, sound at volume 0 | Pending |
 | pending    | unlocked, lit  | pending             | pending                  | pending          | pending   | pending                    | pending |
 
-The limits are 50 ms to the first frame, 250 ms until the window is gone and 2 ms for the call. The run of
-2026-12-16 shows that the real window opens, fades and closes; it was a debug build without a display, so it says
-nothing about the app in front, and its times are not a pass.
+The limits are 50 ms to the first frame, 250 ms until the window is gone and 2 ms for the call. The first run was
+before the commit in the opening job, so its first frame is only the time of the order to the front. The runs of
+2026-12-16 show that the real window opens, fades and closes; they were debug builds without a display, so they say
+nothing about the app in front, and their times are not a pass.
 
 How to finish S29:
 
 1. Open Safari in native full screen and a terminal in another Space. Run the command above. When it prints
    `bring the full-screen app to the front now`, go to Safari within 10 s and do not touch the Mac until the
-   test ends, after about 20 s. It prints `front_window=true`, `same=20/20` and `Pass`.
+   test ends, after about 20 s. It prints `front_window=true`, `same=20/20` and `Pass`. Run it again with
+   `GLINTSHOT_REAL_FLASH=sound`: `first_frame_max_ms` stays at 50 or less.
 2. Start a release build, switch on the shutter sound in Settings, General, and open TextEdit in full screen.
    Press ⌥⇧3 while typing, 20 times: no keystroke is lost and TextEdit stays in front. Click a button under a
    flash: the click arrives.

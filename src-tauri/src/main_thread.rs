@@ -36,4 +36,8 @@ impl MainThreadRunner for TauriMainThread {
     fn run_sync(&self, job: MainJob) -> Result<(), PlatformError> {
         self.runner.run_sync(job)
     }
+
+    fn post(&self, job: MainJob) -> Result<(), PlatformError> {
+        self.runner.post(job)
+    }
 }

@@ -10,6 +10,7 @@ pub const MAIN_THREAD_TIMEOUT_MS: u64 = 2_000;
 pub trait MainThreadRunner: Send + Sync {
     fn is_main_thread(&self) -> bool;
     fn run_sync(&self, job: Box<dyn FnOnce() + Send>) -> Result<(), PlatformError>;
+    fn post(&self, job: Box<dyn FnOnce() + Send>) -> Result<(), PlatformError>;
 }
 
 pub type MainJob = Box<dyn FnOnce() + Send>;
@@ -93,6 +94,14 @@ impl MainThreadRunner for QueuedRunner {
             }),
         }
     }
+
+    fn post(&self, job: MainJob) -> Result<(), PlatformError> {
+        if self.is_main_thread() {
+            job();
+            return Ok(());
+        }
+        (self.post)(job)
+    }
 }
 
 const QUEUED: u8 = 0;
@@ -167,6 +176,18 @@ pub fn poll_on_main<R: Send + 'static>(
     f: impl FnOnce() -> R + Send + 'static,
 ) -> Result<R, PlatformError> {
     run_recorded(runner, op, record_main_thread_poll, f)
+}
+
+pub fn post_on_main(
+    runner: &dyn MainThreadRunner,
+    op: &'static str,
+    f: impl FnOnce() + Send + 'static,
+) -> Result<(), PlatformError> {
+    runner.post(Box::new(move || {
+        let started = Instant::now();
+        f();
+        record_main_thread(op, elapsed_ms(started.elapsed()));
+    }))
 }
 
 fn run_recorded<R: Send + 'static>(

@@ -107,6 +107,12 @@ mod tests {
                 operation: "main_thread",
             })
         }
+
+        fn post(&self, _job: MainJob) -> Result<(), PlatformError> {
+            Err(PlatformError::Unavailable {
+                operation: "main_thread",
+            })
+        }
     }
 
     #[test]

@@ -8,7 +8,7 @@ use glintshot_core::geometry::LogicalRect;
 use glintshot_core::shutter::flash_alpha;
 
 use super::{FLASH_THREAD, FlashNumber, STEP_MS};
-use crate::main_thread::{MainThreadRunner, on_main, poll_on_main};
+use crate::main_thread::{MainThreadRunner, on_main, poll_on_main, post_on_main};
 
 pub const CLOSE_TRIES: u32 = 5;
 
@@ -64,12 +64,17 @@ impl SteppedFlash {
 
     pub fn flash(&self, area: LogicalRect) {
         let flash = self.shared.begin();
+        if let Err(error) = self.shared.post_open(flash, area) {
+            tracing::warn!(code = "flash_open_failed", error = %error);
+            return;
+        }
         let shared = Arc::clone(&self.shared);
         let spawned = thread::Builder::new()
             .name(FLASH_THREAD.to_owned())
-            .spawn(move || shared.run(flash, area));
+            .spawn(move || shared.run(flash));
         if let Err(error) = spawned {
             tracing::warn!(code = "flash_thread_failed", error = %error);
+            self.shared.post_stop();
         }
     }
 
@@ -90,8 +95,8 @@ impl Shared {
         }
     }
 
-    fn run(self: &Arc<Self>, flash: Flash, area: LogicalRect) {
-        let mut progress = self.request_open(flash, area);
+    fn run(self: &Arc<Self>, flash: Flash) {
+        let mut progress = Ok(Progress::Running);
         while progress == Ok(Progress::Running) {
             (self.deps.sleep)(STEP_MS);
             progress = self.request_step(flash);
@@ -112,15 +117,24 @@ impl Shared {
         tracing::warn!(code = "flash_window_left");
     }
 
-    fn request_open(
-        self: &Arc<Self>,
-        flash: Flash,
-        area: LogicalRect,
-    ) -> Result<Progress, PlatformError> {
+    fn post_open(self: &Arc<Self>, flash: Flash, area: LogicalRect) -> Result<(), PlatformError> {
         let shared = Arc::clone(self);
-        on_main(self.deps.runner.as_ref(), "flash_open", move || {
-            shared.open(flash, area)
+        post_on_main(self.deps.runner.as_ref(), "flash_open", move || {
+            shared.open(flash, area);
         })
+    }
+
+    fn post_stop(self: &Arc<Self>) {
+        let Some(number) = self.number.raise_if_busy() else {
+            return;
+        };
+        let shared = Arc::clone(self);
+        let posted = post_on_main(self.deps.runner.as_ref(), "flash_close", move || {
+            shared.close(number);
+        });
+        if let Err(error) = posted {
+            tracing::warn!(code = "flash_stop_failed", error = %error);
+        }
     }
 
     fn request_step(self: &Arc<Self>, flash: Flash) -> Result<Progress, PlatformError> {
@@ -142,16 +156,16 @@ impl Shared {
         now.saturating_sub(flash.started_ms)
     }
 
-    fn open(&self, flash: Flash, area: LogicalRect) -> Progress {
+    fn open(&self, flash: Flash, area: LogicalRect) {
         self.close_window(flash.number);
         if !self.number.is_current(flash.number) {
-            return Progress::Over;
+            return;
         }
         let alpha = flash_alpha(self.elapsed_ms(flash));
         if alpha <= 0.0 || !self.deps.window.open(area, alpha) {
             tracing::warn!(code = "flash_not_shown", ms = self.elapsed_ms(flash));
             self.number.settle(flash.number);
-            return Progress::Over;
+            return;
         }
         self.shown.store(flash.number, Ordering::Release);
         tracing::debug!(
@@ -160,10 +174,12 @@ impl Shared {
             width = area.width,
             height = area.height
         );
-        Progress::Running
     }
 
     fn step(&self, flash: Flash) -> Progress {
+        if self.shown.load(Ordering::Acquire) != flash.number {
+            return Progress::Over;
+        }
         let alpha = flash_alpha(self.elapsed_ms(flash));
         if alpha > 0.0 && self.number.is_current(flash.number) {
             self.deps.window.set_alpha(alpha);
@@ -274,6 +290,10 @@ mod tests {
             true
         }
 
+        fn post(&self, job: MainJob) -> Result<(), PlatformError> {
+            self.run_sync(job)
+        }
+
         fn run_sync(&self, job: MainJob) -> Result<(), PlatformError> {
             self.jobs.fetch_add(1, Ordering::SeqCst);
             if self.broken.load(Ordering::SeqCst) {
@@ -328,7 +348,9 @@ mod tests {
         }
 
         fn run(&self) {
-            self.flash.shared.run(self.begin(), AREA);
+            let flash = self.begin();
+            self.flash.shared.post_open(flash, AREA).unwrap();
+            self.flash.shared.run(flash);
         }
     }
 
@@ -361,7 +383,8 @@ mod tests {
         let rig = Rig::new(|_, _| ());
         let early = rig.begin();
         rig.flash.stop();
-        assert_eq!(rig.flash.shared.open(early, AREA), Progress::Over);
+        rig.flash.shared.open(early, AREA);
+        assert_eq!(rig.flash.shared.step(early), Progress::Over);
         assert_eq!(rig.window.calls(), []);
 
         let shown = rig.begin();
@@ -391,7 +414,8 @@ mod tests {
         let rig = Rig::new(|_, _| ());
         let late = rig.begin();
         rig.clock.advance(180);
-        assert_eq!(rig.flash.shared.open(late, AREA), Progress::Over);
+        rig.flash.shared.open(late, AREA);
+        assert_eq!(rig.flash.shared.step(late), Progress::Over);
         assert_eq!(rig.window.calls(), []);
         let jobs = rig.jobs();
         rig.flash.stop();
@@ -404,7 +428,7 @@ mod tests {
         rig.window.refuses.store(true, Ordering::SeqCst);
         rig.run();
         assert_eq!(rig.window.calls(), []);
-        assert_eq!(rig.jobs(), 1);
+        assert_eq!(rig.jobs(), 2);
     }
 
     #[test]
@@ -477,6 +501,32 @@ mod tests {
         wait_until("a flash thread is left", || {
             Arc::strong_count(&flash.shared) == 1
         });
+    }
+
+    #[test]
+    fn the_window_job_is_queued_before_the_flash_call_returns() {
+        let queue = Arc::new(Mutex::new(Vec::<MainJob>::new()));
+        let post = Arc::clone(&queue);
+        let window = Arc::new(FakeWindow::default());
+        let flash = SteppedFlash::new(FlashDeps {
+            runner: Arc::new(QueuedRunner::new(
+                Arc::new(move |job| {
+                    post.lock().unwrap().push(job);
+                    Ok(())
+                }),
+                Arc::new(|| false),
+            )),
+            window: window.clone(),
+            clock: Arc::new(MockClock::new(0, 0, EPOCH)),
+            sleep: Arc::new(|_| thread::sleep(LIMIT)),
+        });
+
+        flash.flash(AREA);
+        let before_the_sound = std::mem::take(&mut *queue.lock().unwrap());
+
+        assert_eq!(before_the_sound.len(), 1);
+        before_the_sound.into_iter().for_each(|job| job());
+        assert_eq!(window.calls(), [Call::Open(0.7)]);
     }
 
     #[test]

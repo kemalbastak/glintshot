@@ -23,7 +23,7 @@ mod live {
     use glintshot_core::post_capture::mock::PostCaptureMocks;
     use glintshot_core::post_capture::{AfterCapture, PostCaptureDeps, PostCaptureService};
     use glintshot_core::shutter::FLASH_MS;
-    use glintshot_core::system::{SessionState, ShutterEffect, SystemEvents};
+    use glintshot_core::system::{SessionState, ShutterEffect, SoundPlayer, SystemEvents};
     use glintshot_platform::capture::XcapCapturer;
     use glintshot_platform::clock::SystemClock;
     use glintshot_platform::main_loop::perform_on_main_loop;
@@ -87,6 +87,8 @@ mod live {
     struct Check {
         runner: Arc<dyn MainThreadRunner>,
         shutter: Arc<MacShutter>,
+        sound: Arc<NsSoundPlayer>,
+        with_sound: bool,
         capturer: XcapCapturer,
         layout: MonitorLayout,
         monitor: MonitorInfo,
@@ -140,6 +142,9 @@ mod live {
             let (mut same, mut shown) = (0, 0);
             for _ in 0..OVERLAY_RUNS {
                 self.shutter.flash(self.monitor.logical, &self.monitor);
+                if self.with_sound {
+                    self.sound.play_shutter().unwrap();
+                }
                 thread::sleep(MID_FLASH);
                 shown += usize::from(self.flash_windows() == [true]);
                 let during = self.front();
@@ -155,7 +160,8 @@ mod live {
                 before.window.is_some()
             );
             println!(
-                "NFR3 first_frame_max_ms={first_ms} ({first_frames}) gone_max_ms={gone_ms} ({ends})"
+                "NFR3 sound={} first_frame_max_ms={first_ms} ({first_frames}) gone_max_ms={gone_ms} ({ends})",
+                self.with_sound
             );
             before.app.is_some()
                 && before.window.is_some()
@@ -174,18 +180,18 @@ mod live {
             left == 0
         }
 
-        fn calls(&self, with_sound: bool) -> bool {
+        fn calls(&self) -> bool {
             let driver = DriverMocks::new(self.layout.clone(), 1);
             let post = PostCaptureMocks::new(&driver, self.layout.clone());
             post.set_after(AfterCapture {
                 copy_to_clipboard: false,
                 show_quick_card: false,
-                play_sound: with_sound,
+                play_sound: self.with_sound,
                 shutter_effect: true,
             });
             let service = PostCaptureService::new(PostCaptureDeps {
                 shutter: self.shutter.clone(),
-                sound: Arc::new(NsSoundPlayer::new(Arc::clone(&self.runner))),
+                sound: self.sound.clone(),
                 ..post.deps()
             });
             let mut samples: Vec<f64> = (0..CALLS)
@@ -201,7 +207,8 @@ mod live {
             let p95 = samples[(CALLS * 95).div_ceil(100) - 1];
             thread::sleep(SETTLE);
             println!(
-                "NFR2 sound={with_sound} calls={CALLS} median_ms={:.3} p95_ms={p95:.3} max_ms={:.3}",
+                "NFR2 sound={} calls={CALLS} median_ms={:.3} p95_ms={p95:.3} max_ms={:.3}",
+                self.with_sound,
                 samples[CALLS / 2],
                 samples[CALLS - 1]
             );
@@ -226,6 +233,8 @@ mod live {
         let monitor = layout.monitors()[0].clone();
         let check = Check {
             shutter: Arc::new(MacShutter::new(Arc::clone(&runner), clock)),
+            sound: Arc::new(NsSoundPlayer::new(Arc::clone(&runner))),
+            with_sound,
             runner,
             capturer,
             layout,
@@ -238,7 +247,7 @@ mod live {
             thread::sleep(TIME_TO_SWITCH);
         }
         println!("reduced_motion={}", check.shutter.reduces_motion());
-        let passed = [check.overlay_runs(), check.stops(), check.calls(with_sound)];
+        let passed = [check.overlay_runs(), check.stops(), check.calls()];
         if !awake || !check.is_awake() {
             return Verdict::Pending;
         }
