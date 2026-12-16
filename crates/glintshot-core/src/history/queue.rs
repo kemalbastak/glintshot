@@ -1,3 +1,4 @@
+use std::mem;
 use std::sync::{MutexGuard, PoisonError};
 
 use super::ItemId;
@@ -47,6 +48,7 @@ impl PasteQueue {
 pub(super) struct Queued {
     pub queue: PasteQueue,
     resets: u64,
+    is_reset_untold: bool,
 }
 
 impl ShelfService {
@@ -82,6 +84,7 @@ impl ShelfService {
         let mut queued = self.queued.lock().unwrap_or_else(PoisonError::into_inner);
         let resets = self.deps.store.resets();
         if queued.resets != resets {
+            queued.is_reset_untold |= queued.queue.front().is_some();
             queued.queue.clear();
             queued.resets = resets;
         }
@@ -95,12 +98,17 @@ impl ShelfService {
         }
     }
 
+    pub(super) fn tell_reset(&self) {
+        self.change_queue(|_| ());
+    }
+
     fn change_queue<T>(&self, change: impl FnOnce(&mut PasteQueue) -> T) -> T {
         let (outcome, is_changed) = {
-            let queue = &mut self.queued().queue;
-            let before = queue.ids.len();
-            let outcome = change(queue);
-            (outcome, queue.ids.len() != before)
+            let mut queued = self.queued();
+            let is_reset = mem::take(&mut queued.is_reset_untold);
+            let before = queued.queue.ids.len();
+            let outcome = change(&mut queued.queue);
+            (outcome, is_reset || queued.queue.ids.len() != before)
         };
         if is_changed {
             self.tell_queue();

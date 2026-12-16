@@ -161,6 +161,8 @@ impl ShelfService {
     fn paste_front(&self) -> Result<Option<PasteOutcome>, PasteFailed> {
         let mut session = self.start_paste()?;
         if self.queue().is_empty() || (self.deps.is_capturing)() {
+            drop(session);
+            self.tell_reset();
             return Ok(None);
         }
         let sent = self.send_front(&mut session);

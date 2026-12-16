@@ -346,7 +346,11 @@ fn a_history_that_starts_over_empties_the_queue() {
     let reused = [flow.record(text("gamma")), flow.record(text("delta"))];
     assert_eq!(reused.as_slice(), ids, "the new history counts from one");
     assert_eq!(flow.shelf.queue(), []);
-    assert_eq!(flow.shelf.paste_next(), NOTHING);
+    for told in [1, 0] {
+        let before = refreshes(&flow);
+        assert_eq!(flow.shelf.paste_next(), NOTHING);
+        assert_eq!(refreshes(&flow) - before, told, "the row leaves the tray");
+    }
     assert_eq!(flow.injector.pastes(), []);
 }
 

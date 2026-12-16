@@ -22,7 +22,7 @@ use crate::settings::{ClipboardSettings, Platform, SettingsPatch};
 use crate::shots::ShotStore;
 use crate::spans::trace_capture::capture_trace;
 use crate::store::test_fs::TestFs;
-use crate::store::{HistoryPaths, NewItem};
+use crate::store::{HistoryPaths, NewItem, Recorded};
 use crate::system::mock::MockPermissions;
 use crate::system::{AppRef, PermissionState};
 use crate::toasts::ToastRegistry;
@@ -667,6 +667,40 @@ fn a_capture_waits_until_the_window_is_hidden() {
         assert_eq!(early, Err(RecvTimeoutError::Timeout));
         assert_eq!(closed.recv_timeout(ENOUGH), Ok(1));
     });
+}
+
+#[test]
+fn no_other_paste_starts_before_the_pasted_item_left_the_queue() {
+    let bed = Bed::open();
+    let recorded = bed.shelf.deps.store.record(note("queued")).unwrap();
+    let Recorded::Inserted(id) = recorded else {
+        panic!("{recorded:?}");
+    };
+    bed.shelf.toggle_queued(id).unwrap();
+    let (leave, leaving) = channel();
+    let (hold, held) = channel();
+    let held = Mutex::new(held);
+    bed.during(UiMethod::HideShelf, move |_| {
+        leave.send(()).unwrap();
+        held.lock().unwrap().recv_timeout(ENOUGH).unwrap();
+    });
+    thread::scope(|scope| {
+        let paste = scope.spawn(|| bed.shelf.paste_next());
+        leaving.recv_timeout(ENOUGH).unwrap();
+        let queued = bed.shelf.queued();
+        hold.send(()).unwrap();
+        let since = Instant::now();
+        let mut may_start = false;
+        while !may_start && since.elapsed() < MUST_STILL_WAIT {
+            may_start = bed.shelf.pasting.try_lock().is_ok();
+            thread::yield_now();
+        }
+        let front = queued.queue.front();
+        drop(queued);
+        assert_eq!((front, may_start), (Some(id), false));
+        assert!(matches!(paste.join().unwrap(), Ok(Some(_))));
+    });
+    assert_eq!(bed.shelf.queue(), []);
 }
 
 #[test]
