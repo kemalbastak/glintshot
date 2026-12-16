@@ -195,7 +195,7 @@ mod tests {
 
     #[test]
     fn the_copy_sound_is_the_system_sound_pop() {
-        let name = load_copy().and_then(|sound| sound.name());
+        let name = (COPY.load)().and_then(|sound| sound.name());
         assert_eq!(name.map(|name| name.to_string()).as_deref(), Some("Pop"));
     }
 
