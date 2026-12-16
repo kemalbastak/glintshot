@@ -517,6 +517,145 @@ describe('the numbers of NFR-M4', () => {
   });
 });
 
+describe('the version 0.5 manual list for macOS', () => {
+  const rows5 = rows(section('Version 0.5: manual checks on macOS'));
+  const ids5 = rows5.map((row) => row.cells[0] as string);
+
+  it('holds a row for each check of the version that a person has to make', () => {
+    expect(ids5).toEqual([
+      'M5-FLASH',
+      'M5-COPY-SOUND',
+      'M5-PREVIEW',
+      'M5-SECTIONS',
+      'M5-OVERLAY-TIME',
+      'M5-FINISH-TIME',
+      'M5-SHELF-TIME',
+      'M5-PREVIEW-TIME',
+      'M5-READING',
+      'M5-IDLE-8H',
+      'M5-NETWORK',
+      'M5-COLD-START',
+      'M5-PASTE-NEXT',
+      'M5-VOICEOVER',
+    ]);
+    expect(new Set(ids5).size).toBe(ids5.length);
+  });
+
+  it('has an owner, steps and an expected result in every row', () => {
+    for (const row of rows5) {
+      expect(row.cells, row.cells[0]).toHaveLength(4);
+      expect(row.cells[1]).toBe('user');
+      expect(row.cells[2]?.length).toBeGreaterThan(30);
+      expect(row.cells[3]?.length).toBeGreaterThan(20);
+    }
+  });
+
+  it('names the requirement of each row', () => {
+    const named = (id: string): string => rows5.find((row) => row.cells[0] === id)?.cells[2] ?? '';
+    for (const [id, requirement] of [
+      ['M5-FLASH', 'FR 1'],
+      ['M5-COPY-SOUND', 'FR 5'],
+      ['M5-PREVIEW', 'FR 18'],
+      ['M5-SECTIONS', 'FR 25'],
+      ['M5-OVERLAY-TIME', 'NFR-M5-1'],
+      ['M5-FINISH-TIME', 'NFR-M5-2'],
+      ['M5-SHELF-TIME', 'NFR-M5-4'],
+      ['M5-PREVIEW-TIME', 'NFR-M5-5'],
+      ['M5-READING', 'NFR-M5-7'],
+      ['M5-IDLE-8H', 'NFR-M5-9'],
+      ['M5-NETWORK', 'NFR-M5-11'],
+      ['M5-COLD-START', 'NFR-M5-12'],
+      ['M5-PASTE-NEXT', 'FR 28'],
+      ['M5-VOICEOVER', 'FR 32'],
+    ] as const) {
+      expect(named(id), id).toContain(requirement);
+    }
+  });
+
+  it('does not repeat an id of another list', () => {
+    for (const id of ids5) {
+      expect(macIds).not.toContain(id);
+      expect(windowsIds).not.toContain(id);
+    }
+  });
+});
+
+describe('the version 0.5 manual list for a Windows PC', () => {
+  const rows5 = rows(section('Version 0.5: manual checks for a Windows PC'));
+
+  it('holds a row for each Windows check of the version', () => {
+    expect(rows5.map((row) => row.cells[0])).toEqual([
+      'M5-FLASH-WIN',
+      'M5-SOUND-WIN',
+      'M5-OCR-CHILD-WIN',
+      'M5-KEYBOARD-WIN',
+      'M5-PASTE-NEXT-WIN',
+      'M5-SHELF-WIN',
+    ]);
+  });
+
+  it('marks every row UNVERIFIED and gives steps and an expected result', () => {
+    for (const row of rows5) {
+      expect(row.cells, row.cells[0]).toHaveLength(5);
+      expect(row.cells[1]).toMatch(/\(FR \d+/);
+      expect(row.cells[2]?.length).toBeGreaterThan(30);
+      expect(row.cells[3]?.length).toBeGreaterThan(20);
+      expect(row.cells[4]).toBe('UNVERIFIED');
+    }
+  });
+});
+
+describe('the numbers of NFR-M5', () => {
+  const numbers = rows(section('Numbers for NFR-M5'));
+  const listed = new Set(
+    [
+      ...rows(section('Version 0.5: manual checks on macOS')),
+      ...rows(section('Version 0.5: manual checks for a Windows PC')),
+    ].map((row) => row.cells[0]),
+  );
+
+  it('gives every requirement a result', () => {
+    expect(numbers.map((row) => row.cells[0])).toEqual([
+      'NFR-M5-1',
+      'NFR-M5-2',
+      'NFR-M5-3',
+      'NFR-M5-4',
+      'NFR-M5-5',
+      'NFR-M5-6',
+      'NFR-M5-7',
+      'NFR-M5-8',
+      'NFR-M5-9',
+      'NFR-M5-10',
+      'NFR-M5-11',
+      'NFR-M5-12',
+      'NFR-M5-12',
+    ]);
+    for (const row of numbers) {
+      expect(row.cells, row.cells[0]).toHaveLength(6);
+      expect(row.cells[2], row.cells[0]).toMatch(/^(?:pass|PENDING \(manual\), rows? `M5-)/);
+    }
+  });
+
+  it('names a row for every pending result, and only rows that exist', () => {
+    for (const row of numbers) {
+      if (!row.cells[2]?.startsWith('PENDING')) continue;
+      const named = [...(row.cells[2] ?? '').matchAll(/`(M5-[A-Z0-9-]+)`/g)];
+      expect(named.length, row.cells[0]).toBeGreaterThan(0);
+    }
+    const mentioned = [...performance.matchAll(/`(M5-[A-Z0-9-]+)`/g)].map((match) => match[1]);
+    expect(mentioned.length).toBeGreaterThan(0);
+    for (const id of mentioned) expect(listed.has(id), `${id}`).toBe(true);
+  });
+
+  it('is the table that the notes of the release link to', () => {
+    const notes = readFileSync(
+      resolve(repoRoot, 'docs', 'release', 'RELEASE-NOTES-0.5.0.md'),
+      'utf8',
+    );
+    expect(notes).toContain('Numbers for NFR-M5');
+  });
+});
+
 describe('the check for Windows since version 0.4', () => {
   it('gives the command with both variables and the LLVM path', () => {
     const text = section('Spike S15: type check for Windows on the dev Mac');

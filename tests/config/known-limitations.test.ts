@@ -15,6 +15,7 @@ const removedIds = [
   'L-MENU-EDIT',
   'L-EDITOR-V03',
   'L-OCR-ROW',
+  'L-R-M1-11',
 ];
 const requiredIds = [
   'E14.1-3',
@@ -22,7 +23,6 @@ const requiredIds = [
   'E14.4-1',
   'E14.4-3',
   'E14.4-5',
-  'L-R-M1-11',
   'L-WIN-RUNTIME',
   'L-HW-QA',
   'L-SETTINGS-CMDW',
@@ -48,6 +48,9 @@ const requiredIds = [
   'L-MOSAIC-STRENGTH',
   'L-WIN-UNINSTALLER',
   'L-HIST-UNKNOWN-APP',
+  'L-QUEUE-RESTART',
+  'L-OCR-SECRET-LINES',
+  'L-OCR-SECRET-SPLIT',
 ];
 
 let root: string;
@@ -311,5 +314,50 @@ describe('the limitations that version 0.4 handles', () => {
     const entry = entryOf('L-HIST-UNKNOWN-APP').replace(/\s+/g, ' ');
     expect(entry).toContain('more than 1 second');
     expect(entry).toContain("Don't save items copied from password managers");
+  });
+});
+
+describe('the limitations that version 0.5 adds', () => {
+  const text = readFileSync(join(repoRoot, 'docs', 'known-limitations.md'), 'utf8');
+  const entryOf = (id: string): string => {
+    const start = text.indexOf(`### ${id} `);
+    expect(start, id).toBeGreaterThan(-1);
+    const end = text.indexOf('\n### ', start + 1);
+    return text.slice(start, end === -1 ? undefined : end);
+  };
+
+  it('has no entry that waits for version 0.5', () => {
+    expect(text).not.toMatch(/^Target: (?:M5|v0\.5)/m);
+  });
+
+  it.each(['L-QUEUE-RESTART', 'L-OCR-SECRET-LINES', 'L-OCR-SECRET-SPLIT'])(
+    '%s names tests that exist',
+    (id) => {
+      const line = /^Test: (.+)$/m.exec(entryOf(id))?.[1];
+      expect(line, `${id} has a Test line`).toBeDefined();
+      for (const group of (line ?? '').split(';')) {
+        const [path, ...names] = [...group.matchAll(/`([^`]+)`/g)].map(
+          (match) => match[1] as string,
+        );
+        expect(existsSync(join(repoRoot, path as string)), `${id}: ${path}`).toBe(true);
+        const source = readFileSync(join(repoRoot, path as string), 'utf8');
+        expect(names.length, `${id}: ${path}`).toBeGreaterThan(0);
+        for (const name of names) expect(source, `${id}: ${name} in ${path}`).toContain(name);
+      }
+    },
+  );
+
+  it('says that the picture of a hidden text is still stored and how to stop reading', () => {
+    const entry = entryOf('L-OCR-SECRET-LINES').replace(/\s+/g, ' ');
+    expect(entry).toContain('The picture itself is saved as it is');
+    expect(entry).toContain('Make text in images searchable');
+  });
+
+  it('names the rows of the Windows list for the additions of 0.5', () => {
+    const performance = readFileSync(join(repoRoot, 'docs', 'performance.md'), 'utf8');
+    const runtime = entryOf('L-WIN-RUNTIME');
+    const ids = [...runtime.matchAll(/`(M5-[A-Z0-9-]+)`/g)].map((match) => match[1]);
+    expect(ids.length).toBeGreaterThan(0);
+    for (const id of ids) expect(performance, id).toContain(`| ${id} `);
   });
 });

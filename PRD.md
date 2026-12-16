@@ -250,7 +250,7 @@ Why freeze-frame: consistent cross-platform behavior, no transparent-window hack
 6. Hash normalized content (SHA-256). If an identical item exists: bump `last_used_at`, move to top; do not duplicate.
 7. Run sensitive detection on text (§12.4). Mark `is_sensitive`.
 8. Persist: metadata + text in SQLite; images/files-content as files in the app data dir; generate thumbnail asynchronously.
-9. Enqueue OCR for images (background, low priority, cancellable).
+9. Mark images unread. A background reader (one picture at a time, newest first, low priority, cancellable) reads them later in a child process and stores the text (§12.4).
 10. Emit event to shelf webview if visible.
 11. Run retention cleanup lazily (on startup + hourly).
 
@@ -261,10 +261,11 @@ Why freeze-frame: consistent cross-platform behavior, no transparent-window hack
 ### 7.1 Tray / menu bar menu (Artboard 1)
 Items (with default shortcuts shown right-aligned):
 - **Capture area** — macOS `⌘⇧D` · Windows `Ctrl+Shift+D`
-- **Capture window** — macOS `⌥⇧2` · Windows: unassigned (see §11.2)
 - **Capture full screen** — macOS `⌥⇧3` · Windows: unassigned
-- **Recapture last area** — macOS `⌥⇧4` · Windows: unassigned
+- **Recapture last area** — unassigned by default (see §11.2)
+- **Capture text** — unassigned by default
 - **Clipboard history** — macOS `⌘⇧V` · Windows `Ctrl+Shift+V`
+- **Paste next from queue (n)** — only while the paste queue (§8.5) is not empty; the shortcut is assignable and unassigned by default
 - Section **Recent captures**: 3 most recent screenshot thumbnails + time; click opens in editor; "Show all" opens shelf filtered to Screenshots.
 - **Settings…** (`⌘,` on macOS while menu open)
 - **Quit Glintshot** (`⌘Q`)
@@ -275,11 +276,10 @@ Items (with default shortcuts shown right-aligned):
 ### 7.2 Capture modes
 | Mode | Behavior |
 |---|---|
-| Area | Freeze all monitors → drag to select rectangle. |
-| Window | Freeze → hovering highlights the window under cursor (from window list with z-order) → click selects. `Space` in area mode toggles window mode. |
+| Area | Freeze all monitors → while nothing is selected, the window under the cursor is highlighted (from the window list with z-order): a click selects that window, a drag of at least 2 px selects a rectangle, a click on no window cancels. There is no separate window mode. The keyboard can start the same selection (§7.3). |
 | Full screen | Capture the monitor under the cursor (not all monitors) → straight to post-capture action. |
 | Recapture last area | Reuse last area rect (same monitor id + logical rect). If that monitor no longer exists → fall back to Area mode. |
-| OCR capture (v0.3+) | Area select → recognize text → copy text to clipboard → toast "Text copied". Default macOS shortcut `⌥⇧5`. |
+| OCR capture (v0.3+) | Area select (same window pick) → recognize text → copy text to clipboard → toast "Text copied". No default shortcut; assignable, and in the tray menu. |
 
 ### 7.3 Region selection overlay (Artboard 2)
 - Dimmed frozen screen (`rgba(10,11,14,0.55)`), selected rect shown undimmed with 1.5 px accent outline.
@@ -287,13 +287,14 @@ Items (with default shortcuts shown right-aligned):
 - Size label above selection: `W × H px` in **physical** pixels.
 - Magnifier loupe near cursor while dragging (pixel grid + crosshair + `x, y` coords). Hidden once selection is finished.
 - Hint pill bottom-center (contextual):
-  - While selecting: `Drag: select area · Space: window mode · Shift: keep ratio · Esc: cancel`
+  - While selecting: `Click: select window · Drag: select area · Shift: keep ratio · Arrows: start with the keyboard · Esc: cancel`
   - After selection: `Enter: done · ⌘Z: undo · ⌘C: copy & close · Esc: cancel`
-- Keyboard: arrows nudge selection 1 px; Shift+arrows 10 px; Alt+arrows resize; `Enter` confirm; `Esc` cancel (first Esc deselects tool / clears selection, second closes).
+- Keyboard with a selection: arrows nudge selection 1 px; Shift+arrows 10 px; Alt+arrows resize; `Enter` confirm; `Esc` cancel (first Esc deselects tool / clears selection, second closes).
+- Keyboard start, without a selection and without the mouse: arrows move a crosshair 10 px (Shift 100 px, Alt 1 px); `Space` sets the first corner and then the second; `Tab` / `Shift+Tab` walk through the windows from the front and move the crosshair to the highlighted one; `Enter` takes the highlighted window, or finishes the rectangle when a corner is set; `Esc` steps back (drops the corner, then closes). The selection then behaves as above.
 - **Inline annotation toolbar** appears directly below the selection (flips above if not enough space; clamps to monitor bounds). Items, left → right:
   1. Cancel (×)
   2. Rectangle · Ellipse · Line · Arrow · Pen · Highlighter · Mosaic · Text · Step number · Insert image
-  3. Color + stroke width popover
+  3. Color + thickness popover
   4. Undo
   5. OCR copy text · Pin to screen · Save · Copy to clipboard
   6. **Done** (primary, accent) — performs the default post-capture action (§7.5)
@@ -305,7 +306,7 @@ One TypeScript module used by both the overlay and the editor window.
 | Tool | Key | Details |
 |---|---|---|
 | Select/move | `V` | Select, move, resize, rotate (no rotate needed v1), delete (`Backspace`/`Delete`). |
-| Arrow | `A` | Straight or curved (setting), filled head, stroke width scales head. |
+| Arrow | `A` | Straight or curved (setting), filled head, thickness scales head. |
 | Rectangle | `R` | Outline; Shift = square; optional fill later. |
 | Ellipse | `E` | Shift = circle. |
 | Line | `L` | Shift = snap to 15°. |
@@ -317,18 +318,22 @@ One TypeScript module used by both the overlay and the editor window.
 | Crop | `C` | Editor window only. |
 | Insert image | `I` | Paste/drag an image as a movable layer. |
 
-- Colors: palette (gold, red, blue, green, black) + custom picker. Stroke: thin/medium/thick.
+- Colors: palette (gold, red, blue, green, black) + custom picker.
+- Thickness: a slider from 1 to 60 pt (step 1, value shown with its unit, arrow keys change it) with a live sample, in the capture toolbar popover, the editor toolbar and Settings. One pt is one pixel at scale 1 and `scale` pixels on a Retina image, so a line looks equally thick on a Retina and on a normal display. It applies to rectangle, ellipse, line, arrow, pen and highlighter; a selected shape of these kinds changes with the slider (one undo step per drag). Above 7 pt the arrow head and the highlighter grow slower than the line, so both stay usable at 60 pt. The last value is remembered.
 - Undo/redo: `⌘Z` / `⇧⌘Z` (Windows `Ctrl+Z` / `Ctrl+Y` and `Ctrl+Shift+Z`). Unlimited within a session (cap memory at ~200 steps).
 - Single-key tool shortcuts are active only when no text field is focused.
 - Remember last tool + color (setting, default on).
 - Export at native resolution. Retina/HiDPI: if "Save at 2× on Retina" is OFF, downscale by device scale factor.
 
 ### 7.5 Post-capture behavior & quick actions card (Artboard 3)
-On **Done**:
-1. If "Copy to clipboard automatically" (default ON) → copy PNG to clipboard.
-2. If "Show preview card" (default ON) → show quick card at bottom-right of that monitor.
-3. Optional shutter sound (default OFF).
-4. Insert into clipboard history as `screenshot` (if history enabled) — exactly once (self-write dedup).
+On **Done** (also for full-screen capture and recapture), right after the capture is accepted and before the picture is encoded:
+1. If "Show shutter animation" (default ON) and the system does not reduce motion → a white flash covers the captured area (the monitor for a full-screen capture) for 180 ms. The flash ignores clicks, never takes the keyboard focus and is never in a picture.
+2. Optional shutter sound (default OFF), started with the flash. A failing flash or sound never stops the capture.
+3. If "Copy to clipboard automatically" (default ON) → copy PNG to clipboard.
+4. If "Show preview card" (default ON) → show quick card at bottom-right of that monitor.
+5. Insert into clipboard history as `screenshot` (if history enabled) — exactly once (self-write dedup).
+
+Copy, Save, Pin and Copy text neither flash nor play the shutter sound.
 
 Quick card:
 - Thumbnail, close (×), status line "Copied to clipboard ✓" + dimensions.
@@ -337,11 +342,11 @@ Quick card:
 - Never steals keyboard focus from the user's current app.
 
 ### 7.6 Editor window (Artboard 4)
-- Title: filename. Toolbar: all tools from §7.4 + color swatches + stroke widths + undo/redo.
+- Title: filename. Toolbar: all tools from §7.4 + color swatches + thickness slider + undo/redo.
 - Canvas: dark backdrop, image centered, zoom (fit / 100% / ⌘+ / ⌘−), pan with Space-drag.
 - Bottom bar: `W × H · zoom%` · **Copy ⌘C** · **Save as…** · **Save ⌘S** (primary).
 - Close with unsaved changes → confirm dialog.
-- Opening sources: quick card "Edit", tray recent captures, clipboard shelf `E` on an image item, drag & drop an image file onto the tray icon (MAY).
+- Opening sources: quick card "Edit", tray recent captures, clipboard shelf (`⌘E` in the list, `E` or the button in the preview) on an image item, drag & drop an image file onto the tray icon (MAY).
 
 ### 7.7 Pin to screen
 - Borderless always-on-top window with the image at 1:1 logical size.
@@ -378,7 +383,7 @@ Classification is heuristic and MUST be covered by unit tests with fixtures.
   - Resizing is live (no flicker): resize the native window and let CSS reflow; throttle IPC to animation frames; persist on pointer-up.
 - Remember the previously frontmost app before showing (needed to paste back).
 - macOS: use a non-activating panel behavior where possible so the previous app stays "frontmost" for pasting; at minimum, re-activate the previous app before synthetic paste.
-- Header row: search field (placeholder "Search… (start typing)") · section tabs **All / Pinned / Screenshots / Links / Code / + new section** · paste-queue counter chip.
+- Header row: search field (placeholder "Search… (start typing)") · section tabs **All / Pinned / Screenshots / Links / Code**, then the user sections, and **+ new section** · paste-queue counter chip (hidden while the queue is empty).
 - Cards row (horizontal, virtualized): 200×200 cards, each with type label + source app + relative time. Kind-specific body:
   - text: first ~5 lines + char count
   - image/screenshot: thumbnail + dimensions (+ glint badge for screenshots)
@@ -387,7 +392,7 @@ Classification is heuristic and MUST be covered by unit tests with fixtures.
   - file: file-type badge, name, size (show "missing" if path no longer exists)
   - code: monospace preview
   - sensitive: masked value + lock icon + "Sensitive data hidden" + "Hold ⌥ to reveal"
-- Typing anywhere focuses search (instant, FTS5, includes OCR text of images).
+- Typing anywhere focuses search (instant, FTS5, includes the text read from images). A focused button or text field keeps its own Space and Enter.
 - Footer hint row with keybindings.
 
 Keyboard:
@@ -396,10 +401,11 @@ Keyboard:
 | ← / → (bottom/top) · ↑ / ↓ (left/right) | Move selection |
 | ↵ | Paste selected into previous app |
 | ⇧↵ | Paste as plain text |
-| Space | Open preview |
+| Space | Open preview (types a space while the search holds text) |
 | ⌘P | Pin/unpin (Pinned section) |
-| ⌘K | Add to paste queue |
-| E | Open image in editor |
+| ⌘K | Add to the paste queue, or remove it again |
+| ⌘E | Open image in editor |
+| ⌘S | Section menu of the selected item |
 | ⌘⌫ | Delete item |
 | ⌘1…⌘9 | Paste nth item directly |
 | Tab / ⇧Tab | Next/previous section |
@@ -409,23 +415,26 @@ Keyboard:
 Paste behavior: write item to system clipboard (with self-write marker) → hide shelf → re-activate previous app → wait ~50–80 ms → synthesize ⌘V/Ctrl+V. If synthetic paste is unavailable (no Accessibility permission on macOS, or target is elevated on Windows) → leave the item on the clipboard and show a toast "Copied — press ⌘V to paste".
 
 ### 8.3 Preview (Artboard 10)
-- Opens over the shelf on Space. Large preview on the left, details panel on the right: kind, source app, time, dimensions/size/format.
-- For images: **"Text in image"** block (on-device OCR result) with copy.
-- For text: editable text area; edits create a new item (do not mutate history silently) — MAY in v0.5.
+- Opens on Space for the selected item when the search is empty or not focused; the shelf window grows inward for it and the docked edge stays where it is. Large picture or text (first 20,000 characters) with a details panel: kind, source app, time, size, dimensions and format. When the shelf is narrower than 720 px the details go below the content.
+- For images: a **"Text in image"** block (text read on this computer) with Copy. Its states: reading, no text found, could not be read, reading is off (with a link to Settings), hidden (the text looked like a secret, §12.4). A pending picture that is opened is read first.
+- A masked item stays masked in the preview until `⌥` / `Alt` is held.
+- Text is not editable in the preview.
 - Actions: **Open in editor** (primary, images) · Paste · Copy text · Pin · Delete.
-- ← / → navigates items, E edits, Esc closes.
+- Keys: ← / → move to the next or previous item on every dock position, `E` or `⌘E` opens the editor, `Space` or `Esc` closes. The item is never changed by the editor (§7.6).
 
 ### 8.4 Sections
 - Built-in: All, Pinned, Screenshots, Links, Code (filters).
-- User sections: create/rename/delete/reorder; items can belong to one user section; items in user sections and pinned items are **exempt from retention cleanup**.
+- User sections: created with **+**, renamed, moved and deleted from the menu of their tab. At most 20; a name has 1 to 40 characters and is unique ignoring case. An item belongs to at most one user section (`⌘S`). Deleting a section keeps its items.
+- Items in user sections and pinned items are **exempt from retention cleanup**, from the 5,000-item cap and from the 2 GB image budget. "Clear all history" offers to keep them ("Keep pinned items and sections").
 
-### 8.5 Paste queue (v0.5)
-- ⌘K adds items to a queue (counter chip shows count).
-- While the queue is non-empty, a dedicated global shortcut "Paste next from queue" (default macOS `⌥⌘V`, Windows unassigned) pastes the next item and pops it. See open question Q4.
+### 8.5 Paste queue
+- `⌘K` adds the selected item to a queue and removes it again; the chip in the header shows the count and queued cards show their place. At most 100 items. The queue lives in memory and is empty after a restart.
+- **Paste next from queue** pastes the first item into the app in front and removes it. It is an assignable global shortcut (no default), a tray row (only while the queue is not empty) and an entry of the chip menu, which also has Clear queue.
+- A missing item is skipped. A clipboard error keeps the item queued. An item that was only copied ("press ⌘V") counts as done. Two presses at once never paste one item twice.
 
 ### 8.6 Retention & limits
 - Retention: 1 / 7 / **30 (default)** / 90 days / forever.
-- Max items soft cap: 5,000 (oldest unpinned evicted first).
+- Max items soft cap: 5,000 (oldest evicted first, never a pinned item or one in a user section).
 - Max single text item stored: 1 MB (truncate with flag; keep full text only if ≤ 1 MB).
 - Max single image stored: 50 MP; larger → store downscaled copy + flag.
 - File items store **paths only**, never file contents.
@@ -434,7 +443,7 @@ Paste behavior: write item to system clipboard (with self-write marker) → hide
 
 ## 9. Data Model
 
-### 9.1 SQLite schema (v1)
+### 9.1 SQLite schema (v2)
 
 ```sql
 CREATE TABLE sections (
@@ -466,7 +475,8 @@ CREATE TABLE items (
   sensitive_kind  TEXT,                      -- 'card' | 'iban' | 'api_key' | 'jwt' | 'private_key' | ...
   is_pinned       INTEGER NOT NULL DEFAULT 0,
   section_id      INTEGER REFERENCES sections(id) ON DELETE SET NULL,
-  truncated       INTEGER NOT NULL DEFAULT 0
+  truncated       INTEGER NOT NULL DEFAULT 0,
+  scale           REAL                       -- v2: pixel scale of a screenshot
 );
 
 CREATE INDEX idx_items_last_used ON items(last_used_at DESC);
@@ -478,9 +488,11 @@ CREATE VIRTUAL TABLE items_fts USING fts5(
   tokenize='unicode61 remove_diacritics 2'
 );
 -- + triggers to keep items_fts in sync
+-- v2: partial indexes idx_items_section (section_id) and idx_items_unread (ocr_status = 'pending')
 ```
 
-- Migrations: numbered SQL files, `PRAGMA user_version`.
+- Migrations: numbered SQL files, `PRAGMA user_version`. Version 2 adds `items.scale` and the two indexes, and marks pictures that were never read as `pending`. A database of a newer version is not opened and not changed.
+- `ocr_text` holds the text read from a picture after lines with a secret were removed (§12.4); `skipped` means the whole text was dropped.
 - `PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;`
 - Sensitive items: `text` stored (needed to paste), but **excluded from FTS** (do not index secrets) and never rendered unmasked except on explicit reveal.
 
@@ -488,26 +500,25 @@ CREATE VIRTUAL TABLE items_fts USING fts5(
 
 ```jsonc
 {
-  "version": 1,
+  "version": 2,
   "general": {
     "language": "system",            // "system" | "en" | "tr" | ...
     "launchAtLogin": true,
-    "afterCapture": { "copyToClipboard": true, "showQuickCard": true, "playSound": false },
+    "afterCapture": { "copyToClipboard": true, "showQuickCard": true, "playSound": false, "shutterEffect": true },
     "save": { "folder": "<platform default>", "format": "png", "filenamePattern": "Glintshot {date} {time}" }
   },
   "shortcuts": {
     "captureArea":      { "mac": "Cmd+Shift+D", "win": "Ctrl+Shift+D" },
-    "captureWindow":    { "mac": "Alt+Shift+2", "win": null },
     "captureFull":      { "mac": "Alt+Shift+3", "win": null },
-    "recaptureLast":    { "mac": "Alt+Shift+4", "win": null },
-    "captureText":      { "mac": "Alt+Shift+5", "win": null },
+    "recaptureLast":    { "mac": null,          "win": null },
+    "captureText":      { "mac": null,          "win": null },
     "clipboardHistory": { "mac": "Cmd+Shift+V", "win": "Ctrl+Shift+V" },
     "openRecent":       { "mac": null,          "win": null },
-    "pasteNextQueued":  { "mac": "Alt+Cmd+V",   "win": null },
+    "pasteNextQueued":  { "mac": null,          "win": null },
     "tools": { "arrow": "A", "rect": "R", "ellipse": "E", "line": "L", "pen": "P", "text": "T", "mosaic": "M", "highlight": "H", "step": "N", "crop": "C", "select": "V", "image": "I" }
   },
   "editor": {
-    "defaultColor": "#F2B544", "strokeWidth": "medium", "fontSizePt": 18, "arrowStyle": "curved",
+    "defaultColor": "#F2B544", "strokeWidth": 4,   // pt, 1 to 60 "fontSizePt": 18, "arrowStyle": "curved",
     "mosaic": { "mode": "pixelate", "intensity": 6 },
     "rememberLastTool": true, "closeAfterSave": true, "saveRetina2x": true
   },
@@ -519,7 +530,7 @@ CREATE VIRTUAL TABLE items_fts USING fts5(
       "verticalWidth": 380           // logical px, used for left/right
     },
     "types": { "text": true, "image": true, "link": true, "file": true, "color": true },
-    "ocrImages": true, "maskSensitive": true, "skipPasswordManagers": true,
+    "ocrImages": true, "copySound": false, "maskSensitive": true, "skipPasswordManagers": true,
     "excludedApps": []               // [{ "id": "<bundle id or exe path>", "name": "..." }]
   },
   "updates": { "autoDownload": true }
@@ -527,6 +538,8 @@ CREATE VIRTUAL TABLE items_fts USING fts5(
 ```
 
 Unknown keys are preserved; invalid values fall back to defaults with a logged warning (no crash).
+
+Version 1 → 2 (first start of v0.5): `captureWindow` is removed; `recaptureLast`, `captureText` and `pasteNextQueued` are cleared on macOS when they still hold their old default (`Alt+Shift+4`, `Alt+Shift+5`, `Alt+Cmd+V`), a changed one is kept; `strokeWidth` `thin`, `medium` and `thick` become 2, 4 and 7. The app state (`lastTool.stroke`) is converted the same way (state version 3 → 4). Version 0.4 reads a version 2 file with a warning and takes `medium` for a number.
 
 ---
 
@@ -553,13 +566,13 @@ Unknown keys are preserved; invalid values fall back to defaults with a logged w
 Settings window: left sidebar tabs **General · Shortcuts · Editor · Clipboard · About**.
 
 ### 11.1 General
-- **After capture:** Copy to clipboard automatically (on) · Show preview card (on) · Play shutter sound (off)
+- **After capture:** Copy to clipboard automatically (on) · Show preview card (on) · Show shutter animation (on; the help text says it is not shown while the system reduces motion) · Play shutter sound (off)
 - **Saving:** Location (path + "Change…") · File format (PNG/JPG/WebP) · File name pattern (text field with token help)
 - **Language:** App language (System default → fallback English; helper text explains fallback; applies without restart)
 - **System:** Launch at login (on) · Screen recording permission status (macOS: Granted ✓ / Not granted → "Open System Settings")
 
 ### 11.2 Shortcuts
-- **Global shortcuts** (work while app is in background): Capture area · Capture window · Capture full screen · Recapture last area · Capture text (OCR) · Clipboard history · Open recent captures (unassigned by default) · Paste next from queue.
+- **Global shortcuts** (work while app is in background): Capture area · Capture full screen · Recapture last area · Capture text (OCR) · Clipboard history · Open recent captures · Paste next from queue. Only Capture area (`⌘⇧D`), Capture full screen (macOS `⌥⇧3`) and Clipboard history (`⌘⇧V`) have a default; the others are unassigned.
 - Click a shortcut button → recording state (accent border, live keys shown, × cancels, Esc cancels, Backspace clears).
 - Validation on record:
   - Must include at least one modifier (⌘/Ctrl/⌥/Alt) for global shortcuts (Shift alone is not enough).
@@ -568,19 +581,19 @@ Settings window: left sidebar tabs **General · Shortcuts · Editor · Clipboard
   - Registration failure at OS level (taken by another app) → inline error "Already in use by another app".
 - **Drawing tools** single-key shortcuts (2-column grid), editable, must be unique, single key without modifiers.
 - "Reset to defaults" button.
-- **Default rationale:** macOS defaults are the owner's own habits (`⌘⇧D`, `⌘⇧V`). On Windows only the two primary actions get defaults (`Ctrl+Shift+D`, `Ctrl+Shift+V`); secondary actions are unassigned because `Alt+Shift` switches keyboard layouts on Windows and `Ctrl+Alt` equals AltGr on many European (incl. Turkish) layouts. Users customize later.
+- **Default rationale:** macOS defaults are the owner's own habits (`⌘⇧D`, `⌥⇧3`, `⌘⇧V`). On Windows only the two primary actions get defaults (`Ctrl+Shift+D`, `Ctrl+Shift+V`); the other actions are unassigned because `Alt+Shift` switches keyboard layouts on Windows and `Ctrl+Alt` equals AltGr on many European (incl. Turkish) layouts. Recapture, Capture text and Paste next stay in the tray menu. Users customize later.
 - Known trade-off (accepted): `⌘⇧V` / `Ctrl+Shift+V` overrides "paste and match style / paste as plain text" in some apps. Glintshot's shelf offers ⇧↵ plain-text paste as a replacement.
 
 ### 11.3 Editor
-- **Default drawing style:** Color (palette + custom) · Stroke (Thin/Medium/Thick) · Font size (14/18/24/32 pt) · Arrow style (Straight/Curved/Double-headed)
+- **Default drawing style:** Color (palette + custom) · Thickness (slider, 1 to 60 pt) · Font size (14/18/24/32 pt) · Arrow style (Straight/Curved/Double-headed)
 - **Redaction:** Mosaic type (Pixelate/Blur/Solid) · Intensity slider
 - **Behavior:** Remember last tool & color (on) · Close editor after saving (on) · Save at 2× on Retina (on)
 
 ### 11.4 Clipboard
 - **Appearance:** Panel position (segmented: Bottom / Top / Left / Right, each with a small layout icon; default Bottom) · Panel size (slider) · helper text "You can also resize the panel by dragging its edge. The last size is remembered for each position."
-- **History:** Save clipboard history (on) · Keep history (1/7/30/90 days/forever; default 30) · Types to save (Text, Images, Links, Files, Colors) · Make text in images searchable — on-device (on)
+- **History:** Save clipboard history (on) · Keep history (1/7/30/90 days/forever; default 30) · Types to save (Text, Images, Links, Files, Colors) · Make text in images searchable — on-device (on; off stops new reads) · Play a sound when something is copied (off)
 - **Privacy:** Hide card numbers, IBANs and access keys (on) · Don't save items copied from password managers (on) · Excluded apps (list with remove ×, "+ Add app" opens an app picker: running apps + file chooser for .app/.exe)
-- Footer: "History is stored only on this computer." · **Clear all history** (destructive, confirm dialog; also deletes image files; offers "Keep pinned items" checkbox)
+- Footer: "History is stored only on this computer." · **Clear all history** (destructive, confirm dialog; also deletes image files; offers a "Keep pinned items and sections" checkbox)
 
 ### 11.5 About
 - Logo, name, version, tagline "Open-source screenshot and clipboard history tool."
@@ -612,7 +625,7 @@ Settings window: left sidebar tabs **General · Shortcuts · Editor · Clipboard
   `org.nspasteboard.ConcealedType`, `org.nspasteboard.TransientType`, `org.nspasteboard.AutoGeneratedType` (see nspasteboard.org conventions). Also skip `com.agilebits.onepassword` style private markers if detected.
 - **Windows clipboard formats** — skip if any registered format present:
   `ExcludeClipboardContentFromMonitorProcessing`, or `CanIncludeInClipboardHistory` set to 0, or `Clipboard Viewer Ignore`.
-- "Don't save items copied from password managers" additionally excludes a built-in list of known password-manager app IDs (1Password, Bitwarden, KeePassXC, Dashlane, LastPass, Keychain Access, Proton Pass, Enpass) — list lives in code and is overridable via excluded apps.
+- "Don't save items copied from password managers" additionally excludes a built-in list of known password-manager app IDs (1Password, Bitwarden, KeePassXC, Dashlane, LastPass, Keychain Access, Proton Pass, Enpass, Apple Passwords) — list lives in code and is overridable via excluded apps.
 - Glintshot's own clipboard writes for synthetic paste SHOULD set the transient/exclude markers so other clipboard managers don't record them twice, **except** screenshots (users may want those in other tools too).
 
 ### 12.4 Sensitive data detection & masking
@@ -622,6 +635,7 @@ Detectors in `glintshot-core::sensitive` (pure functions, unit-tested with posit
 - API keys / tokens: AWS (`AKIA[0-9A-Z]{16}`), GitHub (`ghp_`, `gho_`, `github_pat_`), Slack (`xox[abpr]-`), Stripe (`sk_live_`, `rk_live_`), OpenAI/Anthropic style (`sk-…`, `sk-ant-…`), Google API (`AIza…`), JWT (three base64url segments with valid JSON header), PEM private keys (`-----BEGIN … PRIVATE KEY-----`), generic high-entropy strings ≥ 32 chars (Shannon entropy threshold) — generic detector flagged lower confidence.
 - Behavior when `maskSensitive` is on: display masked (keep last 2–4 chars), exclude from FTS, require ⌥/Alt hold or explicit "Reveal" to show; paste works normally.
 - False positives are acceptable over false negatives, but phone numbers / order IDs must not trip the card detector (Luhn + length + context).
+- Text read from pictures (v0.5) goes through the same detectors line by line before it is stored or indexed. A line with a finding is dropped. A private key, or a secret that runs over line ends (wrapped keys, a card number over several lines, an IBAN in a cell), drops the whole text (`ocr_status = 'skipped'`, the preview says it is hidden). Rules for stacked lines are tuned so that tables stay readable, so an unusual split can be missed. The picture itself is stored as it is. "Make text in images searchable" off stops new reads.
 
 ### 12.5 Storage
 - Data dir: macOS `~/Library/Application Support/app.glintshot.Glintshot/`, Windows `%APPDATA%\Glintshot\`.
@@ -663,6 +677,17 @@ Detectors in `glintshot-core::sensitive` (pure functions, unit-tested with posit
 | Idle RAM (all hidden windows, history of 5k items) | ≤ 150 MB total incl. WebView processes; Rust core ≤ 40 MB |
 | Cold start to tray ready | ≤ 1 s |
 | Installer size | ≤ 15 MB |
+
+Added in v0.5 (measured values: `docs/performance.md`, "Numbers for NFR-M5"):
+
+| Metric | Target |
+|---|---|
+| Finish → first frame of the shutter flash | ≤ 50 ms; flash gone ≤ 250 ms; flash and sound add ≤ 2 ms to the finish |
+| Space → preview with its picture (3024×1964) | ≤ 200 ms (p95), also for a change of the item |
+| Search 10,000 items, 2,000 with 2 KB of picture text | ≤ 30 ms (p95) |
+| Background reading of pictures | ≤ 50 % of wall time, none running 100 ms after a capture starts, never on the main thread |
+| Idle for 8 hours | ≤ +10 MB, CPU ≤ 0.1 % |
+| Thickness slider at 60 pt on a 5K image with 100 shapes | frame ≤ 16 ms (p95) |
 
 Implementation rules:
 - Never send large images as JSON/base64 over IPC. Use the custom protocol for Rust → webview and raw binary IPC for webview → Rust.
@@ -723,7 +748,9 @@ Implementation rules:
 - Left/right dock on a monitor where the macOS Dock or Windows taskbar sits on the same edge → use the monitor's **work area** (exclude Dock/taskbar), not the full frame. Same for top dock vs macOS menu bar.
 - Changing dock position while the shelf is open → animate out and reopen at the new edge, keeping selection and search query.
 - Very narrow vertical panel (min width) → truncate titles with ellipsis, hide secondary meta, keep the keyboard hints row wrapping.
-- Search input with Turkish characters (`İstanbul` vs `istanbul`, `ı`) must match as users expect.
+- Search input with Turkish characters (`İstanbul` vs `istanbul`, `ı`) must match as users expect, also for text read from pictures.
+- A secret in a picture: its lines are not stored or indexed (§12.4); the preview says "Hidden" when the whole text was dropped.
+- Paste queue: an item deleted while queued leaves the queue; a queue that outgrows 100 refuses the next item with a message; the queue is empty after a restart or when the history is set aside.
 
 ### 14.4 App lifecycle
 - Second instance launched → focus existing (single-instance plugin); CLI args forwarded (e.g. future `glintshot capture --area`).
@@ -781,10 +808,11 @@ Each milestone ends with: all CI green on both platforms, updated docs, manual Q
 - Clipboard settings tab, Clear all history.
 - Tray "Clipboard history" item, `⌘⇧V` default.
 
-### v0.5 — Integration & polish
-- Preview (Space) with OCR text, open image in editor from shelf.
-- OCR indexing of clipboard images (searchable).
-- User sections, paste queue.
+### v0.5 — Integration & polish (built; the checks that need a person or a Windows PC are still open, see `docs/performance.md`)
+- Preview (Space) with the text of a picture, open image in editor from shelf.
+- Text in clipboard images is searchable: read on this computer, secret lines left out.
+- User sections, paste queue and "Paste next".
+- Shutter flash and sounds, window pick inside area capture (no window mode), start from the keyboard, three default shortcuts, thickness slider from 1 to 60 pt.
 - Performance pass against §13 targets; accessibility pass.
 
 ### v1.0
@@ -801,7 +829,7 @@ Linux, scrolling capture, screen recording/GIF, cross-monitor selection, light t
 | Q1 | License: MIT vs GPL-3.0 (vs Apache-2.0)? | Leave `[LICENSE]` placeholder; do not add a LICENSE file until decided. |
 | Q2 | Windows defaults for secondary capture shortcuts? | Unassigned. |
 | Q3 | Encrypt history at rest (SQLCipher + keychain) in v1? | No (post-v1), keep storage layer swappable. |
-| Q4 | Paste queue UX: dedicated "paste next" hotkey vs. auto-advance on each ⌘V? | Dedicated hotkey (`⌥⌘V` on macOS). |
+| Q4 | Paste queue UX: dedicated "paste next" hotkey vs. auto-advance on each ⌘V? | Decided in v0.5: a dedicated "Paste next from queue" action with an assignable shortcut (none by default), a tray row and a chip menu entry. |
 | Q5 | Should detected-sensitive items auto-expire faster (e.g. 24 h)? | No; masked only. Add setting later if requested. |
 | Q6 | Bundle identifier / domain (glintshot.app vs glintshot.dev)? | `app.glintshot.Glintshot` placeholder. |
 | Q7 | Light theme in v1? | Dark only. |
@@ -831,6 +859,7 @@ Linux, scrolling capture, screen recording/GIF, cross-monitor selection, light t
 - [ ] Shelf paste into previous app; no Accessibility permission → copy-only toast; elevated target on Windows.
 - [ ] Shelf in each dock position (bottom/top/left/right) on each monitor; resize by drag and by slider; size remembered per position; Dock/taskbar on the same edge.
 - [ ] Search Turkish text (`İ/ı`), OCR text in screenshots.
+- [ ] v0.5: shutter flash and sound over a full-screen app, window pick and keyboard start, preview, sections, paste queue and "Paste next" into TextEdit, VoiceOver (rows `M5-*` in `docs/performance.md`).
 - [ ] Clear all history removes files on disk.
 - [ ] Sleep/wake, monitor unplug during idle and during capture.
 - [ ] Idle CPU/RAM within §13 after 8 hours.

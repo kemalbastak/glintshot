@@ -5,33 +5,45 @@ the screen you want, mark it up or copy the text in it, and the result goes to t
 preview card. It also keeps a history of what you copy. A Windows version is written, but nobody has used it
 on Windows yet (see "What is verified").
 
-It is version 0.4. In it: capture of an area, of a window, of the full screen and of the last area again;
-text capture, which reads the text in a selection and copies it; the drawing tools with straight, curved and
-double-headed arrows; Pixelate, Blur and Solid mosaics; saving; the quick card (with Edit, Pin and drag out);
-the editor; pinned captures; Settings (General, Shortcuts, Editor, Clipboard and About tabs) and the welcome
-window. The clipboard history saves what you copy, and your captures, and shows it in a shelf that opens with
-Command-Shift-V (Ctrl-Shift-V on Windows) or from the tray menu: search, pin, and paste an item back into the
-app you came from. It is on by default, see "What stays on your disk" for what it saves and how to switch it
-off. Glintshot looks for new versions on GitHub and installs one when you press "Restart to update", see
-"Privacy". See `docs/known-limitations.md` for what is missing.
+It is version 0.5. In it: capture of an area, where a click picks the window under the pointer and a drag picks
+an area, of the full screen and of the last area again; a start from the keyboard alone; text capture, which
+reads the text in a selection and copies it; the drawing tools with straight, curved and double-headed arrows,
+lines from 1 to 60 pt thick, and Pixelate, Blur and Solid mosaics; saving; the quick card (with Edit, Pin and
+drag out); the editor; pinned captures; a short flash and an optional sound when a capture is done; Settings
+(General, Shortcuts, Editor, Clipboard and About tabs) and the welcome window. The clipboard history saves what
+you copy, and your captures, and shows it in a shelf that opens with Command-Shift-V (Ctrl-Shift-V on Windows) or
+from the tray menu: search, which also finds text inside pictures, a preview of the selected item (Space), your
+own sections, a paste queue, pin, and pasting an item back into the app you came from. It is on by default, see
+"What stays on your disk" for what it saves and how to switch it off. Glintshot looks for new versions on
+GitHub and installs one when you press "Restart to update", see "Privacy". See `docs/known-limitations.md` for
+what is missing.
 
-The default capture shortcuts on macOS are Command-Shift-D for an area, Option-Shift-2 for a window,
-Option-Shift-3 for the full screen, Option-Shift-4 for the last area again and Option-Shift-5 for text. On
-Windows only Capture area has a default, Ctrl-Shift-D, unverified. You can change them in the Shortcuts tab
-of Settings.
+The default shortcuts on macOS are Command-Shift-D for an area, Option-Shift-3 for the full screen and
+Command-Shift-V for the history. Recapture last area, Capture text and Paste next from queue have no shortcut:
+assign one in the Shortcuts tab of Settings, or use the tray menu. On Windows the defaults are Ctrl-Shift-D and
+Ctrl-Shift-V, unverified.
+
+To start an area capture without the mouse, press the shortcut and then use the arrow keys to move a crosshair
+(10 px a press, 100 with Shift, 1 with Option or Alt). Space sets the first and then the second corner, Tab and
+Shift-Tab walk through the windows, Enter takes the highlighted window, and Esc steps back.
+
+When you finish a capture with Done, a white flash covers the captured area for a moment, and a sound can play.
+Both have a switch in Settings, General: the flash is on and the sound is off by default, and the flash is
+skipped while the system is set to reduce motion. A switch in Settings, Clipboard, plays a sound when something
+is copied (off by default).
 
 ## Install
 
-Releases are on https://github.com/kemalbastak/glintshot/releases. Version 0.4.0 is not published yet: the
+Releases are on https://github.com/kemalbastak/glintshot/releases. Version 0.5.0 is not published yet: the
 owner signs and publishes it, see `docs/release/OWNER-STEPS.md`. Until then, build it from source (below).
 
-- macOS, dmg: open `Glintshot_0.4.0_aarch64.dmg` and drag Glintshot to Applications. It is built for macOS 13
+- macOS, dmg: open `Glintshot_0.5.0_aarch64.dmg` and drag Glintshot to Applications. It is built for macOS 13
   or later and for Apple silicon (M1 and newer) only. Intel Macs are not supported: there is no Intel build.
   A build that is not notarized is blocked the first time: open System Settings,
   Privacy & Security, and choose "Open Anyway".
 - macOS, Homebrew: `brew install --cask kemalbastak/glintshot/glintshot`, once the owner has published the
   tap `kemalbastak/homebrew-glintshot`.
-- Windows, installer: run `Glintshot_0.4.0_x64-setup.exe`. It installs for the current user and needs no
+- Windows, installer: run `Glintshot_0.5.0_x64-setup.exe`. It installs for the current user and needs no
   administrator rights. If the installer is not signed, SmartScreen shows "Windows protected your PC":
   choose "More info" and "Run anyway". If WebView2 is missing, the installer starts the Microsoft
   bootstrapper, which downloads the WebView2 runtime from Microsoft. Glintshot does not make that
@@ -40,14 +52,22 @@ owner signs and publishes it, see `docs/release/OWNER-STEPS.md`. Until then, bui
 
 None of the commands above was run: nothing is published to install from yet.
 
-Version 0.2.0 has no updater. Install 0.4.0 by hand once; later versions arrive through the app.
+Version 0.2.0 has no updater. Install 0.5.0 by hand once; later versions arrive through the app.
+
+### Going back to 0.4
+
+The first start of 0.5 moves your settings and your clipboard history to a new format, once each. Copy the data
+folder first if you want to keep the option to go back. Version 0.4 started on that data reads the settings with
+a warning and takes the medium thickness for any thickness it cannot read. It does not open the history: it
+says that the history was made by a newer Glintshot and leaves the files as they are. Pressing "Clear all
+history" in 0.4 then deletes that history.
 
 ## What is verified
 
-| Platform | State                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| macOS    | Built and tested on one Mac (Apple Silicon, macOS 26). The automated tests pass. The checks that need a person, the Screen Recording permission or other hardware are listed in `docs/performance.md` and have not been run. Dragging a capture out of the card (S9) is implemented and waiting for its manual check, as are the install at a quit (S20).                                                                                        |
-| Windows  | Implemented, not verified. The code type-checks for `x86_64-pc-windows-msvc` on the Mac, its decisions are covered by tests that run on the Mac, and the automated tests ran on a GitHub-hosted Windows machine. The app started there. Nobody has used it on Windows, and text capture, the installer, updates and the link opener were never run. The lists for a person with a Windows 10 21H2 or Windows 11 PC are in `docs/performance.md`. |
+| Platform | State                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| macOS    | Built and tested on one Mac (Apple Silicon, macOS 26). The automated tests pass. The checks that need a person, the Screen Recording permission or other hardware are listed in `docs/performance.md` and have not been run. Among them are the flash over a full-screen app, the sounds, the preview window, pasting from the queue into TextEdit, VoiceOver and the 8-hour idle run: the measuring run of version 0.5 had a locked session, so every number that needs the running app is still PENDING in "Numbers for NFR-M5". Dragging a capture out of the card (S9) is implemented and waiting for its manual check, as are the install at a quit (S20). |
+| Windows  | Implemented, not verified. The code type-checks for `x86_64-pc-windows-msvc` on the Mac, its decisions are covered by tests that run on the Mac, and the automated tests ran on a GitHub-hosted Windows machine. The app started there. Nobody has used it on Windows, and text capture, the installer, updates, the link opener, the flash and sounds, the reading of pictures in the history, the keyboard start of a capture and the paste queue were never run. The lists for a person with a Windows 10 21H2 or Windows 11 PC are in `docs/performance.md`.                                                                                                |
 
 The CI workflow in `.github/workflows/ci.yml` ran on 2026-12-13 for the code of version 0.2: every step was
 green on a GitHub-hosted macOS machine and on a Windows machine. The WebDriver smoke job
@@ -128,7 +148,7 @@ again.
 
 Glintshot only contacts GitHub to check for updates; you can turn this off. There are no analytics, no
 account and no remote content: fonts and icons are bundled, and the page security policy allows no remote
-address. Text capture reads the picture on your computer and sends nothing. The log files in
+address. Text capture and the reading of pictures in the history happen on your computer and send nothing. The log files in
 `~/Library/Application Support/app.glintshot.Glintshot/logs` record identifiers, kinds, sizes and timings
 only, never image bytes, file contents, recognised text or capture paths. The data folder is readable by you
 only (on macOS; Windows has no such modes, see `L-WIN-MODES` in `docs/known-limitations.md`). The captures
@@ -196,19 +216,29 @@ text, and the folders `images` and `thumbs` hold the pictures. Nothing in it is 
 read your files or a backup of them can read what you copied. On macOS the folder and its files are readable
 by you only. The history makes no network connection, and the log never holds copied content.
 
-It keeps at most 5,000 items. It deletes items older than 30 days (you can choose 1, 7, 90 days or forever)
-and never deletes pinned items for age. Images may take up to 2 GB, and the oldest unpinned images go first.
+It keeps at most 5,000 items. It deletes items older than 30 days (you can choose 1, 7, 90 days or forever).
+You can make up to 20 sections of your own, named with 1 to 40 characters, and put an item in one of them. Pinned items and items in a section of your own are not deleted for age, for the limit of items or for the budget of
+images. Images may take up to 2 GB, and the oldest images that are neither pinned nor in a section go first.
 Text over 1 MB is cut at 1 MB and an image over 50 megapixels is saved reduced.
 
+Glintshot also reads the pictures in the history on this computer, one at a time in the background, and keeps
+the text it finds with the item, so a search finds it and the preview shows it. A short-lived process of
+Glintshot reads each picture, and nothing is sent anywhere. Lines that look like a card number, an IBAN or an
+access key are dropped from that text before it is stored or searched. If the text holds a private key, or a
+secret runs over several lines, none of it is stored. The picture itself is still saved and pastes in full. A
+secret that is split in an unusual way can be missed, see `L-OCR-SECRET-LINES` and `L-OCR-SECRET-SPLIT` in
+`docs/known-limitations.md`. To stop reading new pictures, switch off "Make text in images searchable" in
+Settings, Clipboard. The paste queue (up to 100 items, Command-K) lives in memory and is empty after a restart.
+
 It leaves out copies that an app marks as private, copies from password managers (1Password, Bitwarden,
-KeePassXC, Dashlane, LastPass, Keychain Access, Proton Pass and Enpass, while "Don't save items copied from
+KeePassXC, Dashlane, LastPass, Keychain Access, Proton Pass, Enpass and Apple Passwords, while "Don't save items copied from
 password managers" is on), and copies from the apps you add under Settings, Clipboard, Excluded apps. A copy
 whose app cannot be told is left out while an exclusion is on, see `L-HIST-UNKNOWN-APP` in
 `docs/known-limitations.md`. Card numbers, IBANs and access keys are shown hidden until you hold Option, and
 they are not searchable. They are still saved in the file and paste in full.
 
 To stop saving, switch off "Save clipboard history" in Settings, Clipboard. What is saved stays. To delete
-it, press "Clear all history" in the same tab, with or without keeping pinned items. To remove everything
+it, press "Clear all history" in the same tab, with or without keeping pinned items and sections. To remove everything
 when you uninstall, quit Glintshot and delete the data folder. Moving the app to the Trash does not delete it,
 and the Homebrew cask lists the macOS data folder under `zap`. On Windows delete `%APPDATA%\app.glintshot.Glintshot`
 after you uninstall (unverified).
@@ -235,7 +265,7 @@ The license is undecided. There is no `LICENSE` file yet, and the crates are not
 
 - `CONTRIBUTING.md`: how to work on the project.
 - `SECURITY.md`: how to report a security problem.
-- `docs/known-limitations.md`: what 0.4 does not do.
-- `docs/performance.md`: measurements and the manual checks that are still open.
-- `docs/release/RELEASE-NOTES-0.4.0.md` and `docs/release/OWNER-STEPS.md`: the notes of the release and what the
+- `docs/known-limitations.md`: what 0.5 does not do.
+- `docs/performance.md`: measurements ("Numbers for NFR-M5" for this version) and the manual checks that are still open.
+- `docs/release/RELEASE-NOTES-0.5.0.md` and `docs/release/OWNER-STEPS.md`: the notes of the release and what the
   owner does to publish it.

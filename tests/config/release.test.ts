@@ -296,6 +296,7 @@ describe('the committed release files', () => {
     'docs/release/OWNER-STEPS.md',
     'docs/release/RELEASE-NOTES-0.3.0.md',
     'docs/release/RELEASE-NOTES-0.4.0.md',
+    'docs/release/RELEASE-NOTES-0.5.0.md',
     ...readdirSync(join(repoRoot, 'packaging'), { recursive: true, withFileTypes: true })
       .filter((entry) => entry.isFile())
       .map((entry) => join(entry.parentPath, entry.name).slice(repoRoot.length + 1)),
@@ -468,6 +469,131 @@ describe('RELEASE-NOTES-0.4.0.md', () => {
   });
 });
 
+describe('RELEASE-NOTES-0.5.0.md', () => {
+  const text = read('docs/release/RELEASE-NOTES-0.5.0.md');
+  const flat = text.replace(/\s+/g, ' ');
+  const marker = '<!-- checksums -->';
+
+  it('says in its first lines what changes for the user', () => {
+    const start = text.split('\n').slice(0, 6).join(' ');
+    expect(start).toContain('only three shortcuts have a default');
+    expect(start).toContain('twice as thick');
+    expect(start).toContain('reads the text in the pictures');
+  });
+
+  it('has the sections of the requirement', () => {
+    for (const heading of [
+      'What changes for you',
+      'What is new',
+      'How to install',
+      'Your data',
+      'Updates and privacy',
+      'Upgrading',
+      'What was verified',
+      'Known limitations',
+      'Checksums',
+    ]) {
+      expect(text, heading).toMatch(new RegExp(`^## ${heading}$`, 'm'));
+    }
+    expect(flat).toContain('0.2.0 has no updater: install 0.5.0 by hand once');
+  });
+
+  it('names the three default shortcuts and the old defaults that are cleared', () => {
+    for (const phrase of [
+      'Command-Shift-D for an area',
+      'Option-Shift-3 for the full screen',
+      'Command-Shift-V for the clipboard history',
+      'Option-Shift-4 (Recapture last area)',
+      'Option-Shift-5 (Capture text)',
+      'Option-Command-V (Paste next from queue)',
+      'A shortcut that you changed stays',
+      'Capture window is gone',
+    ]) {
+      expect(flat, phrase).toContain(phrase);
+    }
+  });
+
+  it('gives the cleared defaults as the settings migration has them', () => {
+    const migrate = read('crates/glintshot-core/src/settings/migrate.rs');
+    for (const old of [
+      '("recaptureLast", "Alt+Shift+4")',
+      '("captureText", "Alt+Shift+5")',
+      '("pasteNextQueued", "Alt+Cmd+V")',
+    ]) {
+      expect(migrate, old).toContain(old);
+    }
+    expect(migrate).toContain('shortcuts.remove("captureWindow")');
+  });
+
+  it('says how much thicker lines are on Retina and which level is which number', () => {
+    expect(flat).toContain('a slider from 1 to 60 pt');
+    expect(flat).toContain('Thin, medium and thick become 2, 4 and 7 pt');
+    expect(flat).toContain('twice as thick on Retina as in 0.4');
+    const style = read('src/annotation/style.ts');
+    expect(style).toContain('export const STROKE_PT = Object.freeze({ min: 1, max: 60');
+    expect(read('crates/glintshot-core/src/settings/schema.rs')).toMatch(
+      /"thin" => Some\(StrokePt\(2\)\),\s*"medium" => Some\(StrokePt\(4\)\),\s*"thick" => Some\(StrokePt\(7\)\)/,
+    );
+  });
+
+  it('says that pictures are read on this computer and how to switch it off', () => {
+    expect(flat).toContain('reads the pictures in the history on your computer');
+    expect(flat).toContain('clear "Make text in images searchable" in Settings, Clipboard');
+  });
+
+  it('says that going back to 0.4 leaves the history unread but unchanged', () => {
+    expect(flat).toContain('does not open the new history and leaves its files as they are');
+    expect(flat).toContain('Pressing "Clear all history" in 0.4 then deletes it');
+  });
+
+  it('names the files of this version and the folder of the history', () => {
+    for (const phrase of [
+      'Glintshot_0.5.0_aarch64.dmg',
+      'Glintshot_0.5.0_x64-setup.exe',
+      'app.glintshot.Glintshot/history',
+      'SmartScreen',
+    ]) {
+      expect(text, phrase).toContain(phrase);
+    }
+    expect(text).not.toContain('0.3.0');
+  });
+
+  it('names the limitations that the version adds', () => {
+    const limitations = read('docs/known-limitations.md');
+    for (const id of [
+      'L-OCR-SECRET-LINES',
+      'L-OCR-SECRET-SPLIT',
+      'L-QUEUE-RESTART',
+      'L-EDIT-ORIGINAL',
+    ]) {
+      expect(text, id).toContain(id);
+      expect(limitations, id).toContain(`### ${id} `);
+    }
+  });
+
+  it('claims no Windows verification and keeps one placeholder', () => {
+    const claims = sentences(text).filter(
+      (sentence) =>
+        /windows/i.test(sentence) &&
+        /verified/i.test(sentence) &&
+        !/\b(?:not|never|no|un-?verified|pending)\b/i.test(sentence),
+    );
+    expect(claims).toEqual([]);
+    expect(text.match(marker)).toHaveLength(1);
+    expect(text.replace(marker, '')).not.toMatch(
+      /<!--|@[A-Z0-9_]+@|<(?!data>)[a-z][\w-]*>|\bTODO\b|\bTBD\b/,
+    );
+  });
+
+  it('gives the numbers that the performance file records', () => {
+    const performance = read('docs/performance.md');
+    for (const number of ['11.1 ms', '2.0 ms', '9.58 MB']) {
+      expect(performance, number).toContain(number);
+      expect(text, number).toContain(number);
+    }
+  });
+});
+
 const { SECRET_NAMES, VARIABLE_NAMES } = (await import(
   pathToFileURL(join(repoRoot, 'scripts', 'release-names.mjs')).href
 )) as { SECRET_NAMES: string[]; VARIABLE_NAMES: string[] };
@@ -499,6 +625,7 @@ describe('release.yml', () => {
       'packaging/homebrew/glintshot.rb.template',
       'docs/release/RELEASE-NOTES-0.3.0.md',
       'docs/release/RELEASE-NOTES-0.4.0.md',
+      'docs/release/RELEASE-NOTES-0.5.0.md',
       'README.md',
     ];
     for (const path of shipped) {

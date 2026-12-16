@@ -31,7 +31,7 @@ describe('the version of the app', () => {
   afterEach(() => closePage());
 
   it('is the one of this milestone', () => {
-    expect(version).toBe('0.4.0');
+    expect(version).toBe('0.5.0');
   });
 
   it('is the same in every file that carries it', () => {

@@ -110,7 +110,7 @@ workflow artifacts and publishes nothing.
 
 ## OS-10 Tag and release
 
-What: `git tag v0.4.0 && git push origin v0.4.0`. Approve the three jobs of OS-3. Review the draft release:
+What: `git tag v0.5.0 && git push origin v0.5.0`. Approve the three jobs of OS-3. Review the draft release:
 files, checksums and notes. Publish it.
 
 Needs: permission to create releases. Send back: the release address.
@@ -118,7 +118,7 @@ Needs: permission to create releases. Send back: the release address.
 ## OS-11 Homebrew tap and winget
 
 What: Homebrew: create the tap repository `homebrew-glintshot`, render the cask with
-`node scripts/render-packaging.mjs --version 0.4.0 --owner <owner> --repo <repo> --dmg <dmg> --out <folder>` and
+`node scripts/render-packaging.mjs --version 0.5.0 --owner <owner> --repo <repo> --dmg <dmg> --out <folder>` and
 push it. Optional secret for automation: `HOMEBREW_TAP_TOKEN`. winget: render the manifests with `--exe <installer>`,
 run `winget validate` on a Windows PC, and open a pull request to `microsoft/winget-pkgs` (or use
 `wingetcreate update --submit` with the optional secret `WINGET_PKGS_TOKEN`).

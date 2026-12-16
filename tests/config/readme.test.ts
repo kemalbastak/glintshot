@@ -63,7 +63,7 @@ describe('the statements of the documents', () => {
   it('gives the install steps and the notes about SmartScreen and the bootstrapper', () => {
     const install = section(readme, '## Install').replace(/\s+/g, ' ');
     for (const phrase of [
-      'Glintshot_0.4.0_aarch64.dmg',
+      'Glintshot_0.5.0_aarch64.dmg',
       'Apple silicon',
       'Intel Macs are not supported',
       'brew install --cask kemalbastak/glintshot/glintshot',
@@ -155,5 +155,71 @@ describe('the clipboard history in the README', () => {
     for (const name of listed.replace(' and ', ', ').replace(/\.$/, '').split(', ')) {
       expect(history, name).toContain(name);
     }
+  });
+});
+
+describe('what the README says about version 0.5', () => {
+  const text = readme.replace(/\s+/g, ' ');
+  const limits = read('crates/glintshot-core/src/history/limits.rs');
+  const constant = (name: string): number =>
+    Number((new RegExp(`${name}: \\w+ = ([\\d_]+);`).exec(limits)?.[1] ?? '').replaceAll('_', ''));
+
+  it('gives the limits of the sections, the queue and the thickness as the code has them', () => {
+    const settings = read('crates/glintshot-core/src/settings/schema.rs');
+    const min = /pub const MIN: u8 = (\d+);/.exec(settings)?.[1];
+    const max = /pub const MAX: u8 = (\d+);/.exec(settings)?.[1];
+    expect(text).toContain(`up to ${constant('MAX_SECTIONS')} sections of your own`);
+    expect(text).toContain(`named with 1 to ${constant('SECTION_NAME_MAX_CHARS')} characters`);
+    expect(text).toContain(`The paste queue (up to ${constant('MAX_QUEUED')} items`);
+    expect(text).toContain(`lines from ${min} to ${max} pt thick`);
+  });
+
+  it('names the three default shortcuts and says that the others have none', () => {
+    const settings = read('crates/glintshot-core/src/settings/schema.rs');
+    expect(settings).toContain('capture_area: ShortcutPair::new(Some("Cmd+Shift+D")');
+    for (const phrase of [
+      'Command-Shift-D for an area',
+      'Option-Shift-3 for the full screen',
+      'Command-Shift-V for the history',
+      'Recapture last area, Capture text and Paste next from queue have no shortcut',
+    ]) {
+      expect(text, phrase).toContain(phrase);
+    }
+    expect(text).not.toMatch(/Option-Shift-[245]\b.*(?:window|last area|text)/);
+  });
+
+  it('says that pictures are searchable, which lines are left out and how to switch it off', () => {
+    for (const phrase of [
+      'which also finds text inside pictures',
+      'Lines that look like a card number, an IBAN or an access key are dropped',
+      'Make text in images searchable',
+      'The picture itself is still saved',
+      'nothing is sent anywhere',
+    ]) {
+      expect(text, phrase).toContain(phrase);
+    }
+  });
+
+  it('says what happens when you go back to 0.4', () => {
+    const back = section(readme, '### Going back to 0.4').replace(/\s+/g, ' ');
+    for (const phrase of [
+      'takes the medium thickness',
+      'leaves the files as they are',
+      'Clear all history',
+    ]) {
+      expect(back, phrase).toContain(phrase);
+    }
+  });
+
+  it('keeps the wording of the no network statements', () => {
+    expect(text).toContain(
+      'Glintshot only contacts GitHub to check for updates; you can turn this off',
+    );
+    expect(text).toContain('The history makes no network connection');
+  });
+
+  it('links the numbers of this version and its notes', () => {
+    expect(text).toContain('Numbers for NFR-M5');
+    expect(text).toContain('docs/release/RELEASE-NOTES-0.5.0.md');
   });
 });

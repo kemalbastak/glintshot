@@ -14,7 +14,6 @@ const requiredIds = [
   'E14.4-1',
   'E14.4-3',
   'E14.4-5',
-  'L-R-M1-11',
   'L-WIN-RUNTIME',
   'L-HW-QA',
   'L-SETTINGS-CMDW',
@@ -40,6 +39,9 @@ const requiredIds = [
   'L-MOSAIC-STRENGTH',
   'L-WIN-UNINSTALLER',
   'L-HIST-UNKNOWN-APP',
+  'L-QUEUE-RESTART',
+  'L-OCR-SECRET-LINES',
+  'L-OCR-SECRET-SPLIT',
 ];
 
 if (!existsSync(file)) {

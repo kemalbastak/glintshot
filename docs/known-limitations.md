@@ -1,9 +1,9 @@
 # Known limitations
 
-Things Glintshot 0.4 does not do, or does differently from what you might expect. Each entry names the
+Things Glintshot 0.5 does not do, or does differently from what you might expect. Each entry names the
 version that is planned to deal with it. `pnpm check:docs` fails if an entry is missing.
 
-## What 0.4 does and does not cover
+## What 0.5 does and does not cover
 
 ### L-WIN-RUNTIME — Windows is implemented but unverified
 
@@ -47,21 +47,26 @@ Do not rely on any of them until the Windows lists have been run.
   `M4-PASTE-WIN`, `M4-PASTE-ELEVATED-WIN`, `M4-FILES-WIN`, `M4-ACL-WIN`): the clipboard listener, the
   privacy formats that password managers set, the excluded executables, the shelf next to the taskbar,
   pasting with `Ctrl+V`, and the access rights of the `history` folder were never run on Windows.
+- The additions of 0.5 (`M5-FLASH-WIN`, `M5-SOUND-WIN`, `M5-OCR-CHILD-WIN`, `M5-KEYBOARD-WIN`,
+  `M5-PASTE-NEXT-WIN`, `M5-SHELF-WIN`): the shutter flash window, the sound of a copy, the child process that
+  reads the text of pictures, the keyboard start of a capture, "Paste next" while Alt is held, and the
+  preview, sections and paste queue of the shelf were only type checked for Windows. Their decisions are
+  tested with fixtures on the Mac.
 
 The decisions inside each item are covered by tests that run on the Mac with fixtures and mocks. They show
 that the code is right for the cases that were written down. They do not show that Windows behaves as
 the code assumes.
 
-### L-WIN-UNVERIFIED-LIST — The Windows checks are two lists
+### L-WIN-UNVERIFIED-LIST — The Windows checks are four lists
 
 Target: checked by a person with a Windows PC
 
-Every Windows behaviour that could not be proven on the Mac is a row in one of the three Windows lists in
+Every Windows behaviour that could not be proven on the Mac is a row in one of the four Windows lists in
 `docs/performance.md`: "All manual checks for a Windows PC" (version 0.2 and earlier, `W-` ids), "Version
-0.3: manual checks for a Windows PC" (`M3-` ids) and "Version 0.4: manual checks for a Windows PC" (`M4-`
-ids). The most doubtful rows come first. A row stays unverified
-until someone has run it on a Windows 10 21H2 or Windows 11 PC and written the result down. Windows on ARM
-is not claimed.
+0.3: manual checks for a Windows PC" (`M3-` ids), "Version 0.4: manual checks for a Windows PC" (`M4-` ids)
+and "Version 0.5: manual checks for a Windows PC" (`M5-` ids). The most doubtful rows come first. A row stays
+unverified until someone has run it on a Windows 10 21H2 or Windows 11 PC and written the result down.
+Windows on ARM is not claimed.
 
 ### L-WIN-MODES — No private file modes on Windows
 
@@ -79,13 +84,6 @@ Several monitors, mixed screen scales, a monitor to the left of the main one, un
 during a capture, 5K and 3x4K displays and macOS 13 to 15 were checked with fixtures and
 a build, not on real hardware. The development Mac runs macOS 26 on Apple Silicon with one built-in
 display and one extra display.
-
-### L-R-M1-11 — A capture cannot be started from the keyboard alone
-
-Target: M5
-
-You press the shortcut and then drag the selection with the mouse. Moving the selection start with the
-keyboard is not available yet.
 
 ### L-SETTINGS-CMDW — Command-W does not close Settings or the welcome window
 
@@ -131,7 +129,9 @@ from the editor no longer shows it. Copies that were made before the edit still 
   stays in the Screenshots section of the shelf, and pasting it pastes the capture from before the edit,
   until the retention time ends (30 days by default) or you delete the item. To remove it, delete it in the
   shelf (⌘⌫), or use Settings, Clipboard, "Clear all history". Switching Images off, or saving off, stops
-  new captures from being added but keeps the ones that are there.
+  new captures from being added but keeps the ones that are there. Opening such an item in the editor
+  (⌘E in the list, or "Open in editor" in the preview) works on a copy: the item stays as it was, and so does
+  the text that was read from it (see `L-OCR-SECRET-LINES`).
 - The clipboard. With "Copy to clipboard automatically" on, which is the default, or after Copy, the capture
   from before the edit stays on the clipboard until something else is copied. Copy in the editor replaces it
   with the edited image. A clipboard manager, or a clipboard history of the system, can keep the older image
@@ -266,7 +266,8 @@ Target: not scheduled
 
 Copying text reads the picture you see, so it also reads text that you typed with the Text tool in the
 overlay, and it reads text that a mosaic left readable. This is on purpose. The manual row `M3-OCR` in
-`docs/performance.md` covers both.
+`docs/performance.md` covers both. The history reads the pictures it stores the same way: a screenshot is
+read as you finished it, with what you drew on it, so text from the Text tool is searchable.
 
 ### L-OCR-LANG — Text recognition picks its languages itself and reads some texts less well
 
@@ -281,17 +282,49 @@ There is no language setting. Which languages are read depends on the system:
 - Windows: the languages of your user profile are tried first. A language needs its language pack in
   Windows settings; without one the toast says that text recognition isn't available. Unverified: row
   `M3-OCR-WIN`.
+- The text of pictures in the history is read with the same engines and languages. On Windows the reading in a
+  child process is unverified: row `M5-OCR-CHILD-WIN`.
 - A selection that is large enough to be read in pieces can lose or double a character where two pieces
   meet. In 61 of 706 wide Japanese and Chinese lines on 12 generated pages one character was lost or
   doubled. Right-to-left text is kept in reading order only if the engine returns its words in text
   order, and lines without words can come out twice. Losing text counts as worse than doubling it, so the
   merge keeps a line when in doubt. Spike S23 in `docs/performance.md` measures Latin and Turkish pages.
 
+### L-OCR-SECRET-LINES — Lines that look like a secret are missing from the text of a picture
+
+Target: not scheduled
+
+The text that Glintshot reads from a picture in the history goes through the same check for card numbers,
+IBANs and access keys as copied text. A line with a finding is removed before the text is stored or indexed:
+search does not find it, the preview does not show it, and nothing says that a line is missing. If the text is a
+private key, or no line is left, the preview says "Hidden: it looks like a secret" and nothing is stored. The
+check also removes a harmless line that looks like a key or a card number, such as a long product code. The
+picture itself is saved as it is, and pasting it pastes the whole picture. Switch off "Make text in images
+searchable" in Settings, Clipboard, to stop new reads.
+
+Test: `crates/glintshot-core/src/history/pictures.rs` `keeps_the_text_without_its_secret_lines`; `crates/glintshot-core/src/sensitive/tests.rs` `a_secret_inside_its_line_drops_the_line`; `crates/glintshot-core/tests/history_store/pictures.rs` `the_text_of_a_sensitive_picture_is_not_stored`.
+
+### L-OCR-SECRET-SPLIT — A secret split over lines can be missed
+
+Target: not scheduled
+
+The check also looks at lines next to each other. A card number split over four lines, an IBAN in a table cell
+or a key wrapped at the end of a line hides the whole text of the picture. It stops where it would make tables
+unreadable: a card number counts only when the run of digits around it, with spaces, dashes and line ends, has
+at most 24 digits, and a key counts only when every piece but the last has a letter and a digit. A split
+secret outside these rules is missed, for example a card number with other text between its pieces or one
+inside a longer table of numbers. When a line holds a finding and also the start of a second secret that
+continues on the next line, the line is dropped and the next line is kept: in a probe, 22 of the 26 characters
+of an IBAN stayed. Its text is then stored and searchable. It stays on this computer, and on
+macOS in files that only you can read. Switch off "Make text in images searchable" if that is not enough.
+
+Test: `crates/glintshot-core/src/sensitive/tests.rs` `a_secret_over_a_line_end_spans`, `tables_and_lists_are_clean`.
+
 ### L-UPDATE-FIRST — 0.2.0 cannot update itself
 
 Target: not scheduled
 
-Version 0.2.0 has no updater. Install 0.4.0 by hand once; from then on updates arrive through the app. The
+Version 0.2.0 has no updater. Install 0.5.0 by hand once; from then on updates arrive through the app. The
 release notes say so, and `tests/config/release.test.ts` checks that they do.
 
 ### L-UNSIGNED-WIN — The Windows installer is unsigned until a certificate exists
@@ -408,7 +441,9 @@ Target: handled in 0.4
 
 Text over 1 MB (1,048,576 bytes) is saved cut at that size, at a whole character. The card says "First 1 MB
 saved", and pasting it shows "Only the first 1 MB was saved" once per paste. The formatted versions (HTML and
-RTF) of a copy are saved only up to 256 KB each; a larger one is left out and the plain text stays.
+RTF) of a copy are saved only up to 256 KB each; a larger one is left out and the plain text stays. The text
+read from a picture is kept up to 256 KB, and the preview shows the first 20,000 characters of it without saying
+that there is more.
 
 Test: `crates/glintshot-core/tests/history_store.rs` `limits_flags`; `crates/glintshot-core/tests/history_flow.rs` `a_shortened_text_is_announced_once_per_paste`; `crates/glintshot-core/src/history/classify.rs` `alternates_kept`; `tests/unit/windows/shelf/shelf-card.test.ts` `truncated text`.
 
@@ -420,9 +455,10 @@ An image over 50 megapixels is saved reduced to 50 megapixels, and the card mark
 more than 200 megapixels, or one that the other app hands over as more than 512 MB of data, is not saved;
 text that was copied with it is. Images count against a budget of 2 GB: when it is full, the oldest unpinned
 images are removed first and text is never removed for it. If pinned images alone fill the budget, new images
-are not saved and Glintshot says so once.
+are not saved and Glintshot says so once. While such an image is reduced and stored, Glintshot holds at most
+2.2 times its uncompressed size in memory at the peak.
 
-Test: `crates/glintshot-core/tests/history_recorder.rs` `an_image_above_50_megapixels_is_stored_reduced`, `image_limits`, `pinned_images_that_fill_the_budget_are_told_once`; `crates/glintshot-core/tests/history_store.rs` `images_above_50_megapixels_are_reduced`, `image_budget`.
+Test: `crates/glintshot-core/tests/history_recorder.rs` `an_image_above_50_megapixels_is_stored_reduced`, `image_limits`, `pinned_images_that_fill_the_budget_are_told_once`; `crates/glintshot-core/tests/history_store.rs` `images_above_50_megapixels_are_reduced`, `image_budget`; `crates/glintshot-core/tests/peak_memory.rs` `a_large_image_is_reduced_and_stored_within_two_more_buffers`.
 
 ### E14.3-5 — Copied files that no longer exist
 
@@ -593,11 +629,12 @@ Test: `crates/glintshot-core/src/geometry/shelf.rs` `range_limits`; `tests/unit/
 Target: handled in 0.4
 
 Search ignores capital letters and the difference between `İ`, `I`, `i` and `ı`: `İstanbul`, `istanbul` and
-`ISTANBUL` find each other, and so do `ısparta`, `Isparta` and `ISPARTA`. It looks at the text and at the
-name of the source app. Items are not folded together by spelling: text that differs in capital letters or
-spaces is a separate item (see `E14.3-1`).
+`ISTANBUL` find each other, and so do `ısparta`, `Isparta` and `ISPARTA`. It looks at the text, at the name of
+the source app and at the text that was read from a picture, so `istanbul` finds a picture with `İstanbul` in
+it. Items are not folded together by spelling: text that differs in capital letters or spaces is a separate
+item (see `E14.3-1`).
 
-Test: `crates/glintshot-core/tests/history_store.rs` `search_turkish`; `crates/glintshot-core/src/history/fold.rs` `fold_turkish`.
+Test: `crates/glintshot-core/tests/history_store.rs` `search_turkish`; `crates/glintshot-core/src/history/fold.rs` `fold_turkish`; `crates/glintshot-core/tests/history_store/pictures.rs` `picture_text_is_found_next_to_the_words_of_the_row`.
 
 ### L-HIST-UNKNOWN-APP — Copies from an unknown app are not saved while an exclusion is on
 
@@ -613,3 +650,14 @@ app came to the front, the old app can count as the source for up to 5 seconds. 
 followed by a switch to another app within one 250 ms poll can then be saved.
 
 Test: `crates/glintshot-core/src/history/filter.rs` `filter_unknown_source`; `crates/glintshot-core/tests/history_recorder.rs` `trail_incomplete`, `a_copy_of_an_excluded_app_during_a_pass_is_never_stored`.
+
+### L-QUEUE-RESTART — The paste queue is not kept over a restart
+
+Target: not scheduled
+
+The paste queue lives in memory and holds at most 100 items. It is empty after Glintshot quits and starts again,
+and after Glintshot sets a damaged history aside. An item that you delete leaves it. An item that the retention
+time removes while it is queued stays in the count of the chip and the tray row until a paste skips it. Queue the
+items again with ⌘K.
+
+Test: `crates/glintshot-core/src/history/queue.rs` `a_full_queue_takes_no_item_but_gives_one_back`; `crates/glintshot-core/tests/history_flow/queue.rs` `a_history_that_starts_over_empties_the_queue`, `missing_items_are_skipped_and_leave_the_queue`.
