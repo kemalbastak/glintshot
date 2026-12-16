@@ -1,5 +1,7 @@
+use glintshot_core::store::StoreNotice;
 use rusqlite::types::Value;
 
+use super::recovery::damage_freelist;
 use super::*;
 
 const VERSION_1: &str = include_str!("../../src/store/migrations/001_init.sql");
@@ -35,7 +37,11 @@ fn version_1_file(bed: &Bed) -> [ItemId; 4] {
 
 #[cfg(test)]
 fn rows(bed: &Bed, columns: &str) -> Vec<Vec<Value>> {
-    let db = bed.db();
+    rows_of(&bed.db(), columns)
+}
+
+#[cfg(test)]
+fn rows_of(db: &Connection, columns: &str) -> Vec<Vec<Value>> {
     let mut select = db
         .prepare(&format!("SELECT {columns} FROM items ORDER BY id"))
         .unwrap();
@@ -124,4 +130,24 @@ fn a_migration_that_fails_leaves_version_1_as_it_was() {
         .unwrap();
     assert_eq!(bed.store.counts().unwrap().total, 4);
     assert_eq!(version(&bed, "user_version"), 2);
+}
+
+#[test]
+fn damage_that_stops_the_migration_leaves_every_row_in_the_old_copy() {
+    let bed = bed();
+    version_1_file(&bed);
+    let before = rows(&bed, "*");
+    damage_freelist(&bed);
+
+    let counts = bed.store.counts().unwrap();
+    assert_eq!((counts.total, counts.old_copy), (0, true));
+    assert_eq!(bed.store.take_notice(), Some(StoreNotice::Reset));
+    assert_eq!(version(&bed, "user_version"), 2);
+    let aside = format!("history.db.corrupt-{}", bed.clock.unix_ms());
+    let old = Connection::open(bed.paths.dir.join(aside)).unwrap();
+    let old_version: i64 = old
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .unwrap();
+    assert_eq!(old_version, 1);
+    assert_eq!(rows_of(&old, "*"), before);
 }

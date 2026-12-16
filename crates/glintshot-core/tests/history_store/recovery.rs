@@ -129,7 +129,7 @@ fn damage_root(bed: &Bed, table: &str) {
 }
 
 #[cfg(test)]
-fn damage_freelist(bed: &Bed) {
+pub(super) fn damage_freelist(bed: &Bed) {
     bed.db()
         .execute_batch(
             "CREATE TABLE filler (x); INSERT INTO filler VALUES (zeroblob(100000));
