@@ -325,7 +325,7 @@ describe('the editor window', () => {
       await userEvent.tab();
       expect(document.activeElement).toBe(slider);
       expect(getComputedStyle(sample).visibility).toBe('visible');
-      const resting = find('.toolbar').getBoundingClientRect();
+      const resting = find('.toolbar').getBoundingClientRect().toJSON();
       await userEvent.keyboard('{End}');
       const line = (sample.firstElementChild as Element).getBoundingClientRect();
       expect([line.width, line.height]).toEqual([64, 60]);
@@ -334,7 +334,7 @@ describe('the editor window', () => {
       expect(line.left).toBeLessThan(under.right);
       expect(line.right).toBeGreaterThan(under.left);
       expect(line.right).toBeLessThanOrEqual(width);
-      expect(find('.toolbar').getBoundingClientRect()).toEqual(resting);
+      expect(find('.toolbar').getBoundingClientRect().toJSON()).toEqual(resting);
     },
   );
 

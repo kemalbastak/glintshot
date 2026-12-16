@@ -179,17 +179,19 @@ describe('shortcuts, editor and clipboard tab layout', () => {
     },
   );
 
-  it('the thickness sample has its real size without moving the rows', async () => {
+  it('the thickness sample has its real size without moving the rows or the slider', async () => {
     const content = settingsTab(EditorTab);
     const slider = content.querySelector('[aria-label="Thickness"]') as HTMLInputElement;
     const line = content.querySelector('[data-test="stroke-sample"] > *') as Element;
     const height = content.getBoundingClientRect().height;
+    const track = slider.getBoundingClientRect().toJSON();
     for (const pt of [1, 30, 60]) {
       slider.value = String(pt);
       slider.dispatchEvent(new Event('input'));
       await expect.poll(() => line.getBoundingClientRect().height).toBe(pt);
       expect(line.getBoundingClientRect().width).toBe(64);
       expect(content.getBoundingClientRect().height).toBe(height);
+      expect(slider.getBoundingClientRect().toJSON()).toEqual(track);
     }
   });
 

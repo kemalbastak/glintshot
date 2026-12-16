@@ -30,7 +30,10 @@ watch(
   },
 );
 
-const withUnit = computed(() => (props.suffix ? `${draft.value} ${props.suffix}` : undefined));
+const textOf = (value: number): string =>
+  props.suffix ? `${value} ${props.suffix}` : String(value);
+
+const widestText = computed(() => `${textOf(props.max).length}ch`);
 
 const valueOf = (event: Event): number => (event.target as HTMLInputElement).valueAsNumber;
 
@@ -62,7 +65,7 @@ onBeforeUnmount(() => {
       tabindex="0"
       class="range__input"
       :aria-label="label"
-      :aria-valuetext="withUnit"
+      :aria-valuetext="suffix ? textOf(draft) : undefined"
       :min="min"
       :max="max"
       :step="step"
@@ -73,7 +76,7 @@ onBeforeUnmount(() => {
       @change="commit"
     />
     <slot :value="draft" />
-    <output class="range__value">{{ withUnit ?? draft }}</output>
+    <output class="range__value" :style="{ minInlineSize: widestText }">{{ textOf(draft) }}</output>
   </span>
 </template>
 
@@ -105,7 +108,6 @@ onBeforeUnmount(() => {
 
 .range__value {
   flex: none;
-  min-inline-size: 2ch;
   color: var(--text-secondary);
   font-size: 13px;
   font-variant-numeric: tabular-nums;
