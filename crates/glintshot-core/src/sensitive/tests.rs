@@ -293,7 +293,7 @@ fn check(text: &str) -> LineCheck {
 }
 
 fn wrapped_key() -> [String; 2] {
-    let key = key(&["sk", "-ant-", "api03-", &HALF_SECRET.repeat(5)]);
+    let key = key(&["sk", "-ant-", "api03-", &HALF_SECRET.repeat(4)]);
     let (line, tail) = key.split_at(80);
     [line.to_owned(), tail.to_owned()]
 }
