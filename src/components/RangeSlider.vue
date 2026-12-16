@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, shallowRef, watch } from 'vue';
+import { computed, onBeforeUnmount, shallowRef, watch } from 'vue';
 
 const props = withDefaults(
   defineProps<{
@@ -14,14 +14,19 @@ const props = withDefaults(
   { step: 1, disabled: false, suffix: undefined },
 );
 
-const emit = defineEmits<{ change: [value: number] }>();
+const emit = defineEmits<{ input: [value: number]; change: [value: number] }>();
+
+defineSlots<{ default?: (props: { value: number }) => unknown }>();
 
 const draft = shallowRef(props.value);
+let dragStart: number | null = null;
 
 watch(
   () => props.value,
   (value) => {
+    if (value === draft.value) return;
     draft.value = value;
+    dragStart = null;
   },
 );
 
@@ -29,10 +34,25 @@ const withUnit = computed(() => (props.suffix ? `${draft.value} ${props.suffix}`
 
 const valueOf = (event: Event): number => (event.target as HTMLInputElement).valueAsNumber;
 
-function commit(event: Event): void {
-  draft.value = valueOf(event);
-  if (draft.value !== props.value) emit('change', draft.value);
+function move(event: Event): void {
+  const value = valueOf(event);
+  dragStart ??= draft.value;
+  if (value === dragStart) dragStart = null;
+  draft.value = value;
+  emit('input', value);
 }
+
+function commit(event: Event): void {
+  const value = valueOf(event);
+  const before = dragStart ?? draft.value;
+  dragStart = null;
+  draft.value = value;
+  if (value !== before) emit('change', value);
+}
+
+onBeforeUnmount(() => {
+  if (dragStart !== null) emit('input', dragStart);
+});
 </script>
 
 <template>
@@ -49,9 +69,10 @@ function commit(event: Event): void {
       :value="draft"
       :disabled="disabled"
       :aria-disabled="disabled || undefined"
-      @input="draft = valueOf($event)"
+      @input="move"
       @change="commit"
     />
+    <slot :value="draft" />
     <output class="range__value">{{ withUnit ?? draft }}</output>
   </span>
 </template>
@@ -78,7 +99,7 @@ function commit(event: Event): void {
   cursor: default;
 }
 
-.range__input:disabled + .range__value {
+.range__input:disabled ~ .range__value {
   color: var(--text-disabled);
 }
 

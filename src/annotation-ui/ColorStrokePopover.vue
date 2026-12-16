@@ -1,15 +1,19 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, shallowRef, useId, useTemplateRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { STROKE_PT, isHexColor, type Box } from '../annotation';
-import RangeSlider from '../components/RangeSlider.vue';
+import { isHexColor, type Box } from '../annotation';
+import StrokeSlider from '../components/StrokeSlider.vue';
 import SwatchRow from '../components/SwatchRow.vue';
 import { isSlider } from './keys';
 import { placeToolbar, pxStyle } from './placement';
 
 const props = defineProps<{ color: string; stroke: number; monitor: Box }>();
 
-const emit = defineEmits<{ color: [hex: string]; stroke: [pt: number] }>();
+const emit = defineEmits<{
+  color: [hex: string];
+  strokeInput: [pt: number];
+  stroke: [pt: number];
+}>();
 
 const { t } = useI18n();
 const root = useTemplateRef<HTMLElement>('root');
@@ -143,12 +147,10 @@ onBeforeUnmount(close);
         @change="commitHex"
       />
       <p v-if="invalid" :id="errorId" class="hex-error">{{ t('popover.hexInvalid') }}</p>
-      <RangeSlider
+      <StrokeSlider
         :label="t('popover.stroke')"
-        :min="STROKE_PT.min"
-        :max="STROKE_PT.max"
         :value="stroke"
-        suffix="pt"
+        @input="emit('strokeInput', $event)"
         @change="emit('stroke', $event)"
       />
     </div>

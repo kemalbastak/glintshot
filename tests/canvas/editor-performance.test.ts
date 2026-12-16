@@ -1,5 +1,6 @@
 import Konva from 'konva';
 import { clearMocks } from '@tauri-apps/api/mocks';
+import { nextTick } from 'vue';
 import { page } from 'vitest/browser';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import '../../src/styles/base.css';
@@ -25,6 +26,7 @@ const GESTURE_MS = 10_000;
 const OPENINGS = 20;
 const LARGE = { width: 5120, height: 2880 };
 const STOPS = 12;
+const THICKNESS_STEPS = 60;
 
 beforeAll(async () => {
   await page.viewport(WINDOW.width, WINDOW.height);
@@ -150,6 +152,61 @@ describe('editor performance', () => {
       `editor pan and zoom ${fps.toFixed(1)} fps, p95 gap ${percentile(gaps, 0.95).toFixed(1)} ms, max ${Math.max(...gaps).toFixed(1)} ms`,
     );
     withinLimit(fps >= 50, `pan and zoom ${fps.toFixed(1)} fps is under 50 fps`);
+  });
+
+  it('restyles a selected 60 pt line among 100 shapes on a 14.7 MP image within 16 ms a frame', async () => {
+    serveShot(noiseFrame(LARGE.width, LARGE.height).data);
+    const { session, host } = mounted(LARGE);
+    await session.start();
+    const tools: ToolId[] = ['rect', 'ellipse', 'arrow', 'pen', 'highlighter'];
+    const draw = (tool: ToolId, x: number, y: number, width: number): void => {
+      session.selectTool(tool);
+      const from = { ...onImage(0, 0), x, y };
+      session.pointerDown(from);
+      session.pointerMove({ ...from, x: x + width / 2, y: y + 20 });
+      session.pointerUp({ ...from, x: x + width, y: y + 30 });
+    };
+    for (let i = 0; i < 99; i += 1) {
+      draw(
+        tools[i % tools.length] as ToolId,
+        200 + (i % 11) * 100,
+        120 + Math.floor(i / 11) * 60,
+        80,
+      );
+    }
+    session.setStroke(60);
+    draw('line', 300, 400, 800);
+    session.selectTool('select');
+    const middle = { ...onImage(0, 0), x: 700, y: 415 };
+    session.pointerDown(middle);
+    session.pointerUp(middle);
+    expect(session.view.snapshot).toMatchObject({ shapeCount: 100, selectedStroke: 60 });
+    const slider = host.querySelector<HTMLInputElement>('.toolbar__row input[type="range"]');
+    if (!slider) throw new Error('no thickness slider');
+    await nextTick();
+    await nextFrame();
+    const work: number[] = [];
+    const gaps: number[] = [];
+    let last = await nextFrame();
+    for (let step = 1; step <= THICKNESS_STEPS; step += 1) {
+      let frameBegan = 0;
+      requestAnimationFrame(() => (frameBegan = performance.now()));
+      const inputAt = performance.now();
+      slider.value = String(step % 2 ? 60 - step : step);
+      slider.dispatchEvent(new Event('input'));
+      await nextTick();
+      const handled = performance.now() - inputAt;
+      const now = await nextFrame();
+      work.push(handled + performance.now() - frameBegan);
+      gaps.push(now - last);
+      last = now;
+    }
+    const p95 = percentile(work, 0.95);
+    console.info(
+      `thickness drag p50 ${percentile(work, 0.5).toFixed(1)} p95 ${p95.toFixed(1)} ms a frame, p95 gap ${percentile(gaps, 0.95).toFixed(1)} ms`,
+    );
+    expect(session.view.snapshot.selectedStroke).toBe(60);
+    withinLimit(p95 <= 16, `a thickness step takes p95 ${p95.toFixed(1)} ms, over 16 ms`);
   });
 
   it('draws a new Blur over a whole 14.7 MP image at 50 fps or more and completes it within 250 ms', async () => {

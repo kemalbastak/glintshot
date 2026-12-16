@@ -1,5 +1,5 @@
 import Konva from 'konva';
-import type { AnnotationEngine, ArrowStyle, EngineSnapshot, ToolId } from '../annotation';
+import type { AnnotationEngine, ArrowStyle, EngineSnapshot, ShapeId, ToolId } from '../annotation';
 import type { LastToolId, ToolDefaultsView, ToolStateView } from '../ipc/types';
 
 export function sameSnapshot(a: EngineSnapshot, b: EngineSnapshot): boolean {
@@ -14,6 +14,7 @@ export function sameSnapshot(a: EngineSnapshot, b: EngineSnapshot): boolean {
     a.canDelete === b.canDelete &&
     a.textPending === b.textPending &&
     a.selectedArrow === b.selectedArrow &&
+    a.selectedStroke === b.selectedStroke &&
     a.editingText?.x === b.editingText?.x &&
     a.editingText?.y === b.editingText?.y
   );
@@ -43,6 +44,35 @@ export function applyToolDefaults(
 export function restyleSelectedArrow(engine: AnnotationEngine, style: ArrowStyle): void {
   const { selected } = engine.snapshot;
   if (selected !== null) engine.setArrowStyle(selected, style);
+}
+
+export class StrokeDrag {
+  private shape: ShapeId | null = null;
+  private styleBefore: number | null = null;
+
+  preview(engine: AnnotationEngine, pt: number): void {
+    const { selected, selectedStroke, style } = engine.snapshot;
+    this.shape = selectedStroke === null ? null : selected;
+    if (this.shape !== null) {
+      engine.previewStroke(this.shape, pt);
+      return;
+    }
+    const before = this.styleBefore ?? style.stroke;
+    this.styleBefore = pt === before ? null : before;
+    engine.setStroke(pt);
+  }
+
+  commit(engine: AnnotationEngine, pt: number): void {
+    const { shape } = this;
+    this.shape = null;
+    this.styleBefore = null;
+    if (shape !== null && shape === engine.snapshot.selected) engine.commitStroke(shape, pt);
+    engine.setStroke(pt);
+  }
+
+  committedStroke({ style }: EngineSnapshot): number {
+    return this.styleBefore ?? style.stroke;
+  }
 }
 
 export function offscreenStage(width: number, height: number): Konva.Stage {

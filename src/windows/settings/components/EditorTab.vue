@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, shallowRef, useId, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { STROKE_PT, isHexColor } from '../../../annotation';
+import { isHexColor } from '../../../annotation';
 import RangeSlider from '../../../components/RangeSlider.vue';
 import Segmented from '../../../components/Segmented.vue';
 import Select from '../../../components/Select.vue';
+import StrokeSlider from '../../../components/StrokeSlider.vue';
 import SwatchRow from '../../../components/SwatchRow.vue';
 import Toggle from '../../../components/Toggle.vue';
 import type { FontSizePt, SettingsView } from '../../../ipc/types';
@@ -93,12 +94,9 @@ function setFontSize(value: string): void {
         </span>
       </SettingsRow>
       <SettingsRow :label="t('settings.editor.stroke')">
-        <RangeSlider
+        <StrokeSlider
           :label="t('settings.editor.stroke')"
-          :min="STROKE_PT.min"
-          :max="STROKE_PT.max"
           :value="editor.strokeWidth"
-          suffix="pt"
           @change="store.apply({ op: 'setStrokeWidth', value: $event })"
         />
       </SettingsRow>

@@ -135,6 +135,30 @@ describe('editor window', () => {
     await vi.waitFor(() => expect(bridge.dirty.mock.calls.length).toBeGreaterThan(reported));
   });
 
+  it('a thickness drag repaints the selected shape and Escape takes it back', async () => {
+    const { wrapper, session, pointer } = await editor();
+    const click = (name: string) => wrapper.get(`[aria-label="${name}"]`).trigger('click');
+    await click('Line');
+    await pointer('pointerdown', ORIGIN.x + 10, ORIGIN.y + 60);
+    await pointer('pointermove', ORIGIN.x + 90, ORIGIN.y + 60);
+    await pointer('pointerup', ORIGIN.x + 90, ORIGIN.y + 60);
+    await click('Select');
+    await pointer('pointerdown', ORIGIN.x + 50, ORIGIN.y + 60);
+    await pointer('pointerup', ORIGIN.x + 50, ORIGIN.y + 60);
+    const slider = wrapper.get<HTMLInputElement>('.toolbar input[type="range"]');
+    const line = () => Konva.stages[0]?.findOne<Konva.Line>('Line')?.strokeWidth();
+    const before = line();
+    slider.element.value = '30';
+    await slider.trigger('input');
+    expect([before, line()]).toEqual([8, 60]);
+    key(slider.element, 'Escape');
+    await wrapper.vm.$nextTick();
+    expect(line()).toBe(8);
+    await slider.trigger('change');
+    expect(line()).toBe(8);
+    expect(session.view.snapshot).toMatchObject({ selected: null, style: { stroke: 30 } });
+  });
+
   it('names every control and walks from the tools over the image to the actions', async () => {
     const { wrapper, session } = await editor();
     session.selectTool('crop');
@@ -145,7 +169,7 @@ describe('editor window', () => {
       .filter((node) => node.tabIndex === 0 && !(node as HTMLButtonElement).disabled)
       .map(accessibleName);
     expect(stops[0]).toBe('Select');
-    const tail = stops.slice(stops.indexOf('Stroke') + 1);
+    const tail = stops.slice(stops.indexOf('Thickness') + 1);
     expect(tail).toEqual([
       ...['Image', 'Cancel', 'Apply', 'Zoom out', 'Fit to window', 'Zoom in'],
       ...['Copy ⌘C', 'Save as… ⇧⌘S', 'Save ⌘S'],

@@ -179,6 +179,20 @@ describe('shortcuts, editor and clipboard tab layout', () => {
     },
   );
 
+  it('the thickness sample has its real size without moving the rows', async () => {
+    const content = settingsTab(EditorTab);
+    const slider = content.querySelector('[aria-label="Thickness"]') as HTMLInputElement;
+    const line = content.querySelector('[data-test="stroke-sample"] > *') as Element;
+    const height = content.getBoundingClientRect().height;
+    for (const pt of [1, 30, 60]) {
+      slider.value = String(pt);
+      slider.dispatchEvent(new Event('input'));
+      await expect.poll(() => line.getBoundingClientRect().height).toBe(pt);
+      expect(line.getBoundingClientRect().width).toBe(64);
+      expect(content.getBoundingClientRect().height).toBe(height);
+    }
+  });
+
   it('a shortcut is recorded with the keyboard alone and keeps its row height', async () => {
     const content = settingsTab(ShortcutsTab);
     await userEvent.tab();
@@ -216,7 +230,7 @@ describe('shortcuts, editor and clipboard tab layout', () => {
       'Green',
       'Black',
       'Custom color',
-      'Stroke width',
+      'Thickness',
       'Font size',
       'Straight',
       'Curved',

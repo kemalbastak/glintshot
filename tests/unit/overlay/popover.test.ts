@@ -48,7 +48,7 @@ describe('colour and stroke popover', () => {
     await press('ArrowLeft');
     expect(focused()).toBe('Gold');
     await press('ArrowUp');
-    expect(focused()).toBe('Stroke');
+    expect(focused()).toBe('Thickness');
     await press('Escape');
     expect(trigger.attributes('aria-expanded')).toBe('false');
     expect(wrapper.find('[role="group"]').exists()).toBe(false);
@@ -125,10 +125,22 @@ describe('colour and stroke popover', () => {
     slider.element.value = '30';
     await slider.trigger('input');
     expect(wrapper.emitted('stroke')).toBeUndefined();
+    expect(wrapper.emitted('strokeInput')).toEqual([[30]]);
     await slider.trigger('change');
     expect(wrapper.emitted('color')).toEqual(Object.values(PALETTE).map((color) => [color]));
     expect(wrapper.emitted('stroke')).toEqual([[30]]);
     expect(source).toMatch(/inline-size:\s*var\(--hit-36\)/);
+  });
+
+  it('takes a drag of the thickness back when Escape closes it', async () => {
+    const { wrapper, open, press } = popover();
+    await open();
+    const slider = wrapper.get<HTMLInputElement>('input[type="range"]');
+    slider.element.value = '30';
+    await slider.trigger('input');
+    await press('Escape');
+    expect(wrapper.emitted('strokeInput')).toEqual([[30], [4]]);
+    expect(wrapper.emitted('stroke')).toBeUndefined();
   });
 
   it('accepts a custom colour only in the #RRGGBB form', async () => {

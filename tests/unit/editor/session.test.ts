@@ -205,6 +205,28 @@ describe('unsaved changes', () => {
     expect(reports(made).at(-1)).toEqual([3, false]);
   });
 
+  it('a thickness drag on a shape is a change only when it is let go', async () => {
+    const made = await openEditor();
+    const { session, bridge } = made;
+    drawRect(session);
+    session.selectTool('select');
+    dragOnImage(session, [20, 35], [20, 35]);
+    await session.exportImage('save');
+    await flush();
+    const saved = reports(made).length;
+    bridge.rememberTool.mockClear();
+    for (const pt of [5, 18, 30]) session.previewStroke(pt);
+    await flush();
+    expect(reports(made)).toHaveLength(saved);
+    expect(bridge.rememberTool).not.toHaveBeenCalled();
+    session.setStroke(30);
+    await flush();
+    expect(reports(made).slice(saved)).toEqual([[2, true]]);
+    expect(session.view.snapshot.selectedStroke).toBe(30);
+    expect(bridge.rememberTool).toHaveBeenCalledTimes(1);
+    expect(bridge.rememberTool.mock.lastCall?.[0].stroke).toBe(30);
+  });
+
   it('says nothing about a selection or a colour', async () => {
     const made = await openEditor();
     made.session.setColor('#4C9AFF');

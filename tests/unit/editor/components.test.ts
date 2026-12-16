@@ -44,7 +44,7 @@ describe('editor toolbar', () => {
       ...['Select', 'Arrow', 'Rectangle', 'Ellipse', 'Line', 'Pen', 'Text', 'Highlighter'],
       ...['Mosaic', 'Numbered step', 'Insert image', 'Crop'],
       ...['Gold', 'Red', 'Blue', 'Green', 'Black', 'Color and stroke'],
-      ...['Stroke', 'Undo', 'Redo'],
+      ...['Thickness', 'Undo', 'Redo'],
     ]);
     expect(controls(toolbar({}, 'tr'))).toEqual([
       ...['Seç', 'Ok', 'Dikdörtgen', 'Elips', 'Çizgi', 'Kalem', 'Metin', 'Vurgu kalemi'],
@@ -88,6 +88,15 @@ describe('editor toolbar', () => {
       max: '60',
       'aria-valuetext': '7 pt',
     });
+  });
+
+  it('shows the thickness of the selected shape before the one of the style', async () => {
+    const wrapper = toolbar({ selected: 4, selectedStroke: 12 });
+    expect(sliderOf(wrapper).element.value).toBe('12');
+    sliderOf(wrapper).element.value = '20';
+    await sliderOf(wrapper).trigger('input');
+    expect(wrapper.emitted('strokeInput')).toEqual([[20]]);
+    expect(wrapper.emitted('stroke')).toBeUndefined();
   });
 
   it('emits one intent per control', async () => {

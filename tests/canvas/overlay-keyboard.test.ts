@@ -208,7 +208,7 @@ describe('overlay keyboard path', () => {
       strokes.push(session.view.snapshot.style.stroke);
     }
     expect(strokes).toEqual([5, 6, 5, 4, 60, 1]);
-    expect(focusedName()).toBe('Stroke');
+    expect(focusedName()).toBe('Thickness');
     await userEvent.tab();
     expect(focusedName()).toBe('Copy text');
     expect(document.querySelector('.panel')).toBeNull();

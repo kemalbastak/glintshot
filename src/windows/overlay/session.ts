@@ -32,6 +32,7 @@ import {
   restyleSelectedArrow,
   sameSnapshot,
   sameToolState,
+  StrokeDrag,
 } from '../../annotation-ui/host';
 import { insertImage, insertProblem } from '../../annotation-ui/insert-image';
 import {
@@ -140,6 +141,7 @@ export const idleView: Readonly<OverlayView> = {
     canDelete: false,
     textPending: false,
     selectedArrow: null,
+    selectedStroke: null,
   },
   selection: initialSel,
   pointer: null,
@@ -182,6 +184,7 @@ interface Run {
   readRect: Box | null;
   cancelling: boolean;
   remembered: ToolStateView;
+  readonly strokeDrag: StrokeDrag;
 }
 
 const HANDLE_TARGET_CSS_PX = 36;
@@ -558,7 +561,15 @@ export class OverlaySession {
   }
 
   setStroke(pt: number): void {
-    this.interactive()?.engine.setStroke(pt);
+    const run = this.interactive();
+    if (!run) return;
+    run.strokeDrag.commit(run.engine, pt);
+    this.rememberTool(run, run.engine.snapshot);
+  }
+
+  previewStroke(pt: number): void {
+    const run = this.interactive();
+    run?.strokeDrag.preview(run.engine, pt);
   }
 
   setArrowStyle(style: ArrowStyle): void {
@@ -625,6 +636,7 @@ export class OverlaySession {
       readRect: null,
       cancelling: false,
       remembered: { tool, color, stroke },
+      strokeDrag: new StrokeDrag(),
     };
     engine.setTextFlush(() => text.commit());
     engine.subscribe((snapshot, doc, preview) => this.onEngine(run, snapshot, doc, preview));
@@ -696,7 +708,7 @@ export class OverlaySession {
     const state: ToolStateView = {
       tool: rememberable(snapshot.tool) ?? run.remembered.tool,
       color: snapshot.style.color,
-      stroke: snapshot.style.stroke,
+      stroke: run.strokeDrag.committedStroke(snapshot),
     };
     if (sameToolState(state, run.remembered)) return;
     run.remembered = state;

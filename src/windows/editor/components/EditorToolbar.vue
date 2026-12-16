@@ -1,20 +1,21 @@
 <script setup lang="ts">
+import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { STROKE_PT } from '../../../annotation';
 import type { ArrowStyle, Box, EngineSnapshot, ToolId } from '../../../annotation';
 import ArrowStyleControl from '../../../annotation-ui/ArrowStyleControl.vue';
 import ColorStrokePopover from '../../../annotation-ui/ColorStrokePopover.vue';
 import { toolItems } from '../../../annotation-ui/toolbar-items';
 import IconButton from '../../../components/IconButton.vue';
-import RangeSlider from '../../../components/RangeSlider.vue';
+import StrokeSlider from '../../../components/StrokeSlider.vue';
 import SwatchRow from '../../../components/SwatchRow.vue';
 import { EDITOR_TOOLS } from '../keyboard';
 
-defineProps<{ snapshot: EngineSnapshot; windowBox: Box }>();
+const props = defineProps<{ snapshot: EngineSnapshot; windowBox: Box }>();
 
 defineEmits<{
   tool: [tool: ToolId];
   color: [hex: string];
+  strokeInput: [pt: number];
   stroke: [pt: number];
   arrowStyle: [style: ArrowStyle];
   undo: [];
@@ -22,6 +23,7 @@ defineEmits<{
 }>();
 
 const { t } = useI18n();
+const stroke = computed(() => props.snapshot.selectedStroke ?? props.snapshot.style.stroke);
 </script>
 
 <template>
@@ -45,19 +47,19 @@ const { t } = useI18n();
       <SwatchRow :color="snapshot.style.color" @color="$emit('color', $event)" />
       <ColorStrokePopover
         :color="snapshot.style.color"
-        :stroke="snapshot.style.stroke"
+        :stroke="stroke"
         :monitor="windowBox"
         @color="$emit('color', $event)"
+        @stroke-input="$emit('strokeInput', $event)"
         @stroke="$emit('stroke', $event)"
       />
       <span class="separator" aria-hidden="true" />
-      <RangeSlider
+      <StrokeSlider
         class="toolbar__stroke"
+        floating-sample
         :label="t('popover.stroke')"
-        :min="STROKE_PT.min"
-        :max="STROKE_PT.max"
-        :value="snapshot.style.stroke"
-        suffix="pt"
+        :value="stroke"
+        @input="$emit('strokeInput', $event)"
         @change="$emit('stroke', $event)"
       />
       <template v-if="snapshot.selectedArrow">
@@ -86,6 +88,8 @@ const { t } = useI18n();
 
 <style scoped>
 .toolbar {
+  position: relative;
+  z-index: 1;
   flex: none;
   block-size: 56px;
   border-block-end: 1px solid var(--border-subtle);

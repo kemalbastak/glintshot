@@ -48,7 +48,7 @@ function toggle(label: string) {
 const hex = () => labelled<HTMLInputElement>('Custom color');
 const size = () => labelled<HTMLSelectElement>('Font size');
 const slider = () => labelled<HTMLInputElement>('Intensity');
-const stroke = () => labelled<HTMLInputElement>('Stroke width');
+const stroke = () => labelled<HTMLInputElement>('Thickness');
 const shownIntensity = () => wrapper.findAll('output').at(-1)?.text();
 const swatches = () =>
   labelled('Colors')
@@ -281,6 +281,17 @@ describe('editor tab', () => {
     await slider().trigger('change');
     await flushPromises();
     expect(page.patches()).toEqual([{ op: 'setMosaicIntensity', value: 9 }]);
+  });
+
+  it('a drag of the thickness is written once', async () => {
+    await open();
+    for (let pt = 5; pt <= 44; pt += 1) {
+      stroke().element.value = String(pt);
+      await stroke().trigger('input');
+    }
+    await stroke().trigger('change');
+    await flushPromises();
+    expect(page.patches()).toEqual([{ op: 'setStrokeWidth', value: 44 }]);
   });
 
   it('refuses a color that is not hex and stores nothing', async () => {

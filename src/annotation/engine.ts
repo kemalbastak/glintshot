@@ -14,7 +14,9 @@ import {
   isHexColor,
   isMosaicMode,
   isStrokePt,
+  strokePtOf,
   textFontPx,
+  withStroke,
 } from './style';
 import { createTool, type ToolContext, type ToolController, type ToolOutcome } from './tools/tool';
 import type {
@@ -27,6 +29,7 @@ import type {
   ShapeDraft,
   ShapeId,
   ShapePreview,
+  StrokedShape,
   ToolId,
   ToolStyle,
 } from './types';
@@ -42,6 +45,7 @@ export interface EngineSnapshot {
   canDelete: boolean;
   textPending: boolean;
   selectedArrow: ArrowStyle | null;
+  selectedStroke: number | null;
 }
 
 export type EngineListener = (
@@ -114,6 +118,11 @@ function assertDefaults(defaults: ToolDefaults): void {
   if (arrowStyle !== undefined) assertArrowStyle(arrowStyle);
 }
 
+interface StrokeChange {
+  shape: StrokedShape;
+  restyled: StrokedShape;
+}
+
 interface TextEdit {
   at: Pt;
   fontPx: number;
@@ -176,6 +185,7 @@ export class AnnotationEngine {
       canDelete: this.selected !== null,
       textPending: this.textEdit?.pending ?? false,
       selectedArrow: this.selectedArrow,
+      selectedStroke: this.selectedStroke,
     };
   }
 
@@ -240,6 +250,25 @@ export class AnnotationEngine {
     this.cancelDrag();
     this.commitTransform(withArrowStyle(shape, style));
     this.emit();
+  }
+
+  previewStroke(id: ShapeId, pt: number): void {
+    const change = this.strokeChange(id, pt);
+    if (!change) return;
+    const { shape, restyled } = change;
+    const before = this.preview;
+    this.cancelDrag();
+    this.preview = shape.strokeWidth === restyled.strokeWidth ? null : restyled;
+    if (before !== this.preview) this.emit();
+  }
+
+  commitStroke(id: ShapeId, pt: number): void {
+    const change = this.strokeChange(id, pt);
+    if (!change) return;
+    const before = { doc: this.doc, preview: this.preview };
+    this.cancelDrag();
+    this.commitTransform(change.restyled);
+    if (before.doc !== this.doc || before.preview !== null) this.emit();
   }
 
   pointerDown(p: Pt, m: Modifiers): void {
@@ -350,10 +379,27 @@ export class AnnotationEngine {
     this.disposed = true;
   }
 
-  private get selectedArrow(): ArrowStyle | null {
+  private get selectedShape(): Shape | null {
     if (this.selected === null) return null;
-    const shape = this.doc.shapes.find((s) => s.id === this.selected);
+    return this.doc.shapes.find((s) => s.id === this.selected) ?? null;
+  }
+
+  private get selectedArrow(): ArrowStyle | null {
+    const shape = this.selectedShape;
     return shape?.kind === 'arrow' ? arrowStyleOf(shape) : null;
+  }
+
+  private get selectedStroke(): number | null {
+    const shape = this.selectedShape;
+    return shape && strokePtOf(shape, this.scale);
+  }
+
+  private strokeChange(id: ShapeId, pt: number): StrokeChange | null {
+    assertStroke(pt);
+    if (this.disposed) return null;
+    const shape = this.doc.shapes.find((s) => s.id === id);
+    if (!shape || !('strokeWidth' in shape)) return null;
+    return { shape, restyled: withStroke(shape, pt, this.scale) };
   }
 
   private get frame(): Box {

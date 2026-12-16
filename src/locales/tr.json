@@ -180,7 +180,7 @@
   "settings.editor": "Düzenleyici",
   "settings.editor.style": "Varsayılan çizim stili",
   "settings.editor.color": "Renk",
-  "settings.editor.stroke": "Çizgi kalınlığı",
+  "settings.editor.stroke": "Kalınlık",
   "settings.editor.fontSize": "Yazı boyutu",
   "settings.editor.points": "{n} pt",
   "settings.editor.arrow": "Ok stili",

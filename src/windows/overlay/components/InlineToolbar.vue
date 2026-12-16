@@ -16,6 +16,7 @@ defineEmits<{
   cancel: [];
   tool: [tool: ToolId];
   color: [hex: string];
+  strokeInput: [pt: number];
   stroke: [pt: number];
   arrowStyle: [style: ArrowStyle];
   undo: [];
@@ -45,9 +46,10 @@ const { t } = useI18n();
     <span class="separator" aria-hidden="true" />
     <ColorStrokePopover
       :color="snapshot.style.color"
-      :stroke="snapshot.style.stroke"
+      :stroke="snapshot.selectedStroke ?? snapshot.style.stroke"
       :monitor="monitor"
       @color="$emit('color', $event)"
+      @stroke-input="$emit('strokeInput', $event)"
       @stroke="$emit('stroke', $event)"
     />
     <template v-if="snapshot.selectedArrow">

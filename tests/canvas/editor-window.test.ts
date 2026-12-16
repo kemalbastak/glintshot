@@ -1,6 +1,6 @@
 import { clearMocks } from '@tauri-apps/api/mocks';
 import Konva from 'konva';
-import { page } from 'vitest/browser';
+import { page, userEvent } from 'vitest/browser';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import '../../src/styles/base.css';
 import { mosaicBlock, type Box, type FramePixels, type Pt } from '../../src/annotation';
@@ -313,6 +313,30 @@ describe('the editor window', () => {
     const shown = document.elementFromPoint(panel.left + 8, panel.bottom - 8);
     expect(shown?.closest('.panel')).not.toBeNull();
   });
+
+  it.each([1100, 1000, 760])(
+    'shows the thickness in real size under its slider only while it is used, %i px wide',
+    async (width) => {
+      const { find } = await editor(width);
+      const slider = find('.toolbar__row input[type="range"]');
+      const sample = find('[data-test="stroke-sample"]');
+      expect(getComputedStyle(sample).visibility).toBe('hidden');
+      find('[aria-label="Color and stroke"]').focus();
+      await userEvent.tab();
+      expect(document.activeElement).toBe(slider);
+      expect(getComputedStyle(sample).visibility).toBe('visible');
+      const resting = find('.toolbar').getBoundingClientRect();
+      await userEvent.keyboard('{End}');
+      const line = (sample.firstElementChild as Element).getBoundingClientRect();
+      expect([line.width, line.height]).toEqual([64, 60]);
+      expect(line.top).toBeGreaterThanOrEqual(56);
+      const under = slider.getBoundingClientRect();
+      expect(line.left).toBeLessThan(under.right);
+      expect(line.right).toBeGreaterThan(under.left);
+      expect(line.right).toBeLessThanOrEqual(width);
+      expect(find('.toolbar').getBoundingClientRect()).toEqual(resting);
+    },
+  );
 
   it('follows the size of the window', async () => {
     const { session, find } = await editor(1000, 700);

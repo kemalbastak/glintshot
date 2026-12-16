@@ -128,6 +128,29 @@ describe('OverlayApp', () => {
     expect(bridge.cancel).toHaveBeenCalledExactlyOnceWith(4);
   });
 
+  it('the thickness slider shows and changes the selected shape', async () => {
+    const { session, wrapper, pointer, select } = await overlay();
+    await select();
+    const click = (name: string) => wrapper.get(`[aria-label="${name}"]`).trigger('click');
+    await click('Line');
+    await pointer('pointerdown', 20, 20);
+    await pointer('pointermove', 50, 20);
+    await pointer('pointerup', 50, 20);
+    await click('Color and stroke');
+    const slider = () => wrapper.get<HTMLInputElement>('input[type="range"]');
+    await slider().setValue('12');
+    await click('Select');
+    await pointer('pointerdown', 35, 20);
+    await pointer('pointerup', 35, 20);
+    if (!wrapper.find('input[type="range"]').exists()) await click('Color and stroke');
+    expect(slider().element.value).toBe('4');
+    slider().element.value = '20';
+    await slider().trigger('input');
+    expect(session.view.snapshot).toMatchObject({ selectedStroke: 4, style: { stroke: 12 } });
+    await slider().trigger('change');
+    expect(session.view.snapshot).toMatchObject({ selectedStroke: 20, style: { stroke: 20 } });
+  });
+
   it('switches the style of the selected arrow and back', async () => {
     const { session, bridge, wrapper, pointer, select } = await overlay();
     await select();

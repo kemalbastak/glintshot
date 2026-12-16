@@ -378,6 +378,85 @@ describe('overlay session', () => {
     expect(ignored.bridge.rememberTool).not.toHaveBeenCalled();
   });
 
+  describe('a drag of the thickness slider', () => {
+    const steps = (from: number, to: number) =>
+      Array.from({ length: to - from + 1 }, (_, i) => from + i);
+
+    async function withLine() {
+      const made = await withSelection();
+      const { session } = made;
+      session.toggleTool('line');
+      drag(session, [20, 20], [50, 20]);
+      session.toggleTool('select');
+      click(session, [30, 20]);
+      expect(session.view.snapshot).toMatchObject({ selected: 1, selectedStroke: 4 });
+      made.bridge.rememberTool.mockClear();
+      return made;
+    }
+
+    it('styles the next shape at each step and is remembered once', async () => {
+      const { session, bridge } = await withSelection();
+      session.toggleTool('line');
+      bridge.rememberTool.mockClear();
+      for (const pt of steps(5, 44)) {
+        session.previewStroke(pt);
+        expect(session.view.snapshot.style.stroke).toBe(pt);
+      }
+      expect(bridge.rememberTool).not.toHaveBeenCalled();
+      session.setStroke(44);
+      expect(bridge.rememberTool).toHaveBeenCalledExactlyOnceWith({
+        tool: 'line',
+        color: '#F2B544',
+        stroke: 44,
+      });
+    });
+
+    it('leaves the thickness out of what is remembered until it is let go', async () => {
+      const { session, bridge } = await withSelection();
+      session.previewStroke(9);
+      session.toggleTool('line');
+      expect(bridge.rememberTool.mock.lastCall?.[0]).toMatchObject({ tool: 'line', stroke: 4 });
+      for (const pt of [5, 4]) session.previewStroke(pt);
+      expect(bridge.rememberTool).toHaveBeenCalledTimes(1);
+    });
+
+    it('restyles the selected shape in one undo step and remembers the thickness', async () => {
+      const { session, bridge } = await withLine();
+      for (const pt of steps(5, 30)) session.previewStroke(pt);
+      expect(session.view.snapshot).toMatchObject({ selectedStroke: 4, style: { stroke: 4 } });
+      expect(bridge.rememberTool).not.toHaveBeenCalled();
+      session.setStroke(30);
+      expect(session.view.snapshot).toMatchObject({ selectedStroke: 30, style: { stroke: 30 } });
+      expect(bridge.rememberTool).toHaveBeenCalledTimes(1);
+      session.undo();
+      expect(session.view.snapshot).toMatchObject({ selectedStroke: 4, shapeCount: 1 });
+    });
+
+    it('changes no other shape when the selection moved on before it ended', async () => {
+      const { session } = await withLine();
+      session.toggleTool('line');
+      drag(session, [20, 28], [50, 28]);
+      session.toggleTool('select');
+      click(session, [30, 20]);
+      session.previewStroke(30);
+      click(session, [30, 28]);
+      session.setStroke(30);
+      expect(session.view.snapshot).toMatchObject({ selected: 2, selectedStroke: 4 });
+      session.undo();
+      expect(session.view.snapshot.shapeCount).toBe(1);
+    });
+
+    it('is dropped by Escape', async () => {
+      const { session } = await withLine();
+      session.previewStroke(30);
+      press(session, 'Escape');
+      session.setStroke(30);
+      expect(session.view.snapshot).toMatchObject({ selected: null, shapeCount: 1 });
+      session.undo();
+      expect(session.view.snapshot.shapeCount).toBe(0);
+    });
+  });
+
   it('starts from the tool, colour and stroke the capture announces', async () => {
     const { session } = await started(
       beginEvent({ toolState: { tool: 'pen', color: '#3DD68C', stroke: 2 } }),

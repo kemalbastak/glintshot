@@ -15,6 +15,7 @@ import {
   restyleSelectedArrow,
   sameSnapshot,
   sameToolState,
+  StrokeDrag,
 } from '../../annotation-ui/host';
 import { imageInvalid, insertImage, insertProblem } from '../../annotation-ui/insert-image';
 import { activatesButton, isTextField } from '../../annotation-ui/keys';
@@ -111,6 +112,7 @@ export const initialState: EditorState = {
     canDelete: false,
     textPending: false,
     selectedArrow: null,
+    selectedStroke: null,
   },
   size: { width: 0, height: 0 },
   zoom: 1,
@@ -125,6 +127,7 @@ export class EditorSession {
   private readonly textLabel: () => string;
   private readonly listeners = new Set<(view: EditorState) => void>();
   private readonly reporter: DirtyReporter;
+  private readonly strokeDrag = new StrokeDrag();
   private readonly failedSaves = new Map<number, AnnotationDoc>();
   private current: EditorState = initialState;
   private open: OpenImage | null = null;
@@ -302,7 +305,14 @@ export class EditorSession {
   }
 
   setStroke(pt: number): void {
-    this.open?.workspace.engine.setStroke(pt);
+    if (!this.open) return;
+    const { view, workspace } = this.open;
+    this.strokeDrag.commit(workspace.engine, pt);
+    this.rememberTool(view, workspace.engine.snapshot);
+  }
+
+  previewStroke(pt: number): void {
+    if (this.open) this.strokeDrag.preview(this.open.workspace.engine, pt);
   }
 
   setArrowStyle(style: ArrowStyle): void {
@@ -458,9 +468,11 @@ export class EditorSession {
     this.rememberTool(this.open.view, snapshot);
   }
 
-  private rememberTool({ tools }: EditorView, { style }: EngineSnapshot): void {
+  private rememberTool({ tools }: EditorView, snapshot: EngineSnapshot): void {
     if (!tools.rememberLastTool || !this.remembered) return;
-    const state = { tool: this.chosenTool, color: style.color, stroke: style.stroke };
+    const { color } = snapshot.style;
+    const stroke = this.strokeDrag.committedStroke(snapshot);
+    const state = { tool: this.chosenTool, color, stroke };
     if (sameToolState(state, this.remembered)) return;
     this.remembered = state;
     this.bridge.rememberTool(state).catch((error: unknown) => {
