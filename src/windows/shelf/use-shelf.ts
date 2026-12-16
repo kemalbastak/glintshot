@@ -505,8 +505,13 @@ export function useShelf(panel: Readonly<ShallowRef<Element | null>>) {
     if (left.length === 0 && listQuery.hasMore) request('refresh');
   }
 
+  function removeGone(id: number): void {
+    queue.value = queue.value.filter((queued) => queued !== id);
+    remove(id);
+  }
+
   function refused(id: number, { code }: CommandErrorView, text: string): void {
-    if (code === 'not-found') remove(id);
+    if (code === 'not-found') removeGone(id);
     showError(code === 'not-found' ? t('error.not-found') : text);
   }
 
@@ -600,8 +605,7 @@ export function useShelf(panel: Readonly<ShallowRef<Element | null>>) {
     const command = () => invokeCommand('shelf_delete', { id });
     void act(item, t('shelf.error.delete'), command, () => {
       announce(t('shelf.announce.deleted'));
-      queue.value = queue.value.filter((queued) => queued !== id);
-      remove(id);
+      removeGone(id);
     });
   }
 

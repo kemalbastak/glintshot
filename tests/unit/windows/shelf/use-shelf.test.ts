@@ -538,6 +538,15 @@ describe('the paste queue', () => {
     expect(shelf.control('Paste queue, 2 items')).toBeDefined();
   });
 
+  it('lets go of an item that turns out to be gone', async () => {
+    await shelf.open({ queue: [1, 2] });
+    shelf.responses.shelf_delete = throws('not-found');
+    await shelf.press('Backspace', { metaKey: true });
+    expect(shelf.options()).toEqual([2, 3]);
+    expect(shelf.queued()).toEqual({ 2: '1' });
+    expect(shelf.control('Paste queue, 1 item')).toBeDefined();
+  });
+
   it('starts with the queue of the next opening', async () => {
     await shelf.open({ queue: [1, 2] });
     await shelf.hide(1);
