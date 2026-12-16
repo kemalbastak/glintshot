@@ -1146,6 +1146,44 @@ The app does not rely on this order. It reads the app in front again
 
 Every other tick uses the app of the last read.
 
+## Spike S29: the shutter flash over a full-screen app
+
+Status: **PENDING (manual)**, row `M5-FLASH`. Question: does a native window that covers the display for 180 ms
+leave the app in front, its key window, the keyboard and the pointer alone, also over a native full-screen app?
+Pass rule: 20 of 20 flashes. Decision rule: if it fails, no flash while the front app is in a full-screen space.
+
+The window is borderless, white, on the level of the overlay (1000), joins every Space, ignores the mouse, is
+left out of captures and is ordered to the front without activating the app. The main thread opens, fades and
+closes it; a thread `glintshot-flash` keeps the time and ends with the flash.
+
+`shutter_flash_over_the_front_app` (`crates/glintshot-platform/tests/shutter_flash/macos.rs`) does 20 flashes,
+one stop in the middle of a flash and 100 calls of `PostCaptureService::shutter` with the real window. It starts
+only with `GLINTSHOT_REAL_FLASH=silent` or `=sound` (100 shutter sounds) and needs no permission. It reads the
+session and the display before and after, and without an unlocked, lit display it ends with `Pending`.
+
+```sh
+. "$HOME/.cargo/env" && export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer && GLINTSHOT_REAL_FLASH=silent cargo test -p glintshot-platform --features contract --locked --test shutter_flash -- --ignored
+```
+
+| Date       | Session        | Same app and window | Click-through, never key | First frame, max | Gone, max | `shutter()` p95, 100 calls | Verdict |
+| ---------- | -------------- | ------------------- | ------------------------ | ---------------- | --------- | -------------------------- | ------- |
+| 2026-12-16 | locked, asleep | not valid           | 20 of 20 windows         | 16 ms            | 204 ms    | 0.14 ms, sound off         | Pending |
+| pending    | unlocked, lit  | pending             | pending                  | pending          | pending   | pending                    | pending |
+
+The limits are 50 ms to the first frame, 250 ms until the window is gone and 2 ms for the call. The run of
+2026-12-16 shows that the real window opens, fades and closes; it was a debug build without a display, so it says
+nothing about the app in front, and its times are not a pass.
+
+How to finish S29:
+
+1. Open Safari in native full screen and a terminal in another Space. Run the command above. When it prints
+   `bring the full-screen app to the front now`, go to Safari within 10 s and do not touch the Mac until the
+   test ends, after about 20 s. It prints `same=20/20` and `Pass`.
+2. Start a release build, switch on the shutter sound in Settings, General, and open TextEdit in full screen.
+   Press ⌥⇧3 while typing, 20 times: no keystroke is lost and TextEdit stays in front. Click a button under a
+   flash: the click arrives.
+3. Press ⌥⇧3 ten times as fast as you can: no saved or copied picture is white or has a white veil.
+
 ## NFR-M2-2: Windows capture and window list
 
 Status: **UNVERIFIED**. The code is written and type-checked (Spike S15) and was never run. Target: one
@@ -1697,3 +1735,20 @@ keep the log open. Write the result next to a row only after running it. The dat
 | M4-PASTE-ELEVATED-WIN | Paste into an elevated program (FR 28)               | Start Notepad as administrator, open the shelf and press Return on a card.                                                                                                                                                                  | The item stays on the clipboard and a message says to press Ctrl+V. Nothing crashes.                                                         | UNVERIFIED |
 | M4-FILES-WIN          | Copied files (file lists)                            | Copy three files in Explorer and open the shelf. Delete one of them. Copy a folder.                                                                                                                                                         | One card for the three files with their names, "Missing" after the delete, and no file copied into the `history` folder.                     | UNVERIFIED |
 | M4-ACL-WIN            | Access rights of the history folder (NFR-M4-13)      | Run `icacls "%APPDATA%\app.glintshot.Glintshot\history"` after a copy of an image.                                                                                                                                                          | Only your account, SYSTEM and Administrators have access (see `L-WIN-MODES`).                                                                | UNVERIFIED |
+
+## Version 0.5: manual checks on macOS
+
+Nothing in this list has been run. Start a release build as described at the start of "All manual checks that
+are still open (macOS)". Owner `user` means a person at a Mac.
+
+| Id       | Owner | Steps                                                                                                                                                                                                                                                                                                                                                                      |
+| -------- | ----- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| M5-FLASH | user  | Follow "How to finish S29" under Spike S29 and fill its table. Then capture an area with `Done` on each display: the flash covers exactly the captured area, starts as the overlay goes and the sound starts with it. Copy, Save, Pin and Copy text do not flash. Switch on Reduce motion in System Settings, Accessibility, and capture again: no flash, the sound stays. |
+
+## Version 0.5: manual checks for a Windows PC
+
+Status: every row is UNVERIFIED. The code was only type checked for Windows.
+
+| Id           | Check                        | Steps                                                                                                                                                                                                                                                                                                                                                              |
+| ------------ | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| M5-FLASH-WIN | Shutter flash (FR 1 to FR 4) | Capture an area with `Done` on two monitors with different scales: the flash covers exactly the area. Type in Notepad and click through a flash of a full-screen capture: no key and no click is lost. Capture ten times quickly: no picture has a white veil. Switch off Animation effects in Settings, Accessibility, Visual effects: no flash, the sound stays. |

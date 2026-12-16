@@ -16,6 +16,12 @@ harness = false
 required-features = ["contract"]
 
 [[test]]
+name = "shutter_flash"
+path = "tests/shutter_flash/macos.rs"
+harness = false
+required-features = ["contract"]
+
+[[test]]
 name = "ocr_macos"
 path = "tests/ocr/macos.rs"
 
@@ -64,6 +70,8 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = [
     "std",
     "libc",
     "objc2-core-foundation",
+    "NSAccessibility",
+    "NSColor",
     "NSDragging",
     "NSDraggingItem",
     "NSDraggingSession",

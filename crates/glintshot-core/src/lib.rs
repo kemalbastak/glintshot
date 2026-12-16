@@ -29,6 +29,7 @@ pub mod sensitive;
 pub mod settings;
 pub mod shortcut;
 pub mod shots;
+pub mod shutter;
 pub mod spans;
 pub mod store;
 pub mod system;

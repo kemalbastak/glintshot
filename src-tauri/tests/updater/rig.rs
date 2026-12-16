@@ -30,7 +30,8 @@ use glintshot_core::settings::Platform;
 use glintshot_core::shortcut::mock::MockRegistrar;
 use glintshot_core::system::PermissionState;
 use glintshot_core::system::mock::{
-    MockAppInfo, MockAutostart, MockOpener, MockPermissions, MockSound, MockSystemEvents,
+    MockAppInfo, MockAutostart, MockOpener, MockPermissions, MockShutter, MockSound,
+    MockSystemEvents,
 };
 use glintshot_core::tray_model::{MenuEntry, MenuItemId};
 use glintshot_core::ui_port::mock::{MockScheduler, MockUi};
@@ -269,6 +270,7 @@ impl Rig {
                 app_info: Arc::new(MockAppInfo::new(1)),
                 system_events: system_events.clone(),
                 sound: Arc::new(MockSound::default()),
+                shutter: Arc::new(MockShutter::default()),
                 clock: clock.clone(),
                 fs: fs.clone(),
                 ocr: Arc::new(MockOcr::new(Vec::new(), Ok(OcrOutput::default()))),

@@ -42,7 +42,7 @@ use glintshot_core::ocr::{OcrEngine, OcrOutput, OcrRequest};
 use glintshot_core::post_capture::mock::{PICTURES_DIR, PostCaptureMocks};
 use glintshot_core::post_capture::{
     AfterCapture, CardAction, CardStatus, PostCaptureDeps, PostCaptureReport, PostCaptureService,
-    QuickCardView,
+    QuickCardView, on_desktop,
 };
 use glintshot_core::save::SaveTarget;
 use glintshot_core::settings::{Platform, SettingsStore};
@@ -923,6 +923,10 @@ impl Pipeline {
             rect: px(0, 0, 2, 2),
             source: FinishSource::Area,
         };
+        let layout = self.rig.driver.layout();
+        let monitor = layout.get(meta.monitor).unwrap();
+        let area = on_desktop(monitor, meta.rect);
+        self.service.shutter(action, area, monitor);
         let shot = self
             .service
             .build_shot(&meta, exported, self.rig.driver.previous_app())
@@ -1429,6 +1433,38 @@ fn recapture_without_a_usable_area_opens_the_area_overlay() {
         assert_eq!(rig.mocks.direct.delivered(), []);
         assert_eq!(rig.toast_keys(), []);
     }
+}
+
+#[test]
+fn every_capture_stops_a_running_flash_before_it_takes_its_pictures() {
+    let rig = Rig::new();
+    let stopped = Arc::new(Mutex::new(Vec::new()));
+    let log = Arc::clone(&stopped);
+    let capturer = Arc::clone(&rig.mocks.capturer);
+    rig.mocks.shutter.set_hook(Arc::new(move |call| {
+        log.lock().unwrap().push((call, capturer.capture_calls()));
+    }));
+    let stored = area_on(2, (5, 3), px(1, 1, 3, 2));
+    rig.mocks.last_area.set(Some(stored));
+    let modes = [
+        CaptureMode::Full,
+        CaptureMode::Recapture,
+        CaptureMode::Area,
+        CaptureMode::Text,
+    ];
+    for mode in modes {
+        run_mode(&rig, mode);
+        if let Some(capture) = rig.driver.active_capture() {
+            let cancel = ControllerEvent::Cancel { capture };
+            rig.driver.dispatch(cancel).unwrap();
+        }
+        rig.mocks.clock.advance(301);
+    }
+    assert_eq!(rig.mocks.capturer.capture_calls(), 4);
+    assert_eq!(
+        *stopped.lock().unwrap(),
+        [("stop", 0), ("stop", 1), ("stop", 2), ("stop", 3)]
+    );
 }
 
 #[test]

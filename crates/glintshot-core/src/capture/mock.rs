@@ -16,7 +16,7 @@ use crate::geometry::{
 use crate::shortcut::HotkeyReport;
 use crate::shots::ShotStore;
 use crate::system::PermissionState;
-use crate::system::mock::{MockAppInfo, MockPermissions, MockSystemEvents};
+use crate::system::mock::{MockAppInfo, MockPermissions, MockShutter, MockSystemEvents};
 use crate::toasts::ToastRegistry;
 use crate::ui_port::mock::{MockScheduler, MockUi, UiHook};
 
@@ -368,6 +368,7 @@ pub struct DriverMocks {
     pub scheduler: Arc<MockScheduler>,
     pub frames: Arc<FrameCache>,
     pub hotkeys: Arc<MockHotkeys>,
+    pub shutter: Arc<MockShutter>,
     pub shots: Arc<ShotStore>,
     pub toasts: Arc<ToastRegistry>,
 }
@@ -395,6 +396,7 @@ impl DriverMocks {
             scheduler: Arc::new(MockScheduler::new()),
             frames: Arc::new(FrameCache::new(FrameEncoding::Rgba8)),
             hotkeys: Arc::new(MockHotkeys::default()),
+            shutter: Arc::new(MockShutter::default()),
             toasts: Arc::new(ToastRegistry::new(Arc::clone(&shots))),
             shots,
         }
@@ -411,6 +413,7 @@ impl DriverMocks {
             scheduler: self.scheduler.clone(),
             frames: Arc::clone(&self.frames),
             hotkeys: self.hotkeys.clone(),
+            shutter: self.shutter.clone(),
             toasts: Arc::clone(&self.toasts),
             direct: self.direct.clone(),
             last_area: self.last_area.clone(),

@@ -9,7 +9,7 @@ use glintshot_core::capture::export::{
 };
 use glintshot_core::geometry::MonitorId;
 use glintshot_core::ocr::{ExportedPixels, TextReader, read_limit_ms};
-use glintshot_core::post_capture::PostCaptureService;
+use glintshot_core::post_capture::{PostCaptureService, on_desktop};
 use glintshot_core::shots::Shot;
 use glintshot_core::spans::record_export;
 use glintshot_core::system::AppIdentity;
@@ -206,6 +206,10 @@ pub fn finish_capture(
     } = request;
     if !driver.finish(meta.capture, meta.action)? {
         return Err(refused_finish(meta.action));
+    }
+    match driver.layout().get(meta.monitor) {
+        Some(monitor) => post.shutter(meta.action, on_desktop(monitor, meta.rect), monitor),
+        None => post.shutter_sound_only(meta.action),
     }
     let shot = build_finished_shot(post, &meta, rgba, driver.previous_app())?;
     let report = post.run(&shot, meta.action, export_ms);

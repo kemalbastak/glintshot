@@ -245,9 +245,9 @@ impl From<PostCaptureError> for CommandError {
                 Self::new(ErrorCode::LimitReached)
             }
             PostCaptureError::Encode(_) => Self::new(ErrorCode::CaptureFailed),
-            other @ (PostCaptureError::Sound(_)
-            | PostCaptureError::Recents(_)
-            | PostCaptureError::Ui(_)) => Self::internal("post_capture_failed", &other),
+            other @ (PostCaptureError::Recents(_) | PostCaptureError::Ui(_)) => {
+                Self::internal("post_capture_failed", &other)
+            }
         }
     }
 }

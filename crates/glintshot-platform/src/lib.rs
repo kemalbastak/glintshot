@@ -12,6 +12,7 @@ pub mod opener;
 pub mod paste;
 pub mod permissions;
 pub mod services;
+pub mod shutter;
 pub mod sound;
 pub mod system_events;
 #[cfg(target_os = "windows")]

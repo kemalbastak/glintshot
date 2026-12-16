@@ -2158,6 +2158,7 @@ mod tests {
                 app_info: Arc::new(system::mock::MockAppInfo::new(1)),
                 system_events: Arc::new(system::mock::MockSystemEvents::default()),
                 sound: Arc::new(system::mock::MockSound::default()),
+                shutter: Arc::new(system::mock::MockShutter::default()),
                 clock: Arc::new(clock::MockClock::new(0, 0, at)),
                 fs: Arc::new(glintshot_platform::fs::StdFs),
                 ocr: Arc::new(ocr::mock::MockOcr::new(Vec::new(), read)),

@@ -20,7 +20,8 @@ use crate::shortcut::HotkeyReport;
 use crate::shots::ShotSource;
 use crate::spans::{SPAN_CAPTURE, SPAN_HOTKEY, SPAN_OVERLAY_SHOW, SPAN_WINDOW_LIST};
 use crate::system::{
-    AppIdentity, AppInfoProvider, PermissionProbe, PermissionState, SessionState, SystemEvents,
+    AppIdentity, AppInfoProvider, PermissionProbe, PermissionState, SessionState, ShutterEffect,
+    SystemEvents,
 };
 use crate::toasts::{ToastPresenter, ToastRegistry};
 use crate::ui_port::{ScheduledEvent, Scheduler, UiError, UiPort};
@@ -40,6 +41,7 @@ pub struct DriverDeps {
     pub scheduler: Arc<dyn Scheduler>,
     pub frames: Arc<FrameCache>,
     pub hotkeys: Arc<dyn HotkeyService>,
+    pub shutter: Arc<dyn ShutterEffect>,
     pub toasts: Arc<ToastRegistry>,
     pub direct: Arc<dyn DirectSink>,
     pub last_area: Arc<dyn LastAreaSource>,
@@ -658,6 +660,7 @@ impl CaptureDriver {
         capture: CaptureId,
         shoot: impl FnOnce() -> Result<Vec<Frame>, CaptureError>,
     ) -> Result<Vec<FrameMeta>, CaptureError> {
+        self.deps.shutter.stop();
         let span = tracing::info_span!(SPAN_CAPTURE);
         let _entered = span.enter();
         let frames = match catch_unwind(AssertUnwindSafe(shoot)) {

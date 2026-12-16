@@ -13,7 +13,6 @@ use crate::clipboard::{
 use crate::clock::{Clock, LocalDateTime, local_or_epoch};
 use crate::drag_out::{CardTimer, DragOut};
 use crate::editor::{EditorEntry, EditorExportMeta, EditorRegistry, OpenDecision};
-use crate::errors::PlatformError;
 use crate::filename::FilenameContext;
 use crate::fs_port::FsPort;
 use crate::geometry::{
@@ -30,8 +29,9 @@ use crate::recents::{RecentsError, RecentsStore};
 use crate::save::{SaveError, SaveOutcome, SaveRequest, SaveTarget, planned_file_name, save_to};
 use crate::settings::{Settings, SettingsStore};
 use crate::shots::{EditorId, Shot, ShotHolder, ShotId, ShotInit, ShotSource, ShotStore, UNSCALED};
+use crate::shutter::{ShutterPlan, shutter_plan};
 use crate::spans::{SPAN_CLIPBOARD_WRITE, record_export};
-use crate::system::{AppIdentity, AppInfoProvider, SoundPlayer};
+use crate::system::{AppIdentity, AppInfoProvider, ShutterEffect, SoundPlayer};
 use crate::toasts::{ACTION_TOAST_TTL_MS, ToastPresenter, ToastRegistry};
 use crate::ui_port::{
     ScheduledEvent, Scheduler, ToastAction, ToastId, UiError, UiPort, close_toast_window,
@@ -47,7 +47,6 @@ pub mod mock;
 pub enum PostStep {
     CopyToClipboard,
     SaveToDisk,
-    PlaySound,
     ShowQuickCard,
     RecordRecent,
     RefreshTray,
@@ -60,7 +59,6 @@ pub fn plan(action: FinishAction, after: &AfterCapture) -> Vec<PostStep> {
     let mut steps: Vec<PostStep> = match action {
         FinishAction::Done => [
             optional(after.copy_to_clipboard, PostStep::CopyToClipboard),
-            optional(after.play_sound, PostStep::PlaySound),
             optional(after.show_quick_card, PostStep::ShowQuickCard),
         ]
         .into_iter()
@@ -128,8 +126,6 @@ pub enum PostCaptureError {
     Clipboard(ClipboardError),
     #[error("save failed: {0}")]
     Save(SaveError),
-    #[error("shutter sound failed: {0}")]
-    Sound(PlatformError),
     #[error("recents update failed: {0}")]
     Recents(RecentsError),
     #[error("ui call failed: {0}")]
@@ -154,6 +150,7 @@ pub struct PostCaptureDeps {
     pub saved: Arc<dyn SavedSink>,
     pub clipboard: Arc<dyn ClipboardBackend>,
     pub sound: Arc<dyn SoundPlayer>,
+    pub shutter: Arc<dyn ShutterEffect>,
     pub ui: Arc<dyn UiPort>,
     pub fs: Arc<dyn FsPort>,
     pub clock: Arc<dyn Clock>,
@@ -276,6 +273,32 @@ impl PostCaptureService {
         })
     }
 
+    pub fn shutter(&self, action: FinishAction, area: LogicalRect, monitor: &MonitorInfo) {
+        let reduced = self.deps.shutter.reduces_motion();
+        let plan = self.shutter_plan(action, reduced);
+        if plan.flash {
+            self.deps.shutter.flash(area, monitor);
+        }
+        self.play_planned(plan);
+    }
+
+    pub fn shutter_sound_only(&self, action: FinishAction) {
+        self.play_planned(self.shutter_plan(action, true));
+    }
+
+    fn shutter_plan(&self, action: FinishAction, reduced: bool) -> ShutterPlan {
+        let settings = self.deps.settings.get();
+        shutter_plan(action, &settings.general.after_capture, reduced)
+    }
+
+    fn play_planned(&self, plan: ShutterPlan) {
+        if plan.sound
+            && let Err(error) = self.deps.sound.play_shutter()
+        {
+            tracing::warn!(code = "sound_failed", error = %error);
+        }
+    }
+
     pub fn run(
         &self,
         shot: &Arc<Shot>,
@@ -294,11 +317,6 @@ impl PostCaptureService {
                 PostStep::SaveToDisk => self
                     .save(shot, &settings)
                     .map(|outcome| report.saved = Some(outcome)),
-                PostStep::PlaySound => self
-                    .deps
-                    .sound
-                    .play_shutter()
-                    .map_err(PostCaptureError::Sound),
                 PostStep::ShowQuickCard => {
                     let status = card_status(&report);
                     self.show_card(shot, status)
@@ -906,9 +924,6 @@ impl PostCaptureService {
                     .show(ToastKey::ClipboardFailed, BTreeMap::new(), None, monitor);
             }
             PostCaptureError::Save(_) => self.save_failed_toast(shot, folder),
-            PostCaptureError::Sound(error) => {
-                tracing::warn!(code = "sound_failed", error = %error);
-            }
             PostCaptureError::Recents(error) => {
                 tracing::warn!(code = "recents_failed", error = %error);
             }
@@ -1050,6 +1065,8 @@ impl CardTimer for PostCaptureService {
 
 impl DirectSink for PostCaptureService {
     fn deliver(&self, direct: DirectCapture) -> Result<(), DirectError> {
+        let area = on_desktop(&direct.monitor, direct.rect);
+        self.shutter(FinishAction::Done, area, &direct.monitor);
         let started_ms = self.deps.clock.monotonic_ms();
         let shot = self
             .build_direct_shot(direct)
@@ -1068,7 +1085,7 @@ impl DirectSink for PostCaptureService {
     }
 }
 
-fn on_desktop(monitor: &MonitorInfo, rect: PhysRect) -> LogicalRect {
+pub fn on_desktop(monitor: &MonitorInfo, rect: PhysRect) -> LogicalRect {
     let local = to_logical_rect(rect, monitor.scale);
     LogicalRect {
         x: monitor.logical.x + local.x,
@@ -1115,6 +1132,7 @@ mod tests {
     use crate::clock::{EPOCH, MockClock};
     use crate::drag_out::{DRAG_CLEANUP_MS, DragEnd, DragError, DragOutError};
     use crate::editor::{EditorEntry, EditorExportAction, EditorExportMeta};
+    use crate::errors::PlatformError;
     use crate::fs_port::FsError;
     use crate::fs_port::mock::{FsOp, MockFs};
     use crate::geometry::{LogicalPoint, MonitorId};
@@ -1479,7 +1497,7 @@ mod tests {
         assert!(!report.copied);
         assert!(!report.card_shown);
         assert_eq!(rig.post.clipboard.writes().len(), 0);
-        assert_eq!(rig.post.sound.plays(), 1);
+        assert_eq!(rig.post.sound.plays(), 0);
         assert_eq!(rig.driver.ui.methods(), [UiMethod::RefreshTray]);
         assert_eq!(rig.driver.shots.len(), 0);
         assert_eq!(rig.toast_keys(), []);
@@ -1574,24 +1592,94 @@ mod tests {
         assert!(warning.contains("WARN"), "{warning}");
     }
 
+    fn with_hooks(rig: &Rig) -> Arc<Mutex<Vec<String>>> {
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let hook = || -> crate::system::mock::CallHook {
+            let log = Arc::clone(&log);
+            let shots = Arc::clone(&rig.driver.shots);
+            Arc::new(move |call| locked(&log).push(format!("{call} shots={}", shots.len())))
+        };
+        rig.driver.shutter.set_hook(hook());
+        rig.post.sound.set_hook(hook());
+        rig.post.clipboard.set_hook(hook());
+        log
+    }
+
+    fn whole(info: MonitorInfo) -> DirectCapture {
+        let rect = phys(0, 0, info.physical.width, info.physical.height);
+        direct(info, rect, ShotSource::Full)
+    }
+
     #[test]
-    fn sound_error_warns_no_toast() {
+    fn a_direct_capture_flashes_and_sounds_before_the_shot_is_built_and_copied() {
+        for (effect, sound, expected) in [
+            (true, true, &["flash shots=0", "play_shutter shots=0"][..]),
+            (false, true, &["play_shutter shots=0"]),
+            (true, false, &["flash shots=0"]),
+        ] {
+            let rig = rig();
+            rig.post.set_after(AfterCapture {
+                shutter_effect: effect,
+                ..after(true, true, sound)
+            });
+            let log = with_hooks(&rig);
+            let capture = whole(monitor(1, 0.0, 4.0, 3.0, 2.0));
+            assert_eq!(rig.service.deliver(capture), Ok(()));
+            let calls = locked(&log).clone();
+            assert_eq!(calls[..expected.len()], *expected, "{effect} {sound}");
+            assert_eq!(
+                calls[expected.len()..],
+                ["clipboard_write shots=1"],
+                "{effect} {sound}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_flash_covers_the_place_of_the_shot_on_a_monitor_left_of_the_first() {
+        let left = monitor(2, -6.0, 6.0, 4.0, 2.0);
+        let rig = rig_with(vec![monitor(1, 0.0, 4.0, 3.0, 2.0), left.clone()]);
+        let rect = phys(2, 4, 6, 2);
+        let covered = LogicalRect {
+            x: -5.0,
+            y: 2.0,
+            width: 3.0,
+            height: 1.0,
+        };
+        let capture = direct(left, rect, ShotSource::Recapture);
+        assert_eq!(rig.service.deliver(capture), Ok(()));
+        let shot = rig.driver.shots.get(ShotId(1)).unwrap();
+        assert_eq!(shot.place, Some(covered));
+        assert_eq!(rig.driver.shutter.flashes(), [(covered, MonitorId(2))]);
+    }
+
+    #[test]
+    fn reduced_motion_and_an_unknown_monitor_leave_only_the_sound() {
+        let rig = rig();
+        rig.post.set_after(after(true, true, true));
+        rig.service.shutter_sound_only(FinishAction::Done);
+        assert_eq!(rig.post.sound.plays(), 1);
+        rig.driver.shutter.set_reduced(true);
+        let capture = whole(monitor(1, 0.0, 4.0, 3.0, 2.0));
+        assert_eq!(rig.service.deliver(capture), Ok(()));
+        assert_eq!(rig.post.sound.plays(), 2);
+        assert_eq!(rig.driver.shutter.flashes(), []);
+    }
+
+    #[test]
+    fn a_failing_sound_is_one_warning_and_the_shot_is_still_copied_and_shown() {
         let rig = rig();
         rig.post.set_after(after(true, true, true));
         rig.post.sound.set_fail(true);
-        let shot = rig.shot();
-        let (report, trace) = crate::spans::trace_capture::capture_trace(|| {
-            rig.service.run(&shot, FinishAction::Done, None)
-        });
-        assert_eq!(
-            report.errors,
-            [PostCaptureError::Sound(PlatformError::Unavailable {
-                operation: "play_shutter"
-            })]
-        );
-        assert!(report.card_shown);
+        let capture = whole(monitor(1, 0.0, 4.0, 3.0, 2.0));
+        let (delivered, trace) =
+            crate::spans::trace_capture::capture_trace(|| rig.service.deliver(capture));
+        assert_eq!(delivered, Ok(()));
+        assert_eq!(rig.post.clipboard.writes().len(), 1);
+        assert_eq!(card_statuses(&rig), [CardStatus::Copied]);
         assert_eq!(rig.toast_keys(), []);
-        assert!(trace.contains("sound_failed"), "{trace}");
+        assert_eq!(trace.matches("sound_failed").count(), 1, "{trace}");
+        assert!(trace.contains("errors=0"), "{trace}");
     }
 
     #[test]
@@ -3289,7 +3377,6 @@ mod tests {
             plan(FinishAction::Done, &after(true, true, true)),
             [
                 CopyToClipboard,
-                PlaySound,
                 ShowQuickCard,
                 RecordRecent,
                 RefreshTray,

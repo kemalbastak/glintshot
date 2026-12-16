@@ -5,10 +5,11 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use super::{
     AppIdentity, AppInfoProvider, AppRef, Autostart, AutostartError, PermissionProbe,
-    PermissionState, SessionState, SoundPlayer, SystemEvent, SystemEventSink, SystemEvents,
-    UrlOpener,
+    PermissionState, SessionState, ShutterEffect, SoundPlayer, SystemEvent, SystemEventSink,
+    SystemEvents, UrlOpener,
 };
 use crate::errors::PlatformError;
+use crate::geometry::{LogicalRect, MonitorId, MonitorInfo};
 use crate::spans::timed_main_thread;
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -266,12 +267,53 @@ impl SystemEvents for MockSystemEvents {
 }
 
 #[derive(Debug, Default)]
+pub struct MockShutter {
+    reduced: Mutex<bool>,
+    flashes: Mutex<Vec<(LogicalRect, MonitorId)>>,
+    calls: Calls,
+}
+
+impl MockShutter {
+    pub fn set_hook(&self, hook: CallHook) {
+        self.calls.set_hook(hook);
+    }
+
+    pub fn set_reduced(&self, reduced: bool) {
+        *lock(&self.reduced) = reduced;
+    }
+
+    pub fn flashes(&self) -> Vec<(LogicalRect, MonitorId)> {
+        lock(&self.flashes).clone()
+    }
+}
+
+impl ShutterEffect for MockShutter {
+    fn reduces_motion(&self) -> bool {
+        *lock(&self.reduced)
+    }
+
+    fn flash(&self, area: LogicalRect, monitor: &MonitorInfo) {
+        lock(&self.flashes).push((area, monitor.id));
+        self.calls.tell("flash");
+    }
+
+    fn stop(&self) {
+        self.calls.tell("stop");
+    }
+}
+
+#[derive(Debug, Default)]
 pub struct MockSound {
     plays: Mutex<u32>,
     fail: Mutex<bool>,
+    calls: Calls,
 }
 
 impl MockSound {
+    pub fn set_hook(&self, hook: CallHook) {
+        self.calls.set_hook(hook);
+    }
+
     pub fn set_fail(&self, fail: bool) {
         *lock(&self.fail) = fail;
     }
@@ -283,6 +325,7 @@ impl MockSound {
 
 impl SoundPlayer for MockSound {
     fn play_shutter(&self) -> Result<(), PlatformError> {
+        self.calls.tell("play_shutter");
         timed_main_thread("play_shutter", || {
             if *lock(&self.fail) {
                 return Err(PlatformError::Unavailable {

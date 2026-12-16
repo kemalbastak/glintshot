@@ -116,6 +116,7 @@ impl PostCaptureMocks {
             saved: saved.clone(),
             clipboard: clipboard.clone(),
             sound: sound.clone(),
+            shutter: driver.shutter.clone(),
             ui: driver.ui.clone(),
             fs: fs.clone(),
             clock: driver.clock.clone(),

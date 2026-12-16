@@ -8,7 +8,7 @@ use glintshot_core::fs_port::FsPort;
 use glintshot_core::ocr::OcrEngine;
 use glintshot_core::settings::Platform;
 use glintshot_core::system::{
-    AppInfoProvider, PermissionProbe, SoundPlayer, SystemEvents, UrlOpener,
+    AppInfoProvider, PermissionProbe, ShutterEffect, SoundPlayer, SystemEvents, UrlOpener,
 };
 
 use crate::main_thread::MainThreadRunner;
@@ -22,6 +22,7 @@ pub struct PlatformServices {
     pub app_info: Arc<dyn AppInfoProvider>,
     pub system_events: Arc<dyn SystemEvents>,
     pub sound: Arc<dyn SoundPlayer>,
+    pub shutter: Arc<dyn ShutterEffect>,
     pub clock: Arc<dyn Clock>,
     pub fs: Arc<dyn FsPort>,
     pub ocr: Arc<dyn OcrEngine>,
@@ -30,6 +31,7 @@ pub struct PlatformServices {
 
 #[cfg(target_os = "macos")]
 pub fn services(runner: Arc<dyn MainThreadRunner>) -> Result<PlatformServices, PlatformError> {
+    let clock: Arc<dyn Clock> = Arc::new(crate::clock::SystemClock::new());
     Ok(PlatformServices {
         capturer: Arc::new(crate::capture::XcapCapturer::new()),
         clipboard: Arc::new(crate::clipboard::PasteboardBackend::new(Arc::clone(
@@ -41,7 +43,11 @@ pub fn services(runner: Arc<dyn MainThreadRunner>) -> Result<PlatformServices, P
         app_info: Arc::new(crate::app_info::WorkspaceAppInfo::new(Arc::clone(&runner))),
         system_events: Arc::new(crate::system_events::MacSystemEvents::new()),
         sound: Arc::new(crate::sound::NsSoundPlayer::new(Arc::clone(&runner))),
-        clock: Arc::new(crate::clock::SystemClock::new()),
+        shutter: Arc::new(crate::shutter::MacShutter::new(
+            Arc::clone(&runner),
+            Arc::clone(&clock),
+        )),
+        clock,
         fs: Arc::new(crate::fs::StdFs),
         ocr: Arc::new(crate::ocr::VisionOcr),
         opener: Arc::new(crate::opener::WorkspaceOpener::new(runner)),
@@ -59,6 +65,7 @@ pub fn services(_runner: Arc<dyn MainThreadRunner>) -> Result<PlatformServices, 
         app_info: Arc::new(crate::app_info::ForegroundAppInfo),
         system_events: Arc::new(crate::system_events::WindowsSystemEvents::new()),
         sound: Arc::new(crate::sound::AliasSoundPlayer),
+        shutter: Arc::new(crate::shutter::LayeredShutter::new()),
         clock: Arc::new(crate::clock::SystemClock::new()),
         fs: Arc::new(crate::fs::StdFs),
         ocr: Arc::new(crate::ocr::WinRtOcr),

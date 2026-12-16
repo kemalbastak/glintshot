@@ -65,7 +65,8 @@ use glintshot_core::shortcut::ShortcutId;
 use glintshot_core::shortcut::mock::{MockRegistrar, RegistrarCall};
 use glintshot_core::shots::{EditorId, Shot, ShotHolder, ShotId, ShotInit, ShotSource};
 use glintshot_core::system::mock::{
-    MockAppInfo, MockAutostart, MockOpener, MockPermissions, MockSound, MockSystemEvents,
+    CallHook, MockAppInfo, MockAutostart, MockOpener, MockPermissions, MockShutter, MockSound,
+    MockSystemEvents,
 };
 use glintshot_core::system::{Autostart, AutostartError, PermissionState};
 use glintshot_core::tray_model::{MenuEntry, MenuItemId, SettingsTab};
@@ -465,6 +466,8 @@ struct Harness {
     app_info: Arc<MockAppInfo>,
     ocr: Arc<MockOcr>,
     opener: Arc<MockOpener>,
+    sound: Arc<MockSound>,
+    shutter: Arc<MockShutter>,
     scheduler: Arc<MockScheduler>,
     dir: tempfile::TempDir,
 }
@@ -520,6 +523,8 @@ fn harness_with_windows(
     let app_info = Arc::new(MockAppInfo::new(1));
     let ocr = Arc::new(MockOcr::new(Vec::new(), Ok(read_text(FOUND_TEXT))));
     let opener = Arc::new(MockOpener::default());
+    let sound = Arc::new(MockSound::default());
+    let shutter = Arc::new(MockShutter::default());
     let scheduler = Arc::new(MockScheduler::new());
     let saved = Arc::new(MockSavedSink::default());
     let drag = Arc::new(MockDragSource::default());
@@ -533,7 +538,8 @@ fn harness_with_windows(
             permissions: permissions.clone(),
             app_info: app_info.clone(),
             system_events: Arc::new(MockSystemEvents::default()),
-            sound: Arc::new(MockSound::default()),
+            sound: sound.clone(),
+            shutter: shutter.clone(),
             clock: clock.clone(),
             fs: fs.clone(),
             ocr: ocr.clone(),
@@ -591,6 +597,8 @@ fn harness_with_windows(
         app_info,
         ocr,
         opener,
+        sound,
+        shutter,
         scheduler,
         dir,
     }
@@ -2385,6 +2393,72 @@ fn window_finish_keeps_last_area() {
         .update(|s| s.last_area = Some(earlier.clone()))
         .unwrap();
     assert_eq!(finish_area(&h, "window"), Some(earlier));
+}
+
+#[test]
+fn an_accepted_finish_flashes_where_the_shot_was_before_it_is_built_and_copied() {
+    let h = harness(PermissionState::Granted);
+    h.patch(json!({"op": "setPlaySound", "value": true}))
+        .unwrap();
+    let capture = h.start_capture();
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let hook = || -> CallHook {
+        let (log, app) = (Arc::clone(&log), h.app.handle().clone());
+        Arc::new(move |call| {
+            let state = app.state::<AppState>();
+            let closed = state.driver.active_capture().is_none();
+            log.lock().unwrap().push((call, closed, state.shots.len()));
+        })
+    };
+    h.shutter.set_hook(hook());
+    h.sound.set_hook(hook());
+    h.clipboard.set_hook(hook());
+
+    let mut finish = area_meta(capture, "done");
+    finish["rect"] = json!({"x": 30, "y": 20, "width": 8, "height": 4});
+    for accepted in [true, false] {
+        let answer = h.finish("overlay-1", Some(finish.clone()), vec![200; 32], None);
+        assert_eq!(answer.is_ok(), accepted, "{answer:?}");
+        assert_eq!(
+            *log.lock().unwrap(),
+            [
+                ("flash", true, 0),
+                ("play_shutter", true, 0),
+                ("clipboard_write", true, 1)
+            ]
+        );
+    }
+    let covered = LogicalRect {
+        x: 15.0,
+        y: 10.0,
+        width: 4.0,
+        height: 2.0,
+    };
+    assert_eq!(h.shutter.flashes(), [(covered, MonitorId(1))]);
+    let place = h.state().shots.get(ShotId(1)).unwrap().place;
+    assert_eq!(place, Some(covered));
+}
+
+#[test]
+fn a_finish_on_a_monitor_that_is_gone_only_sounds() {
+    let h = harness(PermissionState::Granted);
+    h.patch(json!({"op": "setPlaySound", "value": true}))
+        .unwrap();
+    let capture = h.start_capture();
+    let request = FinishRequest {
+        meta: parse_finish_meta(
+            &changed(meta(capture, 9, 4, 2), "", "action", json!("done")).to_string(),
+        )
+        .unwrap(),
+        rgba: vec![200; 32],
+        area: None,
+        export_ms: None,
+    };
+    let state = h.state();
+    let finished = finish_capture(&state.driver, &state.post, &state.reader, request);
+    assert!(finished.is_ok());
+    assert_eq!(h.sound.plays(), 1);
+    assert_eq!(h.shutter.flashes(), []);
 }
 
 #[test]

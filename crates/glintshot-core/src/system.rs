@@ -3,6 +3,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use crate::errors::PlatformError;
+use crate::geometry::{LogicalRect, MonitorInfo};
 
 #[cfg(any(test, feature = "mock"))]
 pub mod mock;
@@ -86,6 +87,12 @@ pub trait SystemEvents: Send + Sync {
 
 pub trait SoundPlayer: Send + Sync {
     fn play_shutter(&self) -> Result<(), PlatformError>;
+}
+
+pub trait ShutterEffect: Send + Sync {
+    fn reduces_motion(&self) -> bool;
+    fn flash(&self, area: LogicalRect, monitor: &MonitorInfo);
+    fn stop(&self);
 }
 
 pub trait UrlOpener: Send + Sync {
