@@ -35,6 +35,7 @@ import {
   isShelfFrameView,
   isShelfHideEvent,
   isShelfPage,
+  isShelfPreview,
   isShelfRevealView,
   isShelfShowEvent,
   isShelfView,
@@ -51,10 +52,12 @@ import type {
   CommandArgs,
   CommandName,
   ErrorCode,
+  PictureState,
   SensitiveName,
   SettingsPatchView,
   ShelfItem,
   ShelfItemKind,
+  ShelfPreview,
   ShelfView,
   ToastKey,
 } from '../../../src/ipc/types';
@@ -126,6 +129,14 @@ const TOAST_KEYS: Record<ToastKey, true> = {
   'error.generic': true,
 };
 
+const PICTURE_STATES: Record<PictureState, true> = {
+  reading: true,
+  done: true,
+  empty: true,
+  failed: true,
+  off: true,
+  hidden: true,
+};
 const SHELF_KINDS: Record<ShelfItemKind, true> = {
   text: true,
   richText: true,
@@ -196,6 +207,9 @@ const SHELF_CALLS: ShelfCall[] = [
   { command: 'shelf_pin', args: { id: 21, pinned: true } },
   { command: 'shelf_delete', args: { id: 21 } },
   { command: 'shelf_reveal', args: { id: 21 } },
+  { command: 'shelf_preview', args: { id: 21 } },
+  { command: 'shelf_preview_frame', args: { open: true } },
+  { command: 'shelf_copy_text', args: { id: 21 } },
   { command: 'shelf_resize', args: { size: 380.5, commit: false } },
   { command: 'shelf_set_position', args: { position: 'left' } },
 ];
@@ -234,6 +248,7 @@ const guards: Record<string, Guard<unknown>> = {
   shelf_hide: isShelfHideEvent,
   shelf_page: isShelfPage,
   shelf_paste_result: isPasteResult,
+  shelf_preview: isShelfPreview,
   shelf_reveal: isShelfRevealView,
   shelf_show: isShelfShowEvent,
   shelf_view: isShelfView,
@@ -319,6 +334,13 @@ describe('Rust DTO contract fixtures', () => {
     expect([...kinds].sort()).toEqual(Object.keys(SHELF_KINDS).sort());
     const names = new Set(items.flatMap((item) => item.sensitive ?? []));
     expect([...names].sort()).toEqual(Object.keys(SENSITIVE_NAMES).sort());
+  });
+
+  it('covers every state of the text in a picture', () => {
+    const states = fixture('shelf_preview').flatMap(
+      (sample) => (sample as ShelfPreview).picture?.state ?? [],
+    );
+    expect([...new Set(states)].sort()).toEqual(Object.keys(PICTURE_STATES).sort());
   });
 
   it('covers the arguments of every shelf command', () => {

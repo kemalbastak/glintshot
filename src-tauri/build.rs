@@ -58,6 +58,9 @@ const COMMANDS: &[&str] = &[
     "shelf_pin",
     "shelf_delete",
     "shelf_reveal",
+    "shelf_preview",
+    "shelf_preview_frame",
+    "shelf_copy_text",
     "shelf_resize",
     "shelf_set_position",
 ];

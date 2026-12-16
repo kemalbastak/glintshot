@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-shelf-copy-text"
+description = "Enables the shelf_copy_text command without any pre-configured scope."
+commands.allow = ["shelf_copy_text"]
+
+[[permission]]
+identifier = "deny-shelf-copy-text"
+description = "Denies the shelf_copy_text command without any pre-configured scope."
+commands.deny = ["shelf_copy_text"]

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-shelf-preview-frame"
+description = "Enables the shelf_preview_frame command without any pre-configured scope."
+commands.allow = ["shelf_preview_frame"]
+
+[[permission]]
+identifier = "deny-shelf-preview-frame"
+description = "Denies the shelf_preview_frame command without any pre-configured scope."
+commands.deny = ["shelf_preview_frame"]

@@ -6,12 +6,12 @@ use glintshot_app::dto::{
     ClipboardOverview, EditorExportActionView, EditorExportMetaView, EditorExportView,
     EditorSaveRequestedEvent, EditorSavedEvent, EditorView, FinishActionView, FinishMetaView,
     FinishOutcomeView, FinishSourceView, FrameMetaView, HistoryStateView, HistoryTextEvent,
-    MonitorView, PasteResult, PermissionView, PinView, PinZoomView, PixelRectView,
+    MonitorView, PasteResult, PermissionView, PictureReading, PinView, PinZoomView, PixelRectView,
     QuickCardHideEvent, QuickCardView, SelectionClaimedEvent, SettingsPatchView, SettingsView,
-    ShelfFileStatus, ShelfFrameView, ShelfHideEvent, ShelfPage, ShelfRevealView, ShelfShowEvent,
-    ShelfView, ShortcutPressedEvent, ShowTabEvent, ToastHideEvent, ToastResultView, ToastView,
-    ToolDefaultsView, ToolStateView, UpdaterView, capture_intent_name, close_reason_name,
-    windows_on,
+    ShelfFileStatus, ShelfFrameView, ShelfHideEvent, ShelfPage, ShelfPreview, ShelfRevealView,
+    ShelfShowEvent, ShelfView, ShortcutPressedEvent, ShowTabEvent, ToastHideEvent, ToastResultView,
+    ToastView, ToolDefaultsView, ToolStateView, UpdaterView, capture_intent_name,
+    close_reason_name, windows_on,
 };
 use glintshot_app::error::{CommandError, ErrorCode};
 use glintshot_core::capture::CaptureId;
@@ -37,7 +37,7 @@ use glintshot_core::settings::{
 use glintshot_core::shortcut::rules::{ALL_TOOL_KEYS, ToolKey};
 use glintshot_core::shortcut::{ALL_SHORTCUTS, ShortcutId};
 use glintshot_core::shots::ShotId;
-use glintshot_core::store::{Counts, ItemPage, ItemRow};
+use glintshot_core::store::{Counts, ItemPage, ItemPreview, ItemRow, OcrState};
 use glintshot_core::system::{AppRef, AutostartError, PermissionState};
 use glintshot_core::tray_model::SettingsTab;
 use glintshot_core::ui_port::{ShelfFrame, ShelfOpen, ToastAction, ToastId, ToastSpec};
@@ -223,6 +223,74 @@ fn shelf_views() -> Vec<ShelfView> {
         .iter()
         .map(ShelfView::from)
         .collect()
+}
+
+fn shelf_previews() -> Vec<ShelfPreview> {
+    let found = |row: ItemRow, text: Option<&str>, ocr: OcrState| ItemPreview {
+        row,
+        created_at: 1_765_400_001_000,
+        text: text.map(str::to_owned),
+        text_cut: false,
+        ocr,
+        scale: None,
+    };
+    let reading = PictureReading {
+        is_on: true,
+        can_read: true,
+    };
+    let off = PictureReading {
+        is_on: false,
+        can_read: true,
+    };
+    let files = "/Users/me/reports/report.pdf\n/Users/me/notes.txt";
+    let line = "A copied line";
+    let shot = |ocr| found(picture(17, ClipboardKind::Screenshot), None, ocr);
+    let words = OcrState::Done(Some("Text in a picture".to_owned()));
+    [
+        (
+            found(
+                item(21, ClipboardKind::Text, line),
+                Some(line),
+                OcrState::None,
+            ),
+            reading,
+        ),
+        (
+            ItemPreview {
+                text_cut: true,
+                ..found(
+                    item(14, ClipboardKind::Code, line),
+                    Some(line),
+                    OcrState::None,
+                )
+            },
+            reading,
+        ),
+        (
+            found(
+                item(16, ClipboardKind::File, files),
+                Some(files),
+                OcrState::None,
+            ),
+            reading,
+        ),
+        (
+            found(
+                secret(13, SensitiveKind::Card, "1111"),
+                Some("hidden text"),
+                OcrState::None,
+            ),
+            reading,
+        ),
+        (shot(OcrState::Pending), reading),
+        (shot(words), reading),
+        (shot(OcrState::Done(None)), reading),
+        (shot(OcrState::Failed), reading),
+        (shot(OcrState::Pending), off),
+        (shot(OcrState::Skipped), reading),
+    ]
+    .map(|(found, reading)| ShelfPreview::new(found, true, reading))
+    .into()
 }
 
 fn fixture_dir() -> PathBuf {
@@ -948,6 +1016,7 @@ fn fixtures() -> BTreeMap<&'static str, Value> {
                 text: "A copied line".to_owned(),
             }]),
         ),
+        ("shelf_preview", samples(&shelf_previews())),
         (
             "shelf_args",
             json!([
@@ -966,6 +1035,9 @@ fn fixtures() -> BTreeMap<&'static str, Value> {
                 {"command": "shelf_pin", "args": {"id": 21, "pinned": true}},
                 {"command": "shelf_delete", "args": {"id": 21}},
                 {"command": "shelf_reveal", "args": {"id": 21}},
+                {"command": "shelf_preview", "args": {"id": 21}},
+                {"command": "shelf_preview_frame", "args": {"open": true}},
+                {"command": "shelf_copy_text", "args": {"id": 21}},
                 {"command": "shelf_resize", "args": {"size": 380.5, "commit": false}},
                 {"command": "shelf_set_position", "args": {"position": "left"}}
             ]),

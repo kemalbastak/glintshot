@@ -3,7 +3,9 @@ use std::sync::mpsc::Sender;
 use std::time::Instant;
 
 use super::ShelfClose;
-use crate::geometry::{MonitorId, MonitorInfo, MonitorLayout, shelf_frame, shelf_range};
+use crate::geometry::{
+    MonitorId, MonitorInfo, MonitorLayout, preview_rect, shelf_frame, shelf_range,
+};
 use crate::settings::{ClipboardSettings, SHELF_HEIGHT, SHELF_WIDTH, SettingsPatch, ShelfPosition};
 use crate::store::ItemPage;
 use crate::system::AppIdentity;
@@ -32,6 +34,7 @@ pub(super) enum Effect {
         generation: u64,
         from: ShelfFrame,
         to: ShelfFrame,
+        was_preview: bool,
         monitor: MonitorInfo,
         told: Option<Told>,
     },
@@ -49,6 +52,7 @@ pub(super) struct Session {
     pub target: Option<AppIdentity>,
     pub asked: Instant,
     pub is_dragged: bool,
+    pub is_preview: bool,
     pub is_focus_away: bool,
 }
 
@@ -91,6 +95,7 @@ pub(super) enum Followed {
 
 pub(super) struct Resized {
     pub frame: ShelfFrame,
+    pub is_stored: bool,
     pub is_focus_away: bool,
 }
 
@@ -145,6 +150,17 @@ pub(super) fn fit(position: ShelfPosition, size: f64, monitor: &MonitorInfo) -> 
         size: size.max(range.min).min(range.max),
         range,
         rect: shelf_frame(position, size, monitor),
+    }
+}
+
+fn fitted(session: &Session, position: ShelfPosition, size: f64) -> ShelfFrame {
+    let frame = fit(position, size, &session.monitor);
+    if !session.is_preview {
+        return frame;
+    }
+    ShelfFrame {
+        rect: preview_rect(position, size, &session.monitor),
+        ..frame
     }
 }
 
@@ -406,13 +422,29 @@ impl Machine {
     pub fn resize(&mut self, size: f64, commit: bool, told: Told) -> Option<Resized> {
         let session = self.session_mut()?;
         let is_focus_away = commit && std::mem::take(&mut session.is_focus_away);
-        session.is_dragged = !commit;
-        let frame = fit(session.open.frame.position, size, &session.monitor);
-        self.move_to(frame, Some(told))?;
+        let is_preview = session.is_preview;
+        session.is_dragged = !commit && !is_preview;
+        let ShelfFrame {
+            position,
+            size: kept,
+            ..
+        } = session.open.frame;
+        let frame = fitted(session, position, if is_preview { kept } else { size });
+        self.move_to(frame, is_preview, Some(told))?;
         Some(Resized {
             frame,
+            is_stored: commit && !is_preview,
             is_focus_away,
         })
+    }
+
+    pub fn set_preview(&mut self, open: bool, told: Option<Told>) -> Option<ShelfFrame> {
+        let session = self.session_mut()?;
+        let was_preview = std::mem::replace(&mut session.is_preview, open);
+        let ShelfFrame { position, size, .. } = session.open.frame;
+        let frame = fitted(session, position, size);
+        self.move_to(frame, was_preview, told)?;
+        Some(frame)
     }
 
     pub fn place(
@@ -420,14 +452,19 @@ impl Machine {
         clipboard: &ClipboardSettings,
         told: Option<Told>,
     ) -> Option<ShelfFrame> {
-        let monitor = &self.session()?.monitor;
-        let size = f64::from(dock_size(clipboard));
-        let frame = fit(clipboard.shelf_position, size, monitor);
-        self.move_to(frame, told)?;
+        let position = clipboard.shelf_position;
+        let session = self.session()?;
+        if session.is_preview && session.open.frame.position != position {
+            self.set_preview(false, None)?;
+        }
+        let session = self.session()?;
+        let is_preview = session.is_preview;
+        let frame = fitted(session, position, f64::from(dock_size(clipboard)));
+        self.move_to(frame, is_preview, told)?;
         Some(frame)
     }
 
-    fn move_to(&mut self, to: ShelfFrame, told: Option<Told>) -> Option<()> {
+    fn move_to(&mut self, to: ShelfFrame, was_preview: bool, told: Option<Told>) -> Option<()> {
         let session = self.session_mut()?;
         let from = std::mem::replace(&mut session.open.frame, to);
         if from == to {
@@ -438,6 +475,7 @@ impl Machine {
             generation: session.open.generation,
             from,
             to,
+            was_preview,
             monitor: session.monitor.clone(),
             told,
         };
@@ -445,11 +483,31 @@ impl Machine {
         Some(())
     }
 
-    pub fn undo_frame(&mut self, generation: u64, from: ShelfFrame, to: ShelfFrame) {
+    pub fn undo_frame(
+        &mut self,
+        generation: u64,
+        left_at: ShelfFrame,
+        refused: ShelfFrame,
+        is_left_with_preview: bool,
+    ) {
+        let next = self.effects.iter_mut().find_map(|effect| match effect {
+            Effect::Frame {
+                generation: of,
+                from,
+                was_preview,
+                ..
+            } if *of == generation => Some((from, was_preview)),
+            _ => None,
+        });
+        if let Some((from, was_preview)) = next {
+            (*from, *was_preview) = (left_at, is_left_with_preview);
+            return;
+        }
         if let Some(session) = self.session_of(generation)
-            && session.open.frame == to
+            && session.open.frame == refused
         {
-            session.open.frame = from;
+            session.open.frame = left_at;
+            session.is_preview = is_left_with_preview;
         }
     }
 

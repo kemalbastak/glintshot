@@ -1129,15 +1129,18 @@ fn sentinel_never_logged_by_a_paste() {
             (ClipboardFormat::Html, format!("<b>{SENTINEL}</b>").into()),
         ]);
         (twin.arrange)(&flow, id);
-        let (pasted, trace) = common::capture_trace(|| flow.open_and_paste(id));
+        let ((pasted, copied), trace) =
+            common::capture_trace(|| (flow.open_and_paste(id), flow.shelf.copy_text(id)));
         assert_eq!(pasted, twin.expected, "{}", twin.name);
-        assert!(trace.text.contains("shelf_paste"), "{}", trace.text);
+        for code in ["shelf_paste", "shelf_text_"] {
+            assert!(trace.text.contains(code), "{code}: {}", trace.text);
+        }
 
         let error = pasted.as_ref().err().map(ToString::to_string);
         for (place, text) in [
             ("log", trace.text),
             ("spans", format!("{:?}", trace.spans)),
-            ("result", format!("{pasted:?} {error:?}")),
+            ("result", format!("{pasted:?} {error:?} {copied:?}")),
             ("toasts", format!("{:?}", flow.toasts())),
         ] {
             assert!(

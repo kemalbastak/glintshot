@@ -14,7 +14,9 @@ use crate::clock::{EPOCH, MockClock};
 use crate::errors::PlatformError;
 use crate::fs_port::FsError;
 use crate::fs_port::mock::{FsOp, MockFs};
-use crate::geometry::{MonitorId, MonitorInfo, MonitorLayout, shelf_frame, shelf_range};
+use crate::geometry::{
+    MonitorId, MonitorInfo, MonitorLayout, preview_rect, shelf_frame, shelf_range,
+};
 use crate::history::{ClipText, Snapshot, classify};
 use crate::settings::{ClipboardSettings, Platform, SettingsPatch};
 use crate::shots::ShotStore;
@@ -108,6 +110,13 @@ fn frame(position: ShelfPosition, size: f64, monitor: &MonitorInfo) -> ShelfFram
     }
 }
 
+fn preview(position: ShelfPosition, size: f64, monitor: &MonitorInfo) -> ShelfFrame {
+    ShelfFrame {
+        rect: preview_rect(position, size, monitor),
+        ..frame(position, size, monitor)
+    }
+}
+
 fn hide(generation: u64, animate: bool) -> UiCall {
     UiCall::HideShelf {
         generation,
@@ -118,6 +127,13 @@ fn hide(generation: u64, animate: bool) -> UiCall {
 fn framed(position: ShelfPosition, size: f64, monitor: &MonitorInfo) -> UiCall {
     UiCall::FrameShelf {
         frame: frame(position, size, monitor),
+        monitor: monitor.id,
+    }
+}
+
+fn previewed(position: ShelfPosition, size: f64, monitor: &MonitorInfo) -> UiCall {
+    UiCall::FrameShelf {
+        frame: preview(position, size, monitor),
         monitor: monitor.id,
     }
 }
@@ -786,6 +802,135 @@ fn an_open_shelf_follows_settings_that_change_elsewhere() {
     bed.shelf.close(ShelfClose::Capture);
     applied(SettingsPatch::SetShelfPosition(Top));
     assert_eq!(bed.calls_of(ShelfService::follow_settings), []);
+}
+
+#[test]
+fn a_preview_grows_the_shelf_once_and_gives_the_old_frame_back() {
+    let bed = Bed::open();
+    let small = frame(Bottom, 300.0, &laptop());
+    let large = preview(Bottom, 300.0, &laptop());
+    for (open, expected, moved) in [
+        (false, small, vec![]),
+        (true, large, vec![previewed(Bottom, 300.0, &laptop())]),
+        (true, large, vec![]),
+        (false, small, vec![framed(Bottom, 300.0, &laptop())]),
+    ] {
+        let calls = bed.calls_of(|shelf| {
+            assert_eq!(shelf.set_preview(open), Ok(expected));
+        });
+        assert_eq!(calls, moved, "{open}");
+        assert_eq!(bed.frame(), expected);
+    }
+    bed.shelf.close(ShelfClose::Capture);
+    assert_eq!(bed.shelf.set_preview(true), Err(ShelfError::NotOpen));
+}
+
+#[test]
+fn a_shelf_closed_with_its_preview_opens_without_it() {
+    let bed = Bed::open();
+    let writes = bed.writes();
+    bed.shelf.set_preview(true).unwrap();
+    bed.shelf.close(ShelfClose::Escape);
+    bed.shelf.toggle();
+    assert_eq!(bed.frame(), frame(Bottom, 300.0, &laptop()));
+    let calls = bed.calls_of(|shelf| {
+        shelf.set_preview(true).unwrap();
+    });
+    assert_eq!(calls, [previewed(Bottom, 300.0, &laptop())]);
+    assert_eq!((bed.stored(), bed.writes()), ((Bottom, 300, 380), writes));
+}
+
+#[test]
+fn a_shelf_with_a_preview_ignores_a_drag_and_still_closes_on_a_blur() {
+    let bed = Bed::open();
+    let writes = bed.writes();
+    bed.shelf.set_preview(true).unwrap();
+    let calls = bed.calls_of(|shelf| {
+        for commit in [false, true, false] {
+            let kept = preview(Bottom, 300.0, &laptop());
+            assert_eq!(shelf.resize(420.0, commit), Ok(kept), "{commit}");
+        }
+    });
+    assert_eq!(calls, []);
+    assert_eq!((bed.stored(), bed.writes()), ((Bottom, 300, 380), writes));
+    let calls = bed.calls_of(|shelf| shelf.close(ShelfClose::Blur));
+    assert_eq!(calls, [hide(1, true)]);
+}
+
+#[test]
+fn another_dock_closes_the_preview_before_the_shelf_moves() {
+    type Move = fn(&Bed);
+    let on_the_shelf: Move = |bed| {
+        let moved = bed.shelf.set_position(Left);
+        assert_eq!(moved, Ok(frame(Left, 380.0, &laptop())));
+    };
+    let in_the_settings: Move = |bed| {
+        let patch = SettingsPatch::SetShelfPosition(Left);
+        bed.settings.apply(patch).unwrap();
+        bed.shelf.follow_settings();
+    };
+    for place in [on_the_shelf, in_the_settings] {
+        let bed = Bed::open();
+        bed.shelf.set_preview(true).unwrap();
+        let calls = bed.calls_of(|_| place(&bed));
+        let expected = [
+            framed(Bottom, 300.0, &laptop()),
+            framed(Left, 380.0, &laptop()),
+        ];
+        assert_eq!(calls, expected);
+        let calls = bed.calls_of(|shelf| {
+            shelf.set_preview(true).unwrap();
+        });
+        assert_eq!(calls, [previewed(Left, 380.0, &laptop())]);
+    }
+}
+
+#[test]
+fn an_open_preview_follows_its_monitor_and_the_size_in_the_settings() {
+    let bed = Bed::open();
+    bed.shelf.set_preview(true).unwrap();
+    let smaller = monitor(1, 0.0, 1000.0, 700.0, 2.0);
+    bed.layout.set(layout_of(vec![smaller.clone(), desk()]));
+    let calls = bed.calls_of(ShelfService::follow_layout);
+    assert_eq!(calls, [previewed(Bottom, 300.0, &smaller)]);
+
+    let patch = SettingsPatch::SetShelfHeight(250);
+    bed.settings.apply(patch).unwrap();
+    let calls = bed.calls_of(ShelfService::follow_settings);
+    assert_eq!(calls, [previewed(Bottom, 250.0, &smaller)]);
+    let calls = bed.calls_of(|shelf| {
+        shelf.set_preview(false).unwrap();
+    });
+    assert_eq!(calls, [framed(Bottom, 250.0, &smaller)]);
+}
+
+#[test]
+fn a_preview_the_window_refuses_leaves_the_state_the_window_has() {
+    let failed = UiError::Tauri {
+        operation: "frame_shelf",
+    };
+    let refused: Result<ShelfFrame, ShelfError> = Err(failed.into());
+    let bed = Bed::open();
+    let refuse = |on| bed.ui.set_fail(UiMethod::FrameShelf, on);
+    let set = |open: bool| {
+        bed.calls_of(|shelf| {
+            shelf.set_preview(open).unwrap();
+        })
+    };
+
+    refuse(true);
+    assert_eq!(bed.shelf.set_preview(true), refused);
+    assert_eq!(bed.frame(), frame(Bottom, 300.0, &laptop()));
+    refuse(false);
+    assert_eq!(set(true), [previewed(Bottom, 300.0, &laptop())]);
+
+    refuse(true);
+    assert_eq!(bed.shelf.set_preview(false), refused);
+    assert_eq!(bed.frame(), preview(Bottom, 300.0, &laptop()));
+    assert_eq!(bed.shelf.set_position(Left), refused);
+    assert_eq!(bed.frame(), preview(Bottom, 300.0, &laptop()));
+    refuse(false);
+    assert_eq!(set(false), [framed(Bottom, 300.0, &laptop())]);
 }
 
 #[test]

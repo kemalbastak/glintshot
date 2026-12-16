@@ -26,7 +26,9 @@ use glintshot_core::settings::{
 };
 use glintshot_core::shortcut::ShortcutId;
 use glintshot_core::shortcut::rules::ToolKey;
-use glintshot_core::store::{ItemPage, ItemQuery, ItemRow, MAX_PAGE, Section};
+use glintshot_core::store::{
+    ItemPage, ItemPreview, ItemQuery, ItemRow, MAX_PAGE, OcrState, Section,
+};
 use glintshot_core::system::{AppRef, AutostartError, PermissionState};
 use glintshot_core::ui_port::{ShelfFrame, ShelfOpen, ToastAction, ToastSpec};
 use glintshot_core::updater::{CheckFailure, ReadyActivity, ReadyProblem, UpdaterState};
@@ -613,8 +615,8 @@ impl TryFrom<i64> for ShelfItemId {
     type Error = &'static str;
 
     fn try_from(id: i64) -> Result<Self, Self::Error> {
-        if id < 0 {
-            return Err("negative id");
+        if id < 1 {
+            return Err("not a row id");
         }
         Ok(Self(ItemId(id)))
     }
@@ -699,6 +701,122 @@ impl fmt::Debug for ShelfRevealView {
         f.debug_struct("ShelfRevealView")
             .field("text_len", &self.text.len())
             .finish()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PictureState {
+    Reading,
+    Done,
+    Empty,
+    Failed,
+    Off,
+    Hidden,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize)]
+pub struct PicturePreview {
+    pub state: PictureState,
+    pub text: Option<String>,
+}
+
+impl fmt::Debug for PicturePreview {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PicturePreview")
+            .field("state", &self.state)
+            .field("text_len", &self.text.as_ref().map(String::len))
+            .finish()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PictureReading {
+    pub is_on: bool,
+    pub can_read: bool,
+}
+
+impl PicturePreview {
+    fn new(ocr: OcrState, reading: PictureReading) -> Self {
+        let state = match &ocr {
+            OcrState::Done(Some(_)) => PictureState::Done,
+            OcrState::Done(None) => PictureState::Empty,
+            OcrState::Failed => PictureState::Failed,
+            OcrState::Skipped => PictureState::Hidden,
+            OcrState::None | OcrState::Pending if !reading.is_on => PictureState::Off,
+            OcrState::None | OcrState::Pending if !reading.can_read => PictureState::Failed,
+            OcrState::None | OcrState::Pending => PictureState::Reading,
+        };
+        let text = match ocr {
+            OcrState::Done(text) => text,
+            _ => None,
+        };
+        Self { state, text }
+    }
+}
+
+fn file_names(list: &str, is_cut: bool) -> Option<String> {
+    let whole_paths = if is_cut {
+        list.rsplit_once('\n')?.0
+    } else {
+        list
+    };
+    let names: Vec<String> = decode_files(whole_paths)
+        .iter()
+        .filter_map(|path| path.file_name())
+        .map(|name| name.to_string_lossy().into_owned())
+        .collect();
+    (!names.is_empty()).then(|| names.join("\n"))
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShelfPreview {
+    pub item: ShelfItem,
+    pub created_at: u64,
+    pub text: Option<String>,
+    pub text_cut: bool,
+    pub picture: Option<PicturePreview>,
+}
+
+impl fmt::Debug for ShelfPreview {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ShelfPreview")
+            .field("item", &self.item)
+            .field("created_at", &self.created_at)
+            .field("text_len", &self.text.as_ref().map(String::len))
+            .field("text_cut", &self.text_cut)
+            .field("picture", &self.picture)
+            .finish()
+    }
+}
+
+impl ShelfPreview {
+    pub fn new(found: ItemPreview, mask_sensitive: bool, reading: PictureReading) -> Self {
+        let item = ShelfItem::from((&found.row, mask_sensitive));
+        let text = match (found.row.kind, found.text) {
+            _ if item.masked => None,
+            (ClipboardKind::File, Some(list)) => file_names(&list, found.text_cut),
+            (_, text) => text,
+        };
+        let has_picture = found.row.sensitive.is_none()
+            && matches!(
+                found.row.kind,
+                ClipboardKind::Image | ClipboardKind::Screenshot
+            );
+        Self {
+            created_at: found.created_at,
+            text,
+            text_cut: found.text_cut && !item.masked,
+            picture: has_picture.then(|| PicturePreview::new(found.ocr, reading)),
+            item,
+        }
+    }
+
+    pub fn is_reading(&self) -> bool {
+        self.picture
+            .as_ref()
+            .is_some_and(|picture| picture.state == PictureState::Reading)
     }
 }
 
@@ -1862,5 +1980,81 @@ mod tests {
             .unwrap(),
             json!({"captureId": 4, "reason": "finished"})
         );
+    }
+
+    fn found(row: ItemRow, text: Option<&str>, ocr: OcrState) -> ItemPreview {
+        ItemPreview {
+            row,
+            created_at: 1,
+            text: text.map(str::to_owned),
+            text_cut: false,
+            ocr,
+            scale: None,
+        }
+    }
+
+    const READS: PictureReading = PictureReading {
+        is_on: true,
+        can_read: true,
+    };
+
+    #[test]
+    fn the_state_of_the_text_in_a_picture_follows_the_row_the_switch_and_the_reader() {
+        use PictureState::{Done, Empty, Failed, Hidden, Off, Reading};
+        let off = PictureReading {
+            is_on: false,
+            can_read: false,
+        };
+        let without_reader = PictureReading {
+            can_read: false,
+            ..READS
+        };
+        let words = || OcrState::Done(Some("lantern".to_owned()));
+        for (ocr, reading, state, text) in [
+            (words(), off, Done, Some("lantern")),
+            (OcrState::Done(None), off, Empty, None),
+            (OcrState::Failed, off, Failed, None),
+            (OcrState::Skipped, off, Hidden, None),
+            (OcrState::Pending, off, Off, None),
+            (OcrState::Pending, without_reader, Failed, None),
+            (OcrState::Pending, READS, Reading, None),
+            (OcrState::None, READS, Reading, None),
+        ] {
+            let shot = found(row(ClipboardKind::Screenshot, None, ""), None, ocr.clone());
+            let picture = ShelfPreview::new(shot, true, reading).picture;
+            let expected = PicturePreview {
+                state,
+                text: text.map(str::to_owned),
+            };
+            assert_eq!(picture, Some(expected), "{ocr:?} {reading:?}");
+        }
+        let note = found(
+            row(ClipboardKind::Text, None, ""),
+            Some("a"),
+            OcrState::None,
+        );
+        assert_eq!(ShelfPreview::new(note, true, READS).picture, None);
+    }
+
+    #[test]
+    fn a_list_of_files_is_previewed_by_its_names_and_never_by_a_folder() {
+        let names = |list: &str, text_cut: bool| {
+            let files = ItemPreview {
+                text_cut,
+                ..found(
+                    row(ClipboardKind::File, None, ""),
+                    Some(list),
+                    OcrState::None,
+                )
+            };
+            let preview = ShelfPreview::new(files, true, READS);
+            (preview.text, preview.text_cut)
+        };
+        let both = Some("a.txt\nb c.pdf".to_owned());
+        let list = "/Users/me/Secret/a.txt\n/Users/me/b c.pdf";
+        assert_eq!(names(list, false), (both.clone(), false));
+        let cut = format!("{list}\n/Users/me/Secr");
+        assert_eq!(names(&cut, true), (both, true));
+        assert_eq!(names("/Users/me/Secr", true), (None, true));
     }
 }

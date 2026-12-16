@@ -115,6 +115,24 @@
   },
   {
     "args": {
+      "id": 21
+    },
+    "command": "shelf_preview"
+  },
+  {
+    "args": {
+      "open": true
+    },
+    "command": "shelf_preview_frame"
+  },
+  {
+    "args": {
+      "id": 21
+    },
+    "command": "shelf_copy_text"
+  },
+  {
+    "args": {
       "commit": false,
       "size": 380.5
     },

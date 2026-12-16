@@ -185,6 +185,13 @@ const shelfItem = {
   plain: true,
 };
 const shelfPage = { items: [shelfItem], total: 1_240, next: { usedAt: 1_765_500_002_000, id: 21 } };
+const shelfPreview = {
+  item: { ...shelfItem, kind: 'image', sensitive: null, masked: false, tail: null, plain: false },
+  createdAt: 1_765_400_001_000,
+  text: null,
+  textCut: false,
+  picture: { state: 'done', text: 'lantern' },
+};
 const shelfFrame = { position: 'left', size: 380.5, min: 300, max: 720 };
 const shelfView = {
   generation: 3,
@@ -325,6 +332,9 @@ const validResults: Record<CommandName, unknown> = {
   shelf_pin: null,
   shelf_delete: null,
   shelf_reveal: { text: 'A copied line' },
+  shelf_preview: shelfPreview,
+  shelf_preview_frame: shelfFrame,
+  shelf_copy_text: null,
   shelf_resize: shelfFrame,
   shelf_set_position: shelfFrame,
 };
@@ -424,6 +434,31 @@ describe('event guards', () => {
     { kind: 'failed' },
   ])('shelf_paste refuses the result %j', (result) => {
     expect(commandResultGuards.shelf_paste(result)).toBe(false);
+  });
+
+  it.each([
+    ['an unknown state', { picture: { state: 'pending', text: null } }],
+    ['a picture with a path', { picture: { state: 'done', text: 'a', path: '/Users/me' } }],
+    ['a picture without its text field', { picture: { state: 'empty' } }],
+    ['an item with a path', { item: { ...shelfItem, path: '/Users/me' } }],
+    ['a time before 1970', { createdAt: -1 }],
+    ['a cut that is no switch', { textCut: null }],
+  ])('shelf_preview refuses %s', (_, wrong) => {
+    expect(commandResultGuards.shelf_preview({ ...shelfPreview, ...wrong })).toBe(false);
+  });
+
+  it('shelf_preview accepts 20,000 characters of text, also beyond the BMP, and no more', () => {
+    const guard = commandResultGuards.shelf_preview;
+    for (const [count, isAccepted] of [
+      [20_000, true],
+      [20_001, false],
+    ] as const) {
+      for (const text of ['a'.repeat(count), '😀'.repeat(count)]) {
+        expect(guard({ ...shelfPreview, text }), `text ${count}`).toBe(isAccepted);
+        const picture = { state: 'done', text };
+        expect(guard({ ...shelfPreview, picture }), `picture ${count}`).toBe(isAccepted);
+      }
+    }
   });
 
   it('shelf events refuse an unknown dock, a size of zero and a negative generation', () => {

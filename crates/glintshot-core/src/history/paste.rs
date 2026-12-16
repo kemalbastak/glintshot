@@ -100,6 +100,33 @@ impl ShelfService {
             .inspect_err(|error| tracing::warn!(code = "shelf_paste_failed", error = %error))
     }
 
+    pub fn copy_text(&self, id: ItemId) -> Result<(), PasteFailed> {
+        self.text_of(id)
+            .and_then(|content| self.put_on_clipboard(content, PasteMode::PlainText))
+            .map(|_| tracing::debug!(code = "shelf_text_copied"))
+            .map_err(|error| match error {
+                PasteFailed::InvalidInput => PasteFailed::NotFound,
+                other => other,
+            })
+            .inspect_err(|error| tracing::warn!(code = "shelf_text_not_copied", error = %error))
+    }
+
+    fn text_of(&self, id: ItemId) -> Result<ItemContent, PasteFailed> {
+        let store = &self.deps.store;
+        let Some(text) = store.picture_text(id)? else {
+            return Ok(store.content(id)?);
+        };
+        Ok(ItemContent {
+            kind: ClipboardKind::Text,
+            text: Some(text),
+            html: None,
+            rtf: None,
+            png: None,
+            files: Vec::new(),
+            truncated: false,
+        })
+    }
+
     fn paste_item(&self, id: ItemId, mode: PasteMode) -> Result<PasteOutcome, PasteFailed> {
         let mut session = match self.pasting.try_lock() {
             Ok(session) => session,

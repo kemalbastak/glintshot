@@ -109,6 +109,9 @@ const EXPECTED: Record<string, string[]> = {
     'allow-shelf-pin',
     'allow-shelf-delete',
     'allow-shelf-reveal',
+    'allow-shelf-preview',
+    'allow-shelf-preview-frame',
+    'allow-shelf-copy-text',
     'allow-shelf-resize',
     'allow-shelf-set-position',
   ],
@@ -192,7 +195,7 @@ describe('capabilities', () => {
   });
 
   it('maps every app permission to a build.rs command and every command to a window', () => {
-    expect(buildCommands).toHaveLength(59);
+    expect(buildCommands).toHaveLength(62);
     const granted = new Set(
       capabilities.flatMap((c) => c.permissions).filter((p) => p.startsWith('allow-')),
     );

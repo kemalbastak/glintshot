@@ -14,8 +14,8 @@ use super::settings::publish_settings;
 use super::{Arg, CommandResult, WindowKind, app_state, blocking, require};
 use crate::app_state::AppState;
 use crate::dto::{
-    Named, PasteResult, ShelfFileStatus, ShelfFrameView, ShelfItemId, ShelfPage, ShelfQuery,
-    ShelfRevealView, ShelfView,
+    Named, PasteResult, PictureReading, ShelfFileStatus, ShelfFrameView, ShelfItemId, ShelfPage,
+    ShelfPreview, ShelfQuery, ShelfRevealView, ShelfView,
 };
 use crate::error::CommandError;
 use crate::window_manager::{WindowManager, open_settings_from};
@@ -231,6 +231,55 @@ pub async fn shelf_reveal<R: Runtime>(
     with_state(&window, "shelf_reveal", move |_, state| {
         let text = state.store.reveal(id)?.into_inner();
         Ok(ShelfRevealView { text })
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn shelf_preview<R: Runtime>(
+    window: WebviewWindow<R>,
+    id: Arg<ShelfItemId>,
+) -> CommandResult<ShelfPreview> {
+    require(&window, &[WindowKind::Shelf])?;
+    let ShelfItemId(id) = id.get()?;
+    with_state(&window, "shelf_preview", move |_, state| {
+        let found = state.store.item_preview(id)?;
+        let clipboard = state.settings.get().clipboard;
+        let reading = PictureReading {
+            is_on: clipboard.ocr_images,
+            can_read: state.pictures.can_read(),
+        };
+        let preview = ShelfPreview::new(found, clipboard.mask_sensitive, reading);
+        if preview.is_reading() {
+            state.pictures.read_first(id);
+        }
+        Ok(preview)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn shelf_preview_frame<R: Runtime>(
+    window: WebviewWindow<R>,
+    open: Arg<bool>,
+) -> CommandResult<ShelfFrameView> {
+    require(&window, &[WindowKind::Shelf])?;
+    let open = open.get()?;
+    with_state(&window, "shelf_preview_frame", move |_, state| {
+        Ok(ShelfFrameView::from(&state.shelf.set_preview(open)?))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn shelf_copy_text<R: Runtime>(
+    window: WebviewWindow<R>,
+    id: Arg<ShelfItemId>,
+) -> CommandResult<()> {
+    require(&window, &[WindowKind::Shelf])?;
+    let ShelfItemId(id) = id.get()?;
+    with_state(&window, "shelf_copy_text", move |_, state| {
+        Ok(state.shelf.copy_text(id)?)
     })
     .await
 }

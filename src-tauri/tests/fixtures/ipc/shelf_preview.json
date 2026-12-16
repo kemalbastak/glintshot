@@ -1,0 +1,280 @@
+[
+  {
+    "createdAt": 1765400001000,
+    "item": {
+      "app": "Notes",
+      "bytes": 13,
+      "chars": 13,
+      "fileCount": null,
+      "height": null,
+      "id": 21,
+      "kind": "text",
+      "masked": false,
+      "pinned": false,
+      "plain": true,
+      "preview": "A copied line",
+      "reduced": false,
+      "sensitive": null,
+      "tail": null,
+      "title": null,
+      "truncated": false,
+      "usedAt": 1765500002000,
+      "width": null
+    },
+    "picture": null,
+    "text": "A copied line",
+    "textCut": false
+  },
+  {
+    "createdAt": 1765400001000,
+    "item": {
+      "app": "Notes",
+      "bytes": 13,
+      "chars": 13,
+      "fileCount": null,
+      "height": null,
+      "id": 14,
+      "kind": "code",
+      "masked": false,
+      "pinned": false,
+      "plain": true,
+      "preview": "A copied line",
+      "reduced": false,
+      "sensitive": null,
+      "tail": null,
+      "title": null,
+      "truncated": false,
+      "usedAt": 1765500002000,
+      "width": null
+    },
+    "picture": null,
+    "text": "A copied line",
+    "textCut": true
+  },
+  {
+    "createdAt": 1765400001000,
+    "item": {
+      "app": "Notes",
+      "bytes": 48,
+      "chars": 48,
+      "fileCount": null,
+      "height": null,
+      "id": 16,
+      "kind": "file",
+      "masked": false,
+      "pinned": false,
+      "plain": true,
+      "preview": "report.pdf",
+      "reduced": false,
+      "sensitive": null,
+      "tail": null,
+      "title": null,
+      "truncated": false,
+      "usedAt": 1765500002000,
+      "width": null
+    },
+    "picture": null,
+    "text": "report.pdf\nnotes.txt",
+    "textCut": false
+  },
+  {
+    "createdAt": 1765400001000,
+    "item": {
+      "app": "Notes",
+      "bytes": 11,
+      "chars": 11,
+      "fileCount": null,
+      "height": null,
+      "id": 13,
+      "kind": "text",
+      "masked": true,
+      "pinned": false,
+      "plain": true,
+      "preview": null,
+      "reduced": false,
+      "sensitive": "card",
+      "tail": "1111",
+      "title": null,
+      "truncated": false,
+      "usedAt": 1765500002000,
+      "width": null
+    },
+    "picture": null,
+    "text": null,
+    "textCut": false
+  },
+  {
+    "createdAt": 1765400001000,
+    "item": {
+      "app": "Notes",
+      "bytes": 48213,
+      "chars": null,
+      "fileCount": null,
+      "height": 680,
+      "id": 17,
+      "kind": "screenshot",
+      "masked": false,
+      "pinned": false,
+      "plain": false,
+      "preview": null,
+      "reduced": false,
+      "sensitive": null,
+      "tail": null,
+      "title": null,
+      "truncated": false,
+      "usedAt": 1765500002000,
+      "width": 1120
+    },
+    "picture": {
+      "state": "reading",
+      "text": null
+    },
+    "text": null,
+    "textCut": false
+  },
+  {
+    "createdAt": 1765400001000,
+    "item": {
+      "app": "Notes",
+      "bytes": 48213,
+      "chars": null,
+      "fileCount": null,
+      "height": 680,
+      "id": 17,
+      "kind": "screenshot",
+      "masked": false,
+      "pinned": false,
+      "plain": false,
+      "preview": null,
+      "reduced": false,
+      "sensitive": null,
+      "tail": null,
+      "title": null,
+      "truncated": false,
+      "usedAt": 1765500002000,
+      "width": 1120
+    },
+    "picture": {
+      "state": "done",
+      "text": "Text in a picture"
+    },
+    "text": null,
+    "textCut": false
+  },
+  {
+    "createdAt": 1765400001000,
+    "item": {
+      "app": "Notes",
+      "bytes": 48213,
+      "chars": null,
+      "fileCount": null,
+      "height": 680,
+      "id": 17,
+      "kind": "screenshot",
+      "masked": false,
+      "pinned": false,
+      "plain": false,
+      "preview": null,
+      "reduced": false,
+      "sensitive": null,
+      "tail": null,
+      "title": null,
+      "truncated": false,
+      "usedAt": 1765500002000,
+      "width": 1120
+    },
+    "picture": {
+      "state": "empty",
+      "text": null
+    },
+    "text": null,
+    "textCut": false
+  },
+  {
+    "createdAt": 1765400001000,
+    "item": {
+      "app": "Notes",
+      "bytes": 48213,
+      "chars": null,
+      "fileCount": null,
+      "height": 680,
+      "id": 17,
+      "kind": "screenshot",
+      "masked": false,
+      "pinned": false,
+      "plain": false,
+      "preview": null,
+      "reduced": false,
+      "sensitive": null,
+      "tail": null,
+      "title": null,
+      "truncated": false,
+      "usedAt": 1765500002000,
+      "width": 1120
+    },
+    "picture": {
+      "state": "failed",
+      "text": null
+    },
+    "text": null,
+    "textCut": false
+  },
+  {
+    "createdAt": 1765400001000,
+    "item": {
+      "app": "Notes",
+      "bytes": 48213,
+      "chars": null,
+      "fileCount": null,
+      "height": 680,
+      "id": 17,
+      "kind": "screenshot",
+      "masked": false,
+      "pinned": false,
+      "plain": false,
+      "preview": null,
+      "reduced": false,
+      "sensitive": null,
+      "tail": null,
+      "title": null,
+      "truncated": false,
+      "usedAt": 1765500002000,
+      "width": 1120
+    },
+    "picture": {
+      "state": "off",
+      "text": null
+    },
+    "text": null,
+    "textCut": false
+  },
+  {
+    "createdAt": 1765400001000,
+    "item": {
+      "app": "Notes",
+      "bytes": 48213,
+      "chars": null,
+      "fileCount": null,
+      "height": 680,
+      "id": 17,
+      "kind": "screenshot",
+      "masked": false,
+      "pinned": false,
+      "plain": false,
+      "preview": null,
+      "reduced": false,
+      "sensitive": null,
+      "tail": null,
+      "title": null,
+      "truncated": false,
+      "usedAt": 1765500002000,
+      "width": 1120
+    },
+    "picture": {
+      "state": "hidden",
+      "text": null
+    },
+    "text": null,
+    "textCut": false
+  }
+]

@@ -43,6 +43,9 @@ pub enum Route {
     ClipThumb {
         id: ItemId,
     },
+    ClipImage {
+        id: ItemId,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -90,6 +93,11 @@ fn id_segment(segment: &str) -> Option<u64> {
     if digits { segment.parse().ok() } else { None }
 }
 
+fn item_id(segment: &str) -> Option<ItemId> {
+    let id = i64::try_from(id_segment(segment)?).ok()?;
+    Some(ItemId(id))
+}
+
 pub fn parse_route(method: &Method, path: &str) -> Result<Route, RouteError> {
     if method == Method::OPTIONS {
         return Err(RouteError::Preflight);
@@ -121,11 +129,10 @@ pub fn parse_route(method: &Method, path: &str) -> Result<Route, RouteError> {
             id: ShotId(id_segment(id).ok_or(RouteError::NotFound)?),
         },
         ["clip", id, "thumb"] => Route::ClipThumb {
-            id: ItemId(
-                id_segment(id)
-                    .and_then(|id| i64::try_from(id).ok())
-                    .ok_or(RouteError::NotFound)?,
-            ),
+            id: item_id(id).ok_or(RouteError::NotFound)?,
+        },
+        ["clip", id, "image"] => Route::ClipImage {
+            id: item_id(id).ok_or(RouteError::NotFound)?,
         },
         _ => return Err(RouteError::NotFound),
     };
@@ -247,12 +254,17 @@ fn shot_pixels(id: ShotId, origin: Option<&str>, ctx: &ProtocolCtx) -> Response<
     response
 }
 
-fn clip_thumb(id: ItemId, origin: Option<&str>, ctx: &ProtocolCtx) -> Response<Vec<u8>> {
-    match ctx.history.thumb(id) {
+fn clip(
+    stored: Result<Vec<u8>, HistoryError>,
+    failed: &'static str,
+    origin: Option<&str>,
+    ctx: &ProtocolCtx,
+) -> Response<Vec<u8>> {
+    match stored {
         Ok(bytes) => png(bytes, origin, ctx),
         Err(HistoryError::NotFound) => empty(StatusCode::NOT_FOUND, origin, ctx),
         Err(error) => {
-            tracing::warn!(code = "clip_thumbnail_failed", error = %error);
+            tracing::warn!(code = failed, error = %error);
             empty(StatusCode::INTERNAL_SERVER_ERROR, origin, ctx)
         }
     }
@@ -265,8 +277,15 @@ pub fn respond(
     ctx: &ProtocolCtx,
 ) -> Response<Vec<u8>> {
     match route {
-        Route::ClipThumb { id } if is_shelf(label) => clip_thumb(id, origin, ctx),
-        Route::ClipThumb { .. } => empty(StatusCode::NOT_FOUND, origin, ctx),
+        Route::ClipThumb { id } if is_shelf(label) => {
+            clip(ctx.history.thumb(id), "clip_thumbnail_failed", origin, ctx)
+        }
+        Route::ClipImage { id } if is_shelf(label) => {
+            clip(ctx.history.image(id), "clip_image_failed", origin, ctx)
+        }
+        Route::ClipThumb { .. } | Route::ClipImage { .. } => {
+            empty(StatusCode::NOT_FOUND, origin, ctx)
+        }
         Route::ShotPixels { id } => shot_pixels(id, origin, ctx),
         Route::Frame { capture, monitor } => frame(capture, monitor, origin, ctx),
         Route::Shot { id } => shot(id, origin, ctx),

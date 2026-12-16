@@ -1,16 +1,17 @@
 use std::os::unix::fs::symlink;
 use std::thread;
 
+use glintshot_app::dto::{PictureReading, ShelfPreview};
 use glintshot_core::clipboard::{ClipboardKind, PasteError, PasteMode};
-use glintshot_core::history::{Body, ItemId, ShelfClose, Wake};
+use glintshot_core::history::{Body, ClipImage, ItemId, ShelfClose, Wake};
 use glintshot_core::sensitive::{Finding, SensitiveKind};
-use glintshot_core::store::{ItemQuery, ItemRow, NewItem, Recorded, Section};
+use glintshot_core::store::{ItemQuery, ItemRow, NewItem, PictureText, Recorded, Section};
 use glintshot_core::system::AppIdentity;
 
 use super::clipboard::{item, picture, read_until_stopped, text, until};
 use super::*;
 
-pub(super) const SHELF_COMMANDS: [&str; 13] = [
+pub(super) const SHELF_COMMANDS: [&str; 16] = [
     "shelf_ready",
     "shelf_close",
     "shelf_open_settings",
@@ -22,6 +23,9 @@ pub(super) const SHELF_COMMANDS: [&str; 13] = [
     "shelf_pin",
     "shelf_delete",
     "shelf_reveal",
+    "shelf_preview",
+    "shelf_preview_frame",
+    "shelf_copy_text",
     "shelf_resize",
     "shelf_set_position",
 ];
@@ -61,6 +65,16 @@ fn secret(kind: ClipboardKind, words: &str, tail: &str) -> NewItem {
         tail: tail.to_owned(),
     });
     secret
+}
+
+fn small_picture() -> NewItem {
+    let image = ClipImage {
+        rgba: [1, 2, 3, 255].repeat(4),
+        width: 2,
+        height: 2,
+        png: None,
+    };
+    item(ClipboardKind::Image, Body::Image(image))
 }
 
 fn query(section: &str, words: &str) -> Value {
@@ -299,6 +313,151 @@ fn a_masked_item_is_revealed_by_its_id_and_a_folder_never() {
     assert_eq!(code(reveal(-1)), "invalid-input");
 }
 
+fn preview(h: &Harness, id: i64) -> Result<Value, Value> {
+    h.shelf("shelf_preview", json!({ "id": id }))
+}
+
+#[test]
+fn a_preview_has_the_first_20_000_characters_or_the_names_of_the_files() {
+    let h = harness(PermissionState::Granted);
+    for (count, is_cut) in [(20_000, false), (20_001, true)] {
+        let id = h.add(text(&"ğ".repeat(count)));
+        let shown = preview(&h, id).unwrap();
+        assert!(shown["text"] == json!("ğ".repeat(20_000)), "{count}");
+        assert_eq!(shown["textCut"], json!(is_cut));
+        assert_eq!(shown["createdAt"], json!(h.rows()[0].used_at));
+        assert_eq!(shown["item"]["id"], json!(id));
+        assert_eq!(shown["picture"], Value::Null);
+        h.clock.advance(1);
+    }
+    let paths = ["/Users/someone/Secret/a.txt", "/Users/someone/b.txt"];
+    let id = h.add(files(&paths.map(PathBuf::from)));
+    let shown = preview(&h, id).unwrap();
+    assert_eq!(shown["text"], json!("a.txt\nb.txt"));
+    assert!(!shown.to_string().contains("someone"));
+
+    h.state().store.delete(ItemId(id)).unwrap();
+    assert_eq!(code(preview(&h, id)), "not-found");
+}
+
+#[test]
+fn a_masked_item_has_no_text_and_no_picture_in_its_preview() {
+    let h = harness(PermissionState::Granted);
+    let words = format!("{SENTINEL} {}", "x".repeat(20_000));
+    let note = h.add(secret(ClipboardKind::Code, &words, "3a"));
+    let shot = NewItem {
+        sensitive: Some(Finding {
+            kind: SensitiveKind::Secret,
+            tail: "3a".to_owned(),
+        }),
+        ..picture()
+    };
+    let shot = h.add(shot);
+    for id in [note, shot] {
+        let hidden = preview(&h, id).unwrap();
+        assert_eq!(hidden["item"]["masked"], json!(true));
+        for (key, nothing) in [
+            ("text", Value::Null),
+            ("textCut", json!(false)),
+            ("picture", Value::Null),
+        ] {
+            assert_eq!(hidden[key], nothing, "{key}");
+        }
+        assert!(!hidden.to_string().contains(SENTINEL));
+    }
+
+    h.change_clipboard(|clipboard| clipboard.mask_sensitive = false);
+    let shown = preview(&h, note).unwrap();
+    assert!(shown["text"].as_str().unwrap().starts_with(SENTINEL));
+    assert_eq!(shown["textCut"], json!(true));
+    assert_eq!(preview(&h, shot).unwrap()["picture"], Value::Null);
+}
+
+#[test]
+fn the_preview_of_an_unread_picture_reads_it_before_the_others() {
+    let h = harness(PermissionState::Granted);
+    h.pictures.answer(|_, _| Ok(Some("lantern".to_owned())));
+    let asked = h.add(picture());
+    h.clock.advance(1);
+    let newer = h.add(small_picture());
+    let png = |id: i64| h.state().store.image(ItemId(id)).unwrap();
+
+    h.change_clipboard(|clipboard| clipboard.ocr_images = false);
+    let picture_of = |id: i64| preview(&h, id).unwrap()["picture"].clone();
+    assert_eq!(picture_of(asked), json!({"state": "off", "text": null}));
+    h.change_clipboard(|clipboard| clipboard.ocr_images = true);
+    let reading = json!({"state": "reading", "text": null});
+    assert_eq!(picture_of(asked), reading);
+    until("both pictures were read", || {
+        h.history.texts_read().len() == 2
+    });
+    assert_eq!(h.history.texts_read(), [asked, newer].map(ItemId));
+    assert_eq!(h.pictures.reads(), [png(asked), png(newer)]);
+    let done = json!({"state": "done", "text": "lantern"});
+    assert_eq!(picture_of(asked), done);
+}
+
+#[test]
+fn the_preview_grows_the_open_shelf_and_keeps_its_size() {
+    let h = harness(PermissionState::Granted);
+    let show = |open: Value| h.shelf("shelf_preview_frame", json!({ "open": open }));
+    assert_eq!(code(show(json!(true))), "invalid-input", "closed");
+    h.open_shelf();
+    assert_eq!(code(show(json!("yes"))), "invalid-input");
+    assert_eq!(h.ui.count(UiMethod::FrameShelf), 0);
+    h.shelf("shelf_set_position", json!({"position": "left"}))
+        .unwrap();
+    let left = json!({"position": "left", "size": 100.0, "min": 100.0, "max": 100.0});
+    for (open, frames) in [(true, 2), (true, 2), (false, 3)] {
+        assert_eq!(show(json!(open)), Ok(left.clone()), "{open}");
+        assert_eq!(h.ui.count(UiMethod::FrameShelf), frames, "{open}");
+    }
+}
+
+#[test]
+fn the_text_of_a_picture_or_a_note_is_copied_and_a_failure_names_its_reason() {
+    let h = harness(PermissionState::Granted);
+    let note = h.add(text("a note"));
+    let shot = h.add(picture());
+    let copy = |id: i64| h.shelf("shelf_copy_text", json!({ "id": id }));
+    for id in [shot, UNKNOWN_ID] {
+        assert_eq!(code(copy(id)), "not-found", "{id}");
+    }
+    let read = PictureText::Text("lantern".to_owned());
+    assert_eq!(
+        h.state().store.set_picture_text(ItemId(shot), &read),
+        Ok(true)
+    );
+    for (id, expected) in [(shot, "lantern"), (note, "a note")] {
+        assert_eq!(copy(id), Ok(Value::Null));
+        let entries = h.clipboard.writes().last().unwrap().entries.clone();
+        let plain = (ClipboardFormat::PlainText, expected.as_bytes().to_vec());
+        assert_eq!(entries, [plain]);
+    }
+    h.clipboard.set_fail(Some(ClipboardError::Busy));
+    assert_eq!(code(copy(note)), "clipboard-busy");
+    h.clipboard.set_fail(Some(ClipboardError::WriteRejected));
+    assert_eq!(code(copy(note)), "clipboard-failed");
+    assert_eq!(h.total(), 2);
+}
+
+#[test]
+fn an_id_that_is_no_row_id_is_refused() {
+    let h = harness(PermissionState::Granted);
+    for cmd in ["shelf_preview", "shelf_copy_text"] {
+        for id in [
+            json!(0),
+            json!(-1),
+            json!(1.5),
+            json!("1"),
+            json!({"id": 1, "path": "/etc/passwd"}),
+        ] {
+            let refused = h.shelf(cmd, json!({ "id": id }));
+            assert_eq!(code(refused), "invalid-input", "{cmd} {id}");
+        }
+    }
+}
+
 #[test]
 fn a_file_is_missing_only_if_it_is_not_there_and_has_a_size_only_if_it_is_alone() {
     let h = harness(PermissionState::Granted);
@@ -468,6 +627,8 @@ fn a_history_that_cannot_open_fails_every_command_that_reads_it() {
         ("shelf_pin", json!({"id": 1, "pinned": true})),
         ("shelf_delete", json!({"id": 1})),
         ("shelf_reveal", json!({"id": 1})),
+        ("shelf_preview", json!({"id": 1})),
+        ("shelf_copy_text", json!({"id": 1})),
     ] {
         assert_eq!(code(h.shelf(cmd, args)), "history-failed", "{cmd}");
     }
@@ -636,6 +797,55 @@ fn a_thumbnail_is_served_to_the_shelf_and_to_no_other_window() {
 }
 
 #[test]
+fn the_whole_picture_is_served_to_the_shelf_and_to_no_other_window() {
+    let h = harness(PermissionState::Granted);
+    let words = h.add(text("no picture"));
+    let id = h.add(picture());
+    let gone = h.add(small_picture());
+    let stored = h.state().store.image(ItemId(id)).unwrap();
+    let ask = |method: Method, label: &str, path: &str| {
+        let request = Request::builder()
+            .method(method)
+            .uri(format!("glintshot://localhost{path}"))
+            .body(Vec::new())
+            .unwrap();
+        serve(h.app.handle(), label, &request)
+    };
+    let image = format!("/clip/{id}/image");
+    let thumb = ask(Method::GET, "shelf", &format!("/clip/{id}/thumb"));
+    for label in ["shelf", "shelf-2"] {
+        let served = ask(Method::GET, label, &image);
+        assert_eq!(served.status(), StatusCode::OK, "{label}");
+        assert_eq!(served.headers(), thumb.headers(), "{label}");
+        assert_eq!(served.body(), &stored, "{label}");
+    }
+    for label in LABELS {
+        if ["shelf", "shelf-2"].contains(&label) {
+            continue;
+        }
+        let refused = ask(Method::GET, label, &image);
+        assert_eq!(refused.status(), StatusCode::NOT_FOUND, "{label}");
+        assert!(refused.body().is_empty(), "{label}");
+    }
+    let images = h.state().paths.history.join("images");
+    let newest = h.state().store.image(ItemId(gone)).unwrap();
+    for entry in std::fs::read_dir(images).unwrap() {
+        let path = entry.unwrap().path();
+        if std::fs::read(&path).unwrap() == newest {
+            std::fs::remove_file(path).unwrap();
+        }
+    }
+    for missing in [UNKNOWN_ID, words, gone] {
+        let path = format!("/clip/{missing}/image");
+        let refused = ask(Method::GET, "shelf", &path);
+        assert_eq!(refused.status(), StatusCode::NOT_FOUND, "{path}");
+        assert!(refused.body().is_empty(), "{path}");
+    }
+    let posted = ask(Method::POST, "shelf", &image).status();
+    assert_eq!(posted, StatusCode::METHOD_NOT_ALLOWED);
+}
+
+#[test]
 fn copied_content_is_in_no_error_and_in_no_log_line() {
     let log = &traces().log;
     let h = harness(PermissionState::Granted);
@@ -664,7 +874,30 @@ fn copied_content_is_in_no_error_and_in_no_log_line() {
     for id in ids {
         send(&h, "shelf_paste", json!({"id": id, "plain": true}));
     }
+    for id in ids {
+        send(&h, "shelf_copy_text", json!({ "id": id }));
+    }
     h.clipboard.set_fail(None);
+    let shot = h.add(picture());
+    let read = PictureText::Text(SENTINEL.to_owned());
+    let stored = h.state().store.set_picture_text(ItemId(shot), &read);
+    assert_eq!(stored, Ok(true));
+    for id in ids.into_iter().chain([shot]) {
+        send(&h, "shelf_preview", json!({ "id": id }));
+        send(&h, "shelf_copy_text", json!({ "id": id }));
+        let request = Request::builder()
+            .uri(format!("glintshot://localhost/clip/{id}/image"))
+            .body(Vec::new())
+            .unwrap();
+        serve(h.app.handle(), "shelf", &request);
+        let found = h.state().store.item_preview(ItemId(id)).unwrap();
+        let reading = PictureReading {
+            is_on: true,
+            can_read: true,
+        };
+        let printed = format!("{:?}", ShelfPreview::new(found, false, reading));
+        assert!(!printed.contains(SENTINEL), "{printed}");
+    }
     h.paste.set_fail(Some(PasteError::SecureInput));
     h.permissions
         .set_accessibility(Ok(PermissionState::Granted));
@@ -699,6 +932,7 @@ fn copied_content_is_in_no_error_and_in_no_log_line() {
         [
             "shelf_paste_failed",
             "shelf_paste_not_sent",
+            "shelf_text_not_copied",
             "invalid_command_arg",
             "history_failed",
         ]

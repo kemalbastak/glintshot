@@ -151,6 +151,10 @@ fn parse_route_accepts_the_known_routes() {
         })
     );
     assert_eq!(
+        parse_route(&Method::GET, "/clip/21/image"),
+        Ok(Route::ClipImage { id: ItemId(21) })
+    );
+    assert_eq!(
         parse_route(&Method::OPTIONS, "/frame/4/1"),
         Err(RouteError::Preflight)
     );
@@ -276,7 +280,11 @@ fn traversal_variants_404_zero_fs_calls() {
         "/clip/7/",
         "/clip/7/thumb/x",
         "/clip/7/thumb?x=1",
-        "/clip/7/image",
+        "/clip/7/image/x",
+        "/clip/7/image?x=1",
+        "/clip/../image",
+        "/clip/-1/image",
+        "/clip/7/IMAGE",
         "/clip/../thumb",
         "/clip/%2e%2e/thumb",
         "/clip/-1/thumb",

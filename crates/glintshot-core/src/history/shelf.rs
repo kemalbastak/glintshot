@@ -167,7 +167,7 @@ impl ShelfService {
             .ok_or(ShelfError::NotOpen)?;
         let moved = framed(&done).map_err(ShelfError::Ui);
         let stored = moved.and_then(|()| {
-            if commit {
+            if resized.is_stored {
                 self.store_size(&resized.frame)?;
             }
             Ok(resized.frame)
@@ -187,6 +187,15 @@ impl ShelfService {
         let (told, done) = channel();
         let frame = self
             .step(|machine| machine.place(&clipboard, Some(told)))
+            .ok_or(ShelfError::NotOpen)?;
+        framed(&done)?;
+        Ok(frame)
+    }
+
+    pub fn set_preview(&self, open: bool) -> Result<ShelfFrame, ShelfError> {
+        let (told, done) = channel();
+        let frame = self
+            .step(|machine| machine.set_preview(open, Some(told)))
             .ok_or(ShelfError::NotOpen)?;
         framed(&done)?;
         Ok(frame)
@@ -258,13 +267,14 @@ impl ShelfService {
                 generation,
                 from,
                 to,
+                was_preview,
                 monitor,
                 told,
             } => {
                 let framed = ui.frame_shelf(&to, &monitor);
                 if let Err(error) = &framed {
                     tracing::warn!(code = "shelf_frame_failed", generation, error = %error);
-                    self.step(|machine| machine.undo_frame(generation, from, to));
+                    self.step(|machine| machine.undo_frame(generation, from, to, was_preview));
                 }
                 tell(told, framed);
             }
@@ -311,6 +321,7 @@ impl ShelfService {
             target,
             asked,
             is_dragged: false,
+            is_preview: false,
             is_focus_away: false,
         };
         if (self.deps.is_capturing)() {

@@ -29,6 +29,7 @@ import type {
   PasteCause,
   PasteResult,
   PermissionView,
+  PicturePreview,
   PinView,
   PinZoomView,
   PixelRectView,
@@ -46,6 +47,7 @@ import type {
   ShelfItem,
   ShelfPage,
   ShelfPosition,
+  ShelfPreview,
   ShelfRevealView,
   ShelfShowEvent,
   ShelfView,
@@ -71,6 +73,7 @@ const MAX_EXPORT_DIM = 16_384;
 const MAX_WINDOWS = 256;
 const MAX_SHELF_PAGE = 100;
 const MAX_FILE_STATUSES = 50;
+const MAX_PREVIEW_CHARS = 20_000;
 const MAX_RUNNING_APPS = 10_000;
 export const MAX_EXCLUDED_APPS = 500;
 
@@ -121,6 +124,12 @@ function intIn(min: number, max: number): Guard<number> {
 
 function matching(pattern: RegExp): Guard<string> {
   return (value): value is string => typeof value === 'string' && pattern.test(value);
+}
+
+function textUpTo(maxChars: number): Guard<string> {
+  return (value): value is string =>
+    typeof value === 'string' &&
+    (value.length <= maxChars || (value.length <= 2 * maxChars && [...value].length <= maxChars));
 }
 
 const isString: Guard<string> = (value): value is string => typeof value === 'string';
@@ -620,6 +629,20 @@ export const isPasteResult = oneOf<PasteResult>(
 );
 export const isShelfRevealView = exact<ShelfRevealView>({ text: isString });
 
+const isPreviewText = nullable(textUpTo(MAX_PREVIEW_CHARS));
+export const isShelfPreview = exact<ShelfPreview>({
+  item: isShelfItem,
+  createdAt: isUint,
+  text: isPreviewText,
+  textCut: isBool,
+  picture: nullable(
+    exact<PicturePreview>({
+      state: literal('reading', 'done', 'empty', 'failed', 'off', 'hidden'),
+      text: isPreviewText,
+    }),
+  ),
+});
+
 export const eventGuards: { [E in EventName]: Guard<EventPayload[E]> } = {
   'capture:begin': isCaptureBeginEvent,
   'capture:reading': isCaptureReadingEvent,
@@ -702,6 +725,9 @@ export const commandResultGuards: { [K in CommandName]: Guard<CommandResult[K]> 
   shelf_pin: isNull,
   shelf_delete: isNull,
   shelf_reveal: isShelfRevealView,
+  shelf_preview: isShelfPreview,
+  shelf_preview_frame: isShelfFrameView,
+  shelf_copy_text: isNull,
   shelf_resize: isShelfFrameView,
   shelf_set_position: isShelfFrameView,
 };

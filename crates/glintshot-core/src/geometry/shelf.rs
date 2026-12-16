@@ -24,6 +24,7 @@ const VERTICAL: Dock = Dock {
     max_share: 0.5,
 };
 const SMALLEST_SIDE: f64 = 1.0;
+const MIN_PREVIEW_GROWTH: f64 = 320.0;
 
 impl Dock {
     fn range(&self, monitor_side: f64, work_side: f64) -> SizeRange {
@@ -37,6 +38,11 @@ impl Dock {
 
     fn room(&self, work_side: f64) -> f64 {
         (work_side - 2.0 * self.margin).max(SMALLEST_SIDE)
+    }
+
+    fn growth(&self, work_side: f64, size: f64) -> f64 {
+        let left = (self.room(work_side) - size).max(0.0);
+        (work_side / 2.0).max(MIN_PREVIEW_GROWTH).min(left)
     }
 
     fn inset(&self, work_side: f64, size: f64) -> f64 {
@@ -76,6 +82,35 @@ pub fn shelf_frame(position: ShelfPosition, size: f64, monitor: &MonitorInfo) ->
         },
         width,
         height,
+    }
+}
+
+pub fn preview_rect(position: ShelfPosition, size: f64, monitor: &MonitorInfo) -> LogicalRect {
+    let area = monitor.work_area.unwrap_or(monitor.logical);
+    let shelf = shelf_frame(position, size, monitor);
+    match position {
+        ShelfPosition::Bottom | ShelfPosition::Top => {
+            let growth = HORIZONTAL.growth(area.height, shelf.height);
+            LogicalRect {
+                y: match position {
+                    ShelfPosition::Bottom => shelf.y - growth,
+                    _ => shelf.y,
+                },
+                height: shelf.height + growth,
+                ..shelf
+            }
+        }
+        ShelfPosition::Left | ShelfPosition::Right => {
+            let growth = VERTICAL.growth(area.width, shelf.width);
+            LogicalRect {
+                x: match position {
+                    ShelfPosition::Right => shelf.x - growth,
+                    _ => shelf.x,
+                },
+                width: shelf.width + growth,
+                ..shelf
+            }
+        }
     }
 }
 
@@ -210,6 +245,64 @@ mod tests {
     }
 
     #[test]
+    fn the_preview_grows_inward_by_half_the_work_area_and_at_least_320() {
+        let small = screen(rect(0.0, 0.0, 800.0, 620.0), None);
+        let negative = screen(
+            rect(-1920.0, -180.0, 1920.0, 1080.0),
+            Some(rect(-1920.0, -155.0, 1920.0, 1055.0)),
+        );
+        for (name, monitor, size, expected) in [
+            (
+                "half of the side",
+                laptop(),
+                300.0,
+                [
+                    rect(24.0, 101.0, 1392.0, 700.0),
+                    rect(24.0, 49.0, 1392.0, 700.0),
+                    rect(16.0, 41.0, 1020.0, 768.0),
+                    rect(404.0, 41.0, 1020.0, 768.0),
+                ],
+            ),
+            (
+                "at least 320, half is 310",
+                small,
+                220.0,
+                [
+                    rect(24.0, 56.0, 752.0, 540.0),
+                    rect(24.0, 24.0, 752.0, 540.0),
+                    rect(16.0, 16.0, 700.0, 588.0),
+                    rect(84.0, 16.0, 700.0, 588.0),
+                ],
+            ),
+            (
+                "no more than the room that is left",
+                laptop(),
+                720.0,
+                [
+                    rect(24.0, 49.0, 1392.0, 752.0),
+                    rect(24.0, 49.0, 1392.0, 752.0),
+                    rect(16.0, 41.0, 1408.0, 768.0),
+                    rect(16.0, 41.0, 1408.0, 768.0),
+                ],
+            ),
+            (
+                "negative origin",
+                negative,
+                300.0,
+                [
+                    rect(-1896.0, 48.5, 1872.0, 827.5),
+                    rect(-1896.0, -131.0, 1872.0, 827.5),
+                    rect(-1904.0, -139.0, 1260.0, 1023.0),
+                    rect(-1276.0, -139.0, 1260.0, 1023.0),
+                ],
+            ),
+        ] {
+            let rects = ALL.map(|position| preview_rect(position, size, &monitor));
+            assert_eq!(rects, expected, "{name}");
+        }
+    }
+
+    #[test]
     fn range_limits() {
         let range = |position, monitor: &MonitorInfo| {
             let SizeRange { min, max } = shelf_range(position, monitor);
@@ -262,6 +355,39 @@ mod tests {
             prop_assert!(frame.y - area.y >= kept, "{frame:?}");
             prop_assert!(area.x + area.width - frame.x - frame.width >= kept, "{frame:?}");
             prop_assert!(area.y + area.height - frame.y - frame.height >= kept, "{frame:?}");
+        }
+
+        #[test]
+        fn every_preview_covers_the_shelf_and_stays_in_the_work_area(
+            x in -4000.0..4000.0_f64,
+            y in -4000.0..4000.0_f64,
+            width in 1.0..8000.0_f64,
+            height in 1.0..8000.0_f64,
+            work_share in 0.5..1.0_f64,
+            size in -100.0..9000.0_f64,
+            index in 0..4_usize,
+        ) {
+            const ROUNDING: f64 = 1e-6;
+            let wider = |LogicalRect { x, y, width, height }| LogicalRect {
+                x: x - ROUNDING,
+                y: y - ROUNDING,
+                width: width + 2.0 * ROUNDING,
+                height: height + 2.0 * ROUNDING,
+            };
+            let position = ALL[index];
+            let area = rect(x, y, width, (height * work_share).max(1.0));
+            let monitor = screen(rect(x, y, width, height), Some(area));
+            let shelf = shelf_frame(position, size, &monitor);
+            let preview = preview_rect(position, size, &monitor);
+            prop_assert!(is_inside(preview, wider(area)), "{preview:?}");
+            prop_assert!(is_inside(shelf, wider(preview)), "{preview:?} {shelf:?}");
+            let docked = |frame: LogicalRect| match position {
+                Bottom => frame.y + frame.height,
+                Top => frame.y,
+                Left => frame.x,
+                Right => frame.x + frame.width,
+            };
+            prop_assert!((docked(preview) - docked(shelf)).abs() < ROUNDING);
         }
     }
 }

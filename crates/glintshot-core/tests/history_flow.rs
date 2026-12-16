@@ -13,14 +13,14 @@ use std::sync::{Arc, Mutex};
 use glintshot_core::capture::controller::ToastKey::{
     ActionFailed, CopiedPressPaste, PasteTruncated,
 };
-use glintshot_core::clipboard::{ClipboardFormat, PasteMode};
+use glintshot_core::clipboard::{ClipboardError, ClipboardFormat, PasteMode, PrivacyMarkers};
 use glintshot_core::clock::Clock;
 use glintshot_core::errors::PlatformError;
 use glintshot_core::history::limits::TEXT_MAX_BYTES;
-use glintshot_core::history::{CopyOnlyCause, PasteFailed, PasteOutcome, ShelfClose};
+use glintshot_core::history::{CopyOnlyCause, ItemId, PasteFailed, PasteOutcome, ShelfClose};
 use glintshot_core::image_ops::{PngSpeed, encode_png};
 use glintshot_core::settings::Platform;
-use glintshot_core::store::{ItemQuery, Section};
+use glintshot_core::store::{ItemQuery, PictureText, Section};
 use glintshot_core::system::PermissionState;
 use glintshot_core::ui_port::ToastAction;
 use glintshot_core::ui_port::mock::UiCall;
@@ -334,4 +334,66 @@ fn a_locked_database_does_not_hold_up_the_key_press() {
     assert_eq!(pasted, Ok(PasteOutcome::Pasted));
     assert!(!trace.text.contains("WARN"), "{}", trace.text);
     assert_eq!(flow.bed.rows()[0].id, id);
+}
+
+#[allow(clippy::unwrap_used)]
+fn picture(shade: u8) -> Vec<(ClipboardFormat, Vec<u8>)> {
+    let pixels = [shade, 40, 90, 255].repeat(16);
+    let png = encode_png(&pixels, 4, 4, PngSpeed::Fast).unwrap();
+    vec![(ClipboardFormat::Png, png)]
+}
+
+#[test]
+fn the_text_of_an_item_is_copied_in_full_without_a_row_or_a_sound() {
+    let flow = Flow::new();
+    let words = flow.record(vec![
+        (ClipboardFormat::PlainText, b"alpha".to_vec()),
+        (ClipboardFormat::Html, b"<b>alpha</b>".to_vec()),
+    ]);
+    let read = flow.record(picture(1));
+    let long = "ş".repeat(125_000);
+    let stored = PictureText::Text(long.clone());
+    assert_eq!(flow.bed.store.set_picture_text(read, &stored), Ok(true));
+    flow.bed
+        .set_clipboard(|clipboard| clipboard.copy_sound = true);
+    flow.open_over(TARGET);
+    let (rows, sounds) = (flow.bed.rows(), flow.bed.sound.copies());
+
+    for (id, expected) in [(read, long.as_bytes()), (words, &b"alpha"[..])] {
+        assert_eq!(flow.shelf.copy_text(id), Ok(()));
+        let writes = flow.bed.mock.writes();
+        let written = writes.last().unwrap();
+        let entries = [(ClipboardFormat::PlainText, expected.to_vec())];
+        assert!(written.entries == entries, "{id:?}");
+        let hidden = PrivacyMarkers {
+            transient: true,
+            concealed: false,
+            exclude_from_history: true,
+        };
+        assert_eq!(written.markers, hidden);
+        flow.bed.set_front(&process(OWN));
+        flow.bed.events.tick();
+        flow.bed.drain();
+    }
+    assert!(flow.shelf.is_open());
+    assert_eq!(flow.injector.pastes(), []);
+    assert_eq!((flow.bed.rows(), flow.bed.sound.copies()), (rows, sounds));
+}
+
+#[test]
+fn an_item_without_text_or_a_busy_clipboard_copies_nothing() {
+    let flow = Flow::new();
+    let words = flow.record(text("alpha"));
+    let unread = flow.record(picture(1));
+    let empty = flow.record(picture(2));
+    let stored = flow.bed.store.set_picture_text(empty, &PictureText::Empty);
+    assert_eq!(stored, Ok(true));
+    for id in [unread, empty, ItemId(9_999)] {
+        let copied = flow.shelf.copy_text(id);
+        assert_eq!(copied, Err(PasteFailed::NotFound), "{id:?}");
+    }
+    flow.bed.mock.set_fail(Some(ClipboardError::Busy));
+    let copied = flow.shelf.copy_text(words);
+    assert_eq!(copied, Err(PasteFailed::Clipboard(ClipboardError::Busy)));
+    assert_eq!(flow.bed.mock.writes().len(), 0);
 }

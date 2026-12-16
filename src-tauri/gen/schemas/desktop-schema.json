@@ -417,6 +417,12 @@
           "markdownDescription": "Enables the shelf_close command without any pre-configured scope."
         },
         {
+          "description": "Enables the shelf_copy_text command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-shelf-copy-text",
+          "markdownDescription": "Enables the shelf_copy_text command without any pre-configured scope."
+        },
+        {
           "description": "Enables the shelf_delete command without any pre-configured scope.",
           "type": "string",
           "const": "allow-shelf-delete",
@@ -463,6 +469,18 @@
           "type": "string",
           "const": "allow-shelf-pin",
           "markdownDescription": "Enables the shelf_pin command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the shelf_preview command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-shelf-preview",
+          "markdownDescription": "Enables the shelf_preview command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the shelf_preview_frame command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-shelf-preview-frame",
+          "markdownDescription": "Enables the shelf_preview_frame command without any pre-configured scope."
         },
         {
           "description": "Enables the shelf_ready command without any pre-configured scope.",
@@ -771,6 +789,12 @@
           "markdownDescription": "Denies the shelf_close command without any pre-configured scope."
         },
         {
+          "description": "Denies the shelf_copy_text command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-shelf-copy-text",
+          "markdownDescription": "Denies the shelf_copy_text command without any pre-configured scope."
+        },
+        {
           "description": "Denies the shelf_delete command without any pre-configured scope.",
           "type": "string",
           "const": "deny-shelf-delete",
@@ -817,6 +841,18 @@
           "type": "string",
           "const": "deny-shelf-pin",
           "markdownDescription": "Denies the shelf_pin command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the shelf_preview command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-shelf-preview",
+          "markdownDescription": "Denies the shelf_preview command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the shelf_preview_frame command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-shelf-preview-frame",
+          "markdownDescription": "Denies the shelf_preview_frame command without any pre-configured scope."
         },
         {
           "description": "Denies the shelf_ready command without any pre-configured scope.",

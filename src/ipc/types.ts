@@ -492,6 +492,18 @@ export type PasteResult = { kind: 'pasted' } | { kind: 'copied'; cause: PasteCau
 export interface ShelfRevealView {
   text: string;
 }
+export type PictureState = 'reading' | 'done' | 'empty' | 'failed' | 'off' | 'hidden';
+export interface PicturePreview {
+  state: PictureState;
+  text: string | null;
+}
+export interface ShelfPreview {
+  item: ShelfItem;
+  createdAt: number;
+  text: string | null;
+  textCut: boolean;
+  picture: PicturePreview | null;
+}
 
 type NoArgs = Record<string, never>;
 
@@ -556,6 +568,9 @@ export interface CommandSpec {
   shelf_pin: { args: { id: number; pinned: boolean }; result: null };
   shelf_delete: { args: { id: number }; result: null };
   shelf_reveal: { args: { id: number }; result: ShelfRevealView };
+  shelf_preview: { args: { id: number }; result: ShelfPreview };
+  shelf_preview_frame: { args: { open: boolean }; result: ShelfFrameView };
+  shelf_copy_text: { args: { id: number }; result: null };
   shelf_resize: { args: { size: number; commit: boolean }; result: ShelfFrameView };
   shelf_set_position: { args: { position: ShelfPosition }; result: ShelfFrameView };
 }
