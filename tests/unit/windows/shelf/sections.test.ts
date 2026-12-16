@@ -207,6 +207,7 @@ describe('the menu of a section', () => {
   it('opens from a button of the open section and keeps its keys away from the shelf', async () => {
     await shelf.open(three);
     expect(() => shelf.control('Section options')).toThrow();
+    shelf.responses.shelf_items = () => shelfPage([inSection(1, 1)]);
     await shelf.click('Home');
     const asked = shelf.queries().length;
     await shelf.press('F6');
@@ -256,6 +257,7 @@ describe('the menu of a section', () => {
 
   it('deletes only after a question and then shows everything', async () => {
     await shelf.open(three);
+    shelf.responses.shelf_items = () => shelfPage([inSection(1, 1)]);
     await shelf.click('Home');
     shelf.responses.shelf_section_delete = answer([WORK, TRIPS]);
     await openTabMenu('Home');
@@ -263,6 +265,8 @@ describe('the menu of a section', () => {
     const question = document.querySelector('[role="alertdialog"]');
     expect(question?.textContent).toContain('Items stay in the history.');
     expect(focused()).toBe('Cancel');
+    await shelf.press('Backspace', { metaKey: true });
+    expect(shelf.callsTo('shelf_delete')).toEqual([]);
     await shelf.click('Cancel');
     expect(shelf.callsTo('shelf_section_delete')).toEqual([]);
     expect(focused()).toBe('Home');
