@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -19,7 +20,7 @@ use crate::geometry::{
     LogicalRect, MonitorId, MonitorInfo, PhysRect, PhysSize, clamp_rect, logical_side,
     to_logical_rect,
 };
-use crate::history::ShotHistory;
+use crate::history::{ItemId, ShotHistory};
 use crate::image_ops::{
     ImageOpsError, PngSpeed, crop, decode_png, encode_png, encode_tiff, resize, validate_rgba,
 };
@@ -99,6 +100,23 @@ pub enum EditOutcome {
     LimitReached,
 }
 
+pub struct HistoryPicture {
+    pub id: ItemId,
+    pub png: Vec<u8>,
+    pub created_unix_ms: u64,
+    pub source_app: Option<AppIdentity>,
+    pub scale: f64,
+}
+
+impl fmt::Debug for HistoryPicture {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("HistoryPicture")
+            .field("id", &self.id)
+            .field("png_len", &self.png.len())
+            .finish_non_exhaustive()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EditorSaved {
     pub editor: EditorId,
@@ -172,6 +190,7 @@ pub struct PostCaptureService {
     card: Mutex<Option<(ShotId, DismissTimer)>>,
     fallback_notified: Mutex<BTreeSet<PathBuf>>,
     last_shot_id: Mutex<u64>,
+    item_edit: Mutex<()>,
 }
 
 struct PipelineHold<'a> {
@@ -202,6 +221,7 @@ impl PostCaptureService {
             card: Mutex::new(None),
             fallback_notified: Mutex::new(BTreeSet::new()),
             last_shot_id: Mutex::new(0),
+            item_edit: Mutex::new(()),
         }
     }
 
@@ -702,6 +722,29 @@ impl PostCaptureService {
             self.deps.shots.set_saved(id, saved);
         }
         Ok(shot)
+    }
+
+    pub fn edit_item(&self, item: HistoryPicture) -> Result<EditOutcome, PostCaptureError> {
+        let _one_at_a_time = locked(&self.item_edit);
+        if let Some(shot) = self.deps.shots.from_item(item.id) {
+            return self.edit(&shot);
+        }
+        let (rgba, width, height) = decode_png(&item.png).map_err(PostCaptureError::Encode)?;
+        let shot = Shot::new(ShotInit {
+            id: self.next_shot_id(),
+            width,
+            height,
+            monitor: self.card_monitor(None).ok().map(|monitor| monitor.id),
+            created_unix_ms: item.created_unix_ms,
+            source_app: item.source_app,
+            source: ShotSource::History(item.id),
+            scale: item.scale,
+            place: None,
+            rgba,
+            png: item.png,
+        });
+        let shot = self.store(shot, ShotHolder::EditorLoading);
+        self.edit(&shot)
     }
 
     pub fn export_shot(
@@ -2935,6 +2978,115 @@ mod tests {
         assert_eq!(rig.service.edit(&loaded), Ok(EditOutcome::LimitReached));
         assert!(rig.driver.shots.get(shot.id).is_none());
         assert_eq!(rig.toast_keys(), [ToastKey::TooManyEditors]);
+    }
+
+    const ITEM: ItemId = ItemId(21);
+
+    fn history_picture(png: Vec<u8>, app: Option<&str>, scale: f64) -> HistoryPicture {
+        HistoryPicture {
+            id: ITEM,
+            png,
+            created_unix_ms: 1_234,
+            source_app: app.map(|name| AppIdentity {
+                pid: 0,
+                name: name.to_owned(),
+                app_id: None,
+            }),
+            scale,
+        }
+    }
+
+    fn small_png() -> Vec<u8> {
+        encode_png(&[10; 24], 3, 2, PngSpeed::Fast).unwrap()
+    }
+
+    #[test]
+    fn a_history_picture_opens_with_its_size_scale_time_and_the_name_of_its_app() {
+        for (app, scale, title) in [(Some("Notes"), 2.0, "x-Notes.png"), (None, 1.0, "x-.png")] {
+            let rig = rig();
+            rig.pattern("x-{app}");
+            let picture = history_picture(small_png(), app, scale);
+            assert_eq!(
+                rig.service.edit_item(picture),
+                Ok(EditOutcome::Created(EditorId(1)))
+            );
+            let shot = rig.driver.shots.from_item(ITEM).unwrap();
+            assert_eq!(shot.source, ShotSource::History(ITEM));
+            assert_eq!(shot.created_unix_ms, 1_234);
+            assert_eq!(shot.pixels().unwrap(), &[10; 24][..]);
+            assert_eq!(rig.held(shot.id), [true, true, false]);
+            let entry = rig.post.editors.get(EditorId(1)).unwrap();
+            assert_eq!((entry.size.width, entry.size.height), (3, 2));
+            assert_eq!(entry.scale.to_bits(), scale.to_bits());
+            assert_eq!(entry.title, title);
+        }
+    }
+
+    #[test]
+    fn a_history_picture_has_one_editor_until_that_is_closed() {
+        let rig = rig();
+        let edit = || {
+            rig.service
+                .edit_item(history_picture(small_png(), None, 1.0))
+        };
+        assert_eq!(edit(), Ok(EditOutcome::Created(EditorId(1))));
+        rig.service.editor_painted(EditorId(1));
+        assert_eq!(edit(), Ok(EditOutcome::FocusedSame(EditorId(1))));
+        assert_eq!(rig.driver.shots.len(), 1);
+        rig.service.editor_closed(EditorId(1));
+        assert!(rig.driver.shots.is_empty());
+        assert_eq!(edit(), Ok(EditOutcome::Created(EditorId(2))));
+    }
+
+    #[test]
+    fn two_calls_at_once_open_one_editor_for_a_history_picture() {
+        const SIDE: u32 = 1_000;
+        let rig = rig();
+        let rgba = vec![10; (SIDE * SIDE * 4) as usize];
+        let png = encode_png(&rgba, SIDE, SIDE, PngSpeed::Fast).unwrap();
+        let start = std::sync::Barrier::new(2);
+        std::thread::scope(|threads| {
+            for _ in 0..2 {
+                threads.spawn(|| {
+                    let picture = history_picture(png.clone(), None, 1.0);
+                    start.wait();
+                    rig.service.edit_item(picture).unwrap();
+                });
+            }
+        });
+        assert_eq!(rig.driver.ui.count(UiMethod::OpenEditor), 1);
+        assert_eq!(rig.driver.ui.count(UiMethod::FocusEditor), 1);
+        assert_eq!(rig.driver.shots.len(), 1);
+    }
+
+    #[test]
+    fn a_history_picture_that_gets_no_editor_is_not_kept() {
+        let rig = rig();
+        let broken = history_picture(PNG_SIGNATURE.to_vec(), None, 1.0);
+        assert!(matches!(
+            rig.service.edit_item(broken),
+            Err(PostCaptureError::Encode(_))
+        ));
+        assert!(rig.driver.shots.is_empty());
+        assert!(rig.editor_calls().is_empty());
+
+        for _ in 0..4 {
+            let id = rig.edited();
+            assert!(rig.post.editors.set_dirty(id, 1, true));
+        }
+        let fifth = history_picture(small_png(), None, 1.0);
+        assert_eq!(rig.service.edit_item(fifth), Ok(EditOutcome::LimitReached));
+        assert!(rig.driver.shots.from_item(ITEM).is_none());
+        assert_eq!(rig.toast_keys(), [ToastKey::TooManyEditors]);
+    }
+
+    #[test]
+    fn a_printed_history_picture_names_no_app_and_shows_no_bytes() {
+        let picture = history_picture(vec![7, 7, 7], Some("SENTINEL"), 1.0);
+        assert_eq!(
+            format!("{picture:?}"),
+            "HistoryPicture { id: ItemId(21), png_len: 3, .. }"
+        );
     }
 
     #[test]

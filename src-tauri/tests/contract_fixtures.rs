@@ -8,9 +8,9 @@ use glintshot_app::dto::{
     FinishOutcomeView, FinishSourceView, FrameMetaView, HistoryStateView, HistoryTextEvent,
     MonitorView, PasteResult, PermissionView, PictureReading, PinView, PinZoomView, PixelRectView,
     QuickCardHideEvent, QuickCardView, SelectionClaimedEvent, SettingsPatchView, SettingsView,
-    ShelfFileStatus, ShelfFrameView, ShelfHideEvent, ShelfPage, ShelfPreview, ShelfRevealView,
-    ShelfShowEvent, ShelfView, ShortcutPressedEvent, ShowTabEvent, ToastHideEvent, ToastResultView,
-    ToastView, ToolDefaultsView, ToolStateView, UpdaterView, capture_intent_name,
+    ShelfEditResult, ShelfFileStatus, ShelfFrameView, ShelfHideEvent, ShelfPage, ShelfPreview,
+    ShelfRevealView, ShelfShowEvent, ShelfView, ShortcutPressedEvent, ShowTabEvent, ToastHideEvent,
+    ToastResultView, ToastView, ToolDefaultsView, ToolStateView, UpdaterView, capture_intent_name,
     close_reason_name, windows_on,
 };
 use glintshot_app::error::{CommandError, ErrorCode};
@@ -29,6 +29,7 @@ use glintshot_core::history::{CopyOnlyCause, HistoryState, ItemId, PasteOutcome}
 use glintshot_core::i18n::Locale;
 use glintshot_core::image_ops::ImageFormat;
 use glintshot_core::ocr::ReadOutcome;
+use glintshot_core::post_capture::EditOutcome;
 use glintshot_core::sensitive::SensitiveKind;
 use glintshot_core::settings::{
     ArrowStyle, ClipboardTypeKey, LanguagePref, MosaicMode, Platform, Settings, SettingsPatch,
@@ -36,7 +37,7 @@ use glintshot_core::settings::{
 };
 use glintshot_core::shortcut::rules::{ALL_TOOL_KEYS, ToolKey};
 use glintshot_core::shortcut::{ALL_SHORTCUTS, ShortcutId};
-use glintshot_core::shots::ShotId;
+use glintshot_core::shots::{EditorId, ShotId};
 use glintshot_core::store::{Counts, ItemPage, ItemPreview, ItemRow, OcrState};
 use glintshot_core::system::{AppRef, AutostartError, PermissionState};
 use glintshot_core::tray_model::SettingsTab;
@@ -1016,6 +1017,13 @@ fn fixtures() -> BTreeMap<&'static str, Value> {
                 text: "A copied line".to_owned(),
             }]),
         ),
+        (
+            "shelf_edit_result",
+            samples(
+                &[EditOutcome::Created(EditorId(1)), EditOutcome::LimitReached]
+                    .map(ShelfEditResult::from),
+            ),
+        ),
         ("shelf_preview", samples(&shelf_previews())),
         (
             "shelf_args",
@@ -1038,6 +1046,7 @@ fn fixtures() -> BTreeMap<&'static str, Value> {
                 {"command": "shelf_preview", "args": {"id": 21}},
                 {"command": "shelf_preview_frame", "args": {"open": true}},
                 {"command": "shelf_copy_text", "args": {"id": 21}},
+                {"command": "shelf_edit", "args": {"id": 21}},
                 {"command": "shelf_resize", "args": {"size": 380.5, "commit": false}},
                 {"command": "shelf_set_position", "args": {"position": "left"}}
             ]),

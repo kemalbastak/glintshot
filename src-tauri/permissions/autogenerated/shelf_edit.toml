@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-shelf-edit"
+description = "Enables the shelf_edit command without any pre-configured scope."
+commands.allow = ["shelf_edit"]
+
+[[permission]]
+identifier = "deny-shelf-edit"
+description = "Denies the shelf_edit command without any pre-configured scope."
+commands.deny = ["shelf_edit"]

@@ -133,6 +133,12 @@
   },
   {
     "args": {
+      "id": 21
+    },
+    "command": "shelf_edit"
+  },
+  {
+    "args": {
       "commit": false,
       "size": 380.5
     },

@@ -540,6 +540,6 @@ impl Machine {
 pub(super) fn is_at_once(why: ShelfClose) -> bool {
     matches!(
         why,
-        ShelfClose::Capture | ShelfClose::Paste | ShelfClose::Settings
+        ShelfClose::Capture | ShelfClose::Paste | ShelfClose::Settings | ShelfClose::Editor
     )
 }

@@ -429,6 +429,12 @@
           "markdownDescription": "Enables the shelf_delete command without any pre-configured scope."
         },
         {
+          "description": "Enables the shelf_edit command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-shelf-edit",
+          "markdownDescription": "Enables the shelf_edit command without any pre-configured scope."
+        },
+        {
           "description": "Enables the shelf_file_status command without any pre-configured scope.",
           "type": "string",
           "const": "allow-shelf-file-status",
@@ -799,6 +805,12 @@
           "type": "string",
           "const": "deny-shelf-delete",
           "markdownDescription": "Denies the shelf_delete command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the shelf_edit command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-shelf-edit",
+          "markdownDescription": "Denies the shelf_edit command without any pre-configured scope."
         },
         {
           "description": "Denies the shelf_file_status command without any pre-configured scope.",

@@ -17,7 +17,7 @@ use glintshot_core::i18n::{Locale, native_name, resolve};
 use glintshot_core::image_ops::ImageFormat;
 use glintshot_core::ocr::ReadOutcome;
 use glintshot_core::pin::PinAction;
-use glintshot_core::post_capture::{CardAction, EditorSaved};
+use glintshot_core::post_capture::{CardAction, EditOutcome, EditorSaved};
 use glintshot_core::sensitive::SensitiveKind;
 use glintshot_core::settings::{
     ArrowStyle, ClipboardTypeKey, HexColor, LanguagePref, MosaicMode, Platform, SHELF_HEIGHT,
@@ -856,6 +856,22 @@ impl From<PasteOutcome> for PasteResult {
             PasteOutcome::CopiedOnly(cause) => Self::Copied {
                 cause: cause.into(),
             },
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum ShelfEditResult {
+    Opened,
+    Limit,
+}
+
+impl From<EditOutcome> for ShelfEditResult {
+    fn from(outcome: EditOutcome) -> Self {
+        match outcome {
+            EditOutcome::Created(_) | EditOutcome::FocusedSame(_) => Self::Opened,
+            EditOutcome::LimitReached => Self::Limit,
         }
     }
 }

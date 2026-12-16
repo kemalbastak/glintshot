@@ -11,7 +11,7 @@ use glintshot_core::system::AppIdentity;
 use super::clipboard::{item, picture, read_until_stopped, text, until};
 use super::*;
 
-pub(super) const SHELF_COMMANDS: [&str; 16] = [
+pub(super) const SHELF_COMMANDS: [&str; 17] = [
     "shelf_ready",
     "shelf_close",
     "shelf_open_settings",
@@ -26,6 +26,7 @@ pub(super) const SHELF_COMMANDS: [&str; 16] = [
     "shelf_preview",
     "shelf_preview_frame",
     "shelf_copy_text",
+    "shelf_edit",
     "shelf_resize",
     "shelf_set_position",
 ];
@@ -461,10 +462,122 @@ fn the_text_of_a_picture_or_a_note_is_copied_and_a_failure_names_its_reason() {
     assert_eq!(h.total(), 2);
 }
 
+fn edit(h: &Harness, id: i64) -> Result<Value, Value> {
+    h.shelf("shelf_edit", json!({ "id": id }))
+}
+
+#[test]
+fn a_picture_opens_in_the_editor_and_the_shelf_leaves_at_once() {
+    let kept = NewItem {
+        source: Some(app(BELOW)),
+        scale: Some(2.0),
+        ..picture()
+    };
+    let named = AppIdentity {
+        pid: 0,
+        name: "App".to_owned(),
+        app_id: None,
+    };
+    for (item, scale, source) in [(picture(), 1.0_f64, None), (kept, 2.0, Some(named))] {
+        let h = harness(PermissionState::Granted);
+        let id = h.add(item);
+        let copied_at = h.state().store.item_preview(ItemId(id)).unwrap().created_at;
+        h.clock.advance(1);
+        h.open_shelf();
+        assert_eq!(edit(&h, id), Ok(json!({"kind": "opened"})));
+        let entry = h.state().editors.get(EditorId(1)).unwrap();
+        assert_eq!((entry.size.width, entry.size.height), (4, 3));
+        assert_eq!(entry.scale.to_bits(), scale.to_bits());
+        let shot = h.state().shots.get(entry.shot).unwrap();
+        assert_eq!(
+            (&shot.source_app, shot.created_unix_ms),
+            (&source, copied_at)
+        );
+        assert!(!h.state().shelf.is_open());
+        let hidden = UiCall::HideShelf {
+            generation: 1,
+            animate: false,
+        };
+        assert!(h.ui.calls().contains(&hidden));
+        assert!(h.app_info.reactivated().is_empty());
+    }
+}
+
+#[test]
+fn a_picture_that_opens_in_no_editor_keeps_the_shelf() {
+    let h = harness(PermissionState::Granted);
+    let images = h.state().paths.history.join("images");
+    let stored = |item: NewItem| {
+        let before: Vec<PathBuf> = h.files().into_keys().collect();
+        let id = h.add(item);
+        let mut added = h.files().into_keys();
+        let file = added.find(|path| path.starts_with(&images) && !before.contains(path));
+        (id, file.unwrap())
+    };
+    let (broken, file) = stored(picture());
+    std::fs::write(file, b"no picture").unwrap();
+    let (missing, file) = stored(small_picture());
+    std::fs::remove_file(file).unwrap();
+    let note = h.add(text("a note"));
+    h.open_shelf();
+    for (id, expected) in [
+        (note, "invalid-input"),
+        (UNKNOWN_ID, "not-found"),
+        (broken, "history-failed"),
+        (missing, "history-failed"),
+    ] {
+        assert_eq!(code(edit(&h, id)), expected, "{id}");
+        assert!(h.state().shelf.is_open(), "{expected}");
+        assert!(h.state().shots.is_empty(), "{expected}");
+    }
+}
+
+#[test]
+fn a_fifth_editor_is_refused_with_a_toast_and_the_shelf_stays() {
+    let h = harness(PermissionState::Granted);
+    let id = h.add(picture());
+    for shot in 101..=104 {
+        h.dirty_editor(shot);
+    }
+    h.open_shelf();
+    assert_eq!(edit(&h, id), Ok(json!({"kind": "limit"})));
+    assert_eq!(h.ui.count(UiMethod::Toast), 1);
+    assert!(h.state().shots.from_item(ItemId(id)).is_none());
+    assert!(h.state().shelf.is_open());
+}
+
+#[test]
+fn the_editor_leaves_the_history_alone_and_outlives_its_item() {
+    let h = harness(PermissionState::Granted);
+    let id = h.add(picture());
+    let png = || h.state().store.image(ItemId(id)).unwrap();
+    let before = (h.rows(), png());
+    h.clock.advance(1_000);
+    edit(&h, id).unwrap();
+    let state = h.state();
+    state
+        .editor_pages
+        .open(EditorId(1), state.platform.clock.monotonic_ms());
+    h.pictures();
+    for action in ["copy", "save"] {
+        let exported = h.export("editor-1", Some(export_meta(action, 1)), vec![3; 8]);
+        assert!(exported.is_ok(), "{action} {exported:?}");
+        assert!((h.rows(), png()) == before, "{action}");
+    }
+
+    h.shelf("shelf_delete", json!({ "id": id })).unwrap();
+    let shot = h.state().editors.get(EditorId(1)).unwrap().shot;
+    let shown = h.state().shots.get(shot).unwrap();
+    assert_eq!(
+        shown.pixels().unwrap().into_owned(),
+        [9, 8, 7, 255].repeat(12)
+    );
+}
+
 #[test]
 fn an_id_that_is_no_row_id_is_refused() {
     let h = harness(PermissionState::Granted);
-    for cmd in ["shelf_preview", "shelf_copy_text"] {
+    for cmd in ["shelf_preview", "shelf_copy_text", "shelf_edit"] {
         for id in [
             json!(0),
             json!(-1),
@@ -649,6 +762,7 @@ fn a_history_that_cannot_open_fails_every_command_that_reads_it() {
         ("shelf_reveal", json!({"id": 1})),
         ("shelf_preview", json!({"id": 1})),
         ("shelf_copy_text", json!({"id": 1})),
+        ("shelf_edit", json!({"id": 1})),
     ] {
         assert_eq!(code(h.shelf(cmd, args)), "history-failed", "{cmd}");
     }

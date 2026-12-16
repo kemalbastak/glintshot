@@ -20,6 +20,7 @@
     "allow-shelf-preview",
     "allow-shelf-preview-frame",
     "allow-shelf-copy-text",
+    "allow-shelf-edit",
     "allow-shelf-resize",
     "allow-shelf-set-position",
     "allow-app-info",

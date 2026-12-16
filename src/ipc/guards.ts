@@ -41,6 +41,7 @@ import type {
   SettingsShowTabEvent,
   SettingsView,
   ShelfCursor,
+  ShelfEditResult,
   ShelfFileStatus,
   ShelfFrameView,
   ShelfHideEvent,
@@ -627,6 +628,7 @@ export const isPasteResult = oneOf<PasteResult>(
     cause: literal<PasteCause>('accessibility', 'secureInput', 'targetGone', 'elevated', 'failed'),
   }),
 );
+export const isShelfEditResult = exact<ShelfEditResult>({ kind: literal('opened', 'limit') });
 export const isShelfRevealView = exact<ShelfRevealView>({ text: isString });
 
 const isPreviewText = nullable(textUpTo(MAX_PREVIEW_CHARS));
@@ -728,6 +730,7 @@ export const commandResultGuards: { [K in CommandName]: Guard<CommandResult[K]> 
   shelf_preview: isShelfPreview,
   shelf_preview_frame: isShelfFrameView,
   shelf_copy_text: isNull,
+  shelf_edit: isShelfEditResult,
   shelf_resize: isShelfFrameView,
   shelf_set_position: isShelfFrameView,
 };

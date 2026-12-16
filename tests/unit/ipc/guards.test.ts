@@ -335,6 +335,7 @@ const validResults: Record<CommandName, unknown> = {
   shelf_preview: shelfPreview,
   shelf_preview_frame: shelfFrame,
   shelf_copy_text: null,
+  shelf_edit: { kind: 'limit' },
   shelf_resize: shelfFrame,
   shelf_set_position: shelfFrame,
 };
@@ -435,6 +436,13 @@ describe('event guards', () => {
   ])('shelf_paste refuses the result %j', (result) => {
     expect(commandResultGuards.shelf_paste(result)).toBe(false);
   });
+
+  it.each([{ kind: 'failed' }, { kind: 'opened', editor: 1 }, null])(
+    'shelf_edit refuses the result %j',
+    (result) => {
+      expect(commandResultGuards.shelf_edit(result)).toBe(false);
+    },
+  );
 
   it.each([
     ['an unknown state', { picture: { state: 'pending', text: null } }],

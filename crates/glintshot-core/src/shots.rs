@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use crate::app_state::SavedFile;
 use crate::geometry::{LogicalRect, LogicalSize, MonitorId, PhysSize};
+use crate::history::ItemId;
 use crate::image_ops::{ImageOpsError, decode_png, thumbnail};
 use crate::system::AppIdentity;
 
@@ -32,6 +33,7 @@ pub enum ShotSource {
         then_close: bool,
     },
     Recent,
+    History(ItemId),
 }
 
 pub struct ShotInit {
@@ -246,6 +248,13 @@ impl ShotStore {
         self.lock()
             .iter()
             .find(|entry| entry.shot.id == id)
+            .map(|entry| Arc::clone(&entry.shot))
+    }
+
+    pub fn from_item(&self, id: ItemId) -> Option<Arc<Shot>> {
+        self.lock()
+            .iter()
+            .find(|entry| entry.shot.source == ShotSource::History(id))
             .map(|entry| Arc::clone(&entry.shot))
     }
 

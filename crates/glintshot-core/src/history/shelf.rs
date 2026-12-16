@@ -47,6 +47,7 @@ pub enum ShelfClose {
     Capture,
     Paste,
     Settings,
+    Editor,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

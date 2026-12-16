@@ -489,6 +489,9 @@ export interface ShelfFileStatus {
 }
 export type PasteCause = 'accessibility' | 'secureInput' | 'targetGone' | 'elevated' | 'failed';
 export type PasteResult = { kind: 'pasted' } | { kind: 'copied'; cause: PasteCause };
+export interface ShelfEditResult {
+  kind: 'opened' | 'limit';
+}
 export interface ShelfRevealView {
   text: string;
 }
@@ -571,6 +574,7 @@ export interface CommandSpec {
   shelf_preview: { args: { id: number }; result: ShelfPreview };
   shelf_preview_frame: { args: { open: boolean }; result: ShelfFrameView };
   shelf_copy_text: { args: { id: number }; result: null };
+  shelf_edit: { args: { id: number }; result: ShelfEditResult };
   shelf_resize: { args: { size: number; commit: boolean }; result: ShelfFrameView };
   shelf_set_position: { args: { position: ShelfPosition }; result: ShelfFrameView };
 }

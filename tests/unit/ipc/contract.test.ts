@@ -31,6 +31,7 @@ import {
   isSelectionClaimedEvent,
   isSettingsShowTabEvent,
   isSettingsView,
+  isShelfEditResult,
   isShelfFileStatuses,
   isShelfFrameView,
   isShelfHideEvent,
@@ -210,6 +211,7 @@ const SHELF_CALLS: ShelfCall[] = [
   { command: 'shelf_preview', args: { id: 21 } },
   { command: 'shelf_preview_frame', args: { open: true } },
   { command: 'shelf_copy_text', args: { id: 21 } },
+  { command: 'shelf_edit', args: { id: 21 } },
   { command: 'shelf_resize', args: { size: 380.5, commit: false } },
   { command: 'shelf_set_position', args: { position: 'left' } },
 ];
@@ -243,6 +245,7 @@ const guards: Record<string, Guard<unknown>> = {
   settings_show_tab_event: isSettingsShowTabEvent,
   settings_view: isSettingsView,
   shelf_args: isShelfCall,
+  shelf_edit_result: isShelfEditResult,
   shelf_file_status: isShelfFileStatuses,
   shelf_frame: isShelfFrameView,
   shelf_hide: isShelfHideEvent,

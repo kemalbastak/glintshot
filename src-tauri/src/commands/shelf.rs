@@ -1,11 +1,14 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use glintshot_core::clipboard::PasteMode;
+use glintshot_core::clipboard::{ClipboardKind, PasteMode};
 use glintshot_core::fs_port::{FsError, FsPort};
 use glintshot_core::history::{ItemId, ShelfClose, ShelfError, ShelfService};
+use glintshot_core::post_capture::{EditOutcome, HistoryPicture, PostCaptureError};
 use glintshot_core::settings::ShelfPosition;
-use glintshot_core::store::HistoryError;
+use glintshot_core::shots::UNSCALED;
+use glintshot_core::store::{HistoryError, HistoryStore};
+use glintshot_core::system::AppIdentity;
 use glintshot_core::tray_model::SettingsTab;
 use glintshot_core::ui_port::ShelfFrame;
 use tauri::{AppHandle, Manager, Runtime, WebviewWindow};
@@ -14,10 +17,10 @@ use super::settings::publish_settings;
 use super::{Arg, CommandResult, WindowKind, app_state, blocking, require};
 use crate::app_state::AppState;
 use crate::dto::{
-    Named, PasteResult, PictureReading, ShelfFileStatus, ShelfFrameView, ShelfItemId, ShelfPage,
-    ShelfPreview, ShelfQuery, ShelfRevealView, ShelfView,
+    Named, PasteResult, PictureReading, ShelfEditResult, ShelfFileStatus, ShelfFrameView,
+    ShelfItemId, ShelfPage, ShelfPreview, ShelfQuery, ShelfRevealView, ShelfView,
 };
-use crate::error::CommandError;
+use crate::error::{CommandError, ErrorCode};
 use crate::window_manager::{WindowManager, open_settings_from};
 
 const MAX_STATUS_IDS: usize = 50;
@@ -61,6 +64,36 @@ fn change_frame<R: Runtime>(
         publish_settings(app, state)?;
     }
     Ok(ShelfFrameView::from(&framed?))
+}
+
+fn history_picture(store: &HistoryStore, id: ItemId) -> CommandResult<HistoryPicture> {
+    let found = store.item_preview(id)?;
+    if !matches!(
+        found.row.kind,
+        ClipboardKind::Image | ClipboardKind::Screenshot
+    ) {
+        return Err(CommandError::invalid_input());
+    }
+    let png = store.image(id).map_err(|error| match error {
+        HistoryError::NotFound => unreadable(id),
+        other => other.into(),
+    })?;
+    Ok(HistoryPicture {
+        id,
+        png,
+        created_unix_ms: found.created_at,
+        source_app: found.row.app.map(|name| AppIdentity {
+            pid: 0,
+            name,
+            app_id: None,
+        }),
+        scale: found.scale.unwrap_or(UNSCALED),
+    })
+}
+
+fn unreadable(id: ItemId) -> CommandError {
+    tracing::warn!(code = "history_picture_unreadable", id = id.0);
+    CommandError::new(ErrorCode::HistoryFailed)
 }
 
 #[tauri::command]
@@ -280,6 +313,27 @@ pub async fn shelf_copy_text<R: Runtime>(
     let ShelfItemId(id) = id.get()?;
     with_state(&window, "shelf_copy_text", move |_, state| {
         Ok(state.shelf.copy_text(id)?)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn shelf_edit<R: Runtime>(
+    window: WebviewWindow<R>,
+    id: Arg<ShelfItemId>,
+) -> CommandResult<ShelfEditResult> {
+    require(&window, &[WindowKind::Shelf])?;
+    let ShelfItemId(id) = id.get()?;
+    with_state(&window, "shelf_edit", move |_, state| {
+        let picture = history_picture(&state.store, id)?;
+        let outcome = state.post.edit_item(picture).map_err(|error| match error {
+            PostCaptureError::Encode(_) => unreadable(id),
+            other => other.into(),
+        })?;
+        if outcome != EditOutcome::LimitReached {
+            state.shelf.close(ShelfClose::Editor);
+        }
+        Ok(outcome.into())
     })
     .await
 }
