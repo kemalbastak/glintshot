@@ -594,7 +594,7 @@ const isShelfItem = exact<ShelfItem>({
   width: nullable(isUint),
   height: nullable(isUint),
   chars: nullable(isUint),
-  bytes: isUint,
+  bytes: nullable(isUint),
   fileCount: nullable(isUint),
   plain: isBool,
 });

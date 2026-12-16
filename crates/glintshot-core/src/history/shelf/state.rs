@@ -423,7 +423,9 @@ impl Machine {
         let session = self.session_mut()?;
         let is_focus_away = commit && std::mem::take(&mut session.is_focus_away);
         let is_preview = session.is_preview;
-        session.is_dragged = !commit && !is_preview;
+        let was_dragged = session.is_dragged;
+        let is_followed = !is_preview || was_dragged;
+        session.is_dragged = !commit && is_followed;
         let ShelfFrame {
             position,
             size: kept,
@@ -433,7 +435,7 @@ impl Machine {
         self.move_to(frame, is_preview, Some(told))?;
         Some(Resized {
             frame,
-            is_stored: commit && !is_preview,
+            is_stored: commit && is_followed,
             is_focus_away,
         })
     }

@@ -81,8 +81,8 @@
     "createdAt": 1765400001000,
     "item": {
       "app": "Notes",
-      "bytes": 11,
-      "chars": 11,
+      "bytes": null,
+      "chars": null,
       "fileCount": null,
       "height": null,
       "id": 13,

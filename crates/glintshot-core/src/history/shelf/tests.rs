@@ -858,6 +858,20 @@ fn a_shelf_with_a_preview_ignores_a_drag_and_still_closes_on_a_blur() {
 }
 
 #[test]
+fn a_drag_that_ends_in_a_preview_keeps_its_size_and_the_focus_rule() {
+    let bed = Bed::open();
+    bed.shelf.resize(420.0, false).unwrap();
+    bed.shelf.set_preview(true).unwrap();
+    let kept = preview(Bottom, 420.0, &laptop());
+    assert_eq!(bed.shelf.resize(500.0, false), Ok(kept));
+    let calls = bed.calls_of(|shelf| shelf.close(ShelfClose::Blur));
+    assert_eq!(calls, []);
+    let calls = bed.calls_of(|shelf| assert_eq!(shelf.resize(500.0, true), Ok(kept)));
+    assert_eq!(calls, [hide(1, true)]);
+    assert_eq!(bed.stored(), (Bottom, 420, 380));
+}
+
+#[test]
 fn another_dock_closes_the_preview_before_the_shelf_moves() {
     type Move = fn(&Bed);
     let on_the_shelf: Move = |bed| {
@@ -922,6 +936,10 @@ fn a_preview_the_window_refuses_leaves_the_state_the_window_has() {
     assert_eq!(bed.shelf.set_preview(true), refused);
     assert_eq!(bed.frame(), frame(Bottom, 300.0, &laptop()));
     refuse(false);
+    for size in [310.0, 300.0] {
+        let resized = bed.shelf.resize(size, true);
+        assert_eq!(resized, Ok(frame(Bottom, size, &laptop())));
+    }
     assert_eq!(set(true), [previewed(Bottom, 300.0, &laptop())]);
 
     refuse(true);
@@ -930,6 +948,8 @@ fn a_preview_the_window_refuses_leaves_the_state_the_window_has() {
     assert_eq!(bed.shelf.set_position(Left), refused);
     assert_eq!(bed.frame(), preview(Bottom, 300.0, &laptop()));
     refuse(false);
+    let kept = bed.shelf.resize(310.0, true);
+    assert_eq!(kept, Ok(preview(Bottom, 300.0, &laptop())));
     assert_eq!(set(false), [framed(Bottom, 300.0, &laptop())]);
 }
 

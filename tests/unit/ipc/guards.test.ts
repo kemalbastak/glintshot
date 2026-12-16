@@ -179,8 +179,8 @@ const shelfItem = {
   reduced: false,
   width: null,
   height: null,
-  chars: 19,
-  bytes: 19,
+  chars: null,
+  bytes: null,
   fileCount: null,
   plain: true,
 };

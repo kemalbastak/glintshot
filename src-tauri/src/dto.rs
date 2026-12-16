@@ -532,7 +532,7 @@ pub struct ShelfItem {
     pub width: Option<u32>,
     pub height: Option<u32>,
     pub chars: Option<u32>,
-    pub bytes: u64,
+    pub bytes: Option<u64>,
     pub file_count: Option<u32>,
     pub plain: bool,
 }
@@ -592,8 +592,8 @@ impl From<(&ItemRow, bool)> for ShelfItem {
             reduced: row.reduced,
             width: row.width,
             height: row.height,
-            chars: row.chars,
-            bytes: row.bytes,
+            chars: row.chars.filter(|_| !view.masked),
+            bytes: (!view.masked).then_some(row.bytes),
             file_count: row.file_count,
             plain: row.plain,
         }
@@ -1905,6 +1905,10 @@ mod tests {
         assert_eq!(item["tail"], json!("1111"));
         assert_eq!(item["preview"], json!(null));
         assert_eq!(item["title"], json!(null));
+        assert_eq!(
+            (&item["chars"], &item["bytes"]),
+            (&json!(null), &json!(null))
+        );
 
         let open = serde_json::to_value(ShelfPage::from((&page, false))).unwrap();
         let item = &open["items"][0];
@@ -1912,6 +1916,7 @@ mod tests {
         assert_eq!(item["tail"], json!(null));
         assert_eq!(item["preview"], json!(SENTINEL));
         assert_eq!(item["sensitive"], json!("card"));
+        assert_eq!((&item["chars"], &item["bytes"]), (&json!(13), &json!(13)));
     }
 
     #[test]

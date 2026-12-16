@@ -438,7 +438,7 @@ export interface ShelfItem {
   width: number | null;
   height: number | null;
   chars: number | null;
-  bytes: number;
+  bytes: number | null;
   fileCount: number | null;
   plain: boolean;
 }

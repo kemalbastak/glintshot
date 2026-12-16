@@ -41,7 +41,15 @@ export const shelfItem = (over: Partial<ShelfItem> = {}): ShelfItem => ({
 });
 
 export const maskedItem = (over: Partial<ShelfItem> = {}): ShelfItem =>
-  shelfItem({ sensitive: 'iban', masked: true, tail: '42', preview: null, ...over });
+  shelfItem({
+    sensitive: 'iban',
+    masked: true,
+    tail: '42',
+    preview: null,
+    chars: null,
+    bytes: null,
+    ...over,
+  });
 
 export const imageItem = (over: Partial<ShelfItem> = {}): ShelfItem =>
   shelfItem({

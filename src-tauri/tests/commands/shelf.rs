@@ -398,6 +398,26 @@ fn the_preview_of_an_unread_picture_reads_it_before_the_others() {
 }
 
 #[test]
+fn the_preview_of_a_picture_asks_for_no_read_while_reading_is_off() {
+    let h = harness(PermissionState::Granted);
+    h.pictures.answer(|_, _| Ok(Some("lantern".to_owned())));
+    h.change_clipboard(|clipboard| clipboard.ocr_images = false);
+    let older = h.add(picture());
+    h.clock.advance(1);
+    let newer = h.add(small_picture());
+    assert_eq!(
+        preview(&h, older).unwrap()["picture"]["state"],
+        json!("off")
+    );
+    h.change_clipboard(|clipboard| clipboard.ocr_images = true);
+    h.state().pictures.wake();
+    until("both pictures were read", || {
+        h.history.texts_read().len() == 2
+    });
+    assert_eq!(h.history.texts_read(), [newer, older].map(ItemId));
+}
+
+#[test]
 fn the_preview_grows_the_open_shelf_and_keeps_its_size() {
     let h = harness(PermissionState::Granted);
     let show = |open: Value| h.shelf("shelf_preview_frame", json!({ "open": open }));
