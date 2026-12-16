@@ -1,7 +1,7 @@
 use glintshot_core::store::StoreNotice;
 use rusqlite::types::Value;
 
-use super::recovery::damage_freelist;
+use super::recovery::{damage_freelist, make_twins};
 use super::*;
 
 const VERSION_1: &str = include_str!("../../src/store/migrations/001_init.sql");
@@ -133,21 +133,58 @@ fn a_migration_that_fails_leaves_version_1_as_it_was() {
 }
 
 #[test]
-fn damage_that_stops_the_migration_leaves_every_row_in_the_old_copy() {
+fn damage_that_stops_the_migration_is_salvaged() {
     let bed = bed();
-    version_1_file(&bed);
-    let before = rows(&bed, "*");
+    let [note, picture, shot, link] = version_1_file(&bed);
+    let columns = untouched_columns(&bed);
+    let before = rows(&bed, &columns);
     damage_freelist(&bed);
 
+    assert_eq!(bed.ids(Section::All, ""), [shot, note, link, picture]);
+    assert_eq!(version(&bed, "user_version"), 2);
+    assert_eq!(rows(&bed, &columns), before);
+    let state = |status: &str| vec![Value::Text(status.to_owned()), Value::Null];
+    let states = ["none", "pending", "pending", "none"].map(state);
+    assert_eq!(rows(&bed, "ocr_status, scale"), states);
+    assert_eq!(bed.ids(Section::Pinned, ""), [note, picture]);
+    assert_eq!(bed.ids(Section::All, "Isparta"), [note, link]);
+    assert_eq!(bed.ids(Section::All, "safari"), [shot]);
+    assert_eq!(bed.files(), (2, 2));
+    assert_eq!(bed.store.take_notice(), None);
+    assert!(!bed.store.counts().unwrap().old_copy);
+}
+
+#[cfg(test)]
+fn assert_set_aside(bed: &Bed) -> Connection {
     let counts = bed.store.counts().unwrap();
     assert_eq!((counts.total, counts.old_copy), (0, true));
     assert_eq!(bed.store.take_notice(), Some(StoreNotice::Reset));
-    assert_eq!(version(&bed, "user_version"), 2);
+    assert_eq!(version(bed, "user_version"), 2);
     let aside = format!("history.db.corrupt-{}", bed.clock.unix_ms());
-    let old = Connection::open(bed.paths.dir.join(aside)).unwrap();
+    Connection::open(bed.paths.dir.join(aside)).unwrap()
+}
+
+#[test]
+fn a_version_1_file_that_cannot_be_salvaged_keeps_every_row_in_the_old_copy() {
+    let bed = bed();
+    version_1_file(&bed);
+    make_twins(&bed);
+    let before = rows(&bed, "*");
+    damage_freelist(&bed);
+
+    let old = assert_set_aside(&bed);
     let old_version: i64 = old
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
     assert_eq!(old_version, 1);
     assert_eq!(rows_of(&old, "*"), before);
+}
+
+#[test]
+fn a_damaged_file_without_tables_is_set_aside() {
+    let bed = bed();
+    fs::create_dir_all(&bed.paths.dir).unwrap();
+    damage_freelist(&bed);
+
+    assert_set_aside(&bed);
 }

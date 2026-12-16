@@ -752,7 +752,7 @@ fn salvage_that_cannot_replace_the_file_never_opens_the_damaged_one() {
 }
 
 #[cfg(test)]
-fn make_twins(bed: &Bed) {
+pub(super) fn make_twins(bed: &Bed) {
     let [one, two] = ["twin-hash-a", "twin-hash-b"];
     for name in [one, two] {
         bed.add_row(name, 1, false, None);

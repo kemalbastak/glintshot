@@ -580,13 +580,7 @@ impl HistoryStore {
 
     fn open(&self) -> Result<Opened, HistoryError> {
         recover::finish_salvage(self.fs.as_ref(), &self.paths)?;
-        let connections = match schema::open(&self.paths, self.fs.as_ref()) {
-            Err(HistoryError::Corrupt) => {
-                self.set_aside()?;
-                schema::open(&self.paths, self.fs.as_ref())?
-            }
-            connections => connections?,
-        };
+        let connections = schema::open(&self.paths, self.fs.as_ref())?;
         let opened = Opened {
             reader: Mutex::new(connections.reader),
             writer: Mutex::new(connections.writer),

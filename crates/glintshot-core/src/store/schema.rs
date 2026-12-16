@@ -1,3 +1,4 @@
+use std::ops::Range;
 use std::path::Path;
 use std::time::Duration;
 
@@ -7,7 +8,8 @@ use crate::fs_port::{FsError, FsPort};
 
 use super::model::{HistoryError, HistoryPaths};
 
-const MIGRATIONS: [&str; 2] = [
+pub(super) const VERSION: usize = 2;
+const MIGRATIONS: [&str; VERSION] = [
     include_str!("migrations/001_init.sql"),
     include_str!("migrations/002_v05.sql"),
 ];
@@ -38,7 +40,7 @@ pub(super) fn open(paths: &HistoryPaths, fs: &dyn FsPort) -> Result<Connections,
     writer.execute_batch(
         "PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON; PRAGMA secure_delete = ON;",
     )?;
-    migrate(&mut writer, version)?;
+    migrate(&mut writer, version..VERSION)?;
     Ok(Connections { writer, reader })
 }
 
@@ -58,17 +60,18 @@ pub(super) fn connect(db: &Path, access: OpenFlags) -> Result<Connection, Histor
     Ok(connection)
 }
 
-fn pending_from(connection: &Connection) -> Result<usize, HistoryError> {
+pub(super) fn pending_from(connection: &Connection) -> Result<usize, HistoryError> {
     let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
     let version = usize::try_from(version).map_err(|_| HistoryError::Corrupt)?;
-    if version > MIGRATIONS.len() {
+    if version > VERSION {
         return Err(HistoryError::Newer);
     }
     Ok(version)
 }
 
-pub(super) fn migrate(writer: &mut Connection, from: usize) -> Result<(), HistoryError> {
-    for (index, sql) in MIGRATIONS.iter().enumerate().skip(from) {
+pub(super) fn migrate(writer: &mut Connection, versions: Range<usize>) -> Result<(), HistoryError> {
+    let steps = MIGRATIONS.iter().enumerate();
+    for (index, sql) in steps.take(versions.end).skip(versions.start) {
         let tx = writer.transaction_with_behavior(TransactionBehavior::Immediate)?;
         tx.execute_batch(sql)?;
         tx.pragma_update(None, "user_version", index as i64 + 1)?;

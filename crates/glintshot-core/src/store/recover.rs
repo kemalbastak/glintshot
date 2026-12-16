@@ -152,12 +152,17 @@ pub(super) fn salvage(
 
 fn copy_to(fs: &dyn FsPort, paths: &HistoryPaths, part: &Path) -> Result<i64, HistoryError> {
     let old = schema::connect(&paths.db, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let version = schema::pending_from(&old)?;
+    if version == 0 {
+        return Err(HistoryError::Corrupt);
+    }
     require_ok(&old, "PRAGMA quick_check(items)")?;
     fs.write_new(part, &[], true).map_err(schema::cannot_open)?;
     let mut copy = schema::connect(part, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
     copy.execute_batch("PRAGMA synchronous = FULL; PRAGMA fullfsync = ON;")?;
-    schema::migrate(&mut copy, 0)?;
+    schema::migrate(&mut copy, 0..version)?;
     transact(&mut copy, |tx| Ok(query::copy_all(&old, tx)?))?;
+    schema::migrate(&mut copy, version..schema::VERSION)?;
     require_ok(&copy, "PRAGMA quick_check(1)")?;
     let counts = query::row_counts(&copy)?;
     if counts != query::row_counts(&old)? {
