@@ -68,6 +68,7 @@ describe('what the preview shows', () => {
     expect(facts().Saved).toMatch(/2026/);
     expect(buttons().sort()).toEqual(
       [
+        'Add to queue',
         'Close',
         'Copy text',
         'Delete',

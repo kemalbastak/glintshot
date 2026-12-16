@@ -158,10 +158,16 @@ export function useShelf(panel: Readonly<ShallowRef<Element | null>>) {
   let countTimer = 0;
   let countAfterMs = 0;
   let said = 0;
+  let queueTurn = 0;
 
   function announce(text: string): void {
     said += 1;
     announcement.value = { id: said, text };
+  }
+
+  function setQueue(ids: readonly number[]): void {
+    queueTurn += 1;
+    queue.value = ids;
   }
 
   function showError(text: string): void {
@@ -248,7 +254,7 @@ export function useShelf(panel: Readonly<ShallowRef<Element | null>>) {
     leaving.value = null;
     files.clear();
     items.value = [];
-    queue.value = [];
+    setQueue([]);
     total.value = 0;
     selectedId.value = null;
     section.value = 'all';
@@ -313,7 +319,7 @@ export function useShelf(panel: Readonly<ShallowRef<Element | null>>) {
     isPaused.value = !view.saving;
     saving.value = { savingAny, savingImages };
     sections.value = view.sections;
-    queue.value = view.queue;
+    setQueue(view.queue);
     hasQueueShortcut.value = view.hasQueueShortcut;
     listQuery.restart(page?.next ?? null);
     if (page) takeSearch(page, { section: 'all', text: '' });
@@ -382,8 +388,13 @@ export function useShelf(panel: Readonly<ShallowRef<Element | null>>) {
   }
 
   const listQuery = new ListQuery({
-    ask: (scope, after, limit) =>
-      invokeCommand('shelf_items', { query: { ...scope, after, limit } }),
+    ask: async (scope, after, limit) => {
+      const turn = queueTurn;
+      const query = { ...scope, after, limit };
+      const { queue: ids, ...page } = await invokeCommand('shelf_items', { query });
+      if (turn === queueTurn) setQueue(ids);
+      return page;
+    },
     scope: () => ({ section: section.value, text: query.value }),
     loadedCount: () => items.value.length,
     take,
@@ -506,7 +517,7 @@ export function useShelf(panel: Readonly<ShallowRef<Element | null>>) {
   }
 
   function removeGone(id: number): void {
-    queue.value = queue.value.filter((queued) => queued !== id);
+    setQueue(queue.value.filter((queued) => queued !== id));
     remove(id);
   }
 
@@ -616,7 +627,7 @@ export function useShelf(panel: Readonly<ShallowRef<Element | null>>) {
     void attempt(
       () => invokeCommand('shelf_queue_toggle', { id }),
       (ids) => {
-        queue.value = ids;
+        setQueue(ids);
         const n = queuePlaces.value.get(id);
         announce(n === undefined ? t('shelf.queue.removed') : t('shelf.queue.place', { n }));
       },
@@ -628,7 +639,7 @@ export function useShelf(panel: Readonly<ShallowRef<Element | null>>) {
     void attempt(
       () => invokeCommand('shelf_queue_clear', {}),
       (ids) => {
-        queue.value = ids;
+        setQueue(ids);
         announce(t('shelf.queue.removed'));
       },
       ({ messageKey }) => showError(t(messageKey)),
@@ -639,7 +650,7 @@ export function useShelf(panel: Readonly<ShallowRef<Element | null>>) {
     void attempt(
       () => invokeCommand('shelf_queue_paste', {}),
       (pasted) => {
-        if (pasted === null) queue.value = [];
+        if (pasted === null) setQueue([]);
       },
       () => showError(t('shelf.error.paste')),
     );

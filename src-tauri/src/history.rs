@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use glintshot_core::history::{
     HistorySink, HistoryState, ItemId, PictureFailed, PictureIndexer, PictureLanguages,
-    PictureReader,
+    PictureReader, ShelfService,
 };
 use glintshot_core::redact::Redacted;
 use glintshot_core::ui_port::ScheduledEvent;
@@ -132,13 +132,32 @@ impl PictureSlot {
     }
 }
 
+#[derive(Default)]
+pub struct ShelfSlot(OnceLock<Weak<ShelfService>>);
+
+impl ShelfSlot {
+    pub fn fill(&self, shelf: &Arc<ShelfService>) {
+        if self.0.set(Arc::downgrade(shelf)).is_err() {
+            tracing::warn!(code = "shelf_started_twice");
+        }
+    }
+
+    fn drop_gone(&self) {
+        if let Some(shelf) = self.0.get().and_then(Weak::upgrade) {
+            shelf.drop_gone();
+        }
+    }
+}
+
 pub struct WakingSink {
     pub sink: Arc<dyn HistorySink>,
     pub pictures: Arc<PictureSlot>,
+    pub shelf: Arc<ShelfSlot>,
 }
 
 impl HistorySink for WakingSink {
     fn changed(&self, state: &HistoryState) {
+        self.shelf.drop_gone();
         self.sink.changed(state);
         self.pictures.wake();
     }

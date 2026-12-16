@@ -186,7 +186,12 @@ export function shelfWindow() {
       return { position, size, min, max };
     },
   };
-  command.mockImplementation((name, args) => responses[name]?.(args) ?? null);
+  let queue: number[] = [];
+  command.mockImplementation((name, args) => {
+    const answer = responses[name]?.(args) ?? null;
+    if (name !== 'shelf_items') return answer;
+    return Promise.resolve(answer).then((page) => ({ queue, ...(page as ShelfPage) }));
+  });
   const events = routeTauriEvents('shelf', command);
   mockConvertFileSrc('macos');
   stubListSize(1000, 200);
@@ -215,6 +220,7 @@ export function shelfWindow() {
   ): Promise<VueWrapper> {
     const opened = await start(options);
     const view = shelfView(over);
+    queue = view.queue;
     responses.shelf_ready = () => view;
     await show(view.generation);
     return opened;
@@ -270,6 +276,9 @@ export function shelfWindow() {
     async hide(generation: number, animate = true): Promise<void> {
       events.emitTo('shelf', 'shelf:hide', { generation, animate });
       await flushPromises();
+    },
+    setQueue(ids: number[]): void {
+      queue = ids;
     },
     async changed(): Promise<void> {
       const state = { total: 3, pinned: 0, kept: 0, oldCopy: false, readDenied: false };

@@ -19,8 +19,8 @@ use super::{Arg, CommandResult, WindowKind, app_state, blocking, require};
 use crate::app_state::AppState;
 use crate::dto::{
     Named, PasteResult, PictureReading, ShelfEditResult, ShelfFileStatus, ShelfFrameView,
-    ShelfItemId, ShelfPage, ShelfPreview, ShelfQuery, ShelfRevealView, ShelfSectionId,
-    ShelfSectionView, ShelfSettingsTab, ShelfView, TypedSectionName, queued_ids,
+    ShelfItemId, ShelfItemsView, ShelfPage, ShelfPreview, ShelfQuery, ShelfRevealView,
+    ShelfSectionId, ShelfSectionView, ShelfSettingsTab, ShelfView, TypedSectionName, queued_ids,
 };
 use crate::error::{CommandError, ErrorCode};
 use crate::window_manager::{WindowManager, open_settings_from};
@@ -190,13 +190,16 @@ pub async fn shelf_hidden<R: Runtime>(
 pub async fn shelf_items<R: Runtime>(
     window: WebviewWindow<R>,
     query: Arg<ShelfQuery>,
-) -> CommandResult<ShelfPage> {
+) -> CommandResult<ShelfItemsView> {
     require(&window, &[WindowKind::Shelf])?;
     let query = query.get()?.into_query()?;
     with_state(&window, "shelf_items", move |_, state| {
         let page = state.store.page(&query)?;
         let mask_sensitive = state.settings.get().clipboard.mask_sensitive;
-        Ok(ShelfPage::from((&page, mask_sensitive)))
+        Ok(ShelfItemsView {
+            page: ShelfPage::from((&page, mask_sensitive)),
+            queue: queued_ids(&state.shelf.queue()),
+        })
     })
     .await
 }

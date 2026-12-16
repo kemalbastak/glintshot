@@ -450,6 +450,35 @@ fn the_text_of_a_picture_forgotten_during_its_read_is_dropped() {
 }
 
 #[test]
+fn the_text_of_a_picture_does_not_reach_a_new_one_after_the_history_started_over() {
+    let pictures = Pictures::new();
+    let before = pictures.add(1);
+    let old_word = pictures.word_of(before);
+    let hold = Arc::new(Hold::default());
+    let held = Arc::clone(&hold);
+    pictures.reader.answer(move |png, _| {
+        held.pass();
+        Ok(Some(word(png)))
+    });
+    pictures.indexer.wake();
+    until("the read", || hold.entered() == 1);
+
+    let garbage = b"not a database ".repeat(1_000);
+    for name in ["history.db", "history.db-wal", "history.db-shm"] {
+        fs::write(pictures.bed.paths.dir.join(name), &garbage).unwrap();
+    }
+    lock(&pictures.added).clear();
+    let after = pictures.add(2);
+    assert_eq!(after, before, "the new history counts from one");
+    hold.release();
+    pictures.until_told(&[after]);
+    pictures.indexer.stop();
+
+    assert_eq!(pictures.found(&old_word), []);
+    assert_eq!(pictures.found(&pictures.word_of(after)), [after]);
+}
+
+#[test]
 fn a_picture_that_cannot_be_read_fails_once_and_the_next_one_is_read() {
     for kind in [PictureFailed::Failed, PictureFailed::TimedOut] {
         let pictures = Pictures::new();

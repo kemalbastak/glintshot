@@ -153,7 +153,7 @@ mod search {
             text += &dice.word();
             text.push(' ');
         }
-        if !store.set_picture_text(id, &PictureText::Text(text))? {
+        if !store.set_picture_text(id, store.resets(), &PictureText::Text(text))? {
             return Err("every picture has a row".into());
         }
         Ok(())

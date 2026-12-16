@@ -555,7 +555,10 @@ fn salvage_copies_columns_by_name() {
         )
         .unwrap();
     let read = PictureText::Text("lantern".to_owned());
-    assert_eq!(bed.store.set_picture_text(shot, &read), Ok(true));
+    assert_eq!(
+        bed.store.set_picture_text(shot, bed.store.resets(), &read),
+        Ok(true)
+    );
     let by_name = |bed: &Bed| -> Vec<Vec<Value>> {
         bed.db()
             .prepare(

@@ -15,7 +15,14 @@ afterEach(() => wrapper.unmount());
 
 function actions(over: Partial<Props> = {}, platform: Platform = 'macos'): void {
   wrapper = mount(ShelfActions, {
-    props: { item: shelfItem(), error: null, orientation: 'horizontal', overlay: false, ...over },
+    props: {
+      item: shelfItem(),
+      error: null,
+      orientation: 'horizontal',
+      overlay: false,
+      queued: null,
+      ...over,
+    },
     global: { plugins: [createAppI18n('en'), providePlatform(platform)] },
     attachTo: document.body,
   });
@@ -31,6 +38,7 @@ const everyAction = [
   [{ kind: 'paste', plain: true }],
   [{ kind: 'pin' }],
   [{ kind: 'assign' }],
+  [{ kind: 'queue' }],
   [{ kind: 'delete' }],
   [{ kind: 'close' }],
 ];
@@ -43,6 +51,7 @@ describe('shelf actions', () => {
       'Paste as plain text',
       'Pin',
       'Add to section',
+      'Add to queue',
       'Delete',
       'Close',
     ]);
@@ -51,8 +60,8 @@ describe('shelf actions', () => {
   });
 
   it.each([
-    ['macos', ['Enter', '⇧Enter', '⌘P', '⌘S', '⌘⌫', 'Esc']],
-    ['windows', ['Enter', 'Shift+Enter', 'Ctrl+P', 'Ctrl+S', 'Ctrl+Backspace', 'Esc']],
+    ['macos', ['Enter', '⇧Enter', '⌘P', '⌘S', '⌘K', '⌘⌫', 'Esc']],
+    ['windows', ['Enter', 'Shift+Enter', 'Ctrl+P', 'Ctrl+S', 'Ctrl+K', 'Ctrl+Backspace', 'Esc']],
   ] as const)('shows the keys of %s', (platform, keys) => {
     actions({}, platform);
     const shown = wrapper.findAll('button [aria-hidden="true"]').map((key) => key.text());
@@ -71,18 +80,43 @@ describe('shelf actions', () => {
     expect(names('button')[2]).toBe('Unpin');
   });
 
+  it.each([false, true])(
+    'offers to take a queued item out of the queue, preview open: %s',
+    (preview) => {
+      actions({ queued: 2, preview });
+      expect(names('button')).toContain('Remove from queue');
+      expect(names('button')).not.toContain('Add to queue');
+    },
+  );
+
+  it.each([
+    ['macos', '⌘E'],
+    ['windows', 'Ctrl+E'],
+  ] as const)(
+    'opens a picture of the list in the editor and shows the key of %s',
+    async (platform, key) => {
+      actions({ item: imageItem() }, platform);
+      const edit = wrapper
+        .findAll('button')
+        .find(({ element }) => accessibleName(element) === 'Open in editor');
+      expect(edit?.get('[aria-hidden="true"]').text()).toBe(key);
+      await edit?.trigger('click');
+      expect(wrapper.emitted('press')).toEqual([[{ kind: 'edit' }]]);
+    },
+  );
+
   it.each<[string, Props['item'], string[], unknown[][]]>([
     [
       'no item',
       null,
-      ['Paste', 'Paste as plain text', 'Pin', 'Add to section', 'Delete'],
-      everyAction.slice(5),
+      ['Paste', 'Paste as plain text', 'Pin', 'Add to section', 'Add to queue', 'Delete'],
+      everyAction.slice(6),
     ],
     [
       'an image',
       imageItem(),
       ['Paste as plain text'],
-      everyAction.filter((_, index) => index !== 1),
+      [everyAction[0], [{ kind: 'edit' }], ...everyAction.slice(2)] as unknown[][],
     ],
   ])('does nothing for what %s cannot do', async (_name, item, disabled, emitted) => {
     actions({ item });
@@ -112,7 +146,7 @@ describe('shelf actions', () => {
     'adds what the preview of %s can do and closes only the preview',
     async (_name, item, label, action) => {
       actions({ item, preview: true });
-      const own = ['Paste', 'Paste as plain text', label, 'Pin', 'Delete', 'Close'];
+      const own = ['Paste', 'Paste as plain text', label, 'Pin', 'Add to queue', 'Delete', 'Close'];
       expect(names('button')).toEqual(own);
       await pressAll();
       expect(wrapper.emitted('press')).toContainEqual([action]);

@@ -13,6 +13,7 @@ const props = defineProps<{
   error: string | null;
   orientation: Orientation;
   overlay: boolean;
+  queued: number | null;
   preview?: boolean;
   sectionName?: string | null;
 }>();
@@ -31,16 +32,18 @@ interface ActionButton {
 const COPY_TEXT: ShelfAction = { kind: 'copyText' };
 const EDIT: ShelfAction = { kind: 'edit' };
 const ASSIGN: ShelfAction = { kind: 'assign' };
+const QUEUE: ShelfAction = { kind: 'queue' };
 
 const { t } = useI18n();
 const platform = usePlatform();
 const buttons = useTemplateRef<HTMLButtonElement[]>('buttons');
 
-const previewActions = computed<readonly ActionButton[]>(() => {
-  const { item } = props;
-  if (!props.preview || !item) return [];
+const contentActions = computed<readonly ActionButton[]>(() => {
+  const { item, preview } = props;
+  if (!item) return [];
+  const editKeys: readonly ShortcutKey[] = preview ? ['E'] : ['mod', 'E'];
   return [
-    ...(item.plain
+    ...(preview && item.plain
       ? [
           {
             action: COPY_TEXT,
@@ -51,7 +54,7 @@ const previewActions = computed<readonly ActionButton[]>(() => {
         ]
       : []),
     ...(isPicture(item)
-      ? [{ action: EDIT, keys: ['E'], labelKey: 'shelf.preview.edit', isOff: false } as const]
+      ? [{ action: EDIT, keys: editKeys, labelKey: 'shelf.preview.edit', isOff: false }]
       : []),
   ];
 });
@@ -67,6 +70,7 @@ const actions = computed<readonly ActionButton[]>(() => {
   const { item } = props;
   const isOff = item === null;
   const pin = item?.pinned ? { labelKey: 'shelf.unpin' } : { labelKey: 'action.pin' };
+  const queue = props.queued === null ? 'shelf.queue.add' : 'shelf.queue.remove';
   return [
     { action: { kind: 'paste', plain: false }, keys: ['enter'], labelKey: 'shelf.paste', isOff },
     {
@@ -76,9 +80,10 @@ const actions = computed<readonly ActionButton[]>(() => {
       isOff: !item?.plain,
       isExtra: true,
     },
-    ...previewActions.value,
+    ...contentActions.value,
     { action: { kind: 'pin' }, keys: ['mod', 'P'], ...pin, isOff },
     ...sectionActions.value,
+    { action: QUEUE, keys: ['mod', 'K'], labelKey: queue, isOff },
     { action: { kind: 'delete' }, keys: ['mod', 'backspace'], labelKey: 'action.delete', isOff },
     {
       action: { kind: props.preview ? 'preview' : 'close' },
@@ -189,6 +194,11 @@ function walk(event: KeyboardEvent): void {
   white-space: nowrap;
 }
 
+.actions--horizontal .actions__button:not([title]) {
+  flex-shrink: 1;
+  min-inline-size: 0;
+}
+
 .actions__key {
   flex: none;
   font-weight: 600;
@@ -198,11 +208,15 @@ function walk(event: KeyboardEvent): void {
   color: var(--text-muted);
 }
 
+.actions--horizontal .actions__label,
 .actions__button[title] .actions__label {
-  max-inline-size: 160px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.actions__button[title] .actions__label {
+  max-inline-size: 160px;
 }
 
 .actions__button:hover {

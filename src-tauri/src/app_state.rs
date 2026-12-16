@@ -36,7 +36,7 @@ use glintshot_platform::{MainThreadRunner, PlatformServices};
 
 use crate::dto::ToolDefaultsView;
 use crate::editor_windows::EditorPages;
-use crate::history::{PictureSlot, WakingSink};
+use crate::history::{PictureSlot, ShelfSlot, WakingSink};
 use crate::hotkeys::{HotkeyServiceImpl, LiveShortcuts, ShortcutLock};
 use crate::i18n;
 use crate::paths::AppPaths;
@@ -320,6 +320,7 @@ pub fn assemble_state(parts: StateParts) -> Result<AppState, SetupError> {
         Arc::clone(&clock),
     ));
     let picture_slot = Arc::new(PictureSlot::default());
+    let shelf_slot = Arc::new(ShelfSlot::default());
     let history = HistoryService::new(HistoryDeps {
         clipboard: Arc::clone(&clipboard),
         events: Arc::clone(&services.clipboard_events),
@@ -329,6 +330,7 @@ pub fn assemble_state(parts: StateParts) -> Result<AppState, SetupError> {
         sink: Arc::new(WakingSink {
             sink: Arc::clone(&history_sink),
             pictures: Arc::clone(&picture_slot),
+            shelf: Arc::clone(&shelf_slot),
         }),
         sound: Arc::clone(&services.sound),
         clock: Arc::clone(&clock),
@@ -420,6 +422,7 @@ pub fn assemble_state(parts: StateParts) -> Result<AppState, SetupError> {
         sleep: Arc::new(|ms| thread::sleep(Duration::from_millis(ms))),
         platform,
     });
+    shelf_slot.fill(&shelf);
     let reader = Arc::new(TextReader::new(TextReaderDeps {
         engine: Arc::clone(&services.ocr),
         driver: Arc::clone(&driver),

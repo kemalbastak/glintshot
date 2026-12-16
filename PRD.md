@@ -428,7 +428,7 @@ Paste behavior: write item to system clipboard (with self-write marker) → hide
 - Items in user sections and pinned items are **exempt from retention cleanup**, from the 5,000-item cap and from the 2 GB image budget. "Clear all history" offers to keep them ("Keep pinned items and sections").
 
 ### 8.5 Paste queue
-- `⌘K` adds the selected item to a queue and removes it again; the chip in the header shows the count and queued cards show their place. At most 100 items. The queue lives in memory and is empty after a restart.
+- `⌘K`, or **Add to queue** / **Remove from queue** in the row of actions, adds the selected item to a queue and removes it again; the chip in the header shows the count and queued cards show their place. At most 100 items. The queue lives in memory and is empty after a restart.
 - **Paste next from queue** pastes the first item into the app in front and removes it. It is an assignable global shortcut (no default), a tray row (only while the queue is not empty) and an entry of the chip menu, which also has Clear queue.
 - A missing item is skipped. A clipboard error keeps the item queued. An item that was only copied ("press ⌘V") counts as done. Two presses at once never paste one item twice.
 

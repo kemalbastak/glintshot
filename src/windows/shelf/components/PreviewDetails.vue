@@ -89,6 +89,7 @@ const note = computed(() => pictureNote(props.content));
       :error="null"
       orientation="vertical"
       :overlay="false"
+      :queued="queued"
       preview
       @press="emit('press', $event)"
     />

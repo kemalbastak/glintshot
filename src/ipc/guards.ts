@@ -47,6 +47,7 @@ import type {
   ShelfFrameView,
   ShelfHideEvent,
   ShelfItem,
+  ShelfItemsView,
   ShelfPage,
   ShelfPosition,
   ShelfPreview,
@@ -616,11 +617,13 @@ export const isShelfSections = arrayOf(
   MAX_SECTIONS,
 );
 const isQueue = arrayOf(isRowId, MAX_QUEUED);
-export const isShelfPage = exact<ShelfPage>({
+const shelfPageShape = {
   items: arrayOf(isShelfItem, MAX_SHELF_PAGE),
   total: isUint,
   next: nullable(exact<ShelfCursor>({ usedAt: isUint, id: isUint })),
-});
+};
+export const isShelfPage = exact<ShelfPage>(shelfPageShape);
+export const isShelfItemsView = exact<ShelfItemsView>({ ...shelfPageShape, queue: isQueue });
 export const isShelfFrameView = exact<ShelfFrameView>(shelfFrameShape);
 export const isShelfView = exact<ShelfView>({
   ...shelfFrameShape,
@@ -741,7 +744,7 @@ export const commandResultGuards: { [K in CommandName]: Guard<CommandResult[K]> 
   shelf_open_settings: isNull,
   shelf_painted: isNull,
   shelf_hidden: isNull,
-  shelf_items: isShelfPage,
+  shelf_items: isShelfItemsView,
   shelf_file_status: isShelfFileStatuses,
   shelf_paste: isPasteResult,
   shelf_pin: isNull,

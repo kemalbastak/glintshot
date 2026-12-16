@@ -952,6 +952,13 @@ impl From<(&ItemPage, bool)> for ShelfPage {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ShelfItemsView {
+    #[serde(flatten)]
+    pub page: ShelfPage,
+    pub queue: Vec<i64>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct ShelfFrameView {
     pub position: &'static str,

@@ -8,10 +8,11 @@ use glintshot_app::dto::{
     FinishOutcomeView, FinishSourceView, FrameMetaView, HistoryStateView, HistoryTextEvent,
     MonitorView, PasteResult, PermissionView, PictureReading, PinView, PinZoomView, PixelRectView,
     QuickCardHideEvent, QuickCardView, SelectionClaimedEvent, SettingsPatchView, SettingsView,
-    ShelfEditResult, ShelfFileStatus, ShelfFrameView, ShelfHideEvent, ShelfPage, ShelfPreview,
-    ShelfRevealView, ShelfSectionView, ShelfShowEvent, ShelfView, ShortcutPressedEvent,
-    ShowTabEvent, ToastHideEvent, ToastResultView, ToastView, ToolDefaultsView, ToolStateView,
-    UpdaterView, capture_intent_name, close_reason_name, windows_on,
+    ShelfEditResult, ShelfFileStatus, ShelfFrameView, ShelfHideEvent, ShelfItemsView, ShelfPage,
+    ShelfPreview, ShelfRevealView, ShelfSectionView, ShelfShowEvent, ShelfView,
+    ShortcutPressedEvent, ShowTabEvent, ToastHideEvent, ToastResultView, ToastView,
+    ToolDefaultsView, ToolStateView, UpdaterView, capture_intent_name, close_reason_name,
+    windows_on,
 };
 use glintshot_app::error::{CommandError, ErrorCode};
 use glintshot_core::capture::CaptureId;
@@ -998,6 +999,19 @@ fn fixtures() -> BTreeMap<&'static str, Value> {
                     .into_iter()
                     .filter_map(|view| view.page)
                     .collect::<Vec<ShelfPage>>(),
+            ),
+        ),
+        (
+            "shelf_items",
+            samples(
+                &shelf_views()
+                    .into_iter()
+                    .filter_map(|view| view.page)
+                    .map(|page| ShelfItemsView {
+                        page,
+                        queue: Vec::new(),
+                    })
+                    .collect::<Vec<_>>(),
             ),
         ),
         (

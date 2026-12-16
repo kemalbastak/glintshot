@@ -44,8 +44,8 @@ clipboard history on your computer. Read "What changes for you" before you updat
 - Sections of your own. Up to 20, named with 1 to 40 characters, created with "+" in the header, renamed, moved
   and deleted from the menu of the tab. Deleting a section keeps its items. Items in a section are not deleted
   for age, for the limit of items or for the budget of images.
-- Paste queue. Command-K adds the selected item to the queue and adds it again to remove it. The chip in the
-  header shows the count. "Paste next from queue" pastes the first item into the app in front: assign a shortcut,
+- Paste queue. Command-K, or "Add to queue" in the row of actions, adds the selected item to the queue. The same
+  key or "Remove from queue" takes it out again. The chip in the header shows the count. "Paste next from queue" pastes the first item into the app in front: assign a shortcut,
   or use the tray row (shown while the queue holds items) or the chip menu. The queue holds up to 100 items and
   is empty after a restart.
 - Apple Passwords is left out of the history while "Don't save items copied from password managers" is on.

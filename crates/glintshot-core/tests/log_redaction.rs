@@ -1041,7 +1041,10 @@ fn sentinel_never_logged_by_history() {
         let mut previews = String::new();
         let read = PictureText::Text(format!("{SENTINEL} in a picture"));
         while let Some((id, _)) = bed.store.next_unread(None).unwrap() {
-            assert_eq!(bed.store.set_picture_text(id, &read), Ok(true));
+            assert_eq!(
+                bed.store.set_picture_text(id, bed.store.resets(), &read),
+                Ok(true)
+            );
             bed.store.image(id).unwrap();
             bed.store.picture_text(id).unwrap();
         }

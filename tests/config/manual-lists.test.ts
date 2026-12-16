@@ -629,6 +629,7 @@ describe('the numbers of NFR-M5', () => {
       'NFR-M5-11',
       'NFR-M5-12',
       'NFR-M5-12',
+      'NFR-M5-13',
     ]);
     for (const row of numbers) {
       expect(row.cells, row.cells[0]).toHaveLength(6);

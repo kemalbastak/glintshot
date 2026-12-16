@@ -332,7 +332,7 @@ const validResults: Record<CommandName, unknown> = {
   shelf_open_settings: null,
   shelf_painted: null,
   shelf_hidden: null,
-  shelf_items: shelfPage,
+  shelf_items: { ...shelfPage, queue: [21] },
   shelf_file_status: [{ id: 21, missing: true, bytes: null }],
   shelf_paste: { kind: 'copied', cause: 'targetGone' },
   shelf_pin: null,

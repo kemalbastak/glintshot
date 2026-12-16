@@ -189,6 +189,9 @@ describe.each(texts)('layout with %s texts', (_name, i18n, platform) => {
     expect(hasActions(host)).toBe(true);
     const apps = [...host.querySelectorAll('.card__app')].filter(isSeen);
     expect(apps.length > 0).toBe(width >= 380);
+    const list = host.querySelector('[role="listbox"]') as Element;
+    list.scrollTop = list.scrollHeight;
+    await expect.poll(() => host.querySelector('.card__thumb')).not.toBeNull();
     const thumb = host.querySelector('.card__thumb')?.getBoundingClientRect();
     expect(thumb && [thumb.width, thumb.height]).toEqual([width < 380 ? 72 : 96, 60]);
   });
@@ -196,8 +199,20 @@ describe.each(texts)('layout with %s texts', (_name, i18n, platform) => {
 
 describe('layout by width', () => {
   it.each([
-    [1099, ['Paste', 'Unpin', 'Add to section', 'Delete'], false],
-    [1100, ['Paste', 'Paste as plain text', 'Unpin', 'Add to section', 'Delete', 'Close'], true],
+    [1099, ['Paste', 'Unpin', 'Add to section', 'Add to queue', 'Delete'], false],
+    [
+      1100,
+      [
+        'Paste',
+        'Paste as plain text',
+        'Unpin',
+        'Add to section',
+        'Add to queue',
+        'Delete',
+        'Close',
+      ],
+      true,
+    ],
   ])('%i px shows the buttons %j and the words of the chip: %s', async (width, buttons, words) => {
     const { host } = await open('bottom', { width, height: 300 }, { saving: false });
     const shown = [...host.querySelectorAll('.actions button')].filter(isSeen).map(accessibleName);
@@ -301,7 +316,7 @@ describe('sections of the user', () => {
   });
 
   it('shows a long name in the row of actions without pushing a button out', async () => {
-    const page = shelfPage([shelfItem({ pinned: true, section: 1 }), ...items.slice(1)]);
+    const page = shelfPage([imageItem({ id: 1, pinned: true, section: 1 }), ...items.slice(1)]);
     for (const width of [560, 1100]) {
       const size = { width, height: 300 };
       const { host } = await open('bottom', size, { sections, page }, { i18n: pseudoI18n() });
@@ -328,7 +343,7 @@ describe('sections of the user', () => {
 
   it.each(docks)('every popover stays inside a %s shelf of %j', async (position, size) => {
     const { host } = await open(position, size, { sections }, { i18n: pseudoI18n() }, (name) => {
-      if (name === 'shelf_items') return shelfPage(items);
+      if (name === 'shelf_items') return { ...shelfPage(items), queue: [] };
       if (name !== 'shelf_section_create') return undefined;
       throw { code: 'invalid-input', messageKey: 'shelf.section.limit', params: {} };
     });

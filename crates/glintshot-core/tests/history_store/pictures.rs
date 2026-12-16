@@ -6,7 +6,10 @@ use super::*;
 impl Bed {
     fn read_as(&self, id: ItemId, text: &str) {
         let text = PictureText::Text(text.to_owned());
-        assert_eq!(self.store.set_picture_text(id, &text), Ok(true));
+        assert_eq!(
+            self.store.set_picture_text(id, self.store.resets(), &text),
+            Ok(true)
+        );
     }
 
     fn status(&self, id: ItemId) -> String {
@@ -128,7 +131,10 @@ fn picture_text_states() {
         let id = bed.insert(shot);
         assert_eq!(bed.preview(id).ocr, OcrState::Pending);
         bed.read_as(id, "lantern");
-        assert_eq!(bed.store.set_picture_text(id, &read), Ok(true));
+        assert_eq!(
+            bed.store.set_picture_text(id, bed.store.resets(), &read),
+            Ok(true)
+        );
         assert_eq!(bed.status(id), status);
         assert_eq!(bed.preview(id).ocr, state, "{status}");
         assert_eq!(bed.store.picture_text(id), Ok(kept.clone()), "{status}");
@@ -137,7 +143,11 @@ fn picture_text_states() {
         assert_eq!(bed.ids(Section::All, "safari"), [id], "{status}");
 
         bed.store.delete(id).unwrap();
-        assert_eq!(bed.store.set_picture_text(id, &read), Ok(false), "{status}");
+        assert_eq!(
+            bed.store.set_picture_text(id, bed.store.resets(), &read),
+            Ok(false),
+            "{status}"
+        );
         assert_eq!(bed.indexed_rows(), 0, "{status}");
     }
 }

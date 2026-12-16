@@ -493,6 +493,19 @@ describe('the paste queue', () => {
     expect(shelf.announced()).toBe('Removed from the queue');
   });
 
+  it('takes a masked item with the button and lets it go with the same button', async () => {
+    await shelf.open({ page: shelfPage([maskedItem()]) });
+    const { id } = maskedItem();
+    const answers = [[id], []];
+    shelf.responses.shelf_queue_toggle = () => answers.shift();
+    await shelf.click('Add to queue');
+    expect(shelf.queued()).toEqual({ [id]: '1' });
+    expect(shelf.announced()).toBe('Queued 1');
+    await shelf.click('Remove from queue');
+    expect(shelf.callsTo('shelf_queue_toggle')).toEqual([{ id }, { id }]);
+    expect(shelf.queued()).toEqual({});
+  });
+
   it('takes the item shown in the preview', async () => {
     await shelf.open();
     shelf.responses.shelf_queue_toggle = () => [2];
@@ -545,6 +558,26 @@ describe('the paste queue', () => {
     expect(shelf.options()).toEqual([2, 3]);
     expect(shelf.queued()).toEqual({ 2: '1' });
     expect(shelf.control('Paste queue, 1 item')).toBeDefined();
+  });
+
+  it('follows an item that the history let go while the shelf is open', async () => {
+    await shelf.open({ queue: [70, 1, 2] });
+    shelf.setQueue([1, 2]);
+    shelf.responses.shelf_items = () => shelfPage(shelfItems(3));
+    await shelf.changed();
+    expect(shelf.queued()).toEqual({ 1: '1', 2: '2' });
+    expect(shelf.control('Paste queue, 2 items')).toBeDefined();
+  });
+
+  it('keeps the newer queue when an older list answers late', async () => {
+    await shelf.open({ queue: [2] });
+    const late = held<ShelfPage>();
+    shelf.responses.shelf_items = () => late.promise;
+    await shelf.changed();
+    shelf.responses.shelf_queue_toggle = () => [2, 1];
+    await shelf.press('k', add);
+    await late.answer(shelfPage(shelfItems(3)));
+    expect(shelf.queued()).toEqual({ 1: '2', 2: '1' });
   });
 
   it('starts with the queue of the next opening', async () => {

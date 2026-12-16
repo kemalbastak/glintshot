@@ -356,7 +356,12 @@ fn the_text_of_an_item_is_copied_in_full_without_a_row_or_a_sound() {
     let read = flow.record(picture(1));
     let long = "ş".repeat(125_000);
     let stored = PictureText::Text(long.clone());
-    assert_eq!(flow.bed.store.set_picture_text(read, &stored), Ok(true));
+    assert_eq!(
+        flow.bed
+            .store
+            .set_picture_text(read, flow.bed.store.resets(), &stored),
+        Ok(true)
+    );
     flow.bed
         .set_clipboard(|clipboard| clipboard.copy_sound = true);
     flow.open_over(TARGET);
@@ -389,7 +394,10 @@ fn an_item_without_text_or_a_busy_clipboard_copies_nothing() {
     let words = flow.record(text("alpha"));
     let unread = flow.record(picture(1));
     let empty = flow.record(picture(2));
-    let stored = flow.bed.store.set_picture_text(empty, &PictureText::Empty);
+    let stored =
+        flow.bed
+            .store
+            .set_picture_text(empty, flow.bed.store.resets(), &PictureText::Empty);
     assert_eq!(stored, Ok(true));
     for id in [unread, empty, ItemId(9_999)] {
         let copied = flow.shelf.copy_text(id);

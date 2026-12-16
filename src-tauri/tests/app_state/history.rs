@@ -12,11 +12,11 @@ use glintshot_core::clipboard::{
 use glintshot_core::clock::Clock;
 use glintshot_core::errors::PlatformError;
 use glintshot_core::history::{
-    Body, Classified, ClipText, HistorySink, HistoryState, PictureFailed, Wake,
+    Body, Classified, ClipText, HistorySink, HistoryState, ItemId, PictureFailed, Wake,
 };
 use glintshot_core::ocr::{ExportedPixels, OcrLine, ReadOutcome};
 use glintshot_core::redact::Redacted;
-use glintshot_core::store::{Counts, ItemQuery, ItemRow, NewItem, Section};
+use glintshot_core::store::{Counts, ItemQuery, ItemRow, NewItem, Recorded, Section};
 use glintshot_core::system::AppIdentity;
 use serde_json::{Value, json};
 use tauri::{Listener, WebviewUrl, WebviewWindowBuilder};
@@ -305,6 +305,33 @@ fn the_history_is_cleaned_at_the_start_and_again_every_hour_with_one_timer() {
         assert_eq!(scheduler.scheduled(), timer);
     }
     bed.state.history.stop();
+}
+
+#[test]
+fn an_item_the_history_let_go_leaves_the_queue() {
+    type LetGo = fn(&Bed, ItemId);
+    let too_old: LetGo = |bed, _| {
+        bed.clock.advance(31 * DAY_MS);
+        bed.state.history.cleanup();
+    };
+    let gone_before_a_copy: LetGo = |bed, id| {
+        bed.state.store.delete(id).unwrap();
+        capture(&bed.state, false);
+    };
+    for (case, let_go) in [("cleanup", too_old), ("a new item", gone_before_a_copy)] {
+        let bed = Bed::new(|_| {});
+        capture(&bed.state, false);
+        let kept = bed.rows()[0].id;
+        bed.state.store.set_pinned(kept, true).unwrap();
+        let Ok(Recorded::Inserted(old)) = bed.state.store.record(old_text()) else {
+            panic!("the text is new");
+        };
+        for id in [old, kept] {
+            bed.state.shelf.toggle_queued(id).unwrap();
+        }
+        let_go(&bed, old);
+        assert_eq!(bed.state.shelf.queue(), [kept], "{case}");
+    }
 }
 
 #[cfg(unix)]

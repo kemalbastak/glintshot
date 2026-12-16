@@ -225,6 +225,7 @@ impl Worker {
             self.ask_again(first);
             return Pause::UntilWoken;
         }
+        let resets = self.deps.store.resets();
         let (id, png) = match self.deps.store.next_unread(first) {
             Ok(Some(next)) => next,
             Ok(None) => return Pause::UntilWoken,
@@ -268,7 +269,7 @@ impl Worker {
                 PictureText::Failed
             }
         };
-        if self.store(id, &text, png.len(), ms) {
+        if self.store((id, resets), &text, png.len(), ms) {
             rest
         } else {
             Pause::UntilWoken
@@ -283,14 +284,20 @@ impl Worker {
         Pause::UntilWoken
     }
 
-    fn store(&self, id: ItemId, text: &PictureText, picture_bytes: usize, ms: u64) -> bool {
+    fn store(
+        &self,
+        (id, resets): (ItemId, u64),
+        text: &PictureText,
+        picture_bytes: usize,
+        ms: u64,
+    ) -> bool {
         let (status, text_bytes) = match text {
             PictureText::Text(text) => ("done", text.len()),
             PictureText::Empty => ("empty", 0),
             PictureText::Hidden => ("skipped", 0),
             PictureText::Failed => ("failed", 0),
         };
-        match self.deps.store.set_picture_text(id, text) {
+        match self.deps.store.set_picture_text(id, resets, text) {
             Ok(true) => {
                 tracing::info!(
                     code = "picture_read",

@@ -311,7 +311,8 @@ fn a_sensitive_item_is_masked_in_every_section_and_never_found() {
         }
     }
     let found = h.items(query("all", SENTINEL)).unwrap();
-    assert_eq!(found, json!({"items": [], "total": 0, "next": null}));
+    let nothing = json!({"items": [], "total": 0, "next": null, "queue": []});
+    assert_eq!(found, nothing);
 
     h.change_clipboard(|clipboard| clipboard.mask_sensitive = false);
     let shown = h.items(query("links", "")).unwrap();
@@ -463,7 +464,9 @@ fn the_text_of_a_picture_or_a_note_is_copied_and_a_failure_names_its_reason() {
     }
     let read = PictureText::Text("lantern".to_owned());
     assert_eq!(
-        h.state().store.set_picture_text(ItemId(shot), &read),
+        h.state()
+            .store
+            .set_picture_text(ItemId(shot), h.state().store.resets(), &read),
         Ok(true)
     );
     for (id, expected) in [(shot, "lantern"), (note, "a note")] {
@@ -811,6 +814,8 @@ fn every_change_of_the_queue_answers_with_its_items_in_order() {
         h.queue("shelf_ready").unwrap()["queue"],
         json!([second, first])
     );
+    let page = h.items(query("all", "")).unwrap();
+    assert_eq!(page["queue"], json!([second, first]));
     assert_eq!(h.queued_row().as_deref(), Some("Paste next from queue (2)"));
 
     assert_eq!(h.toggle_queued(second), Ok(json!([first])));
@@ -1281,7 +1286,10 @@ fn copied_content_is_in_no_error_and_in_no_log_line() {
     h.clipboard.set_fail(None);
     let shot = h.add(picture());
     let read = PictureText::Text(SENTINEL.to_owned());
-    let stored = h.state().store.set_picture_text(ItemId(shot), &read);
+    let stored = h
+        .state()
+        .store
+        .set_picture_text(ItemId(shot), h.state().store.resets(), &read);
     assert_eq!(stored, Ok(true));
     for id in ids.into_iter().chain([shot]) {
         send(&h, "shelf_preview", json!({ "id": id }));

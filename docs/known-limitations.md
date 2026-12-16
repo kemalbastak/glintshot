@@ -656,8 +656,7 @@ Test: `crates/glintshot-core/src/history/filter.rs` `filter_unknown_source`; `cr
 Target: not scheduled
 
 The paste queue lives in memory and holds at most 100 items. It is empty after Glintshot quits and starts again,
-and after Glintshot sets a damaged history aside. An item that you delete leaves it. An item that the retention
-time removes while it is queued stays in the count of the chip and the tray row until a paste skips it. Queue the
-items again with ⌘K.
+and after Glintshot sets a damaged history aside. An item that leaves the history, because you delete it or
+because of its age or a limit, leaves the queue too. Queue the items again with ⌘K or "Add to queue".
 
-Test: `crates/glintshot-core/src/history/queue.rs` `a_full_queue_takes_no_item_but_gives_one_back`; `crates/glintshot-core/tests/history_flow/queue.rs` `a_history_that_starts_over_empties_the_queue`, `missing_items_are_skipped_and_leave_the_queue`.
+Test: `crates/glintshot-core/src/history/queue.rs` `a_full_queue_takes_no_item_but_gives_one_back`; `crates/glintshot-core/tests/history_flow/queue.rs` `a_history_that_starts_over_empties_the_queue`, `missing_items_are_skipped_and_leave_the_queue`; `src-tauri/tests/app_state/history.rs` `an_item_the_history_let_go_leaves_the_queue`.

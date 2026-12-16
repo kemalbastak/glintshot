@@ -350,8 +350,20 @@ impl HistoryStore {
         }
     }
 
-    pub fn set_picture_text(&self, id: ItemId, text: &PictureText) -> Result<bool, HistoryError> {
-        self.write(|tx| query::set_picture_text(tx, id, text))
+    /// `resets` is the count from before the picture was taken: a history that started over gives
+    /// the same ids to other items.
+    pub fn set_picture_text(
+        &self,
+        id: ItemId,
+        resets: u64,
+        text: &PictureText,
+    ) -> Result<bool, HistoryError> {
+        self.write(|tx| {
+            if self.resets() != resets {
+                return Ok(false);
+            }
+            query::set_picture_text(tx, id, text)
+        })
     }
 
     pub fn contains(&self, id: ItemId) -> Result<bool, HistoryError> {

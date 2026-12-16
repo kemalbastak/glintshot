@@ -456,6 +456,9 @@ export interface ShelfPage {
   total: number;
   next: ShelfCursor | null;
 }
+export interface ShelfItemsView extends ShelfPage {
+  queue: number[];
+}
 export interface ShelfFrameView {
   position: ShelfPosition;
   size: number;
@@ -578,7 +581,7 @@ export interface CommandSpec {
   shelf_open_settings: { args: { tab: ShelfSettingsTab }; result: null };
   shelf_painted: { args: { generation: number }; result: null };
   shelf_hidden: { args: { generation: number }; result: null };
-  shelf_items: { args: { query: ShelfQuery }; result: ShelfPage };
+  shelf_items: { args: { query: ShelfQuery }; result: ShelfItemsView };
   shelf_file_status: { args: { ids: number[] }; result: ShelfFileStatus[] };
   shelf_paste: { args: { id: number; plain: boolean }; result: PasteResult };
   shelf_pin: { args: { id: number; pinned: boolean }; result: null };

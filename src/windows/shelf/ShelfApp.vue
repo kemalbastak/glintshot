@@ -268,6 +268,7 @@ onBeforeUnmount(() => {
             :error="error"
             :orientation="orientation"
             :overlay="isLow"
+            :queued="selected ? (queuePlaces.get(selected.id) ?? null) : null"
             :section-name="sectionName"
             :inert="isPreviewOpen && !error"
             @press="run"

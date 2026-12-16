@@ -385,7 +385,7 @@ const inventory = [
       'taken',
       'limit',
     ].map((k) => `section.${k}`),
-    ...['full', 'name', 'pasteNext', 'clear', 'assign', 'place', 'removed'].map(
+    ...['full', 'name', 'add', 'remove', 'pasteNext', 'clear', 'assign', 'place', 'removed'].map(
       (k) => `queue.${k}`,
     ),
     ...['all', 'pinned', 'screenshots', 'links', 'code'].map((tab) => `tab.${tab}`),
