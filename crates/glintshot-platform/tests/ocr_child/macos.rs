@@ -291,7 +291,7 @@ mod live {
             ("no picture", request(HEADER, &[])),
             ("half a picture", request(HEADER, half)),
             ("no PNG", request(HEADER, b"GIF89a")),
-            ("101 MP", request(HEADER, &png_that_claims(10_100, 10_000))),
+            ("101 MP", request(HEADER, &png_that_claims(50_500_000, 2))),
             ("over 256 MB", request(HEADER, &oversized)),
         ] {
             let answer = run_raw("page", &input);
