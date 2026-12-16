@@ -11,7 +11,9 @@ use glintshot_core::clipboard::{
 };
 use glintshot_core::clock::Clock;
 use glintshot_core::errors::PlatformError;
-use glintshot_core::history::{Body, Classified, ClipText, HistorySink, HistoryState, Wake};
+use glintshot_core::history::{
+    Body, Classified, ClipText, HistorySink, HistoryState, PictureFailed, Wake,
+};
 use glintshot_core::ocr::{ExportedPixels, OcrLine, ReadOutcome};
 use glintshot_core::redact::Redacted;
 use glintshot_core::store::{Counts, ItemQuery, ItemRow, NewItem, Section};
@@ -406,6 +408,133 @@ fn the_exit_does_not_wait_for_a_recorder_that_waits_for_the_main_thread() {
     assert_eq!(files_in(&drag_folder), [] as [PathBuf; 0]);
     answers.send(()).unwrap();
     until("the recorder ends", || Arc::strong_count(&history) == held);
+}
+
+const NEVER: Duration = Duration::from_secs(30);
+
+struct Reading {
+    bed: Bed,
+    reader: Arc<MockPictureReader>,
+    sink: Arc<MockHistorySink>,
+}
+
+#[allow(clippy::unwrap_used)]
+impl Reading {
+    fn new() -> Self {
+        let reader = Arc::new(MockPictureReader::default());
+        let sink = Arc::new(MockHistorySink::default());
+        let bed = Bed::new(|parts| {
+            parts.picture_reader = reader.clone();
+            parts.history = sink.clone();
+            parts.system_locale = Some("tr-TR".to_owned());
+        });
+        Self { bed, reader, sink }
+    }
+
+    fn reads_as(&self, words: &'static str) {
+        self.reader.answer(move |_, _| Ok(Some(words.to_owned())));
+    }
+
+    fn reads_until_stopped(&self) -> Arc<Mutex<Vec<&'static str>>> {
+        let steps = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::clone(&steps);
+        self.reader.answer(move |_, go_on| {
+            seen.lock().unwrap().push("started");
+            let started = Instant::now();
+            while go_on() && started.elapsed() < NEVER {
+                thread::sleep(Duration::from_millis(2));
+            }
+            seen.lock().unwrap().push("stopped");
+            Err(PictureFailed::Stopped)
+        });
+        steps
+    }
+
+    fn until_told(&self, pictures: usize) {
+        until("the picture was read", || {
+            self.sink.texts_read().len() == pictures
+        });
+    }
+
+    fn found(&self, words: &str) -> usize {
+        let query = ItemQuery {
+            section: Section::All,
+            text: words.to_owned(),
+            after: None,
+            limit: 10,
+        };
+        self.bed.state.store.page(&query).unwrap().rows.len()
+    }
+}
+
+#[test]
+fn a_recorded_picture_is_read_in_the_background_in_the_language_of_the_app() {
+    let reading = Reading::new();
+    reading.reads_as("lantern");
+    start(&reading.bed.state);
+    capture(&reading.bed.state, false);
+    reading.until_told(1);
+    assert_eq!(reading.sink.texts_read(), [reading.bed.rows()[0].id]);
+    assert_eq!(reading.found("lantern"), 1);
+    assert_eq!(reading.reader.languages()[0].app, Locale::Tr);
+    reading.bed.state.history.stop();
+}
+
+#[test]
+fn pictures_that_wait_are_read_after_the_start() {
+    let reading = Reading::new();
+    let state = &reading.bed.state;
+    capture(state, false);
+    state.pictures.wake();
+    until("the reader was asked", || {
+        !reading.reader.reads().is_empty()
+    });
+    reading.reads_as("lantern");
+
+    start(state);
+    reading.until_told(1);
+    state.history.stop();
+}
+
+#[test]
+fn a_capture_stops_the_reading_and_its_end_starts_it_again() {
+    let reading = Reading::new();
+    let state = &reading.bed.state;
+    let steps = reading.reads_until_stopped();
+    capture(state, false);
+    start(state);
+    until("the read", || steps.lock().unwrap().len() == 1);
+
+    let mode = CaptureMode::Area;
+    let trigger = ControllerEvent::Trigger { mode };
+    state.driver.dispatch(trigger).unwrap();
+    until("the read was stopped", || steps.lock().unwrap().len() == 2);
+    reading.reads_as("lantern");
+
+    let capture = state.driver.active_capture().unwrap();
+    let cancel = ControllerEvent::Cancel { capture };
+    state.driver.dispatch(cancel).unwrap();
+    reading.until_told(1);
+    state.history.stop();
+}
+
+#[test]
+fn the_exit_ends_a_read() {
+    let reading = Reading::new();
+    let steps = reading.reads_until_stopped();
+    let Reading { bed, sink, .. } = reading;
+    let Bed {
+        state, _dir: dir, ..
+    } = bed;
+    capture(&state, false);
+    state.pictures.wake();
+    until("the read", || steps.lock().unwrap().len() == 1);
+
+    let app = app_with(state);
+    on_exit(app.handle());
+    assert_eq!(*steps.lock().unwrap(), ["started", "stopped"]);
+    assert_eq!(sink.texts_read(), []);
+    drop(dir);
 }
 
 #[derive(Clone, Default)]

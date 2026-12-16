@@ -214,6 +214,7 @@ const validEvents: Record<EventName, unknown> = {
   'shortcut:pressed': { id: 'openRecent' },
   'updater:changed': updaterView,
   'history:changed': historyState,
+  'history:text': { id: 21 },
   'shelf:show': { generation: 3 },
   'shelf:hide': { generation: 3, animate: true },
   'shelf:moved': shelfFrame,
@@ -352,6 +353,12 @@ describe('event guards', () => {
     expect(guard({ ...historyState, total: -1 })).toBe(false);
     expect(guard({ ...historyState, pinned: -1 })).toBe(false);
     expect(guard({ ...historyState, kept: -1 })).toBe(false);
+  });
+
+  it('history:text refuses an id that is no row id', () => {
+    const guard = eventGuards['history:text'];
+    expect(guard({ id: -1 })).toBe(false);
+    expect(guard({ id: '21' })).toBe(false);
   });
 
   it('shelf:show refuses the open state and its page', () => {

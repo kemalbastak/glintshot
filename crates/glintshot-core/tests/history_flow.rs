@@ -5,6 +5,8 @@ mod common;
 mod flow_bed;
 #[path = "history_recorder/bed.rs"]
 mod history_bed;
+#[path = "history_flow/pictures.rs"]
+mod pictures;
 
 use std::sync::{Arc, Mutex};
 

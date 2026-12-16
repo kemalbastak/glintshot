@@ -31,7 +31,7 @@ use glintshot_core::drag_out::{CardTimer, DragEnd};
 use glintshot_core::fs_port::FsError;
 use glintshot_core::fs_port::mock::{FsOp, MockFs};
 use glintshot_core::geometry::{LogicalPoint, MonitorId, PhysRect};
-use glintshot_core::history::mock::MockHistorySink;
+use glintshot_core::history::mock::{MockHistorySink, MockPictureReader};
 use glintshot_core::i18n::Locale;
 use glintshot_core::ocr::OcrOutput;
 use glintshot_core::ocr::mock::MockOcr;
@@ -94,6 +94,7 @@ fn parts(dir: &Path, ui: Arc<MockUi>, system_locale: Option<&str>) -> StateParts
         ui,
         saved: Arc::new(MockSavedSink::default()),
         history: Arc::new(MockHistorySink::default()),
+        picture_reader: Arc::new(MockPictureReader::default()),
         drag: Arc::new(MockDragSource::default()),
         scheduler: Arc::new(MockScheduler::new()),
         registrar: Arc::new(MockRegistrar::new()),

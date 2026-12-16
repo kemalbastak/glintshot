@@ -7,7 +7,7 @@ use glintshot_core::sensitive::{Finding, SensitiveKind};
 use glintshot_core::store::{ItemQuery, ItemRow, NewItem, Recorded, Section};
 use glintshot_core::system::AppIdentity;
 
-use super::clipboard::{item, picture, text, until};
+use super::clipboard::{item, picture, read_until_stopped, text, until};
 use super::*;
 
 pub(super) const SHELF_COMMANDS: [&str; 13] = [
@@ -442,6 +442,19 @@ fn a_pinned_and_a_deleted_item_are_told_and_the_deleted_text_is_scrubbed() {
     assert_eq!(h.history_totals().last(), Some(&(1, 0)));
     assert_eq!(h.total(), 1);
     assert_eq!(history.step(Wake::Timeout), Some(500));
+}
+
+#[test]
+fn deleting_a_picture_ends_its_read() {
+    let h = harness(PermissionState::Granted);
+    let steps = read_until_stopped(&h);
+    let id = h.state().store.next_unread(None).unwrap().unwrap().0;
+    assert_eq!(
+        h.shelf("shelf_delete", json!({ "id": id.0 })),
+        Ok(Value::Null)
+    );
+    until("the read ended", || steps.lock().unwrap().len() == 2);
+    assert_eq!(*steps.lock().unwrap(), ["started", "stopped"]);
 }
 
 #[test]

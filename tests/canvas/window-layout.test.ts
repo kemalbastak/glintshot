@@ -75,7 +75,7 @@ function settingsTab(
 const tabs = [
   ['shortcuts', ShortcutsTab, 19],
   ['editor', EditorTab, 9],
-  ['clipboard', ClipboardTab, 8],
+  ['clipboard', ClipboardTab, 9],
 ] as const;
 
 async function tabThrough(count: number): Promise<{ reached: string[]; withoutRing: string[] }> {
@@ -276,7 +276,7 @@ describe('clipboard tab in a real page', () => {
       settingsView({ clipboard: { excludedApps: [{ id: 'app.notes', name: 'Notes' }] } }),
     );
     await ready(content);
-    const { reached, withoutRing } = await tabThrough(19);
+    const { reached, withoutRing } = await tabThrough(20);
     expect(reached).toEqual([
       'Bottom',
       'Top',
@@ -291,6 +291,7 @@ describe('clipboard tab in a real page', () => {
       'Links',
       'Files',
       'Colors',
+      'Make text in images searchable',
       'Play a sound when something is copied',
       'Hide card numbers, IBANs and access keys',
       "Don't save items copied from password managers",

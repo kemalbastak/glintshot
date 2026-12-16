@@ -50,7 +50,7 @@ use glintshot_core::geometry::{
     DesktopRect, DesktopSpace, LogicalRect, LogicalSize, MonitorId, MonitorLayout, PhysRect,
     PhysSize,
 };
-use glintshot_core::history::mock::MockHistorySink;
+use glintshot_core::history::mock::{MockHistorySink, MockPictureReader};
 use glintshot_core::i18n::Locale;
 use glintshot_core::image_ops::{ImageFormat, decode_png, encode};
 use glintshot_core::image_probe::MAX_IMAGE_FILE_BYTES;
@@ -463,6 +463,7 @@ struct Harness {
     clipboard_events: Arc<MockClipboardEvents>,
     paste: Arc<MockPasteInjector>,
     history: Arc<MockHistorySink>,
+    pictures: Arc<MockPictureReader>,
     app_info: Arc<MockAppInfo>,
     ocr: Arc<MockOcr>,
     opener: Arc<MockOpener>,
@@ -520,6 +521,7 @@ fn harness_with_windows(
     let clipboard_events = Arc::new(MockClipboardEvents::new(Some(1_000)));
     let paste = Arc::new(MockPasteInjector::new(true));
     let history = Arc::new(MockHistorySink::default());
+    let pictures = Arc::new(MockPictureReader::default());
     let app_info = Arc::new(MockAppInfo::new(1));
     let ocr = Arc::new(MockOcr::new(Vec::new(), Ok(read_text(FOUND_TEXT))));
     let opener = Arc::new(MockOpener::default());
@@ -549,6 +551,7 @@ fn harness_with_windows(
         ui: ui.clone(),
         saved: saved.clone(),
         history: history.clone(),
+        picture_reader: pictures.clone(),
         drag: drag.clone(),
         scheduler: scheduler.clone(),
         registrar: registrar.clone(),
@@ -594,6 +597,7 @@ fn harness_with_windows(
         clipboard_events,
         paste,
         history,
+        pictures,
         app_info,
         ocr,
         opener,

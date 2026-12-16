@@ -2,7 +2,9 @@ use std::thread;
 
 use glintshot_app::commands::clipboard::pick_and_exclude;
 use glintshot_core::clipboard::{ClipSample, ClipboardBackend, ClipboardFormat, ClipboardKind};
-use glintshot_core::history::{Body, Classified, ClipImage, ClipText, HistoryState, Wake};
+use glintshot_core::history::{
+    Body, Classified, ClipImage, ClipText, HistoryState, PictureFailed, Wake,
+};
 use glintshot_core::settings::{ClipboardSettings, ExcludedApp};
 use glintshot_core::store::{ItemQuery, NewItem, Section};
 use glintshot_core::system::{AppIdentity, AppRef};
@@ -58,6 +60,48 @@ pub(super) fn until(what: &str, mut holds: impl FnMut() -> bool) {
         assert!(Instant::now() < deadline, "never happened: {what}");
         thread::sleep(Duration::from_millis(2));
     }
+}
+
+pub(super) fn read_until_stopped(h: &Harness) -> Arc<Mutex<Vec<&'static str>>> {
+    let steps = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&steps);
+    h.pictures.answer(move |_, go_on| {
+        seen.lock().unwrap().push("started");
+        let started = Instant::now();
+        while go_on() && started.elapsed() < 3 * PATIENCE {
+            thread::sleep(Duration::from_millis(2));
+        }
+        seen.lock()
+            .unwrap()
+            .push(if go_on() { "left alone" } else { "stopped" });
+        Err(PictureFailed::Stopped)
+    });
+    h.record(picture());
+    h.state().pictures.wake();
+    until("the read", || steps.lock().unwrap().len() == 1);
+    steps
+}
+
+#[test]
+fn switching_the_reading_of_pictures_on_reads_the_ones_that_wait() {
+    let h = harness(PermissionState::Granted);
+    let switch = |on: bool| h.patch(json!({"op": "setOcrImages", "value": on}));
+    switch(false).unwrap();
+    h.record(picture());
+    h.pictures.answer(|_, _| Ok(Some("lantern".to_owned())));
+
+    switch(true).unwrap();
+    until("the picture was read", || h.history.texts_read().len() == 1);
+    assert_eq!(h.pictures.reads().len(), 1);
+}
+
+#[test]
+fn clearing_the_history_ends_the_read_of_a_picture() {
+    let h = harness(PermissionState::Granted);
+    let steps = read_until_stopped(&h);
+    h.clear_history(false).unwrap();
+    until("the read ended", || steps.lock().unwrap().len() == 2);
+    assert_eq!(*steps.lock().unwrap(), ["started", "stopped"]);
 }
 
 impl Harness {

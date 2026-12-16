@@ -5,12 +5,13 @@ use glintshot_app::dto::{
     AppInfoView, AppRefView, CaptureBeginEvent, CaptureEndEvent, CaptureReadingEvent, CardStatus,
     ClipboardOverview, EditorExportActionView, EditorExportMetaView, EditorExportView,
     EditorSaveRequestedEvent, EditorSavedEvent, EditorView, FinishActionView, FinishMetaView,
-    FinishOutcomeView, FinishSourceView, FrameMetaView, HistoryStateView, MonitorView, PasteResult,
-    PermissionView, PinView, PinZoomView, PixelRectView, QuickCardHideEvent, QuickCardView,
-    SelectionClaimedEvent, SettingsPatchView, SettingsView, ShelfFileStatus, ShelfFrameView,
-    ShelfHideEvent, ShelfPage, ShelfRevealView, ShelfShowEvent, ShelfView, ShortcutPressedEvent,
-    ShowTabEvent, ToastHideEvent, ToastResultView, ToastView, ToolDefaultsView, ToolStateView,
-    UpdaterView, capture_intent_name, close_reason_name, windows_on,
+    FinishOutcomeView, FinishSourceView, FrameMetaView, HistoryStateView, HistoryTextEvent,
+    MonitorView, PasteResult, PermissionView, PinView, PinZoomView, PixelRectView,
+    QuickCardHideEvent, QuickCardView, SelectionClaimedEvent, SettingsPatchView, SettingsView,
+    ShelfFileStatus, ShelfFrameView, ShelfHideEvent, ShelfPage, ShelfRevealView, ShelfShowEvent,
+    ShelfView, ShortcutPressedEvent, ShowTabEvent, ToastHideEvent, ToastResultView, ToastView,
+    ToolDefaultsView, ToolStateView, UpdaterView, capture_intent_name, close_reason_name,
+    windows_on,
 };
 use glintshot_app::error::{CommandError, ErrorCode};
 use glintshot_core::capture::CaptureId;
@@ -874,6 +875,10 @@ fn fixtures() -> BTreeMap<&'static str, Value> {
                 })],
                 Vec::new(),
             ]),
+        ),
+        (
+            "history_text_event",
+            samples(&[HistoryTextEvent { id: 21 }]),
         ),
         ("shelf_show", samples(&[ShelfShowEvent { generation: 3 }])),
         ("shelf_view", samples(&shelf_views())),

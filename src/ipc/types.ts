@@ -465,6 +465,9 @@ export interface ShelfView extends ShelfFrameView {
   maskSensitive: boolean;
   page: ShelfPage | null;
 }
+export interface HistoryTextEvent {
+  id: number;
+}
 export interface ShelfShowEvent {
   generation: number;
 }
@@ -578,6 +581,7 @@ export interface EventSpec {
   'shortcut:pressed': ShortcutPressedEvent;
   'updater:changed': UpdaterView;
   'history:changed': HistoryStateView;
+  'history:text': HistoryTextEvent;
   'shelf:show': ShelfShowEvent;
   'shelf:hide': ShelfHideEvent;
   'shelf:moved': ShelfFrameView;

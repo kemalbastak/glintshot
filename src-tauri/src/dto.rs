@@ -815,6 +815,11 @@ impl From<&ShelfOpen> for ShelfView {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct HistoryTextEvent {
+    pub id: i64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct ShelfShowEvent {
     pub generation: u64,
 }

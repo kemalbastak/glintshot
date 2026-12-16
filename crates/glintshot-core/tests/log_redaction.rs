@@ -875,7 +875,13 @@ fn sentinel_never_logged_by_history() {
     use glintshot_core::clipboard::{
         ClipboardBackend, ClipboardError, ClipboardFormat, ClipboardWrite, PrivacyMarkers,
     };
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+
     use glintshot_core::errors::PlatformError;
+    use glintshot_core::history::mock::MockPictureReader;
+    use glintshot_core::history::{PictureDeps, PictureIndexer, PictureLanguages};
+    use glintshot_core::i18n::Locale;
     use glintshot_core::image_ops::{PngSpeed, encode_png};
     use glintshot_core::settings::ExcludedApp;
     use glintshot_core::shots::{Shot, ShotId, ShotInit, ShotSource};
@@ -995,6 +1001,43 @@ fn sentinel_never_logged_by_history() {
             rgba: [84, 78, 83, 255].repeat(6),
             png,
         }));
+        let text = format!("{SENTINEL} in a picture\n{SENTINEL} 4111 1111 1111 1111");
+        let reader = Arc::new(MockPictureReader::answering(move |_, _| {
+            Ok(Some(text.clone()))
+        }));
+        let indexer = PictureIndexer::start(PictureDeps {
+            store: bed.store.clone(),
+            settings: bed.settings.clone(),
+            reader: reader.clone(),
+            sink: bed.sink.clone(),
+            clock: bed.clock.clone(),
+            is_capturing: Arc::new(|| false),
+            languages: Arc::new(|| PictureLanguages {
+                app: Locale::En,
+                system: vec![SENTINEL.to_owned()],
+            }),
+        });
+        let until = |done: &dyn Fn() -> bool| {
+            let started = Instant::now();
+            while !done() {
+                assert!(started.elapsed() < Duration::from_secs(10));
+                indexer.wake();
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        };
+        bed.db()
+            .execute_batch(&format!(
+                "CREATE TRIGGER unread BEFORE UPDATE ON items
+                 BEGIN SELECT RAISE(ABORT, '{SENTINEL}'); END;"
+            ))
+            .unwrap();
+        until(&|| reader.reads().len() >= 2);
+        bed.db().execute_batch("DROP TRIGGER unread").unwrap();
+        until(&|| bed.sink.texts_read().len() == 2);
+        indexer.stop();
+        let unread = "UPDATE items SET ocr_status = 'pending' WHERE image_path IS NOT NULL";
+        assert_eq!(bed.db().execute(unread, []), Ok(2));
+
         let mut previews = String::new();
         let read = PictureText::Text(format!("{SENTINEL} in a picture"));
         while let Some((id, _)) = bed.store.next_unread(None).unwrap() {
@@ -1005,7 +1048,6 @@ fn sentinel_never_logged_by_history() {
         for row in bed.rows() {
             previews += &format!("{:?}", bed.store.item_preview(row.id).unwrap());
         }
-        let unread = "UPDATE items SET ocr_status = 'pending' WHERE image_path IS NOT NULL";
         assert_eq!(bed.db().execute(unread, []), Ok(2));
         for entry in std::fs::read_dir(&bed.paths.images).unwrap() {
             std::fs::remove_file(entry.unwrap().path()).unwrap();
@@ -1029,7 +1071,7 @@ fn sentinel_never_logged_by_history() {
         let cleared = bed.store.clear(false);
         bed.service.stop();
         format!(
-            "{cleared:?} {previews} {read:?} {:?} {:?} {:?}",
+            "{cleared:?} {previews} {read:?} {indexer:?} {reader:?} {:?} {:?} {:?}",
             bed.sink.states(),
             bed.ui.calls(),
             bed.service
@@ -1047,6 +1089,8 @@ fn sentinel_never_logged_by_history() {
         "history_cleaned",
         "history_scrubbed",
         "history_pictures_without_file",
+        "picture_read",
+        "picture_text_not_stored",
     ] {
         assert!(trace.text.contains(code), "{code}: {}", trace.text);
     }

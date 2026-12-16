@@ -213,6 +213,7 @@ pub async fn shelf_delete<R: Runtime>(
     let ShelfItemId(id) = id.get()?;
     with_state(&window, "shelf_delete", move |_, state| {
         state.store.delete(id)?;
+        state.pictures.forget(Some(id));
         state.history.publish();
         state.history.removed();
         Ok(())

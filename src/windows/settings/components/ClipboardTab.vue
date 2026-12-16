@@ -217,6 +217,14 @@ onBeforeUnmount(() => window.clearTimeout(clearedEnds));
           <span class="clipboard__warning">{{ t('settings.clipboard.typesNone') }}</span>
         </template>
       </SettingsRow>
+      <SettingsRow :help="t('settings.clipboard.ocrImagesHelp')">
+        <Toggle
+          class="clipboard__toggle"
+          :label="t('settings.clipboard.ocrImages')"
+          :model-value="clipboard.ocrImages"
+          @update:model-value="store.apply({ op: 'setOcrImages', value: $event })"
+        />
+      </SettingsRow>
       <SettingsRow>
         <Toggle
           class="clipboard__toggle"

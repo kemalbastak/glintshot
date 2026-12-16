@@ -891,6 +891,38 @@ mod tests {
     }
 
     #[test]
+    fn a_read_text_is_told_to_the_visible_shelf_and_to_no_other_window() {
+        let bed = Bed::with_window();
+        let mut manager = WindowManager::new(bed.app.handle().clone());
+        manager.shelf = Arc::into_inner(bed.shelf).unwrap();
+        let manager = Arc::new(manager);
+        bed.app.manage(Arc::clone(&manager));
+        let told = Arc::new(Mutex::new(Vec::new()));
+        let spare = manager.shelf.spare_label();
+        for label in ["shelf", spare, "settings"] {
+            let window = match bed.app.get_webview_window(label) {
+                Some(window) => window,
+                None => WebviewWindowBuilder::new(&bed.app, label, WebviewUrl::default())
+                    .build()
+                    .unwrap(),
+            };
+            let sink = Arc::clone(&told);
+            window.listen("history:text", move |event| {
+                let payload: Value = serde_json::from_str(event.payload()).unwrap();
+                sink.lock().unwrap().push((label, payload));
+            });
+        }
+        let events = HistoryEvents::new(bed.app.handle().clone());
+
+        events.text_read(ItemId(7));
+        manager.show_shelf(&open(3), &screen()).unwrap();
+        events.text_read(ItemId(8));
+        manager.hide_shelf(3, false).unwrap();
+        events.text_read(ItemId(9));
+        assert_eq!(*told.lock().unwrap(), [("shelf", json!({"id": 8}))]);
+    }
+
+    #[test]
     fn a_shelf_that_cannot_be_shown_is_hidden_again() {
         let bed = Bed::with_window();
         *bed.surface.failing.lock().unwrap() = Some("front");

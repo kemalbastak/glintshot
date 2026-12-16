@@ -1,14 +1,19 @@
 use std::sync::mpsc::{self, RecvTimeoutError};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 use std::thread;
 use std::time::Duration;
 
-use glintshot_core::history::{HistoryService, HistorySink, HistoryState};
+use glintshot_core::history::{
+    HistorySink, HistoryState, ItemId, PictureFailed, PictureIndexer, PictureLanguages,
+    PictureReader,
+};
+use glintshot_core::redact::Redacted;
 use glintshot_core::ui_port::ScheduledEvent;
+use glintshot_platform::ocr::ChildReader;
 use tauri::{AppHandle, Manager, Runtime};
 
 use crate::app_state::AppState;
-use crate::dto::HistoryStateView;
+use crate::dto::{HistoryStateView, HistoryTextEvent};
 use crate::events::{EventName, emit_to};
 use crate::scheduler::run_blocking;
 use crate::window_manager::{SETTINGS_LABEL, WindowManager};
@@ -63,6 +68,23 @@ impl<R: Runtime> HistorySink for HistoryEvents<R> {
             tauri::async_runtime::spawn(send_pending(app, pending));
         }
     }
+
+    fn text_read(&self, id: ItemId) {
+        let shelf = self
+            .app
+            .try_state::<Arc<WindowManager<R>>>()
+            .and_then(|windows| windows.visible_shelf());
+        if let Some(label) = shelf
+            && let Err(error) = emit_to(
+                &self.app,
+                label,
+                EventName::HistoryText,
+                &HistoryTextEvent { id: id.0 },
+            )
+        {
+            tracing::warn!(code = "history_text_lost", label, error = %error);
+        }
+    }
 }
 
 async fn send_pending<R: Runtime>(app: AppHandle<R>, pending: Arc<Mutex<Pending>>) {
@@ -93,6 +115,60 @@ fn tell_windows<R: Runtime>(app: &AppHandle<R>, state: &HistoryState) {
     }
 }
 
+#[derive(Debug, Default)]
+pub struct PictureSlot(OnceLock<Weak<PictureIndexer>>);
+
+impl PictureSlot {
+    pub fn fill(&self, pictures: &Arc<PictureIndexer>) {
+        if self.0.set(Arc::downgrade(pictures)).is_err() {
+            tracing::warn!(code = "pictures_started_twice");
+        }
+    }
+
+    pub fn wake(&self) {
+        if let Some(pictures) = self.0.get().and_then(Weak::upgrade) {
+            pictures.wake();
+        }
+    }
+}
+
+pub struct WakingSink {
+    pub sink: Arc<dyn HistorySink>,
+    pub pictures: Arc<PictureSlot>,
+}
+
+impl HistorySink for WakingSink {
+    fn changed(&self, state: &HistoryState) {
+        self.sink.changed(state);
+        self.pictures.wake();
+    }
+
+    fn text_read(&self, id: ItemId) {
+        self.sink.text_read(id);
+    }
+}
+
+#[derive(Debug)]
+struct NoReader(PictureFailed);
+
+impl PictureReader for NoReader {
+    fn read(
+        &self,
+        _png: &[u8],
+        _languages: &PictureLanguages,
+        _go_on: &dyn Fn() -> bool,
+    ) -> Result<Option<Redacted<String>>, PictureFailed> {
+        Err(self.0)
+    }
+}
+
+pub fn picture_reader() -> Arc<dyn PictureReader> {
+    match ChildReader::current() {
+        Ok(reader) => Arc::new(reader),
+        Err(reason) => Arc::new(NoReader(reason)),
+    }
+}
+
 pub fn start(state: &AppState) {
     if let Err(error) = state.history.start() {
         tracing::warn!(code = "history_start_failed", error = %error);
@@ -100,6 +176,8 @@ pub fn start(state: &AppState) {
     schedule_cleanup(state);
     let history = Arc::clone(&state.history);
     run_blocking("history_cleanup", move || history.cleanup());
+    state.picture_slot.fill(&state.pictures);
+    state.pictures.wake();
 }
 
 pub fn cleanup_due(state: &AppState) {
@@ -113,12 +191,13 @@ fn schedule_cleanup(state: &AppState) {
         .schedule(CLEANUP_EVERY_MS, ScheduledEvent::HistoryCleanup);
 }
 
-pub fn stop(history: &Arc<HistoryService>) {
-    let history = Arc::clone(history);
+pub fn stop(state: &AppState) {
+    let (pictures, history) = (Arc::clone(&state.pictures), Arc::clone(&state.history));
     let (done, stopped) = mpsc::channel::<()>();
     let spawned = thread::Builder::new()
         .name(STOP_THREAD.to_owned())
         .spawn(move || {
+            pictures.stop();
             history.stop();
             drop(done);
         });

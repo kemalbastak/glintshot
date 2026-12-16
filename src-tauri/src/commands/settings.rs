@@ -149,6 +149,9 @@ fn tell_clipboard_change(state: &AppState, before: &ClipboardSettings) {
         state.history.settings_changed();
     }
     state.shelf.follow_settings();
+    if now.ocr_images != before.ocr_images {
+        state.pictures.wake();
+    }
     if is_shorter(before.retention_days, now.retention_days) {
         let history = Arc::clone(&state.history);
         run_blocking("history_cleanup", move || history.cleanup());

@@ -2168,6 +2168,7 @@ mod tests {
             ui: Arc::new(ui_port::mock::MockUi::new()),
             saved: Arc::new(post_capture::mock::MockSavedSink::default()),
             history: Arc::new(history::mock::MockHistorySink::default()),
+            picture_reader: Arc::new(history::mock::MockPictureReader::default()),
             drag: Arc::new(drag_out::mock::MockDragSource::default()),
             scheduler: Arc::new(ui_port::mock::MockScheduler::new()),
             registrar: Arc::new(shortcut::mock::MockRegistrar::new()),

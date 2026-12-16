@@ -22,7 +22,7 @@ use glintshot_core::clipboard::mock::{MockClipboard, MockClipboardEvents, MockPa
 use glintshot_core::clock::{LocalDateTime, MockClock};
 use glintshot_core::drag_out::mock::MockDragSource;
 use glintshot_core::fs_port::{FileStamp, FsError, FsPort};
-use glintshot_core::history::mock::MockHistorySink;
+use glintshot_core::history::mock::{MockHistorySink, MockPictureReader};
 use glintshot_core::ocr::OcrOutput;
 use glintshot_core::ocr::mock::MockOcr;
 use glintshot_core::post_capture::mock::MockSavedSink;
@@ -280,6 +280,7 @@ impl Rig {
             ui: ui.clone(),
             saved: Arc::new(MockSavedSink::default()),
             history: Arc::new(MockHistorySink::default()),
+            picture_reader: Arc::new(MockPictureReader::default()),
             drag: Arc::new(MockDragSource::default()),
             scheduler: scheduler.clone(),
             registrar: Arc::new(MockRegistrar::new()),

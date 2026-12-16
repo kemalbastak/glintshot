@@ -16,8 +16,8 @@ use glintshot_core::drag_out::{DragOut, DragOutDeps, DragSource};
 use glintshot_core::editor::EditorRegistry;
 use glintshot_core::geometry::MonitorLayout;
 use glintshot_core::history::{
-    HistoryDeps, HistoryService, HistorySink, ShelfDeps, ShelfService, ShotHistory,
-    TrackedClipboard,
+    HistoryDeps, HistoryService, HistorySink, PictureDeps, PictureIndexer, PictureLanguages,
+    PictureReader, ShelfDeps, ShelfService, ShotHistory, TrackedClipboard,
 };
 use glintshot_core::i18n::{self as core_i18n, I18nError, Translator};
 use glintshot_core::ocr::{TextReader, TextReaderDeps};
@@ -36,6 +36,7 @@ use glintshot_platform::{MainThreadRunner, PlatformServices};
 
 use crate::dto::ToolDefaultsView;
 use crate::editor_windows::EditorPages;
+use crate::history::{PictureSlot, WakingSink};
 use crate::hotkeys::{HotkeyServiceImpl, LiveShortcuts, ShortcutLock};
 use crate::i18n;
 use crate::paths::AppPaths;
@@ -57,6 +58,8 @@ pub struct AppState {
     pub pins: Arc<PinRegistry>,
     pub drag: Arc<DragOut>,
     pub history: Arc<HistoryService>,
+    pub pictures: Arc<PictureIndexer>,
+    pub picture_slot: Arc<PictureSlot>,
     pub store: Arc<HistoryStore>,
     pub shelf: Arc<ShelfService>,
     pub platform: PlatformServices,
@@ -174,6 +177,7 @@ pub struct StateParts {
     pub ui: Arc<dyn UiPort>,
     pub saved: Arc<dyn SavedSink>,
     pub history: Arc<dyn HistorySink>,
+    pub picture_reader: Arc<dyn PictureReader>,
     pub drag: Arc<dyn DragSource>,
     pub scheduler: Arc<dyn Scheduler>,
     pub registrar: Arc<dyn ShortcutRegistrar>,
@@ -218,6 +222,7 @@ pub fn assemble_state(parts: StateParts) -> Result<AppState, SetupError> {
         ui,
         saved,
         history: history_sink,
+        picture_reader,
         drag,
         scheduler,
         registrar,
@@ -314,13 +319,17 @@ pub fn assemble_state(parts: StateParts) -> Result<AppState, SetupError> {
         Arc::clone(&fs),
         Arc::clone(&clock),
     ));
+    let picture_slot = Arc::new(PictureSlot::default());
     let history = HistoryService::new(HistoryDeps {
         clipboard: Arc::clone(&clipboard),
         events: Arc::clone(&services.clipboard_events),
         store: Arc::clone(&store),
         settings: Arc::clone(&settings),
         toasts: Arc::clone(&presenter),
-        sink: history_sink,
+        sink: Arc::new(WakingSink {
+            sink: Arc::clone(&history_sink),
+            pictures: Arc::clone(&picture_slot),
+        }),
         sound: Arc::clone(&services.sound),
         clock: Arc::clone(&clock),
     });
@@ -367,13 +376,35 @@ pub fn assemble_state(parts: StateParts) -> Result<AppState, SetupError> {
             last_area: Arc::clone(&app_state) as Arc<dyn LastAreaSource>,
             enrich_layout,
             on_idle: {
-                let updater = Arc::clone(&updater);
-                Arc::new(move || updater.tell_later(UpdaterEvent::CaptureIdle))
+                let (updater, pictures) = (Arc::clone(&updater), Arc::clone(&picture_slot));
+                Arc::new(move || {
+                    updater.tell_later(UpdaterEvent::CaptureIdle);
+                    pictures.wake();
+                })
             },
         },
         ControllerConfig::default(),
         layout.clone(),
     ));
+    let is_capturing: Arc<dyn Fn() -> bool + Send + Sync> = {
+        let driver = Arc::clone(&driver);
+        Arc::new(move || driver.is_busy())
+    };
+    let pictures = PictureIndexer::start(PictureDeps {
+        store: Arc::clone(&store),
+        settings: Arc::clone(&settings),
+        reader: picture_reader,
+        sink: history_sink,
+        clock: Arc::clone(&clock),
+        is_capturing: Arc::clone(&is_capturing),
+        languages: {
+            let settings = Arc::clone(&settings);
+            Arc::new(move || PictureLanguages {
+                app: core_i18n::resolve(&settings.get().general.language, system_locale.as_deref()),
+                system: i18n::system_languages(),
+            })
+        },
+    });
     let shelf = ShelfService::new(ShelfDeps {
         store: Arc::clone(&store),
         settings: Arc::clone(&settings),
@@ -381,10 +412,7 @@ pub fn assemble_state(parts: StateParts) -> Result<AppState, SetupError> {
         app_info: Arc::clone(&services.app_info),
         scheduler: Arc::clone(&scheduler),
         layout,
-        is_capturing: {
-            let driver = Arc::clone(&driver);
-            Arc::new(move || driver.is_busy())
-        },
+        is_capturing,
         clipboard,
         paste: Arc::clone(&services.paste),
         permissions: Arc::clone(&services.permissions),
@@ -417,6 +445,8 @@ pub fn assemble_state(parts: StateParts) -> Result<AppState, SetupError> {
         pins,
         drag,
         history,
+        pictures,
+        picture_slot,
         store,
         shelf,
         platform: services,

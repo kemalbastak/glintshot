@@ -68,6 +68,7 @@ pub fn setup<R: Runtime>(app: &mut App<R>, started: Instant) -> anyhow::Result<(
         ui: Arc::clone(&windows) as Arc<dyn UiPort>,
         saved: Arc::new(SavedEvents::new(handle.clone())),
         history: Arc::new(HistoryEvents::new(handle.clone())),
+        picture_reader: history::picture_reader(),
         drag: card_drag_source(&handle, &windows),
         scheduler: Arc::clone(&scheduler),
         registrar: Arc::new(PluginRegistrar::new(handle.clone())),
@@ -290,7 +291,7 @@ pub fn show_settings_reset(state: &AppState) {
 pub fn on_exit<R: Runtime>(app: &AppHandle<R>) {
     if let Some(state) = app.try_state::<AppState>() {
         state.frames.clear();
-        history::stop(&state.history);
+        history::stop(&state);
     }
     save_before_installer(app);
 }

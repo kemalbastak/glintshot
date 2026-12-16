@@ -19,6 +19,7 @@ use crate::store::{Counts, HistoryError, HistoryStore, ImageSkip, NewItem, Recor
 use crate::system::{AppIdentity, SoundPlayer};
 use crate::toasts::ToastPresenter;
 
+use super::ItemId;
 use super::classify::Classified;
 use super::content::{Body, ClipImage};
 use super::filter::Sources;
@@ -55,6 +56,7 @@ pub trait ShotHistory: Send + Sync {
 
 pub trait HistorySink: Send + Sync {
     fn changed(&self, state: &HistoryState);
+    fn text_read(&self, id: ItemId);
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

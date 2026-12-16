@@ -225,6 +225,8 @@
   "settings.clipboard.type.color": "Renk",
   "settings.clipboard.typesHelp": "Metin, kodu da kapsar. Görsel, Glintshot ekran görüntülerini de kapsar.",
   "settings.clipboard.typesNone": "Hiçbir tür seçili değil, bu yüzden hiçbir şey kaydedilmiyor.",
+  "settings.clipboard.ocrImages": "Görsellerdeki metni aranabilir yap",
+  "settings.clipboard.ocrImagesHelp": "Görseller bu bilgisayarda okunur. Sır gibi görünen metinler saklanmaz.",
   "settings.clipboard.copySound": "Bir şey kopyalandığında ses çal",
   "settings.clipboard.mask": "Kart numarası, IBAN ve erişim anahtarlarını gizle",
   "settings.clipboard.skipManagers": "Şifre yöneticilerinden kopyalananları kaydetme",

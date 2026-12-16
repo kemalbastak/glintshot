@@ -256,17 +256,28 @@ impl ClipboardEvents for ProbeEvents {
 }
 
 #[derive(Default)]
-pub struct Sink(Mutex<Vec<HistoryState>>);
+pub struct Sink {
+    states: Mutex<Vec<HistoryState>>,
+    texts: Mutex<Vec<ItemId>>,
+}
 
 impl Sink {
     pub fn states(&self) -> Vec<HistoryState> {
-        lock(&self.0).clone()
+        lock(&self.states).clone()
+    }
+
+    pub fn texts_read(&self) -> Vec<ItemId> {
+        lock(&self.texts).clone()
     }
 }
 
 impl HistorySink for Sink {
     fn changed(&self, state: &HistoryState) {
-        lock(&self.0).push(*state);
+        lock(&self.states).push(*state);
+    }
+
+    fn text_read(&self, id: ItemId) {
+        lock(&self.texts).push(id);
     }
 }
 

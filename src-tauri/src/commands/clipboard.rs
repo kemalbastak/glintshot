@@ -53,7 +53,9 @@ pub async fn clipboard_clear<R: Runtime>(
     let app = window.app_handle().clone();
     blocking("clipboard_clear", move || {
         let state = app_state(&app)?;
-        overview(&app, &state, &state.history.clear(keep_pinned)?)
+        let cleared = state.history.clear(keep_pinned);
+        state.pictures.forget(None);
+        overview(&app, &state, &cleared?)
     })
     .await?
 }

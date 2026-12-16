@@ -225,6 +225,8 @@
   "settings.clipboard.type.color": "Colors",
   "settings.clipboard.typesHelp": "Text includes code. Images include your Glintshot screenshots.",
   "settings.clipboard.typesNone": "No type is selected, so nothing is saved.",
+  "settings.clipboard.ocrImages": "Make text in images searchable",
+  "settings.clipboard.ocrImagesHelp": "Pictures are read on this computer. Text that looks like a secret is not kept.",
   "settings.clipboard.copySound": "Play a sound when something is copied",
   "settings.clipboard.mask": "Hide card numbers, IBANs and access keys",
   "settings.clipboard.skipManagers": "Don't save items copied from password managers",

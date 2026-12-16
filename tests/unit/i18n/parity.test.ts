@@ -216,6 +216,8 @@ const inventory = [
     'type.color',
     'typesHelp',
     'typesNone',
+    'ocrImages',
+    'ocrImagesHelp',
     'copySound',
     'mask',
     'skipManagers',

@@ -22,6 +22,7 @@ import type {
   FinishOutcomeView,
   FrameMetaView,
   HistoryStateView,
+  HistoryTextEvent,
   LastToolId,
   LogicalRectView,
   MonitorView,
@@ -603,6 +604,7 @@ export const isShelfView = exact<ShelfView>({
   maskSensitive: isBool,
   page: nullable(isShelfPage),
 });
+export const isHistoryTextEvent = exact<HistoryTextEvent>({ id: isUint });
 export const isShelfShowEvent = exact<ShelfShowEvent>({ generation: isUint });
 export const isShelfHideEvent = exact<ShelfHideEvent>({ generation: isUint, animate: isBool });
 export const isShelfFileStatuses = arrayOf(
@@ -636,6 +638,7 @@ export const eventGuards: { [E in EventName]: Guard<EventPayload[E]> } = {
   'shortcut:pressed': isShortcutPressedEvent,
   'updater:changed': isUpdaterView,
   'history:changed': isHistoryStateView,
+  'history:text': isHistoryTextEvent,
   'shelf:show': isShelfShowEvent,
   'shelf:hide': isShelfHideEvent,
   'shelf:moved': isShelfFrameView,

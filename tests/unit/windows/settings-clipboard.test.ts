@@ -109,7 +109,7 @@ describe('clipboard tab', () => {
     expect(keep().element.value).toBe('30');
     expect(keepLabels()).toEqual(['1 day', '7 days', '30 days', '90 days', 'Forever']);
     expect(toggle('Play a sound when something is copied').element.checked).toBe(false);
-    expect(wrapper.text()).not.toMatch(/searchable|OCR|text in images/i);
+    expect(toggle('Make text in images searchable').element.checked).toBe(true);
     expect(missingAccessibleNames(wrapper.element as Element)).toEqual([]);
     expect(page.alerts()).toEqual([]);
     expect(page.patches()).toEqual([]);
@@ -171,6 +171,12 @@ describe('clipboard tab', () => {
       {},
       () => toggle('Colors').setValue(false),
       { op: 'setClipboardType', value: { kind: 'color', on: false } },
+    ],
+    [
+      'text in images',
+      {},
+      () => toggle('Make text in images searchable').setValue(false),
+      { op: 'setOcrImages', value: false },
     ],
     [
       'copy sound',

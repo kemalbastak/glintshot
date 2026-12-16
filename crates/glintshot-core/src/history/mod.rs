@@ -2,6 +2,7 @@ mod classify;
 mod content;
 mod filter;
 mod fold;
+mod indexer;
 pub mod limits;
 mod managers;
 mod markers;
@@ -23,6 +24,7 @@ pub use content::{
 };
 pub use filter::{FilterInput, Skip, Sources, filter};
 pub use fold::{fold, match_query};
+pub use indexer::{PictureDeps, PictureIndexer};
 pub use limits::plan_image_room;
 pub use mask::{Shown, shown};
 pub use own_writes::TrackedClipboard;
