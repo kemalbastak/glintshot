@@ -115,8 +115,10 @@ fn a_section_can_be_renamed_to_its_own_name_in_another_case() {
     bed.section("Home");
     assert_eq!(bed.store.rename_section(work, " WORK "), Ok(()));
     assert_eq!(bed.section_names(), ["WORK", "Home"]);
-    let unknown = bed.store.rename_section(SectionId(99), "new");
-    assert_eq!(unknown, Err(SectionError::NotFound));
+    for name in ["new", "home"] {
+        let unknown = bed.store.rename_section(SectionId(99), name);
+        assert_eq!(unknown, Err(SectionError::NotFound), "{name}");
+    }
     assert_eq!(bed.section_names(), ["WORK", "Home"]);
 }
 

@@ -91,13 +91,15 @@ fn create(tx: &Connection, name: &str, now: u64) -> Sql<Checked<UserSection>> {
 
 fn rename(tx: &Connection, id: SectionId, name: &str) -> Sql<Checked<()>> {
     let sections = all(tx)?;
+    if !sections.iter().any(|section| section.id == id) {
+        return Ok(Err(SectionError::NotFound));
+    }
     if is_taken(name, sections.iter().filter(|other| other.id != id)) {
         return Ok(Err(SectionError::NameTaken));
     }
-    let changed = tx
-        .prepare_cached("UPDATE sections SET name = ?2 WHERE id = ?1")?
+    tx.prepare_cached("UPDATE sections SET name = ?2 WHERE id = ?1")?
         .execute(params![id.0, name])?;
-    Ok(found(changed > 0))
+    Ok(Ok(()))
 }
 
 fn delete(tx: &Connection, id: SectionId) -> Sql<bool> {
