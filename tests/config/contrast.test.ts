@@ -46,12 +46,15 @@ const textOnSurfaces: Array<[string, string[]]> = [
     '--text-secondary',
     ['--surface-panel', '--surface-chrome', '--surface-control', '--surface-selected'],
   ],
-  ['--text-secondary-alt', ['--surface-panel', '--surface-chrome', '--surface-control']],
+  [
+    '--text-secondary-alt',
+    ['--surface-panel', '--surface-chrome', '--surface-control', '--surface-selected'],
+  ],
   ['--text-tertiary', ['--surface-panel', '--surface-chrome']],
   ['--text-muted', ['--surface-panel', '--surface-chrome', '--surface-control']],
-  ['--danger-text', ['--surface-panel', '--surface-chrome']],
-  ['--warning-text', ['--surface-panel', '--surface-chrome']],
-  ['--link', ['--surface-panel', '--surface-chrome']],
+  ['--danger-text', ['--surface-panel', '--surface-chrome', '--surface-control']],
+  ['--warning-text', ['--surface-panel', '--surface-chrome', '--surface-control']],
+  ['--link', ['--surface-panel', '--surface-chrome', '--surface-control', '--surface-selected']],
   ['--success', ['--surface-panel', '--surface-chrome']],
   ['--color-accent', ['--surface-panel', '--surface-chrome', '--color-accent-tint']],
   ['--color-on-accent', ['--color-accent', '--color-accent-hover']],
@@ -59,6 +62,8 @@ const textOnSurfaces: Array<[string, string[]]> = [
 
 const uiOnSurfaces: Array<[string, string[]]> = [
   ['--text-muted', ['--surface-panel']],
+  ['--text-primary', ['--surface-control', '--surface-selected']],
+  ['--handle-fill', ['--surface-sunken']],
   [
     '--color-accent',
     [

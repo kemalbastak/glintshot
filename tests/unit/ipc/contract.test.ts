@@ -174,7 +174,8 @@ type ShelfCall = { [K in ShelfCommand]: { command: K; args: CommandArgs[K] } }[S
 const SHELF_CALLS: ShelfCall[] = [
   { command: 'shelf_ready', args: {} },
   { command: 'shelf_close', args: {} },
-  { command: 'shelf_open_settings', args: {} },
+  { command: 'shelf_open_settings', args: { tab: 'clipboard' } },
+  { command: 'shelf_open_settings', args: { tab: 'shortcuts' } },
   { command: 'shelf_painted', args: { generation: 3 } },
   { command: 'shelf_hidden', args: { generation: 3 } },
   {

@@ -10,8 +10,8 @@ use glintshot_core::settings::ShelfPosition;
 use glintshot_core::shots::UNSCALED;
 use glintshot_core::store::{HistoryError, HistoryStore, SectionError};
 use glintshot_core::system::AppIdentity;
-use glintshot_core::tray_model::SettingsTab;
 use glintshot_core::ui_port::ShelfFrame;
+use glintshot_platform::current_platform;
 use tauri::{AppHandle, Manager, Runtime, WebviewWindow};
 
 use super::settings::publish_settings;
@@ -20,7 +20,7 @@ use crate::app_state::AppState;
 use crate::dto::{
     Named, PasteResult, PictureReading, ShelfEditResult, ShelfFileStatus, ShelfFrameView,
     ShelfItemId, ShelfPage, ShelfPreview, ShelfQuery, ShelfRevealView, ShelfSectionId,
-    ShelfSectionView, ShelfView, TypedSectionName, queued_ids,
+    ShelfSectionView, ShelfSettingsTab, ShelfView, TypedSectionName, queued_ids,
 };
 use crate::error::{CommandError, ErrorCode};
 use crate::window_manager::{WindowManager, open_settings_from};
@@ -122,8 +122,13 @@ pub async fn shelf_ready<R: Runtime>(window: WebviewWindow<R>) -> CommandResult<
         if is_spare {
             return Ok(None);
         }
+        let shortcuts = state.settings.get().shortcuts;
+        let has_queue_shortcut = shortcuts
+            .paste_next_queued
+            .for_platform(current_platform())
+            .is_some();
         let open = state.shelf.current();
-        Ok(open.map(|open| ShelfView::new(&open, &state.shelf.queue())))
+        Ok(open.map(|open| ShelfView::new(&open, &state.shelf.queue(), has_queue_shortcut)))
     })
     .await
 }
@@ -139,11 +144,15 @@ pub async fn shelf_close<R: Runtime>(window: WebviewWindow<R>) -> CommandResult<
 }
 
 #[tauri::command]
-pub async fn shelf_open_settings<R: Runtime>(window: WebviewWindow<R>) -> CommandResult<()> {
+pub async fn shelf_open_settings<R: Runtime>(
+    window: WebviewWindow<R>,
+    tab: Arg<Named<ShelfSettingsTab>>,
+) -> CommandResult<()> {
     require(&window, &[WindowKind::Shelf])?;
-    with_state(&window, "shelf_open_settings", |app, state| {
+    let Named(ShelfSettingsTab(tab)) = tab.get()?;
+    with_state(&window, "shelf_open_settings", move |app, state| {
         state.shelf.close(ShelfClose::Settings);
-        open_settings_from(app, SettingsTab::Clipboard);
+        open_settings_from(app, tab);
         Ok(())
     })
     .await

@@ -125,7 +125,7 @@ function overlapping(host: Element): string[] {
   const tabs = host.querySelector('[role="tablist"]') as Element;
   const parts = [
     ...host.querySelectorAll(
-      '.header__search, .header__paused, .header__sections > button, .dock__button, .actions__button',
+      '.header__search, .header__paused, .header__sections > button, .queue__button, .dock__button, .actions__button',
     ),
     tabs,
     host.querySelector('[role="listbox"]') as Element,
@@ -158,14 +158,12 @@ const tall = (['left', 'right'] as const).flatMap((position) =>
   [300, 379, 380, 720].map((width) => [position, width, 620] as const),
 );
 
+const fullQueue = [7, 3, ...Array.from({ length: 98 }, (_, n) => n + 100)];
+const full = { saving: false, queue: fullQueue };
+
 describe.each(texts)('layout with %s texts', (_name, i18n, platform) => {
   it.each(wide)('%s shelf of %i × %i', async (position, width, height) => {
-    const { host } = await open(
-      position,
-      { width, height },
-      { saving: false },
-      { i18n: i18n(), platform },
-    );
+    const { host } = await open(position, { width, height }, full, { i18n: i18n(), platform });
     await expect.poll(() => isAtRest(host)).toBe(true);
     expect(escaping(host)).toEqual([]);
     expect(cut(host)).toEqual([]);
@@ -183,12 +181,7 @@ describe.each(texts)('layout with %s texts', (_name, i18n, platform) => {
   });
 
   it.each(tall)('%s shelf of %i × %i', async (position, width, height) => {
-    const { host } = await open(
-      position,
-      { width, height },
-      { saving: false },
-      { i18n: i18n(), platform },
-    );
+    const { host } = await open(position, { width, height }, full, { i18n: i18n(), platform });
     await expect.poll(() => isAtRest(host)).toBe(true);
     expect(escaping(host)).toEqual([]);
     expect(cut(host)).toEqual([]);
@@ -413,6 +406,96 @@ describe('the mouse and the keys', () => {
   });
 });
 
+describe('the paste queue', () => {
+  const docks = [
+    ['left', { width: 280, height: 620 }],
+    ['right', { width: 280, height: 620 }],
+    ['bottom', { width: 900, height: 220 }],
+    ['top', { width: 900, height: 220 }],
+  ] as const;
+  const boxOf = (node: Element | null): DOMRect => {
+    if (!node) throw new Error('there is no such element');
+    return node.getBoundingClientRect();
+  };
+  const isInside = (inner: DOMRect, outer: DOMRect): boolean =>
+    inner.width > 0 &&
+    inner.left >= outer.left &&
+    inner.right <= outer.right &&
+    inner.top >= outer.top &&
+    inner.bottom <= outer.bottom;
+  const chipOf = (host: Element): HTMLElement =>
+    host.querySelector('.queue__button') as HTMLElement;
+
+  it.each(docks)('fits a %s shelf of %j with its menu and its numbers', async (position, size) => {
+    const queue = [...Array.from({ length: 93 }, (_, n) => n + 100), 1, 2, 3, 4, 5, 6, 7];
+    const { host } = await open(position, size, { queue }, { i18n: pseudoI18n() });
+    await expect.poll(() => isAtRest(host)).toBe(true);
+    const chip = boxOf(chipOf(host));
+    expect([chip.width >= 36, chip.height]).toEqual([true, 36]);
+    expect(isInside(chip, boxOf(panelOf(host)))).toBe(true);
+    for (const beside of ['.header__search', '.dock__button']) {
+      expect(boxOf(host.querySelector(beside)).top, beside).toBe(chip.top);
+    }
+    expect(escaping(host)).toEqual([]);
+    expect(cut(host)).toEqual([]);
+    expect(overlapping(host)).toEqual([]);
+    const order = chipOf(host).compareDocumentPosition(
+      host.querySelector('.dock__button') as Element,
+    );
+    expect(order & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const badges = [...host.querySelectorAll('[data-test="queued"]')];
+    expect(badges.length).toBeGreaterThan(3);
+    for (const badge of badges) {
+      const card = badge.closest('[role="option"]');
+      expect(isInside(boxOf(badge), boxOf(card)), badge.textContent ?? '').toBe(true);
+      expect(badge.scrollWidth).toBeLessThanOrEqual(badge.clientWidth);
+    }
+
+    await userEvent.click(chipOf(host));
+    const popover = host.querySelector('.popover') as HTMLElement;
+    expect(isInside(boxOf(popover), boxOf(panelOf(host)))).toBe(true);
+    expect(popover.scrollWidth).toBeLessThanOrEqual(popover.clientWidth);
+  });
+
+  it('is cleared with the keys alone', async () => {
+    const size = { width: 1232, height: 300 };
+    const { host, calls } = await open('bottom', size, { queue: [1, 2] }, {}, (name) =>
+      name === 'shelf_queue_clear' ? [] : undefined,
+    );
+    await expect.poll(() => isAtRest(host)).toBe(true);
+    await userEvent.keyboard('{F6}{F6}');
+    expect(document.activeElement).toBe(chipOf(host));
+    expect(getComputedStyle(chipOf(host)).outlineStyle).toBe('solid');
+    await userEvent.keyboard('{Enter}');
+    await expect.poll(() => accessibleName(document.activeElement as Element)).toBe('Paste next');
+    await userEvent.keyboard('{Escape}');
+    expect(document.activeElement).toBe(chipOf(host));
+    await userEvent.keyboard('{Enter}');
+    await userEvent.keyboard('{ArrowDown}{Enter}');
+    await expect.poll(() => chipOf(host)).toBeNull();
+    expect(calls.filter(({ name }) => name === 'shelf_queue_clear')).toHaveLength(1);
+    expect(calls.some(({ name }) => name === 'shelf_paste')).toBe(false);
+    expect(document.activeElement).toBe(host.querySelector('[role="combobox"]'));
+  });
+
+  it('has no motion at all for a person who asked for less', async () => {
+    await commands.reduceMotion(true);
+    try {
+      const { host } = await open('bottom', { width: 1232, height: 300 }, { queue: [1, 2] });
+      await userEvent.click(chipOf(host));
+      expect(host.querySelector('[role="menu"]')).not.toBeNull();
+      expect(document.getAnimations()).toEqual([]);
+      const moving = [...host.querySelectorAll('*')].filter((node) => {
+        const { animationName, transitionDuration } = getComputedStyle(node);
+        return animationName !== 'none' || transitionDuration !== '0s';
+      });
+      expect(moving).toEqual([]);
+    } finally {
+      await commands.reduceMotion(false);
+    }
+  });
+});
+
 describe('motion', () => {
   const size = { width: 1232, height: 300 };
 
@@ -517,6 +600,7 @@ describe('the preview', () => {
       i18n = createAppI18n('en'),
       picture,
     }: { item?: ShelfItem; content?: ShelfPreview; i18n?: AppI18n; picture?: string } = {},
+    over: Partial<ShelfView> = {},
   ) {
     const size = DOCK[position];
     const isVertical = isSide(position);
@@ -532,7 +616,7 @@ describe('the preview', () => {
     const shelf = await open(
       position,
       small,
-      { page: shelfPage([item, ...items.slice(1)], { total: 120 }) },
+      { page: shelfPage([item, ...items.slice(1)], { total: 120 }), ...over },
       { i18n },
       (name) => answers[name],
     );
@@ -654,6 +738,32 @@ describe('the preview', () => {
       reached.push(accessibleName(focused));
     }
     expect(reached).toEqual(wanted);
+  });
+
+  it('lets Tab go once over every control of the shelf and the preview and out again', async () => {
+    const opened = await preview(
+      'bottom',
+      900,
+      { item: imageItem(), content: picturePreview('done', 'words') },
+      { sections: [{ id: 1, name: 'Work' }], queue: [1, 2] },
+    );
+    const { host } = opened;
+    const wanted = [...host.querySelectorAll<HTMLElement>('[tabindex="0"], input')].filter(
+      (node) => isSeen(node) && !node.closest('[inert]'),
+    );
+    const names = wanted.map(accessibleName);
+    expect(names).toEqual(expect.arrayContaining(['Paste queue, 2 items', 'Work', 'New section']));
+    const reached: Element[] = [document.activeElement as Element];
+    for (let turn = 1; turn < wanted.length; turn += 1) {
+      await userEvent.keyboard('{Tab}');
+      const focused = document.activeElement as HTMLElement;
+      expect(getComputedStyle(focused).outlineStyle, accessibleName(focused)).toBe('solid');
+      reached.push(focused);
+    }
+    expect(reached.map(accessibleName)).toEqual(names);
+    expect(new Set(reached).size).toBe(wanted.length);
+    await userEvent.keyboard('{Tab}');
+    expect(document.activeElement).not.toBe(wanted.at(-1));
   });
 
   it('fades in, but not for a person who asked for less motion', async () => {

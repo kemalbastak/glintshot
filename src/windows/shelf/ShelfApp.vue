@@ -52,6 +52,11 @@ const {
   listState,
   revealed,
   statuses,
+  queue,
+  queuePlaces,
+  hasQueueShortcut,
+  clearQueue,
+  pasteNextQueued,
   isNumbered,
   now,
   error,
@@ -167,7 +172,7 @@ watch(opening, focusSearch, { flush: 'post' });
 watch(error, () => {
   if (document.activeElement?.closest('.shelf__actions')) focusSearch();
 });
-watch([isPreviewOpen, selectedId, naming], keepFocus, { flush: 'post' });
+watch([isPreviewOpen, selectedId, naming, queue], keepFocus, { flush: 'post' });
 
 onMounted(() => {
   window.addEventListener('keydown', keyDown);
@@ -208,6 +213,8 @@ onBeforeUnmount(() => {
             :selected-id="selectedId"
             :has-list="listState === null"
             :locked="isPreviewOpen"
+            :queued="queue.length"
+            :has-queue-shortcut="hasQueueShortcut"
             @section="showSection"
             @query="search"
             @position="setPosition"
@@ -216,6 +223,9 @@ onBeforeUnmount(() => {
             @drop-name="stopNaming"
             @move="moveSection"
             @remove="deleteSection"
+            @paste-next="pasteNextQueued"
+            @clear-queue="clearQueue"
+            @assign-shortcut="openSettings('shortcuts')"
           />
           <ResizeGrip
             v-if="frame"
@@ -242,6 +252,7 @@ onBeforeUnmount(() => {
             :orientation="orientation"
             :revealed="revealed"
             :statuses="statuses"
+            :queue="queuePlaces"
             :numbered="isNumbered"
             :now="now"
             :revision="revision"
@@ -282,10 +293,11 @@ onBeforeUnmount(() => {
         :picture="previewPicture"
         :revealed-text="revealed?.id === selected.id ? revealed.text : null"
         :status="statuses.get(selected.id) ?? null"
+        :queued="queuePlaces.get(selected.id) ?? null"
         :place="place"
         :total="total"
         @press="run"
-        @settings="openSettings"
+        @settings="openSettings('clipboard')"
         @shown="settlePicture('shown')"
         @failed="settlePicture('failed')"
       />
@@ -293,7 +305,11 @@ onBeforeUnmount(() => {
     <div class="shelf__live" role="status">
       <span v-if="announcement" :key="announcement.id">{{ announcement.text }}</span>
     </div>
-    <div class="shelf__live" role="status">{{ previewStatus }}</div>
+    <div class="shelf__live" role="status" aria-atomic="false">
+      <span v-for="(part, index) in previewStatus" :key="index"
+        >{{ index > 0 ? ' · ' : '' }}{{ part }}</span
+      >
+    </div>
   </div>
 </template>
 

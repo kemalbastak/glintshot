@@ -385,7 +385,9 @@ const inventory = [
       'taken',
       'limit',
     ].map((k) => `section.${k}`),
-    'queue.full',
+    ...['full', 'name', 'pasteNext', 'clear', 'assign', 'place', 'removed'].map(
+      (k) => `queue.${k}`,
+    ),
     ...['all', 'pinned', 'screenshots', 'links', 'code'].map((tab) => `tab.${tab}`),
     ...['text', 'link', 'image', 'screenshot', 'color', 'file', 'code'].map((k) => `kind.${k}`),
     ...['card', 'iban', 'accessKey', 'token', 'privateKey', 'secret'].map((k) => `sensitive.${k}`),
@@ -411,6 +413,7 @@ const inventory = [
       'off',
       'hidden',
       'pictureFailed',
+      'closed',
       'textCut',
     ].map((note) => `preview.${note}`),
     ...['all', 'off', 'pinned', 'screenshots', 'links', 'code', 'section'].flatMap((section) => [

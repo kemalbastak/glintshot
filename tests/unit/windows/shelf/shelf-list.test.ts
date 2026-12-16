@@ -33,6 +33,7 @@ async function list(items: ShelfItem[], over: Partial<Props> = {}) {
       orientation: 'horizontal',
       revealed: null,
       statuses: new Map(),
+      queue: new Map(),
       numbered: false,
       now: NOW,
       revision: 0,
@@ -71,6 +72,9 @@ describe('shelf list', () => {
     resize = stubListSize(5968, 160);
     await list(shelfItems(5000));
     expect(shownIds().length).toBeGreaterThan(34);
+    expect(shownIds().length).toBeLessThanOrEqual(60);
+    const queue = new Map(range(1, 100).map((id) => [id * 50, id]));
+    await wrapper.setProps({ queue });
     expect(shownIds().length).toBeLessThanOrEqual(60);
     await scroll(500_000);
     expect(shownIds().length).toBeLessThanOrEqual(60);

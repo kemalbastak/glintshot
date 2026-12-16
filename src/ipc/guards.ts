@@ -632,6 +632,7 @@ export const isShelfView = exact<ShelfView>({
   page: nullable(isShelfPage),
   sections: isShelfSections,
   queue: isQueue,
+  hasQueueShortcut: isBool,
 });
 export const isHistoryTextEvent = exact<HistoryTextEvent>({ id: isUint });
 export const isShelfShowEvent = exact<ShelfShowEvent>({ generation: isUint });

@@ -449,7 +449,7 @@ describe('the keys and the focus of the preview', () => {
     expect((await shelf.press('Enter')).defaultPrevented).toBe(false);
     link?.click();
     await flushPromises();
-    expect(shelf.callsTo('shelf_open_settings')).toHaveLength(1);
+    expect(shelf.callsTo('shelf_open_settings')).toEqual([{ tab: 'clipboard' }]);
     expect(shelf.callsTo('shelf_paste')).toEqual([]);
   });
 

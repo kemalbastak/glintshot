@@ -14,6 +14,7 @@ const props = defineProps<{
   orientation: Orientation;
   revealed: { id: number; text: string } | null;
   statuses: ReadonlyMap<number, ShelfFileStatus>;
+  queue: ReadonlyMap<number, number>;
   numbered: boolean;
   now: number;
   revision: number;
@@ -220,6 +221,7 @@ watch(
         :selected="item.id === selectedId"
         :revealed-text="revealed?.id === item.id ? revealed.text : null"
         :index="numberOf(index)"
+        :queued="queue.get(item.id) ?? null"
         :status="statuses.get(item.id) ?? null"
         :now="now"
         :place="index + 1"

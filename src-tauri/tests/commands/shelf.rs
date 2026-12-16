@@ -5,8 +5,10 @@ use glintshot_app::dto::{PictureReading, ShelfPreview, ShelfView};
 use glintshot_core::clipboard::{ClipboardKind, PasteError, PasteMode};
 use glintshot_core::history::{Body, ClipImage, ItemId, ShelfClose, Wake};
 use glintshot_core::sensitive::{Finding, SensitiveKind};
+use glintshot_core::settings::SettingsPatch;
 use glintshot_core::store::{ItemQuery, ItemRow, NewItem, PictureText, Recorded, Section};
 use glintshot_core::system::AppIdentity;
+use glintshot_platform::current_platform;
 
 use super::clipboard::{item, picture, read_until_stopped, text, until};
 use super::*;
@@ -772,6 +774,17 @@ impl Harness {
         self.shelf("shelf_queue_toggle", json!({ "id": id }))
     }
 
+    fn assign_paste_next(&self, platform: Platform) {
+        let settings = &self.state().settings;
+        let mut shortcuts = settings.get().shortcuts.clone();
+        shortcuts
+            .paste_next_queued
+            .set(platform, Some("Ctrl+Alt+V".to_owned()));
+        settings
+            .apply(SettingsPatch::RestoreShortcuts(Box::new(shortcuts)))
+            .unwrap();
+    }
+
     fn queued_row(&self) -> Option<String> {
         tray::menu_model(&self.state(), "0.1.0".to_owned())
             .into_iter()
@@ -804,6 +817,22 @@ fn every_change_of_the_queue_answers_with_its_items_in_order() {
     assert_eq!(h.queue("shelf_queue_clear"), Ok(json!([])));
     assert_eq!(h.state().shelf.queue(), []);
     assert_eq!(h.queued_row(), None);
+}
+
+#[test]
+fn the_shelf_is_told_whether_the_queue_has_a_shortcut_on_this_system() {
+    let h = harness(PermissionState::Granted);
+    h.open_shelf();
+    let other = match current_platform() {
+        Platform::MacOs => Platform::Windows,
+        Platform::Windows => Platform::MacOs,
+    };
+    let is_set = || h.queue("shelf_ready").unwrap()["hasQueueShortcut"].clone();
+    assert_eq!(is_set(), json!(false));
+    h.assign_paste_next(other);
+    assert_eq!(is_set(), json!(false));
+    h.assign_paste_next(current_platform());
+    assert_eq!(is_set(), json!(true));
 }
 
 #[test]
@@ -1081,15 +1110,34 @@ fn the_shelf_reports_for_its_own_generation_only() {
 }
 
 #[test]
-fn the_settings_open_on_their_clipboard_tab_and_the_app_below_stays_behind() {
+fn the_settings_open_on_the_tab_asked_for_and_the_app_below_stays_behind() {
+    for tab in ["clipboard", "shortcuts"] {
+        let h = harness(PermissionState::Granted);
+        let shown = h.window_events("settings", "settings:show-tab");
+        h.open_shelf();
+        let opened = h.shelf("shelf_open_settings", json!({ "tab": tab }));
+        assert_eq!(opened, Ok(Value::Null));
+        assert_eq!(*shown.lock().unwrap(), [json!({ "tab": tab })]);
+        assert!(h.state().shelf.current().is_none());
+        assert_eq!(h.app_info.reactivated(), [] as [i32; 0]);
+    }
+}
+
+#[test]
+fn the_shelf_opens_no_other_tab_of_the_settings() {
     let h = harness(PermissionState::Granted);
-    let shown = h.window_events("settings", "settings:show-tab");
     h.open_shelf();
-    let opened = h.shelf("shelf_open_settings", json!({}));
-    assert_eq!(opened, Ok(Value::Null));
-    assert_eq!(*shown.lock().unwrap(), [json!({"tab": "clipboard"})]);
-    assert!(h.state().shelf.current().is_none());
-    assert_eq!(h.app_info.reactivated(), [] as [i32; 0]);
+    for args in [
+        json!({}),
+        json!({"tab": "general"}),
+        json!({"tab": "Shortcuts"}),
+        json!({"tab": null}),
+        json!({"tab": {"shortcuts": null}}),
+    ] {
+        let refused = h.shelf("shelf_open_settings", args.clone());
+        assert_eq!(code(refused), "invalid-input", "{args}");
+    }
+    assert!(h.state().shelf.current().is_some());
 }
 
 #[test]
@@ -1279,7 +1327,7 @@ fn copied_content_is_in_no_error_and_in_no_log_line() {
     h.open_shelf();
     let open = h.state().shelf.current().unwrap();
     assert_eq!(open.sections.len(), 1);
-    let printed = format!("{open:?} {:?}", ShelfView::new(&open, &[]));
+    let printed = format!("{open:?} {:?}", ShelfView::new(&open, &[], false));
     assert!(!printed.contains(SENTINEL), "{printed}");
     send(&h, "shelf_section_delete", json!({ "id": section }));
     send(&h, "shelf_file_status", json!({ "ids": ids }));

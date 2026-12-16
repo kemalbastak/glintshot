@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, useId } from 'vue';
 import { useI18n } from 'vue-i18n';
 import Button from '../../../components/Button.vue';
 import Select from '../../../components/Select.vue';
@@ -22,6 +22,7 @@ const { t } = useI18n();
 const { commandErrorText } = useShortcutText();
 const store = useSettingsStore();
 const isMotionReduced = useReducedMotion();
+const shutterHelpId = useId();
 
 const general = computed(() => props.view.settings.general);
 
@@ -76,10 +77,14 @@ async function chooseFolder(): Promise<void> {
           @update:model-value="store.apply({ op: 'setShowQuickCard', value: $event })"
         />
       </SettingsRow>
-      <SettingsRow :help="isMotionReduced ? t('settings.general.shutterReduced') : undefined">
+      <SettingsRow
+        :help="isMotionReduced ? t('settings.general.shutterReduced') : undefined"
+        :help-id="shutterHelpId"
+      >
         <Toggle
           class="general__toggle"
           :label="t('settings.general.shutterEffect')"
+          :described-by="isMotionReduced ? shutterHelpId : undefined"
           :model-value="general.afterCapture.shutterEffect"
           @update:model-value="store.apply({ op: 'setShutterEffect', value: $event })"
         />

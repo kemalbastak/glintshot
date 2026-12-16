@@ -24,6 +24,7 @@ function card(item: ShelfItem, over: Partial<Props> = {}) {
       selected: false,
       revealedText: null,
       index: null,
+      queued: null,
       status: null,
       now: NOW,
       place: 1,
@@ -148,6 +149,20 @@ const cases: Case[] = [
     item: shelfItem({ pinned: true, app: null, usedAt: NOW - 5 }),
     texts: ['just now'],
     option: 'Text, Meeting notes, just now, pinned',
+  },
+  {
+    name: 'queued text',
+    item: shelfItem(),
+    props: { queued: 2 },
+    texts: ['2'],
+    option: 'Text, Meeting notes, Notes, 3 min ago, Queued 2',
+  },
+  {
+    name: 'queued masked',
+    item: maskedItem(),
+    props: { queued: 100 },
+    texts: ['100'],
+    option: 'IBAN, hidden, ends with 42, Queued 100',
   },
 ];
 

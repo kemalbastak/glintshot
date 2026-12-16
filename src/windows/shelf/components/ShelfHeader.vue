@@ -7,6 +7,7 @@ import type { ShelfPosition, ShelfSection, ShelfSectionView } from '../../../ipc
 import { keyOf, nameOf, tabsOf, userOf } from '../list-state';
 import type { Naming } from '../use-sections';
 import DockMenu from './DockMenu.vue';
+import QueueChip from './QueueChip.vue';
 import SectionNameField from './SectionNameField.vue';
 import TabMenu from './TabMenu.vue';
 
@@ -22,6 +23,8 @@ const props = defineProps<{
   selectedId: number | null;
   hasList: boolean;
   locked: boolean;
+  queued: number;
+  hasQueueShortcut: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -33,6 +36,9 @@ const emit = defineEmits<{
   dropName: [];
   move: [section: number, by: 1 | -1];
   remove: [section: number];
+  pasteNext: [];
+  clearQueue: [];
+  assignShortcut: [];
 }>();
 
 const MAX_SEARCH_CHARS = 200;
@@ -239,6 +245,15 @@ defineExpose({ focusSearch, search: field });
         <span class="header__paused-text">{{ t('shelf.paused') }}</span>
       </span>
     </div>
+    <QueueChip
+      v-if="queued > 0"
+      :count="queued"
+      :has-shortcut="hasQueueShortcut"
+      @leave="focusSearch"
+      @paste="emit('pasteNext')"
+      @clear="emit('clearQueue')"
+      @assign="emit('assignShortcut')"
+    />
     <DockMenu
       class="header__dock"
       :position="position"
@@ -305,6 +320,7 @@ defineExpose({ focusSearch, search: field });
 
 .header--side .header__search {
   flex: 1;
+  min-inline-size: 120px;
 }
 
 .header__search:has(.header__field:focus) {

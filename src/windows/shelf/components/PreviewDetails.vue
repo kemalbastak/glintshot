@@ -13,6 +13,7 @@ const props = defineProps<{
   item: ShelfItem;
   content: ShelfPreview | null;
   status: ShelfFileStatus | null;
+  queued: number | null;
   place: number;
   total: number;
 }>();
@@ -51,6 +52,12 @@ const format = computed(() => {
   return item.kind === 'file' && item.fileCount === 1 ? (fileEnding(item.preview ?? '') ?? '') : '';
 });
 
+const whereabouts = computed(() => {
+  const { place, total, queued } = props;
+  const position = t('shelf.preview.position', { n: place, total });
+  return queued === null ? position : `${position} · ${t('shelf.queue.place', { n: queued })}`;
+});
+
 const facts = computed(() => {
   const { item } = props;
   const known = [
@@ -69,7 +76,7 @@ const note = computed(() => pictureNote(props.content));
 
 <template>
   <div class="details">
-    <p class="details__place">{{ t('shelf.preview.position', { n: place, total }) }}</p>
+    <p class="details__place">{{ whereabouts }}</p>
     <dl class="details__facts">
       <template v-for="{ name, value } in facts" :key="name">
         <dt class="details__name">{{ name }}</dt>

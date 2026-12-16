@@ -32,6 +32,7 @@ function pane(over: Partial<Props> = {}, locale: AppLocale = 'en'): void {
       picture: 'loading',
       revealedText: null,
       status: null,
+      queued: null,
       place: 3,
       total: 120,
       ...over,

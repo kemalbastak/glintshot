@@ -472,6 +472,81 @@ describe('acting on an item', () => {
   });
 });
 
+describe('the paste queue', () => {
+  const add = { metaKey: true };
+  const full = () => {
+    throw { code: 'limit-reached', messageKey: 'shelf.queue.full', params: {} };
+  };
+
+  it('takes an item with one key, numbers its card, and lets it go with the same key', async () => {
+    await shelf.open();
+    const answers = [[1], []];
+    shelf.responses.shelf_queue_toggle = () => answers.shift();
+    await shelf.press('k', add);
+    expect(shelf.queued()).toEqual({ 1: '1' });
+    expect(shelf.announced()).toBe('Queued 1');
+    await shelf.press('k', { ...add, repeat: true });
+    expect(shelf.callsTo('shelf_queue_toggle')).toEqual([{ id: 1 }]);
+    await shelf.press('k', add);
+    expect(shelf.callsTo('shelf_queue_toggle')).toHaveLength(2);
+    expect(shelf.queued()).toEqual({});
+    expect(shelf.announced()).toBe('Removed from the queue');
+  });
+
+  it('takes the item shown in the preview', async () => {
+    await shelf.open();
+    shelf.responses.shelf_queue_toggle = () => [2];
+    await shelf.press(' ');
+    await shelf.press('ArrowRight');
+    await shelf.press('k', add);
+    expect(shelf.callsTo('shelf_queue_toggle')).toEqual([{ id: 2 }]);
+    expect(shelf.queued()).toEqual({ 2: '1' });
+    expect(shelf.pane()?.textContent).toContain('Queued 1');
+  });
+
+  it('numbers the cards in the order of the queue, with items that are not in the list', async () => {
+    await shelf.open({ queue: [2, 70, 1, 3] });
+    expect(shelf.queued()).toEqual({ 1: '3', 2: '1', 3: '4' });
+    await shelf.press('ArrowRight');
+    shelf.responses.shelf_queue_toggle = () => [70, 1, 3];
+    await shelf.press('k', add);
+    expect(shelf.queued()).toEqual({ 1: '2', 3: '3' });
+  });
+
+  it('says once that it is full and changes nothing', async () => {
+    const queue = Array.from({ length: 100 }, (_, n) => n + 2);
+    await shelf.open({ queue });
+    shelf.responses.shelf_queue_toggle = full;
+    await shelf.press('k', add);
+    const words = 'The paste queue is full (100 items). Paste or clear some first.';
+    expect(shelf.alert()).toBe(words);
+    expect(shelf.announced()).toBe('');
+    expect(shelf.queued()).toEqual({ 2: '1', 3: '2' });
+    expect(shelf.callsTo('report_frontend_error')).toEqual([]);
+  });
+
+  it('follows a deleted item but not one that only left the open section', async () => {
+    const pinned = shelfItems(3).map((item) => ({ ...item, pinned: true }));
+    await shelf.open({ queue: [1, 2, 3] });
+    shelf.responses.shelf_items = () => shelfPage(pinned);
+    await shelf.press('Tab');
+    await shelf.press('p', { metaKey: true });
+    expect(shelf.queued()).toEqual({ 2: '2', 3: '3' });
+    await shelf.press('Backspace', { metaKey: true });
+    expect(shelf.options()).toEqual([3]);
+    expect(shelf.queued()).toEqual({ 3: '2' });
+    expect(shelf.control('Paste queue, 2 items')).toBeDefined();
+  });
+
+  it('starts with the queue of the next opening', async () => {
+    await shelf.open({ queue: [1, 2] });
+    await shelf.hide(1);
+    shelf.responses.shelf_ready = () => shelfView({ generation: 2, queue: [2] });
+    await shelf.show(2);
+    expect(shelf.queued()).toEqual({ 2: '1' });
+  });
+});
+
 describe('revealing a masked item', () => {
   const masked = { page: shelfPage([maskedItem(), maskedItem({ id: 2 })]) };
   const secret = 'TR330006100519';
@@ -594,7 +669,7 @@ describe('list states', () => {
       expect(text()).toContain(title);
       expect(text()).toContain(help);
       await shelf.press('Enter');
-      expect(shelf.callsTo('shelf_open_settings')).toHaveLength(action ? 1 : 0);
+      expect(shelf.callsTo('shelf_open_settings')).toEqual(action ? [{ tab: 'clipboard' }] : []);
       expect(shelf.callsTo('shelf_paste')).toEqual([]);
     },
   );

@@ -28,6 +28,8 @@ function header(over: Partial<Props> = {}): void {
       selectedId: 4,
       hasList: true,
       locked: false,
+      queued: 0,
+      hasQueueShortcut: false,
       ...over,
     },
     global: { plugins: [createAppI18n('en')] },

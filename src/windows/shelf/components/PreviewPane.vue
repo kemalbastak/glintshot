@@ -18,6 +18,7 @@ const props = defineProps<{
   picture: PictureLoad;
   revealedText: string | null;
   status: ShelfFileStatus | null;
+  queued: number | null;
   place: number;
   total: number;
 }>();
@@ -140,6 +141,7 @@ function fail({ currentTarget }: Event): void {
         :item="item"
         :content="content"
         :status="status"
+        :queued="queued"
         :place="place"
         :total="total"
         @press="emit('press', $event)"

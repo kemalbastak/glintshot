@@ -1,6 +1,7 @@
 [
   {
     "generation": 3,
+    "hasQueueShortcut": true,
     "maskSensitive": true,
     "max": 540.0,
     "min": 220.0,
@@ -326,6 +327,7 @@
   },
   {
     "generation": 4,
+    "hasQueueShortcut": false,
     "maskSensitive": false,
     "max": 540.0,
     "min": 220.0,
@@ -375,6 +377,7 @@
   },
   {
     "generation": 5,
+    "hasQueueShortcut": true,
     "maskSensitive": true,
     "max": 720.0,
     "min": 300.0,

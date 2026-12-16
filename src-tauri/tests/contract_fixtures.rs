@@ -236,7 +236,7 @@ fn shelf_views() -> Vec<ShelfView> {
     };
     [first, unmasked, failed]
         .iter()
-        .map(|open| ShelfView::new(open, &[]))
+        .map(|open| ShelfView::new(open, &[], open.mask_sensitive))
         .collect()
 }
 
@@ -1051,7 +1051,8 @@ fn fixtures() -> BTreeMap<&'static str, Value> {
             json!([
                 {"command": "shelf_ready", "args": {}},
                 {"command": "shelf_close", "args": {}},
-                {"command": "shelf_open_settings", "args": {}},
+                {"command": "shelf_open_settings", "args": {"tab": "clipboard"}},
+                {"command": "shelf_open_settings", "args": {"tab": "shortcuts"}},
                 {"command": "shelf_painted", "args": {"generation": 3}},
                 {"command": "shelf_hidden", "args": {"generation": 3}},
                 {"command": "shelf_items", "args": {"query": {"section": "all", "text": "", "after": null, "limit": 50}}},

@@ -26,6 +26,7 @@ const props = defineProps<{
   selected: boolean;
   revealedText: string | null;
   index: number | null;
+  queued: number | null;
   status: ShelfFileStatus | null;
   now: number;
   place: number;
@@ -100,15 +101,17 @@ const detail = computed(() => {
 const name = computed(() => {
   const { item } = props;
   const pinned = item.pinned ? [t('shelf.pinned')] : [];
+  const queued = props.queued === null ? [] : [t('shelf.queue.place', { n: props.queued })];
   if (face.value === 'masked') {
     const masked = t('shelf.maskedName', { kind: kind.value, tail: item.tail ?? '' });
-    return [masked, ...pinned].join(', ');
+    return [masked, ...pinned, ...queued].join(', ');
   }
   const text = face.value === 'image' ? imageSize.value : shortText(item.title ?? preview.value);
   const marks = [
     ...pinned,
     ...(isMissing.value ? [t('shelf.missing')] : []),
     ...(item.truncated ? [t('shelf.truncated')] : []),
+    ...queued,
   ];
   const parts = [kind.value, text, item.app ?? '', time.value, ...marks];
   return parts.filter((part) => part !== '').join(', ');
@@ -162,6 +165,13 @@ const name = computed(() => {
       <span v-else class="card__title">{{ title }}</span>
       <Icon v-if="item.kind === 'screenshot'" class="card__mark" name="logo" :size="12" />
       <Icon v-if="item.pinned" class="card__mark" name="pin" :size="12" />
+      <span
+        v-if="queued !== null"
+        class="card__queued"
+        data-test="queued"
+        :title="t('shelf.queue.place', { n: queued })"
+        >{{ queued }}</span
+      >
       <span v-if="isText && isRow && item.truncated" class="card__cut">
         {{ t('shelf.truncated') }}
       </span>
@@ -243,6 +253,19 @@ const name = computed(() => {
 
 .card__mark {
   color: var(--color-accent);
+}
+
+.card__queued {
+  flex: none;
+  box-sizing: border-box;
+  min-inline-size: 16px;
+  padding-inline: 4px;
+  border-radius: var(--r-pill);
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+  font-weight: 700;
+  line-height: 16px;
+  text-align: center;
 }
 
 .card__cut {

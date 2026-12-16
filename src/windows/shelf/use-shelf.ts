@@ -18,6 +18,7 @@ import type {
   ShelfPage,
   ShelfPosition,
   ShelfSection,
+  ShelfSettingsTab,
   ShelfView,
 } from '../../ipc/types';
 import { useEvent } from '../../ipc/use-event';
@@ -54,6 +55,7 @@ const USER_OUTCOMES: ReadonlySet<ErrorCode> = new Set([
   'clipboard-failed',
   'clipboard-busy',
   'history-failed',
+  'limit-reached',
 ]);
 
 const failure = (e: unknown): CommandErrorView => shownError('shelf', e, USER_OUTCOMES);
@@ -89,6 +91,8 @@ export function useShelf(panel: Readonly<ShallowRef<Element | null>>) {
   const revision = shallowRef(0);
   const selectedId = shallowRef<number | null>(null);
   const revealed = shallowRef<{ id: number; text: string } | null>(null);
+  const queue = shallowRef<readonly number[]>([]);
+  const hasQueueShortcut = shallowRef(false);
   const isNumbered = shallowRef(false);
   const now = shallowRef(Date.now());
   const error = shallowRef<string | null>(null);
@@ -110,6 +114,9 @@ export function useShelf(panel: Readonly<ShallowRef<Element | null>>) {
   });
   const isMoving = computed(() => docking.value !== null);
   const selected = computed(() => items.value.find(({ id }) => id === selectedId.value) ?? null);
+  const queuePlaces = computed(
+    (): ReadonlyMap<number, number> => new Map(queue.value.map((id, at) => [id, at + 1])),
+  );
   const listState = computed<ListState | null>(() => {
     if (phase.value !== 'ready') return { kind: phase.value };
     if (items.value.length > 0) return null;
@@ -124,11 +131,11 @@ export function useShelf(panel: Readonly<ShallowRef<Element | null>>) {
   });
   const place = computed(() => items.value.findIndex(({ id }) => id === selectedId.value) + 1);
   const previewStatus = computed(() => {
-    if (!preview.isOpen.value) return '';
+    if (!preview.isOpen.value) return [];
     const position = t('shelf.preview.position', { n: place.value, total: total.value });
     const picture = preview.picture.value === 'failed' ? [t('shelf.preview.pictureFailed')] : [];
     const note = pictureNote(preview.content.value);
-    return [position, ...picture, ...(note ? [t(note)] : [])].join(' · ');
+    return [position, ...picture, ...(note ? [t(note)] : [])];
   });
 
   let told: number | null = null;
@@ -241,6 +248,7 @@ export function useShelf(panel: Readonly<ShallowRef<Element | null>>) {
     leaving.value = null;
     files.clear();
     items.value = [];
+    queue.value = [];
     total.value = 0;
     selectedId.value = null;
     section.value = 'all';
@@ -305,6 +313,8 @@ export function useShelf(panel: Readonly<ShallowRef<Element | null>>) {
     isPaused.value = !view.saving;
     saving.value = { savingAny, savingImages };
     sections.value = view.sections;
+    queue.value = view.queue;
+    hasQueueShortcut.value = view.hasQueueShortcut;
     listQuery.restart(page?.next ?? null);
     if (page) takeSearch(page, { section: 'all', text: '' });
     else setPhase('failed');
@@ -426,11 +436,11 @@ export function useShelf(panel: Readonly<ShallowRef<Element | null>>) {
     const button = listState.value && buttonOf(listState.value);
     if (button === 'retry') retry();
     else if (button === 'clearSearch') search('');
-    else if (button === 'openSettings') openSettings();
+    else if (button === 'openSettings') openSettings('clipboard');
   }
 
-  function openSettings(): void {
-    invokeCommand('shelf_open_settings', {}).catch(failure);
+  function openSettings(tab: ShelfSettingsTab): void {
+    invokeCommand('shelf_open_settings', { tab }).catch(failure);
   }
 
   function close(): void {
@@ -500,25 +510,33 @@ export function useShelf(panel: Readonly<ShallowRef<Element | null>>) {
     showError(code === 'not-found' ? t('error.not-found') : text);
   }
 
-  async function act(
-    { id }: ShelfItem,
-    failed: string,
-    command: () => Promise<unknown>,
-    done?: () => void,
+  async function attempt<T>(
+    command: () => Promise<T>,
+    done: (answer: T) => void,
+    refuse: (refusal: CommandErrorView) => void,
   ): Promise<void> {
     if (acting !== null) return;
     const turn = {};
     acting = turn;
     hideError();
     try {
-      await command();
-      if (acting === turn) done?.();
+      const answer = await command();
+      if (acting === turn) done(answer);
     } catch (e) {
       const refusal = failure(e);
-      if (acting === turn) refused(id, refusal, failed);
+      if (acting === turn) refuse(refusal);
     } finally {
       if (acting === turn) acting = null;
     }
+  }
+
+  function act(
+    { id }: ShelfItem,
+    failed: string,
+    command: () => Promise<unknown>,
+    done: () => void = () => undefined,
+  ): Promise<void> {
+    return attempt(command, done, (refusal) => refused(id, refusal, failed));
   }
 
   function pasteItem(item: ShelfItem, plain: boolean): void {
@@ -582,8 +600,45 @@ export function useShelf(panel: Readonly<ShallowRef<Element | null>>) {
     const command = () => invokeCommand('shelf_delete', { id });
     void act(item, t('shelf.error.delete'), command, () => {
       announce(t('shelf.announce.deleted'));
+      queue.value = queue.value.filter((queued) => queued !== id);
       remove(id);
     });
+  }
+
+  function toggleQueued(): void {
+    const item = selected.value;
+    if (!item) return;
+    const { id } = item;
+    void attempt(
+      () => invokeCommand('shelf_queue_toggle', { id }),
+      (ids) => {
+        queue.value = ids;
+        const n = queuePlaces.value.get(id);
+        announce(n === undefined ? t('shelf.queue.removed') : t('shelf.queue.place', { n }));
+      },
+      (refusal) => refused(id, refusal, t(refusal.messageKey)),
+    );
+  }
+
+  function clearQueue(): void {
+    void attempt(
+      () => invokeCommand('shelf_queue_clear', {}),
+      (ids) => {
+        queue.value = ids;
+        announce(t('shelf.queue.removed'));
+      },
+      ({ messageKey }) => showError(t(messageKey)),
+    );
+  }
+
+  function pasteNextQueued(): void {
+    void attempt(
+      () => invokeCommand('shelf_queue_paste', {}),
+      (pasted) => {
+        if (pasted === null) queue.value = [];
+      },
+      () => showError(t('shelf.error.paste')),
+    );
   }
 
   function edit(): void {
@@ -629,6 +684,13 @@ export function useShelf(panel: Readonly<ShallowRef<Element | null>>) {
     dropNumbers();
   }
 
+  function togglePreview(): void {
+    if (isMoving.value) return;
+    const wasOpen = preview.isOpen.value;
+    preview.toggle();
+    if (wasOpen) announce(t('shelf.preview.closed'));
+  }
+
   function run(action: ShelfAction): void {
     switch (action.kind) {
       case 'move':
@@ -648,7 +710,7 @@ export function useShelf(panel: Readonly<ShallowRef<Element | null>>) {
       case 'reveal':
         return void reveal();
       case 'preview':
-        return isMoving.value ? undefined : preview.toggle();
+        return togglePreview();
       case 'edit':
         return edit();
       case 'copyText':
@@ -656,6 +718,8 @@ export function useShelf(panel: Readonly<ShallowRef<Element | null>>) {
       case 'assign':
         isAssigning.value = selected.value !== null;
         return;
+      case 'queue':
+        return toggleQueued();
       case 'number':
         return holdNumbers();
       case 'escape':
@@ -733,6 +797,11 @@ export function useShelf(panel: Readonly<ShallowRef<Element | null>>) {
     listState,
     revealed,
     statuses: files.statuses,
+    queue,
+    queuePlaces,
+    hasQueueShortcut,
+    clearQueue,
+    pasteNextQueued,
     isNumbered,
     now,
     error,

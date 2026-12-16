@@ -471,7 +471,9 @@ export interface ShelfView extends ShelfFrameView {
   page: ShelfPage | null;
   sections: ShelfSectionView[];
   queue: number[];
+  hasQueueShortcut: boolean;
 }
+export type ShelfSettingsTab = Extract<SettingsTab, 'clipboard' | 'shortcuts'>;
 export interface HistoryTextEvent {
   id: number;
 }
@@ -573,7 +575,7 @@ export interface CommandSpec {
   open_pasteboard_settings: { args: NoArgs; result: null };
   shelf_ready: { args: NoArgs; result: ShelfView | null };
   shelf_close: { args: NoArgs; result: null };
-  shelf_open_settings: { args: NoArgs; result: null };
+  shelf_open_settings: { args: { tab: ShelfSettingsTab }; result: null };
   shelf_painted: { args: { generation: number }; result: null };
   shelf_hidden: { args: { generation: number }; result: null };
   shelf_items: { args: { query: ShelfQuery }; result: ShelfPage };

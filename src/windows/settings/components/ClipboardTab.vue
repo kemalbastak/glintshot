@@ -29,6 +29,7 @@ const { commandErrorText } = useShortcutText();
 const store = useSettingsStore();
 const { history, ranges, error: historyError, clear } = useClipboardHistory();
 const typesHelpId = useId();
+const ocrHelpId = useId();
 const footer = useTemplateRef<HTMLElement>('footer');
 
 const clipboard = computed(() => props.view.settings.clipboard);
@@ -217,10 +218,11 @@ onBeforeUnmount(() => window.clearTimeout(clearedEnds));
           <span class="clipboard__warning">{{ t('settings.clipboard.typesNone') }}</span>
         </template>
       </SettingsRow>
-      <SettingsRow :help="t('settings.clipboard.ocrImagesHelp')">
+      <SettingsRow :help="t('settings.clipboard.ocrImagesHelp')" :help-id="ocrHelpId">
         <Toggle
           class="clipboard__toggle"
           :label="t('settings.clipboard.ocrImages')"
+          :described-by="ocrHelpId"
           :model-value="clipboard.ocrImages"
           @update:model-value="store.apply({ op: 'setOcrImages', value: $event })"
         />

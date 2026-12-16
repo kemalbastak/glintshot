@@ -8,7 +8,15 @@
     "command": "shelf_close"
   },
   {
-    "args": {},
+    "args": {
+      "tab": "clipboard"
+    },
+    "command": "shelf_open_settings"
+  },
+  {
+    "args": {
+      "tab": "shortcuts"
+    },
     "command": "shelf_open_settings"
   },
   {

@@ -30,6 +30,7 @@ export type ShelfAction =
   | { kind: 'preview' }
   | { kind: 'edit' }
   | { kind: 'assign' }
+  | { kind: 'queue' }
   | { kind: 'copyText' }
   | { kind: 'leaveField' }
   | { kind: 'number' }
@@ -42,6 +43,7 @@ const PREVIEW: ShelfAction = { kind: 'preview' };
 const PIN_LETTER = 'P';
 const EDIT_LETTER = 'E';
 const SECTION_LETTER = 'S';
+const QUEUE_LETTER = 'K';
 const COMPOSITION_KEY_CODE = 229;
 const DIGIT = /^(?:Digit)?([1-9])$/;
 
@@ -75,6 +77,7 @@ function withPrimary(event: KeyFacts, { platform, isPreview }: KeyContext): Shel
   if (event.key === 'Backspace') return { kind: 'delete' };
   if (pressesLetter(event, PIN_LETTER)) return { kind: 'pin' };
   if (pressesLetter(event, EDIT_LETTER)) return { kind: 'edit' };
+  if (pressesLetter(event, QUEUE_LETTER)) return { kind: 'queue' };
   if (isPreview && pressesLetter(event, COPY_LETTER)) return { kind: 'copyText' };
   if (!isPreview && pressesLetter(event, SECTION_LETTER)) return { kind: 'assign' };
   const digit = digitOf(event);

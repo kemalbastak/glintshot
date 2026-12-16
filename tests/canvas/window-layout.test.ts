@@ -3,6 +3,7 @@ import { createPinia } from 'pinia';
 import { page, userEvent } from 'vitest/browser';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import '../../src/styles/base.css';
+import ColorStrokePopover from '../../src/annotation-ui/ColorStrokePopover.vue';
 import { createAppI18n, type AppLocale } from '../../src/i18n';
 import type { PermissionView, SettingsView, ToastView } from '../../src/ipc/types';
 import OnboardingApp from '../../src/windows/onboarding/OnboardingApp.vue';
@@ -247,6 +248,48 @@ describe('shortcuts, editor and clipboard tab layout', () => {
       'Save at 2× on Retina displays',
     ]);
     expect(withoutRing).toEqual([]);
+  });
+});
+
+describe('every control once with Tab', () => {
+  afterEach(clearMocks);
+
+  it('in the shortcuts, down to the last key of a tool', async () => {
+    const content = settingsTab(ShortcutsTab);
+    const wanted = [...content.querySelectorAll('button, input, select')].map(accessibleName);
+    expect(wanted.length).toBeGreaterThan(15);
+    const { reached, withoutRing } = await tabThrough(wanted.length);
+    expect(reached).toEqual(wanted);
+    expect(withoutRing).toEqual([]);
+  });
+
+  it('in the popover for colour and thickness, which lets the focus go', async () => {
+    const monitor = { x: 0, y: 0, width: 720, height: 900 };
+    const host = mountInBrowser(
+      ColorStrokePopover,
+      { color: '#F2B544', stroke: 4, monitor },
+      plugins(),
+    );
+    const after = document.createElement('button');
+    after.textContent = 'After';
+    after.tabIndex = 0;
+    host.after(after);
+    await userEvent.tab();
+    await userEvent.keyboard('{Enter}');
+    await expect.poll(() => accessibleName(document.activeElement as Element)).toBe('Gold');
+    const { reached, withoutRing } = await tabThrough(7);
+    expect(reached).toEqual([
+      'Red',
+      'Blue',
+      'Green',
+      'Black',
+      'Custom color',
+      'Thickness',
+      'After',
+    ]);
+    expect(withoutRing).toEqual([]);
+    expect(host.querySelector('input')).toBeNull();
+    after.remove();
   });
 });
 

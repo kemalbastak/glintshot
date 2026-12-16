@@ -76,7 +76,9 @@ onBeforeUnmount(() => {
       @change="commit"
     />
     <slot :value="draft" />
-    <output class="range__value" :style="{ minInlineSize: widestText }">{{ textOf(draft) }}</output>
+    <output class="range__value" aria-hidden="true" :style="{ minInlineSize: widestText }">{{
+      textOf(draft)
+    }}</output>
   </span>
 </template>
 

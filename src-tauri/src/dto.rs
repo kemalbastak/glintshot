@@ -30,6 +30,7 @@ use glintshot_core::store::{
     ItemPage, ItemPreview, ItemQuery, ItemRow, MAX_PAGE, OcrState, Section, SectionId, UserSection,
 };
 use glintshot_core::system::{AppRef, AutostartError, PermissionState};
+use glintshot_core::tray_model::SettingsTab;
 use glintshot_core::ui_port::{ShelfFrame, ShelfOpen, ToastAction, ToastSpec};
 use glintshot_core::updater::{CheckFailure, ReadyActivity, ReadyProblem, UpdaterState};
 use serde::de::Error as _;
@@ -983,6 +984,7 @@ pub struct ShelfView {
     pub page: Option<ShelfPage>,
     pub sections: Vec<ShelfSectionView>,
     pub queue: Vec<i64>,
+    pub has_queue_shortcut: bool,
 }
 
 pub fn queued_ids(queue: &[ItemId]) -> Vec<i64> {
@@ -990,7 +992,7 @@ pub fn queued_ids(queue: &[ItemId]) -> Vec<i64> {
 }
 
 impl ShelfView {
-    pub fn new(open: &ShelfOpen, queue: &[ItemId]) -> Self {
+    pub fn new(open: &ShelfOpen, queue: &[ItemId], has_queue_shortcut: bool) -> Self {
         Self {
             generation: open.generation,
             frame: ShelfFrameView::from(&open.frame),
@@ -1004,6 +1006,7 @@ impl ShelfView {
                 .map(|page| ShelfPage::from((page, open.mask_sensitive))),
             sections: open.sections.iter().map(ShelfSectionView::from).collect(),
             queue: queued_ids(queue),
+            has_queue_shortcut,
         }
     }
 }
@@ -1417,6 +1420,18 @@ from_name!(
     ShelfPosition,
     ClipboardTypeKey
 );
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ShelfSettingsTab(pub SettingsTab);
+
+impl FromName for ShelfSettingsTab {
+    fn named(name: &str) -> Option<Self> {
+        match SettingsTab::from_name(name)? {
+            tab @ (SettingsTab::Clipboard | SettingsTab::Shortcuts) => Some(Self(tab)),
+            SettingsTab::General | SettingsTab::Editor | SettingsTab::About => None,
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Named<T>(pub T);

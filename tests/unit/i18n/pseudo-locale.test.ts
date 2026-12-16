@@ -88,7 +88,7 @@ describe('pseudo-locale-40pct-no-clip', () => {
     const plugins = [createPinia(), pseudoI18n(), providePlatform('windows')];
     mountInBrowser(GeneralTab, { view }, plugins, content);
     expect(content.textContent).toContain('Launchéé');
-    expect(content.querySelectorAll('[data-test="row"]')).toHaveLength(9);
+    expect(content.querySelectorAll('[data-test="row"]')).toHaveLength(10);
     expect(clipped(content)).toEqual([]);
   });
 
@@ -175,7 +175,7 @@ describe('pseudo-locale-40pct-no-clip', () => {
     await expect.poll(() => content.textContent).toContain('blockingéé');
     expect(content.textContent).toContain('saved.éé');
     expect(content.textContent).toContain('nothingéé');
-    expect(content.querySelectorAll('[data-test="row"]')).toHaveLength(7);
+    expect(content.querySelectorAll('[data-test="row"]')).toHaveLength(9);
     expect(clipped(content)).toEqual([]);
     for (const label of content.querySelectorAll('.row__label')) {
       expect(label.getBoundingClientRect().width).toBeGreaterThan(50);

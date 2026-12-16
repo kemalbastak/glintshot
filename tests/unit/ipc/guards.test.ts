@@ -206,6 +206,7 @@ const shelfView = {
   page: shelfPage,
   sections: shelfSections,
   queue: [21, 8],
+  hasQueueShortcut: false,
 };
 
 const validEvents: Record<EventName, unknown> = {

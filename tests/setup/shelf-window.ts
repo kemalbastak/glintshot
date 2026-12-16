@@ -91,6 +91,7 @@ export const shelfView = (over: Partial<ShelfView> = {}): ShelfView => ({
   page: shelfPage(shelfItems(3)),
   sections: [],
   queue: [],
+  hasQueueShortcut: false,
   ...over,
 });
 
@@ -296,6 +297,15 @@ export function shelfWindow() {
       const id = search().attributes('aria-activedescendant');
       return id === undefined ? null : Number(id.replace('shelf-item-', ''));
     },
+    queued: (): Record<string, string> =>
+      Object.fromEntries(
+        shown()
+          .findAll('[role="option"]')
+          .map((option) => [option.attributes('id'), option.find('[data-test="queued"]')] as const)
+          .flatMap(([id = '', badge]) =>
+            badge.exists() ? [[id.replace('shelf-item-', ''), badge.text()]] : [],
+          ),
+      ),
     alert: () => {
       const alert = shown().find('[role="alert"]');
       return alert.exists() ? alert.text() : null;

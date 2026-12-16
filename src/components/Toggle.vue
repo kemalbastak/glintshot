@@ -1,5 +1,8 @@
 <script setup lang="ts">
-withDefaults(defineProps<{ label: string; disabled?: boolean }>(), { disabled: false });
+withDefaults(defineProps<{ label: string; disabled?: boolean; describedBy?: string }>(), {
+  disabled: false,
+  describedBy: undefined,
+});
 
 const checked = defineModel<boolean>({ required: true });
 </script>
@@ -12,6 +15,7 @@ const checked = defineModel<boolean>({ required: true });
       tabindex="0"
       class="toggle__box"
       :disabled="disabled"
+      :aria-describedby="describedBy"
     />
     <span class="toggle__label">{{ label }}</span>
   </label>
