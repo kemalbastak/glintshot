@@ -6,12 +6,14 @@ import { formatShortcut, type ShortcutKey } from '../../../i18n/shortcuts';
 import type { ShelfItem } from '../../../ipc/types';
 import { usePlatform } from '../../platform';
 import type { Orientation, ShelfAction } from '../keys';
+import { isPicture } from '../preview-facts';
 
 const props = defineProps<{
   item: ShelfItem | null;
   error: string | null;
   orientation: Orientation;
   overlay: boolean;
+  preview?: boolean;
 }>();
 
 const emit = defineEmits<{ press: [action: ShelfAction] }>();
@@ -24,9 +26,32 @@ interface ActionButton {
   isExtra?: boolean;
 }
 
+const COPY_TEXT: ShelfAction = { kind: 'copyText' };
+const EDIT: ShelfAction = { kind: 'edit' };
+
 const { t } = useI18n();
 const platform = usePlatform();
 const buttons = useTemplateRef<HTMLButtonElement[]>('buttons');
+
+const previewActions = computed<readonly ActionButton[]>(() => {
+  const { item } = props;
+  if (!props.preview || !item) return [];
+  return [
+    ...(item.plain
+      ? [
+          {
+            action: COPY_TEXT,
+            keys: ['mod', 'C'],
+            labelKey: 'action.ocrCopy',
+            isOff: false,
+          } as const,
+        ]
+      : []),
+    ...(isPicture(item)
+      ? [{ action: EDIT, keys: ['E'], labelKey: 'shelf.preview.edit', isOff: false } as const]
+      : []),
+  ];
+});
 
 const actions = computed<readonly ActionButton[]>(() => {
   const { item } = props;
@@ -41,10 +66,11 @@ const actions = computed<readonly ActionButton[]>(() => {
       isOff: !item?.plain,
       isExtra: true,
     },
+    ...previewActions.value,
     { action: { kind: 'pin' }, keys: ['mod', 'P'], ...pin, isOff },
     { action: { kind: 'delete' }, keys: ['mod', 'backspace'], labelKey: 'action.delete', isOff },
     {
-      action: { kind: 'close' },
+      action: { kind: props.preview ? 'preview' : 'close' },
       keys: ['esc'],
       labelKey: 'action.close',
       isOff: false,
@@ -58,6 +84,7 @@ function press({ action, isOff }: ActionButton): void {
 }
 
 function walk(event: KeyboardEvent): void {
+  if (props.preview) return;
   const by = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
   if (by === undefined || event.altKey || event.metaKey || event.ctrlKey) return;
   event.preventDefault();

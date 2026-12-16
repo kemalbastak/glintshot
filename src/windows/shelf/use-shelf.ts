@@ -19,7 +19,9 @@ import { ListQuery, type Ask, type Scope } from './list-query';
 import { SECTIONS, buttonOf, emptyList, type ListState, type Saving } from './list-state';
 import { motionEnd, type Motion } from './motion';
 import { ResizeCalls } from './resize-calls';
+import { isPicture, pictureNote } from './preview-facts';
 import { useFileStatus } from './use-file-status';
+import { usePreview } from './use-preview';
 
 type Phase = 'blank' | 'loading' | 'failed' | 'ready';
 
@@ -85,6 +87,21 @@ export function useShelf(panel: Readonly<ShallowRef<Element | null>>) {
     if (phase.value !== 'ready') return { kind: phase.value };
     if (items.value.length > 0) return null;
     return emptyList(answered.value.section, answered.value.text, saving.value);
+  });
+
+  const preview = usePreview(selectedId, {
+    framed: (next) => setFrame(next),
+    failure,
+    notFramed: () => showError(t('shelf.error.preview')),
+    notRead: (id, refusal) => refused(id, refusal, t('shelf.error.preview')),
+  });
+  const place = computed(() => items.value.findIndex(({ id }) => id === selectedId.value) + 1);
+  const previewStatus = computed(() => {
+    if (!preview.isOpen.value) return '';
+    const position = t('shelf.preview.position', { n: place.value, total: total.value });
+    const picture = preview.picture.value === 'failed' ? [t('shelf.preview.pictureFailed')] : [];
+    const note = pictureNote(preview.content.value);
+    return [position, ...picture, ...(note ? [t(note)] : [])].join(' · ');
   });
 
   let told: number | null = null;
@@ -183,6 +200,7 @@ export function useShelf(panel: Readonly<ShallowRef<Element | null>>) {
 
   function reset(): void {
     stopWork();
+    preview.drop();
     leaving.value = null;
     files.clear();
     items.value = [];
@@ -231,6 +249,7 @@ export function useShelf(panel: Readonly<ShallowRef<Element | null>>) {
   }
 
   function setFrame(next: ShelfFrameView): void {
+    if (next.position !== actual?.position) preview.close();
     actual = next;
     if (!resizes.isBusy) frame.value = next;
   }
@@ -362,7 +381,11 @@ export function useShelf(panel: Readonly<ShallowRef<Element | null>>) {
     const button = listState.value && buttonOf(listState.value);
     if (button === 'retry') retry();
     else if (button === 'clearSearch') search('');
-    else if (button === 'openSettings') invokeCommand('shelf_open_settings', {}).catch(failure);
+    else if (button === 'openSettings') openSettings();
+  }
+
+  function openSettings(): void {
+    invokeCommand('shelf_open_settings', {}).catch(failure);
   }
 
   function close(): void {
@@ -496,6 +519,22 @@ export function useShelf(panel: Readonly<ShallowRef<Element | null>>) {
     });
   }
 
+  function edit(): void {
+    const item = selected.value;
+    if (!item || !isPicture(item)) return;
+    const { id } = item;
+    void act(item, t('shelf.preview.pictureFailed'), () => invokeCommand('shelf_edit', { id }));
+  }
+
+  function copyText(): void {
+    const item = selected.value;
+    const hasText = item?.plain || preview.content.value?.picture?.state === 'done';
+    if (!item || !hasText) return;
+    const { id } = item;
+    const command = () => invokeCommand('shelf_copy_text', { id });
+    void act(item, t('shelf.error.paste'), command, () => announce(t('toast.textCopied')));
+  }
+
   async function reveal(): Promise<void> {
     const item = selected.value;
     if (!item?.masked) return;
@@ -541,6 +580,12 @@ export function useShelf(panel: Readonly<ShallowRef<Element | null>>) {
         return removeSelected();
       case 'reveal':
         return void reveal();
+      case 'preview':
+        return isMoving.value ? undefined : preview.toggle();
+      case 'edit':
+        return edit();
+      case 'copyText':
+        return copyText();
       case 'number':
         return holdNumbers();
       case 'escape':
@@ -570,6 +615,7 @@ export function useShelf(panel: Readonly<ShallowRef<Element | null>>) {
   }
 
   const listening = [
+    preview.listening,
     useEvent('shelf', 'shelf:show', ({ generation }) => {
       if (generation !== applied) {
         begin();
@@ -614,6 +660,13 @@ export function useShelf(panel: Readonly<ShallowRef<Element | null>>) {
     now,
     error,
     announcement,
+    place,
+    isPreviewOpen: preview.isOpen,
+    previewContent: preview.content,
+    previewPicture: preview.picture,
+    previewStatus,
+    settlePicture: preview.settlePicture,
+    openSettings,
     select,
     search,
     showSection,

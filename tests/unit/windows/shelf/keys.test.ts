@@ -24,6 +24,8 @@ const context = (over: Partial<KeyContext> = {}): KeyContext => ({
   platform: 'macos',
   orientation: 'horizontal',
   focus: 'search',
+  hasQuery: false,
+  isPreview: false,
   ...over,
 });
 
@@ -66,7 +68,7 @@ const bare: Row[] = [
   ['a held Alt', press('Alt', { altKey: true, repeat: true }), none],
   ['Enter on a button', press('Enter'), null, { focus: 'button' }],
   ['Space on a button', press(' '), null, { focus: 'button' }],
-  ['Space on the list', press(' '), { kind: 'type' }, { focus: 'other' }],
+  ['Shift Space on the list', press(' ', { shiftKey: true }), { kind: 'type' }, { focus: 'other' }],
   ['a character on a button', press('a'), { kind: 'type' }, { focus: 'button' }],
   ['a dead key on the list', press('Dead'), { kind: 'type' }, { focus: 'other' }],
   ['a capital on the list', press('Ş', { shiftKey: true }), { kind: 'type' }, { focus: 'other' }],
@@ -136,5 +138,101 @@ describe('characters that need modifiers', () => {
     expect(actionFor(altGr, list('windows'))).toEqual({ kind: 'type' });
     expect(actionFor(option, list('windows'))).toBeNull();
     expect(actionFor(altGr, list('macos'))).toBeNull();
+  });
+});
+
+describe('the list, the preview and the four kinds of focus', () => {
+  const typed: ShelfAction = { kind: 'type' };
+  const preview: ShelfAction = { kind: 'preview' };
+  const paste: ShelfAction = { kind: 'paste', plain: false };
+  const pastePlain: ShelfAction = { kind: 'paste', plain: true };
+  const edit: ShelfAction = { kind: 'edit' };
+  const pin: ShelfAction = { kind: 'pin' };
+  const remove: ShelfAction = { kind: 'delete' };
+  const copy: ShelfAction = { kind: 'copyText' };
+  const escape: ShelfAction = { kind: 'escape' };
+  const left: ShelfAction = { kind: 'move', by: -1 };
+  const right: ShelfAction = { kind: 'move', by: 1 };
+  const section: ShelfAction = { kind: 'section', by: 1 };
+  const command = { metaKey: true };
+
+  type Cell = ShelfAction | null;
+  type Line = [
+    name: string,
+    event: KeyFacts,
+    list: [emptySearch: Cell, searchWithText: Cell, button: Cell, other: Cell],
+    preview: [search: Cell, button: Cell, other: Cell],
+  ];
+
+  const lines: Line[] = [
+    ['Space', press(' '), [preview, null, null, preview], [preview, null, preview]],
+    ['Enter', press('Enter'), [paste, paste, null, paste], [paste, null, paste]],
+    [
+      'Shift Enter',
+      press('Enter', { shiftKey: true }),
+      [pastePlain, pastePlain, null, pastePlain],
+      [pastePlain, null, pastePlain],
+    ],
+    ['E', press('e'), [null, null, typed, typed], [edit, edit, edit]],
+    [
+      'E on a Cyrillic layout',
+      press('у', { code: 'KeyE' }),
+      [null, null, typed, typed],
+      [edit, edit, edit],
+    ],
+    ['Shift E', press('E', { shiftKey: true }), [null, null, typed, typed], [none, none, none]],
+    ['another letter', press('a'), [null, null, typed, typed], [none, none, none]],
+    ['a dead key', press('Dead'), [null, null, typed, typed], [none, none, none]],
+    ['Command E', press('e', command), [edit, edit, edit, edit], [edit, edit, edit]],
+    ['Command P', press('p', command), [pin, pin, pin, pin], [pin, pin, pin]],
+    [
+      'Command Backspace',
+      press('Backspace', command),
+      [remove, remove, remove, remove],
+      [remove, remove, remove],
+    ],
+    ['Command C', press('c', command), [null, null, null, null], [copy, copy, copy]],
+    ['Command K', press('k', command), [null, null, null, null], [null, null, null]],
+    ['Command S', press('s', command), [null, null, null, null], [null, null, null]],
+    ['Escape', press('Escape'), [escape, escape, escape, escape], [preview, preview, preview]],
+    ['Tab', press('Tab'), [section, section, section, section], [null, null, null]],
+    ['Left', press('ArrowLeft'), [left, left, left, left], [left, left, left]],
+    ['Right', press('ArrowRight'), [right, right, right, right], [right, right, right]],
+    ['Down', press('ArrowDown'), [none, none, none, none], [null, null, null]],
+    ['a held Space', press(' ', { repeat: true }), [none, null, null, none], [none, null, none]],
+    ['a held E', press('e', { repeat: true }), [null, null, typed, typed], [none, none, none]],
+  ];
+
+  it.each(lines)('%s', (_name, event, inList, inPreview) => {
+    const at = (over: Partial<KeyContext>) => actionFor(event, context(over));
+    expect([
+      at({}),
+      at({ hasQuery: true }),
+      at({ focus: 'button' }),
+      at({ focus: 'other' }),
+    ]).toEqual(inList);
+    const isPreview = true;
+    expect([
+      at({ isPreview, hasQuery: true }),
+      at({ isPreview, focus: 'button' }),
+      at({ isPreview, focus: 'other' }),
+    ]).toEqual(inPreview);
+  });
+
+  it('goes to the next item with Right also in a preview beside a side dock', () => {
+    const side = context({ orientation: 'vertical', isPreview: true });
+    expect(actionFor(press('ArrowRight'), side)).toEqual(right);
+    expect(actionFor(press('ArrowDown'), side)).toBeNull();
+  });
+
+  it('leaves every key to a text field and takes only a bare Escape', () => {
+    for (const isPreview of [false, true]) {
+      const field = context({ focus: 'field', isPreview });
+      const taken = lines.filter(([, event]) => actionFor(event, field) !== null);
+      expect(taken.map(([name]) => name)).toEqual(['Escape']);
+      expect(actionFor(press('Escape'), field)).toEqual({ kind: 'leaveField' });
+      expect(actionFor(press('F6'), field)).toBeNull();
+      expect(actionFor(press('Alt', { altKey: true }), field)).toBeNull();
+    }
   });
 });

@@ -6,7 +6,7 @@ function controlOf(region: HTMLElement): HTMLElement[] {
 }
 
 export function turnRegion(root: Element, by: 1 | -1): void {
-  const regions = [...root.querySelectorAll<HTMLElement>('[data-region]')];
+  const regions = [...root.querySelectorAll<HTMLElement>('[data-region]:not([inert])')];
   const controls = regions.flatMap(controlOf);
   const at = controls.findIndex((control) =>
     control.closest('[data-region]')?.contains(document.activeElement),

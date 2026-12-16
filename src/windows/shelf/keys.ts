@@ -1,4 +1,4 @@
-import { hasPrimaryModifier, isBare, pressesLetter } from '../../annotation-ui/keys';
+import { COPY_LETTER, hasPrimaryModifier, isBare, pressesLetter } from '../../annotation-ui/keys';
 import type { KeyLike } from '../../annotation';
 import type { Platform } from '../../ipc/types';
 
@@ -12,7 +12,9 @@ export interface KeyFacts extends KeyLike {
 export interface KeyContext {
   platform: Platform;
   orientation: Orientation;
-  focus: 'search' | 'button' | 'other';
+  focus: 'search' | 'field' | 'button' | 'other';
+  hasQuery: boolean;
+  isPreview: boolean;
 }
 
 export type ShelfAction =
@@ -25,22 +27,29 @@ export type ShelfAction =
   | { kind: 'pin' }
   | { kind: 'delete' }
   | { kind: 'reveal' }
+  | { kind: 'preview' }
+  | { kind: 'edit' }
+  | { kind: 'copyText' }
+  | { kind: 'leaveField' }
   | { kind: 'number' }
   | { kind: 'escape' }
   | { kind: 'close' }
   | { kind: 'none' };
 
 const NONE: ShelfAction = { kind: 'none' };
+const PREVIEW: ShelfAction = { kind: 'preview' };
 const PIN_LETTER = 'P';
+const EDIT_LETTER = 'E';
 const DIGIT = /^(?:Digit)?([1-9])$/;
 
-const arrows: Record<Orientation, Readonly<Record<string, ShelfAction>>> = {
-  horizontal: {
-    ArrowLeft: { kind: 'move', by: -1 },
-    ArrowRight: { kind: 'move', by: 1 },
-    ArrowUp: NONE,
-    ArrowDown: NONE,
-  },
+type Keys = Readonly<Record<string, ShelfAction>>;
+
+const sideways: Keys = {
+  ArrowLeft: { kind: 'move', by: -1 },
+  ArrowRight: { kind: 'move', by: 1 },
+};
+const arrows: Record<Orientation, Keys> = {
+  horizontal: { ...sideways, ArrowUp: NONE, ArrowDown: NONE },
   vertical: {
     ArrowUp: { kind: 'move', by: -1 },
     ArrowDown: { kind: 'move', by: 1 },
@@ -54,25 +63,28 @@ function digitOf({ key, code }: KeyFacts): number | null {
   return digit ? Number(digit[1]) : null;
 }
 
-function withPrimary(event: KeyFacts, platform: Platform): ShelfAction | null {
+function withPrimary(event: KeyFacts, { platform, isPreview }: KeyContext): ShelfAction | null {
   if (event.shiftKey || event.altKey) return null;
   if (event.key === (platform === 'macos' ? 'Meta' : 'Control')) return { kind: 'number' };
   if (event.key === 'Backspace') return { kind: 'delete' };
   if (pressesLetter(event, PIN_LETTER)) return { kind: 'pin' };
+  if (pressesLetter(event, EDIT_LETTER)) return { kind: 'edit' };
+  if (isPreview && pressesLetter(event, COPY_LETTER)) return { kind: 'copyText' };
   const digit = digitOf(event);
   return digit === null ? null : { kind: 'pasteNth', index: digit - 1 };
 }
 
-function named(event: KeyFacts, { orientation, focus }: KeyContext): ShelfAction | null {
+function named(event: KeyFacts, { orientation, focus, isPreview }: KeyContext): ShelfAction | null {
   const { key, shiftKey, altKey, metaKey, ctrlKey } = event;
   if (metaKey || ctrlKey) return null;
   if (key === 'Alt') return shiftKey ? null : { kind: 'reveal' };
   if (altKey) return null;
   if (key === 'F6') return { kind: 'region', by: shiftKey ? -1 : 1 };
-  if (key === 'Tab') return { kind: 'section', by: shiftKey ? -1 : 1 };
+  if (key === 'Tab') return isPreview ? null : { kind: 'section', by: shiftKey ? -1 : 1 };
   if (key === 'Enter') return focus === 'button' ? null : { kind: 'paste', plain: shiftKey };
   if (!isBare(event)) return null;
-  return key === 'Escape' ? { kind: 'escape' } : (arrows[orientation][key] ?? null);
+  if (key === 'Escape') return isPreview ? PREVIEW : { kind: 'escape' };
+  return (isPreview ? sideways : arrows[orientation])[key] ?? null;
 }
 
 function writes({ key, altKey, metaKey, ctrlKey }: KeyFacts, platform: Platform): boolean {
@@ -80,13 +92,25 @@ function writes({ key, altKey, metaKey, ctrlKey }: KeyFacts, platform: Platform)
   return platform === 'macos' ? !metaKey && !ctrlKey : !metaKey && altKey === ctrlKey;
 }
 
+function written(event: KeyFacts, { focus, hasQuery, isPreview }: KeyContext): ShelfAction | null {
+  if (event.key === ' ' && focus === 'button') return null;
+  if (isPreview) {
+    if (!isBare(event)) return NONE;
+    if (event.key === ' ') return PREVIEW;
+    return pressesLetter(event, EDIT_LETTER) ? { kind: 'edit' } : NONE;
+  }
+  const isTyping = focus === 'search';
+  if (event.key === ' ' && isBare(event) && !(isTyping && hasQuery)) return PREVIEW;
+  return isTyping ? null : { kind: 'type' };
+}
+
 function pressed(event: KeyFacts, context: KeyContext): ShelfAction | null {
   const { platform, focus } = context;
-  if (writes(event, platform)) {
-    const isTaken = focus === 'search' || (focus === 'button' && event.key === ' ');
-    return isTaken ? null : { kind: 'type' };
+  if (focus === 'field') {
+    return event.key === 'Escape' && isBare(event) ? { kind: 'leaveField' } : null;
   }
-  return hasPrimaryModifier(event, platform) ? withPrimary(event, platform) : named(event, context);
+  if (writes(event, platform)) return written(event, context);
+  return hasPrimaryModifier(event, platform) ? withPrimary(event, context) : named(event, context);
 }
 
 export function actionFor(event: KeyFacts, context: KeyContext): ShelfAction | null {

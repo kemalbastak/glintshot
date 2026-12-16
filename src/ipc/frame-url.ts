@@ -22,6 +22,10 @@ export function shotPixelsUrl(shotId: number): string {
   return `${shotUrl(shotId, false)}/pixels`;
 }
 
+export function clipImageUrl(id: number): string {
+  return `${schemeBase()}/clip/${routeId(id)}/image`;
+}
+
 export function clipThumbUrl(id: number): string {
   return `${schemeBase()}/clip/${routeId(id)}/thumb`;
 }

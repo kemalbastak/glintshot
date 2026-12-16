@@ -1,6 +1,7 @@
 import { clearMocks, mockConvertFileSrc } from '@tauri-apps/api/mocks';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  clipImageUrl,
   clipThumbUrl,
   frameUrl,
   schemeBase,
@@ -24,6 +25,7 @@ describe('urls of the app scheme', () => {
     expect(shotUrl(7, true)).toBe(`${origin}/shot/7/thumb`);
     expect(shotPixelsUrl(7)).toBe(`${origin}/shot/7/pixels`);
     expect(clipThumbUrl(9)).toBe(`${origin}/clip/9/thumb`);
+    expect(clipImageUrl(9)).toBe(`${origin}/clip/9/image`);
   });
 
   it.each([-1, 1.5, Number.NaN, Number.MAX_SAFE_INTEGER + 1])('refuse the id %d', (id) => {

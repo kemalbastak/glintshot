@@ -24,6 +24,7 @@ function header(over: Partial<Props> = {}): void {
       moving: false,
       selectedId: 4,
       hasList: true,
+      locked: false,
       ...over,
     },
     global: { plugins: [createAppI18n('en')] },

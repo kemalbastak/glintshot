@@ -15,6 +15,7 @@ const props = defineProps<{
   moving: boolean;
   selectedId: number | null;
   hasList: boolean;
+  locked: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -48,7 +49,7 @@ watch(
   { flush: 'post' },
 );
 
-defineExpose({ focusSearch });
+defineExpose({ focusSearch, search: field });
 </script>
 
 <template>
@@ -67,6 +68,7 @@ defineExpose({ focusSearch });
         :aria-activedescendant="selectedId === null ? undefined : `shelf-item-${selectedId}`"
         :aria-label="t('shelf.search')"
         :placeholder="t(isSide ? 'shelf.searchHintShort' : 'shelf.searchHint')"
+        :readonly="locked"
         :maxlength="MAX_SEARCH_CHARS"
         autocomplete="off"
         autocorrect="off"

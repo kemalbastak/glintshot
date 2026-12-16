@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, useTemplateRef, watch } from 'vue
 import { useI18n } from 'vue-i18n';
 import { usePlatform } from '../platform';
 import ListNotice from './components/ListNotice.vue';
+import PreviewPane from './components/PreviewPane.vue';
 import ResizeGrip from './components/ResizeGrip.vue';
 import ShelfActions from './components/ShelfActions.vue';
 import ShelfHeader from './components/ShelfHeader.vue';
@@ -13,11 +14,13 @@ import { useShelf } from './use-shelf';
 
 const COMPOSITION_KEY_CODE = 229;
 const ACTIONS_FROM_HEIGHT = 260;
+const PRESSED_BY_KEYS = 'button, a[href], [role^="menuitem"]';
 
 const { t } = useI18n();
 const platform = usePlatform();
 const panel = useTemplateRef<HTMLElement>('panel');
 const header = useTemplateRef('header');
+const pane = useTemplateRef('pane');
 const {
   isOpen,
   isLeaving,
@@ -41,6 +44,13 @@ const {
   now,
   error,
   announcement,
+  place,
+  isPreviewOpen,
+  previewContent,
+  previewPicture,
+  previewStatus,
+  settlePicture,
+  openSettings,
   select,
   search,
   showSection,
@@ -64,19 +74,42 @@ const isLow = computed(
     frame.value.size < ACTIONS_FROM_HEIGHT,
 );
 
+const dockSize = computed(() =>
+  frame.value === null ? {} : { '--dock-size': `${frame.value.size}px` },
+);
+
 const focusSearch = (): void => header.value?.focusSearch();
 
 function focusOf(target: EventTarget | null): KeyContext['focus'] {
-  if (target instanceof HTMLInputElement) return 'search';
-  return target instanceof Element && target.closest('button') ? 'button' : 'other';
+  if (!(target instanceof HTMLElement)) return 'other';
+  if (target === header.value?.search) return 'search';
+  if (target.isContentEditable || target.matches('input, textarea')) return 'field';
+  return target.closest(PRESSED_BY_KEYS) ? 'button' : 'other';
+}
+
+function hasSelection(): boolean {
+  const selection = document.getSelection();
+  if (!selection || selection.isCollapsed) return false;
+  const root: unknown = pane.value?.$el;
+  return root instanceof Element && root.contains(selection.anchorNode);
+}
+
+function keepFocus(): void {
+  const { activeElement } = document;
+  if (activeElement === document.body || activeElement?.closest('[inert]')) focusSearch();
 }
 
 function keyDown(event: KeyboardEvent): void {
   if (!isOpen.value || isLeaving.value || event.keyCode === COMPOSITION_KEY_CODE) return;
   dropNumbers();
-  const focus = focusOf(event.target);
-  const action = actionFor(event, { platform, orientation: orientation.value, focus });
-  if (!action) return;
+  const action = actionFor(event, {
+    platform,
+    orientation: orientation.value,
+    focus: focusOf(event.target),
+    hasQuery: query.value !== '',
+    isPreview: isPreviewOpen.value,
+  });
+  if (!action || (action.kind === 'copyText' && hasSelection())) return;
   if (action.kind === 'type') {
     focusSearch();
     return;
@@ -95,8 +128,9 @@ function keyUp({ key }: KeyboardEvent): void {
 
 watch(opening, focusSearch, { flush: 'post' });
 watch(error, () => {
-  if (document.activeElement?.closest('.actions')) focusSearch();
+  if (document.activeElement?.closest('.shelf__actions')) focusSearch();
 });
+watch([isPreviewOpen, selectedId], keepFocus, { flush: 'post' });
 
 onMounted(() => {
   window.addEventListener('keydown', keyDown);
@@ -115,69 +149,94 @@ onBeforeUnmount(() => {
     v-if="isOpen"
     :key="opening"
     class="shelf"
-    :class="[`shelf--${orientation}`, `shelf--${position}`]"
+    :class="[`shelf--${orientation}`, `shelf--${position}`, { 'shelf--preview': isPreviewOpen }]"
+    :style="dockSize"
     role="dialog"
     :aria-label="t('shelf.title')"
     :inert="isLeaving"
   >
     <div ref="panel" class="shelf__panel" :class="`shelf__panel--${motion}`">
-      <ShelfHeader
-        ref="header"
-        :section="section"
-        :query="query"
-        :position="position"
-        :paused="isPaused"
-        :moving="isMoving"
-        :selected-id="selectedId"
-        :has-list="listState === null"
-        @section="showSection"
-        @query="search"
-        @position="setPosition"
-      />
-      <ResizeGrip
-        v-if="frame"
-        :position="frame.position"
-        :value="frame.size"
-        :min="frame.min"
-        :max="frame.max"
-        @resize="resize"
-        @commit="commitSize"
-      />
-      <ListNotice
-        v-if="listState"
-        :state="listState"
-        :orientation="orientation"
-        @press="pressStateButton"
-      />
-      <ShelfList
-        v-else
-        :items="items"
-        :total="total"
-        :selected-id="selectedId"
-        :orientation="orientation"
-        :revealed="revealed"
-        :statuses="statuses"
-        :numbered="isNumbered"
-        :now="now"
-        :revision="revision"
-        @select="select"
-        @paste="pasteId"
-        @more="loadMore"
-        @files="showFiles"
-      />
-      <ShelfActions
-        v-if="!isLow || error"
-        class="shelf__actions"
+      <div class="shelf__dock">
+        <div class="shelf__body">
+          <ShelfHeader
+            ref="header"
+            :section="section"
+            :query="query"
+            :position="position"
+            :paused="isPaused"
+            :moving="isMoving"
+            :selected-id="selectedId"
+            :has-list="listState === null"
+            :locked="isPreviewOpen"
+            @section="showSection"
+            @query="search"
+            @position="setPosition"
+          />
+          <ResizeGrip
+            v-if="frame"
+            :position="frame.position"
+            :value="frame.size"
+            :min="frame.min"
+            :max="frame.max"
+            :inert="isPreviewOpen"
+            @resize="resize"
+            @commit="commitSize"
+          />
+          <ListNotice
+            v-if="listState"
+            :state="listState"
+            :orientation="orientation"
+            @press="pressStateButton"
+          />
+          <ShelfList
+            v-else
+            :items="items"
+            :total="total"
+            :selected-id="selectedId"
+            :orientation="orientation"
+            :revealed="revealed"
+            :statuses="statuses"
+            :numbered="isNumbered"
+            :now="now"
+            :revision="revision"
+            @select="select"
+            @paste="pasteId"
+            @more="loadMore"
+            @files="showFiles"
+          />
+          <ShelfActions
+            v-if="!isLow || error"
+            class="shelf__actions"
+            :item="selected"
+            :error="error"
+            :orientation="orientation"
+            :overlay="isLow"
+            :inert="isPreviewOpen && !error"
+            @press="run"
+          />
+        </div>
+      </div>
+      <PreviewPane
+        v-if="isPreviewOpen && selected"
+        ref="pane"
+        class="shelf__pane"
         :item="selected"
-        :error="error"
-        :orientation="orientation"
-        :overlay="isLow"
+        :content="previewContent"
+        :picture="previewPicture"
+        :revealed-text="revealed?.id === selected.id ? revealed.text : null"
+        :status="statuses.get(selected.id) ?? null"
+        :place="place"
+        :total="total"
         @press="run"
+        @settings="openSettings"
+        @shown="settlePicture('shown')"
+        @failed="settlePicture('failed')"
       />
     </div>
     <div class="shelf__live" role="status">
       <span v-if="announcement" :key="announcement.id">{{ announcement.text }}</span>
     </div>
+    <div class="shelf__live" role="status">{{ previewStatus }}</div>
   </div>
 </template>
 
@@ -196,8 +255,16 @@ body {
 
   position: fixed;
   inset: 0;
+  display: flex;
   overflow: hidden;
-  container: shelf / inline-size;
+}
+
+.shelf--bottom {
+  align-items: flex-end;
+}
+
+.shelf--right {
+  justify-content: flex-end;
 }
 
 .shelf--top {
@@ -217,7 +284,7 @@ body {
 .shelf__panel {
   position: relative;
   display: flex;
-  flex-direction: column;
+  inline-size: 100%;
   block-size: 100%;
   overflow: hidden;
   border: 1px solid var(--border-panel);
@@ -241,7 +308,77 @@ body {
   transition-duration: var(--motion-out);
 }
 
-.shelf--horizontal .shelf__panel {
+.shelf--horizontal:not(.shelf--preview) .shelf__panel {
+  max-block-size: var(--dock-size);
+}
+
+.shelf--vertical:not(.shelf--preview) .shelf__panel {
+  max-inline-size: var(--dock-size);
+}
+
+.shelf--top .shelf__panel {
+  flex-direction: column;
+}
+
+.shelf--bottom .shelf__panel {
+  flex-direction: column-reverse;
+}
+
+.shelf--right .shelf__panel {
+  flex-direction: row-reverse;
+}
+
+.shelf__dock {
+  display: flex;
+  flex: 1;
+  min-inline-size: 0;
+  min-block-size: 0;
+  margin: -1px;
+  container: shelf / inline-size;
+}
+
+.shelf--preview .shelf__dock {
+  flex: none;
+}
+
+.shelf--preview.shelf--horizontal .shelf__dock {
+  block-size: var(--dock-size);
+}
+
+.shelf--preview.shelf--vertical .shelf__dock {
+  inline-size: var(--dock-size);
+}
+
+.shelf__body {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-inline-size: 0;
+  margin: 1px;
+}
+
+.shelf--bottom .shelf__pane {
+  box-shadow: inset 0 -1px var(--border-subtle);
+}
+
+.shelf--top .shelf__pane {
+  box-shadow: inset 0 1px var(--border-subtle);
+}
+
+.shelf--left .shelf__pane {
+  box-shadow: inset 1px 0 var(--border-subtle);
+}
+
+.shelf--right .shelf__pane {
+  box-shadow: inset -1px 0 var(--border-subtle);
+}
+
+.shelf [inert] {
+  visibility: hidden;
+}
+
+.shelf--horizontal .shelf__body {
   gap: 8px;
   padding-block: 10px 4px;
 }
@@ -250,16 +387,16 @@ body {
   margin-block-start: -4px;
 }
 
-.shelf--vertical .shelf__panel {
+.shelf--vertical .shelf__body {
   gap: 12px;
   padding: 16px;
 }
 
-.shelf--left .shelf__panel {
+.shelf--left .shelf__body {
   padding-inline-end: 20px;
 }
 
-.shelf--right .shelf__panel {
+.shelf--right .shelf__body {
   padding-inline-start: 20px;
 }
 

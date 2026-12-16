@@ -4,6 +4,8 @@ import type { PasteResult, ShelfFrameView, ShelfView } from '../../../../src/ipc
 import { accessibleName, missingAccessibleNames } from '../../../setup/a11y';
 import {
   held,
+  imageItem,
+  picturePreview,
   refusal,
   shelfItems,
   shelfPage,
@@ -410,5 +412,64 @@ describe('motion', () => {
     expect(panelClass()).toContain('shelf__panel--in');
     expect(shelf.callsTo('shelf_hidden')).toEqual([]);
     expect(shelf.callsTo('shelf_painted').at(-1)).toEqual({ generation: 2 });
+  });
+});
+
+describe('the keys and the focus of the preview', () => {
+  const focus = (name: string): void => (shelf.control(name).element as HTMLElement).focus();
+
+  it('types a Space into a search that has text', async () => {
+    await shelf.open();
+    shelf.responses.shelf_items = () => shelfPage(shelfItems(1));
+    await shelf.type('two');
+    expect((await shelf.press(' ')).defaultPrevented).toBe(false);
+    expect(shelf.pane()).toBeNull();
+    await shelf.type('');
+    expect((await shelf.press(' ')).defaultPrevented).toBe(true);
+    expect(shelf.pane()).not.toBeNull();
+  });
+
+  it('keeps the focus in the search, which takes no text meanwhile', async () => {
+    await shelf.open();
+    await shelf.press(' ');
+    expect(document.activeElement).toBe(shelf.search().element);
+    expect(shelf.search().element.readOnly).toBe(true);
+    await shelf.press(' ');
+    expect(shelf.search().element.readOnly).toBe(false);
+  });
+
+  it('opens the settings with Enter on the words that say reading is off, and pastes nothing', async () => {
+    await shelf.open({ page: shelfPage([imageItem()]) });
+    shelf.responses.shelf_preview = () => picturePreview('off');
+    await shelf.press(' ');
+    const link = shelf.pane()?.querySelector<HTMLElement>('[role="link"]');
+    link?.focus();
+    expect((await shelf.press('Enter')).defaultPrevented).toBe(false);
+    link?.click();
+    await flushPromises();
+    expect(shelf.callsTo('shelf_open_settings')).toHaveLength(1);
+    expect(shelf.callsTo('shelf_paste')).toEqual([]);
+  });
+
+  it('gives the focus back to the search when the button under it goes away', async () => {
+    await shelf.open({ page: shelfPage([imageItem(), ...shelfItems(1, 2)]) });
+    await shelf.press(' ');
+    focus('Open in editor');
+    await shelf.press('ArrowRight');
+    expect(document.activeElement).toBe(shelf.search().element);
+    focus('Copy text');
+    await shelf.press('Escape');
+    expect(document.activeElement).toBe(shelf.search().element);
+  });
+
+  it('walks with F6 over what can be used beside the preview', async () => {
+    await shelf.open();
+    await shelf.press(' ');
+    const walked: string[] = [];
+    for (let turn = 0; turn < 4; turn += 1) {
+      await shelf.press('F6');
+      walked.push(focused());
+    }
+    expect(walked).toEqual(['Change panel position', 'Text', 'Paste', 'Search clipboard history']);
   });
 });

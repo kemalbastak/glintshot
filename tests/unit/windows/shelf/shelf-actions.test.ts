@@ -85,6 +85,35 @@ describe('shelf actions', () => {
     expect(reached).toEqual(['Paste', 'Paste as plain text', 'Pin', 'Paste as plain text']);
   });
 
+  it.each<[string, Props['item'], string, unknown]>([
+    ['a picture', imageItem(), 'Open in editor', { kind: 'edit' }],
+    ['a text', shelfItem(), 'Copy text', { kind: 'copyText' }],
+  ])(
+    'adds what the preview of %s can do and closes only the preview',
+    async (_name, item, label, action) => {
+      actions({ item, preview: true });
+      const own = ['Paste', 'Paste as plain text', label, 'Pin', 'Delete', 'Close'];
+      expect(names('button')).toEqual(own);
+      await pressAll();
+      expect(wrapper.emitted('press')).toContainEqual([action]);
+      expect(wrapper.emitted('press')?.at(-1)).toEqual([{ kind: 'preview' }]);
+    },
+  );
+
+  it('leaves the arrows to the preview', async () => {
+    actions({ preview: true });
+    const [first] = wrapper.findAll('button');
+    (first?.element as HTMLElement).focus();
+    const event = new KeyboardEvent('keydown', {
+      key: 'ArrowRight',
+      bubbles: true,
+      cancelable: true,
+    });
+    document.activeElement?.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(false);
+    expect(accessibleName(document.activeElement ?? document.body)).toBe('Paste');
+  });
+
   it('shows an error in place of the buttons', () => {
     actions({ error: "Couldn't delete this item. Try again." });
     expect(wrapper.get('[role="alert"]').text()).toBe("Couldn't delete this item. Try again.");

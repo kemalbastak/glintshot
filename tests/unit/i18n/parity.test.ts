@@ -380,6 +380,19 @@ const inventory = [
     'reduced',
     'pinned',
     'noPlainText',
+    ...['position', 'kind', 'app', 'size', 'dimensions', 'format', 'saved', 'edit'].map(
+      (fact) => `preview.${fact}`,
+    ),
+    ...[
+      'pictureText',
+      'reading',
+      'empty',
+      'failed',
+      'off',
+      'hidden',
+      'pictureFailed',
+      'textCut',
+    ].map((note) => `preview.${note}`),
     ...['all', 'off', 'pinned', 'screenshots', 'links', 'code'].flatMap((section) => [
       `empty.${section}`,
       `empty.${section}Help`,
@@ -389,7 +402,9 @@ const inventory = [
     'noResults',
     'noResultsAll',
     'noResultsSection',
-    ...['load', 'paste', 'pin', 'delete', 'reveal', 'position'].map((failed) => `error.${failed}`),
+    ...['load', 'paste', 'pin', 'delete', 'reveal', 'position', 'preview'].map(
+      (failed) => `error.${failed}`,
+    ),
   ].map((k) => `shelf.${k}`),
   'format.png',
   'format.jpg',

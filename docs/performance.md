@@ -1209,6 +1209,37 @@ How to finish S29:
    flash: the click arrives.
 3. Press ⌥⇧3 ten times as fast as you can: no saved or copied picture is white or has a white veil.
 
+## Spike S30: the shelf window grows for the preview
+
+Status: **PENDING (manual)**, row `M5-PREVIEW`. On 2026-12-16 the display was off and the session locked, so the
+live run was not started. Question: does the shelf window grow for the preview without a visible jump of the
+docked edge, and does the hidden shelf page stay within 10 MB of its idle value after 20 previews?
+
+What the page does about the jump: while the preview is open the list keeps its size in pixels and stays at the
+docked edge, and only the preview takes the room that the window gains. Before the window has grown, the preview
+has no room and is cut off. After the close the panel has its old size at once, also while the window is still
+large. `tests/canvas/shelf-window.test.ts` compares the place and the size of the list before, during and after a
+preview at all four edges in WebKit: no difference. It cannot see how macOS moves the real window.
+
+What the app already does about the memory: the window of the shelf is replaced 2 s after it was hidden (Spike
+S24), so the memory of a preview session goes with its window. This is the fallback that was planned for S30.
+
+The page part of NFR-M5-5, from the key to the frame with the preview, was measured in the same test with a PNG
+of 3024 × 1964 in headless WebKit: p95 17 ms in 20 openings, limit 50 ms. This is not the time in the app.
+
+| Run     | Session       | Jump of the docked edge | Shelf page idle | After 20 previews | Verdict |
+| ------- | ------------- | ----------------------- | --------------- | ----------------- | ------- |
+| pending | unlocked, lit | pending                 | pending         | pending           | pending |
+
+How to finish S30:
+
+1. Use a release build with its own identifier and data folder, never the installed app. Copy five large
+   screenshots. Open and close the shelf once, wait 5 minutes and note `footprint` of its WebKit process.
+2. Start a screen recording of the area around the shelf. Open the shelf, press Space 20 times to open and close
+   the preview, and walk with → in between. Do it at the bottom, the top, the left and the right edge.
+3. Close the shelf, wait 5 minutes and note `footprint` again: at most 10 MB more.
+4. Walk through the recording frame by frame: the edge of the list at the docked side does not move.
+
 ## NFR-M2-2: Windows capture and window list
 
 Status: **UNVERIFIED**. The code is written and type-checked (Spike S15) and was never run. Target: one
@@ -1781,9 +1812,10 @@ keep the log open. Write the result next to a row only after running it. The dat
 Nothing in this list has been run. Start a release build as described at the start of "All manual checks that
 are still open (macOS)". Owner `user` means a person at a Mac.
 
-| Id       | Owner | Steps                                                                                                                                                                                                                                                                                                                                                                      |
-| -------- | ----- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| M5-FLASH | user  | Follow "How to finish S29" under Spike S29 and fill its table. Then capture an area with `Done` on each display: the flash covers exactly the captured area, starts as the overlay goes and the sound starts with it. Copy, Save, Pin and Copy text do not flash. Switch on Reduce motion in System Settings, Accessibility, and capture again: no flash, the sound stays. |
+| Id         | Owner | Steps                                                                                                                                                                                                                                                                                                                                                                      |
+| ---------- | ----- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| M5-FLASH   | user  | Follow "How to finish S29" under Spike S29 and fill its table. Then capture an area with `Done` on each display: the flash covers exactly the captured area, starts as the overlay goes and the sound starts with it. Copy, Save, Pin and Copy text do not flash. Switch on Reduce motion in System Settings, Accessibility, and capture again: no flash, the sound stays. |
+| M5-PREVIEW | user  | Follow "How to finish S30" under Spike S30 and fill its table.                                                                                                                                                                                                                                                                                                             |
 
 ## Version 0.5: manual checks for a Windows PC
 

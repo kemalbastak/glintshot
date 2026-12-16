@@ -5,9 +5,12 @@ import { nextTick } from 'vue';
 import { createAppI18n, type AppLocale } from '../../src/i18n';
 import type {
   ErrorCode,
+  PictureState,
   Platform,
+  ShelfFrameView,
   ShelfItem,
   ShelfPage,
+  ShelfPreview,
   ShelfQuery,
   ShelfView,
 } from '../../src/ipc/types';
@@ -88,6 +91,18 @@ export const shelfView = (over: Partial<ShelfView> = {}): ShelfView => ({
   ...over,
 });
 
+export const shelfPreview = (over: Partial<ShelfPreview> = {}): ShelfPreview => ({
+  item: shelfItem(),
+  createdAt: NOW - 3_600_000,
+  text: 'Meeting notes of the whole week',
+  textCut: false,
+  picture: null,
+  ...over,
+});
+
+export const picturePreview = (state: PictureState, text: string | null = null): ShelfPreview =>
+  shelfPreview({ item: imageItem(), text: null, picture: { state, text } });
+
 const resizers = new Set<() => void>();
 
 class WatchedResize implements ResizeObserver {
@@ -161,6 +176,11 @@ export function shelfWindow() {
     shelf_items: () => shelfPage([]),
     shelf_file_status: () => [],
     shelf_paste: () => ({ kind: 'pasted' }),
+    shelf_preview: () => shelfPreview(),
+    shelf_preview_frame: (): ShelfFrameView => {
+      const { position, size, min, max } = shelfView();
+      return { position, size, min, max };
+    },
   };
   command.mockImplementation((name, args) => responses[name]?.(args) ?? null);
   const events = routeTauriEvents('shelf', command);
@@ -232,6 +252,16 @@ export function shelfWindow() {
     show,
     search,
     callsTo,
+    previewed: () => callsTo('shelf_preview').map(({ id }) => id),
+    frames: () => callsTo('shelf_preview_frame').map(({ open: isOpen }) => isOpen),
+    pane: () => document.querySelector<HTMLElement>('[role="region"]'),
+    fullPicture: () =>
+      document.querySelector<HTMLImageElement>('[role="region"] img[src$="/image"]'),
+    previewStatus: () => document.querySelectorAll('[role="status"]')[1]?.textContent ?? '',
+    async textRead(id: number): Promise<void> {
+      events.emitTo('shelf', 'history:text', { id });
+      await flushPromises();
+    },
     queries: () => callsTo('shelf_items').map(({ query }) => query as ShelfQuery),
     async hide(generation: number, animate = true): Promise<void> {
       events.emitTo('shelf', 'shelf:hide', { generation, animate });

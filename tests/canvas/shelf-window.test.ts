@@ -3,13 +3,28 @@ import { commands, page, userEvent } from 'vitest/browser';
 import { afterEach, describe, expect, it } from 'vitest';
 import '../../src/styles/base.css';
 import { createAppI18n, type AppI18n } from '../../src/i18n';
-import type { Platform, ShelfPosition, ShelfView } from '../../src/ipc/types';
+import type {
+  Platform,
+  ShelfItem,
+  ShelfPosition,
+  ShelfPreview,
+  ShelfView,
+} from '../../src/ipc/types';
 import { providePlatform } from '../../src/windows/platform';
 import ShelfApp from '../../src/windows/shelf/ShelfApp.vue';
 import { accessibleName } from '../setup/a11y';
 import { mountInBrowser } from '../setup/browser-mount';
+import { frameCanvas, noiseFrame } from '../setup/canvas';
 import { pseudoI18n } from '../setup/pseudo-locale';
-import { imageItem, maskedItem, shelfItem, shelfPage, shelfView } from '../setup/shelf-window';
+import {
+  imageItem,
+  maskedItem,
+  picturePreview,
+  shelfItem,
+  shelfPage,
+  shelfPreview,
+  shelfView,
+} from '../setup/shelf-window';
 import { routeTauriEvents } from '../setup/tauri-events';
 
 declare module 'vitest/browser' {
@@ -351,5 +366,220 @@ describe('motion', () => {
     } finally {
       await commands.reduceMotion(false);
     }
+  });
+});
+
+describe('the preview', () => {
+  const DOCK = { bottom: 300, top: 300, left: 380, right: 380 } as const;
+  const docks = ['bottom', 'top', 'left', 'right'] as const;
+  const part = (host: Element, selector: string): HTMLElement => {
+    const found = host.querySelector<HTMLElement>(selector);
+    if (!found) throw new Error(`nothing matches ${selector}`);
+    return found;
+  };
+  const paneOf = (host: Element): HTMLElement => part(host, '[role="region"]');
+  const contentOf = (host: Element): HTMLElement => part(host, '[role="region"] [role="group"]');
+  const detailsOf = (host: Element): HTMLElement => part(host, '.details');
+  const fromDockedEdge = (host: Element, position: ShelfPosition): number[] => {
+    const box = part(host, '[role="listbox"]').getBoundingClientRect();
+    const along = {
+      bottom: window.innerHeight - box.bottom,
+      top: box.top,
+      left: box.left,
+      right: window.innerWidth - box.right,
+    };
+    return [along[position], box.width, box.height].map(Math.round);
+  };
+
+  async function preview(
+    position: ShelfPosition,
+    paneSide: number,
+    {
+      item = shelfItem(),
+      content = shelfPreview({ item }),
+      i18n = createAppI18n('en'),
+      picture,
+    }: { item?: ShelfItem; content?: ShelfPreview; i18n?: AppI18n; picture?: string } = {},
+  ) {
+    const size = DOCK[position];
+    const isVertical = isSide(position);
+    const small = isVertical ? { width: size, height: 620 } : { width: paneSide + 2, height: size };
+    const large = isVertical
+      ? { width: size + paneSide, height: 620 }
+      : { width: paneSide + 2, height: size + 450 };
+    const frame = { position, size, min: 100, max: 2000 };
+    const answers: Record<string, unknown> = {
+      shelf_preview: content,
+      shelf_preview_frame: frame,
+    };
+    const shelf = await open(
+      position,
+      small,
+      { page: shelfPage([item, ...items.slice(1)], { total: 120 }) },
+      { i18n },
+      (name) => answers[name],
+    );
+    if (picture) Object.assign(window.__TAURI_INTERNALS__, { convertFileSrc: () => `${picture}#` });
+    await expect.poll(() => isAtRest(shelf.host)).toBe(true);
+    const before = fromDockedEdge(shelf.host, position);
+    await userEvent.keyboard(' ');
+    await page.viewport(large.width, large.height);
+    await expect.poll(() => paneOf(shelf.host).getBoundingClientRect().width).toBe(paneSide);
+    return { ...shelf, before, small };
+  }
+
+  const pictureOf = async (width: number, height: number): Promise<string> => {
+    const canvas = frameCanvas(noiseFrame(width, height));
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
+    return URL.createObjectURL(blob as Blob);
+  };
+
+  const sides = docks.flatMap((dock) => [
+    [dock, 719, 'below'] as const,
+    [dock, 720, 'beside'] as const,
+  ]);
+
+  it.each(sides)('of a %s shelf, %i px wide, has its details %s', async (dock, side, where) => {
+    const item = imageItem({ app: 'Safari' });
+    const content = { ...picturePreview('done', 'words'), item };
+    const { host, before, small } = await preview(dock, side, {
+      item,
+      content,
+      i18n: pseudoI18n(),
+    });
+    const [shown, details] = [contentOf(host), detailsOf(host)].map((node) =>
+      node.getBoundingClientRect(),
+    ) as [DOMRect, DOMRect];
+    if (where === 'below') expect(details.top).toBeGreaterThanOrEqual(shown.bottom);
+    else expect(details.left).toBeGreaterThanOrEqual(shown.right);
+    expect(shown.height).toBeGreaterThan(100);
+    expect(cut(host)).toEqual([]);
+
+    expect(fromDockedEdge(host, dock)).toEqual(before);
+    await userEvent.keyboard(' ');
+    expect(host.querySelector('[role="region"]')).toBeNull();
+    expect(fromDockedEdge(host, dock)).toEqual(before);
+    const panel = panelOf(host).getBoundingClientRect();
+    expect(isSide(dock) ? panel.width : panel.height).toBe(
+      isSide(dock) ? small.width : small.height,
+    );
+  });
+
+  it.each<[string, () => Promise<Parameters<typeof preview>[2]>]>([
+    ['a long word', async () => ({ content: shelfPreview({ text: 'w'.repeat(5_000) }) })],
+    [
+      '20,000 characters',
+      async () => ({
+        content: shelfPreview({ text: 'some words '.repeat(1_819).slice(0, 20_000) }),
+      }),
+    ],
+    [
+      'a picture of 1 × 5,000 px',
+      async () => ({
+        item: imageItem({ width: 1, height: 5_000 }),
+        content: picturePreview('empty'),
+        picture: await pictureOf(1, 5_000),
+      }),
+    ],
+  ])('scrolls %s inside', async (_name, make) => {
+    const { host } = await preview('bottom', 900, await make());
+    const content = contentOf(host);
+    await expect.poll(() => content.scrollHeight).toBeGreaterThan(content.clientHeight);
+    expect(content.scrollWidth).toBeLessThanOrEqual(content.clientWidth);
+    content.scrollTop = 100;
+    expect(content.scrollTop).toBeGreaterThan(0);
+    const [inner, outer] = [content, paneOf(host)].map((node) => node.getBoundingClientRect()) as [
+      DOMRect,
+      DOMRect,
+    ];
+    expect(inner.bottom).toBeLessThanOrEqual(outer.bottom);
+    expect(document.documentElement.scrollHeight).toBe(window.innerHeight);
+  });
+
+  it('shows the whole picture when it is there and the thumb when it cannot be opened', async () => {
+    const item = imageItem({ width: 1000, height: 900 });
+    const content = picturePreview('empty');
+    const picture = await pictureOf(1000, 900);
+    const opened = await preview('bottom', 900, { item, content, picture });
+    const images = () => [...paneOf(opened.host).querySelectorAll('img')].filter(isSeen);
+    await expect.poll(() => images().map(({ src }) => src)).toEqual([`${picture}#/clip/1/image`]);
+    const box = images()[0]?.getBoundingClientRect() as DOMRect;
+    const room = contentOf(opened.host).getBoundingClientRect();
+    expect(box.width).toBeLessThanOrEqual(room.width);
+    expect(box.height).toBeCloseTo(room.height, 0);
+    expect(contentOf(opened.host).scrollHeight).toBe(contentOf(opened.host).clientHeight);
+
+    await userEvent.keyboard(' ');
+    Object.assign(window.__TAURI_INTERNALS__, {
+      convertFileSrc: () => 'data:image/png;base64,iVBORw0KGgo#',
+    });
+    await userEvent.keyboard(' ');
+    await expect
+      .poll(() => paneOf(opened.host).textContent)
+      .toContain('Picture could not be opened');
+    expect(opened.host.querySelector('[aria-busy="true"]')).toBeNull();
+  });
+
+  it('reaches every button of the details with Tab and shows where the focus is', async () => {
+    const item = imageItem();
+    const { host } = await preview('bottom', 900, {
+      item,
+      content: picturePreview('done', 'words'),
+    });
+    const wanted = [...detailsOf(host).querySelectorAll('button')].map(accessibleName);
+    expect(wanted).toContain('Open in editor');
+    const reached: string[] = [];
+    for (let turn = 0; turn < 30 && reached.length < wanted.length; turn += 1) {
+      await userEvent.keyboard('{Tab}');
+      const focused = document.activeElement as HTMLElement;
+      if (!detailsOf(host).contains(focused)) continue;
+      expect(getComputedStyle(focused).outlineStyle).toBe('solid');
+      reached.push(accessibleName(focused));
+    }
+    expect(reached).toEqual(wanted);
+  });
+
+  it('fades in, but not for a person who asked for less motion', async () => {
+    const usual = await preview('bottom', 900);
+    expect(getComputedStyle(paneOf(usual.host)).animationDuration).toBe('0.16s');
+    usual.host.remove();
+    await commands.reduceMotion(true);
+    try {
+      const { host } = await preview('bottom', 900);
+      expect(getComputedStyle(paneOf(host)).animationName).toBe('none');
+      expect(paneOf(host).getAnimations()).toEqual([]);
+    } finally {
+      await commands.reduceMotion(false);
+    }
+  });
+
+  it('is on the screen within 50 ms of the key with a picture of 3024 × 1964', async () => {
+    const size = { width: 3024, height: 1964 };
+    const item = imageItem(size);
+    const picture = await pictureOf(size.width, size.height);
+    const { host } = await preview('bottom', 900, {
+      item,
+      content: picturePreview('reading'),
+      picture,
+    });
+    const nextFrame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+    const press = () =>
+      document.activeElement?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true }),
+      );
+    const times: number[] = [];
+    for (let turn = 0; turn < 20; turn += 1) {
+      press();
+      await expect.poll(() => host.querySelector('[role="region"]')).toBeNull();
+      const startedAt = performance.now();
+      press();
+      await nextFrame();
+      expect(paneOf(host).getBoundingClientRect().height).toBeGreaterThan(100);
+      times.push(performance.now() - startedAt);
+    }
+    const p95 = times.sort((a, b) => a - b)[18] ?? Infinity;
+    const message = `preview p95 ${p95.toFixed(1)} ms, limit 50 ms`;
+    console.info(message);
+    if (import.meta.env.GLINTSHOT_PERF === 'enforce') expect(p95, message).toBeLessThanOrEqual(50);
   });
 });
