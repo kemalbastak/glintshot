@@ -27,7 +27,7 @@ To start an area capture without the mouse, press the shortcut and then use the 
 (10 px a press, 100 with Shift, 1 with Option or Alt). Space sets the first and then the second corner, Tab and
 Shift-Tab walk through the windows, Enter takes the highlighted window, and Esc steps back.
 
-When you finish a capture with Done, a white flash covers the captured area for a moment, and a sound can play.
+When you finish a capture with Done, Copy, Save or Pin, a white flash covers the captured area for a moment, and a sound can play.
 Both have a switch in Settings, General: the flash is on and the sound is off by default, and the flash is
 skipped while the system is set to reduce motion. A switch in Settings, Clipboard, plays a sound when something
 is copied (off by default).

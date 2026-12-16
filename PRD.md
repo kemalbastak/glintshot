@@ -333,7 +333,7 @@ On **Done** (also for full-screen capture and recapture), right after the captur
 4. If "Show preview card" (default ON) → show quick card at bottom-right of that monitor.
 5. Insert into clipboard history as `screenshot` (if history enabled) — exactly once (self-write dedup).
 
-Copy, Save, Pin and Copy text neither flash nor play the shutter sound.
+Copy, Save and Pin flash and play the shutter sound in the same way. Copy text does not flash; it plays the shutter sound once the text is copied.
 
 Quick card:
 - Thumbnail, close (×), status line "Copied to clipboard ✓" + dimensions.

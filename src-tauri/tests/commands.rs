@@ -2444,6 +2444,20 @@ fn an_accepted_finish_flashes_where_the_shot_was_before_it_is_built_and_copied()
 }
 
 #[test]
+fn a_copied_capture_flashes_and_sounds_once() {
+    let h = harness(PermissionState::Granted);
+    h.patch(json!({"op": "setPlaySound", "value": true}))
+        .unwrap();
+    let capture = h.start_capture();
+    let mut finish = area_meta(capture, "copy");
+    finish["rect"] = json!({"x": 30, "y": 20, "width": 8, "height": 4});
+    h.finish("overlay-1", Some(finish), vec![200; 32], None)
+        .unwrap();
+    assert_eq!(h.sound.plays(), 1);
+    assert_eq!(h.shutter.flashes().len(), 1);
+}
+
+#[test]
 fn a_finish_on_a_monitor_that_is_gone_only_sounds() {
     let h = harness(PermissionState::Granted);
     h.patch(json!({"op": "setPlaySound", "value": true}))

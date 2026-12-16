@@ -27,8 +27,8 @@ clipboard history on your computer. Read "What changes for you" before you updat
 
 ## What is new
 
-- Shutter flash and sounds. Finishing a capture with Done flashes the captured area, with a switch under
-  Settings, General (on by default; not shown while the system is set to reduce motion). The shutter sound
+- Shutter flash and sounds. Finishing a capture with Done, Copy, Save or Pin flashes the captured area, with a
+  switch under Settings, General (on by default; not shown while the system is set to reduce motion). The shutter sound
   starts with the flash. A new switch, "Play a sound when something is copied" in Settings, Clipboard, is off by
   default.
 - Start a capture with the keyboard. Arrows move a crosshair (10 px, 100 with Shift, 1 with Option or Alt), Space

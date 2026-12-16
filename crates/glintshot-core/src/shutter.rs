@@ -11,10 +11,10 @@ pub struct ShutterPlan {
 }
 
 pub fn shutter_plan(action: FinishAction, after: &AfterCapture, reduced: bool) -> ShutterPlan {
-    let done = action == FinishAction::Done;
+    let picture = action != FinishAction::Ocr;
     ShutterPlan {
-        flash: done && after.shutter_effect && !reduced,
-        sound: done && after.play_sound,
+        flash: picture && after.shutter_effect && !reduced,
+        sound: picture && after.play_sound,
     }
 }
 
@@ -28,7 +28,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_done_flashes_and_sounds_and_reduced_motion_mutes_only_the_flash() {
+    fn every_picture_flashes_and_sounds_and_reduced_motion_mutes_only_the_flash() {
         for action in [
             FinishAction::Done,
             FinishAction::Copy,
@@ -44,12 +44,12 @@ mod tests {
                     play_sound: sound,
                     shutter_effect: effect,
                 };
-                let done = action == FinishAction::Done;
+                let picture = action != FinishAction::Ocr;
                 assert_eq!(
                     shutter_plan(action, &after, reduced),
                     ShutterPlan {
-                        flash: done && effect && !reduced,
-                        sound: done && sound,
+                        flash: picture && effect && !reduced,
+                        sound: picture && sound,
                     },
                     "{action:?} effect={effect} sound={sound} reduced={reduced}"
                 );
