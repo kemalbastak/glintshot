@@ -5,7 +5,7 @@ use std::{fs, hint, thread};
 use glintshot_core::capture::controller::ToastKey::{ActionFailed, CopiedPressPaste};
 use glintshot_core::clipboard::{ClipboardError, PasteError, PasteMode};
 use glintshot_core::history::{
-    CopyOnlyCause, ItemId, PasteFailed, PasteOutcome, QueueFull, ShelfService,
+    CopyOnlyCause, ItemId, PasteFailed, PasteOutcome, QueueFull, ShelfClose, ShelfService,
 };
 use glintshot_core::system::PermissionState;
 use glintshot_core::ui_port::mock::{UiCall, UiMethod};
@@ -77,6 +77,28 @@ fn with_the_shelf_open_the_app_below_it_gets_the_item_and_the_shelf_leaves() {
     };
     assert!(flow.bed.ui.calls().contains(&hidden));
     assert!(!flow.shelf.is_open());
+    assert_eq!(flow.shelf.queue(), ids[1..]);
+}
+
+#[test]
+fn a_shelf_that_a_blur_is_closing_does_not_keep_the_item_from_the_app_in_front() {
+    let (flow, ids) = queued(&["alpha", "beta"]);
+    flow.open_over(TARGET);
+    flow.shelf.close(ShelfClose::Blur);
+    flow.front.set_frontmost(Ok(Some(process(TARGET))));
+    assert!(!flow.shelf.is_open());
+    assert_eq!(flow.shelf.paste_next(), PASTED);
+    assert_eq!(flow.injector.pastes(), [(TARGET, PasteMode::Normal)]);
+    assert_eq!(flow.shelf.queue(), ids[1..]);
+}
+
+#[test]
+fn a_shelf_that_escape_is_closing_gives_the_item_to_the_app_it_came_from() {
+    let (flow, ids) = queued(&["alpha", "beta"]);
+    flow.open_over(TARGET);
+    flow.shelf.close(ShelfClose::Escape);
+    assert_eq!(flow.shelf.paste_next(), PASTED);
+    assert_eq!(flow.injector.pastes(), [(TARGET, PasteMode::Normal)]);
     assert_eq!(flow.shelf.queue(), ids[1..]);
 }
 

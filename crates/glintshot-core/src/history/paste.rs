@@ -74,7 +74,7 @@ pub(super) struct PasteSession {
 #[derive(Debug)]
 enum PasteTarget {
     Shelf(Option<u64>),
-    Front(Option<AppIdentity>),
+    ShelfOrFront(Option<u64>),
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -176,10 +176,7 @@ impl ShelfService {
             let Some(id) = self.queued().queue.front() else {
                 break;
             };
-            let target = match self.generation() {
-                None => PasteTarget::Front(self.app_in_front()),
-                open => PasteTarget::Shelf(open),
-            };
+            let target = PasteTarget::ShelfOrFront(self.generation());
             let sent = self.paste_to(id, PasteMode::Normal, target, session);
             if matches!(sent, Ok(_) | Err(PasteFailed::NotFound)) {
                 self.queued().queue.remove(id);
@@ -214,7 +211,9 @@ impl ShelfService {
         let pasted = self.put_on_clipboard(content, mode)?;
         let target = match target {
             PasteTarget::Shelf(generation) => self.leave_to_paste(generation),
-            PasteTarget::Front(app) => app,
+            PasteTarget::ShelfOrFront(generation) => self
+                .leave_to_paste(generation)
+                .or_else(|| self.app_in_front()),
         };
         let not_pressed = self
             .press_paste(target, pasted, mode, session)
