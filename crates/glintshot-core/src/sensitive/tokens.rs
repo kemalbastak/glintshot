@@ -57,37 +57,49 @@ fn is_base64url(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_')
 }
 
-pub(super) fn api_key(text: &str) -> Option<&str> {
+pub(super) fn api_keys(text: &str) -> impl Iterator<Item = &str> {
     let bytes = text.as_bytes();
-    (0..bytes.len())
-        .filter(|at| bytes[*at].is_ascii_alphabetic() && super::starts_word(bytes, *at))
-        .find_map(|at| {
-            KEY_FORMATS
-                .iter()
-                .find_map(|format| format.len_at_start(&bytes[at..]))
-                .map(|len| &text[at..at + len])
-        })
-}
-
-pub(super) fn jwt(text: &str) -> Option<&str> {
-    text.split(|c: char| !(c == '.' || u8::try_from(c).is_ok_and(is_base64url)))
-        .find_map(jwt_in)
-}
-
-fn jwt_in(word: &str) -> Option<&str> {
-    let mut rest = word;
-    while let Some((header, after_header)) = rest.split_once('.') {
-        if is_json_object(header)
-            && let Some((payload, after_payload)) = after_header.split_once('.')
-        {
-            let signature = after_payload.split('.').next().unwrap_or_default();
-            if !payload.is_empty() && !signature.is_empty() {
-                return Some(&rest[..header.len() + payload.len() + signature.len() + 2]);
+    let mut at = 0;
+    std::iter::from_fn(move || {
+        while at < bytes.len() {
+            let start = at;
+            if let Some(len) = api_key_len(bytes, start) {
+                at += len;
+                return Some(&text[start..at]);
             }
+            at += 1;
         }
-        rest = after_header;
+        None
+    })
+}
+
+fn api_key_len(bytes: &[u8], at: usize) -> Option<usize> {
+    if !bytes[at].is_ascii_alphabetic() || !super::starts_word(bytes, at) {
+        return None;
     }
-    None
+    KEY_FORMATS
+        .iter()
+        .find_map(|format| format.len_at_start(&bytes[at..]))
+}
+
+pub(super) fn jwts(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| !(c == '.' || u8::try_from(c).is_ok_and(is_base64url)))
+        .flat_map(jwts_in)
+}
+
+fn jwts_in(word: &str) -> impl Iterator<Item = &str> {
+    std::iter::successors(Some(word), |rest| Some(rest.split_once('.')?.1)).filter_map(jwt_at_start)
+}
+
+fn jwt_at_start(word: &str) -> Option<&str> {
+    let (header, after_header) = word.split_once('.')?;
+    if !is_json_object(header) {
+        return None;
+    }
+    let (payload, after_payload) = after_header.split_once('.')?;
+    let signature = after_payload.split('.').next().unwrap_or_default();
+    (!payload.is_empty() && !signature.is_empty())
+        .then(|| &word[..header.len() + payload.len() + signature.len() + 2])
 }
 
 fn is_json_object(segment: &str) -> bool {
@@ -97,20 +109,20 @@ fn is_json_object(segment: &str) -> bool {
         })
 }
 
-pub(super) fn private_key(text: &str) -> Option<&str> {
-    text.match_indices(PEM_BEGIN).find_map(|(at, begin)| {
+pub(super) fn private_keys(text: &str) -> impl Iterator<Item = &str> {
+    text.match_indices(PEM_BEGIN).filter_map(|(at, begin)| {
         let (label, body) = text[at + begin.len()..].split_once(PEM_DASHES)?;
         (label.ends_with(PEM_PRIVATE_KEY) && !label.contains(['\r', '\n']))
             .then(|| body.split_once(PEM_DASHES).map_or(body, |(key, _)| key))
     })
 }
 
-pub(super) fn secret(text: &str) -> Option<&str> {
-    text.split(ends_url).find_map(|part| {
+pub(super) fn secrets(text: &str) -> impl Iterator<Item = &str> {
+    text.split(ends_url).flat_map(|part| {
         part.split_once("://")
             .map_or(part, |(before_url, _)| before_url)
             .split(|c: char| !is_secret_char(c))
-            .find(|token| is_secret(token))
+            .filter(|token| is_secret(token))
     })
 }
 

@@ -1,9 +1,12 @@
+use std::time::Instant;
+
 use proptest::prelude::*;
 
 use super::*;
 use crate::history::{fold, match_query};
 
 const ENTROPY_OK: &str = "aA1bB2cC3dD4eE5fF6gGaA1bB2cC3dD4";
+const HALF_SECRET: &str = "aA1bB2cC3dD4eE5fF6gG";
 const ENTROPY_LOW: &str = "aA1bB2cC3dD4eE5fF6gaA1bB2cC3dD4e";
 
 fn key(parts: &[&str]) -> String {
@@ -228,6 +231,269 @@ fn detect_debug() {
 }
 
 #[test]
+fn findings_gives_every_secret_with_its_place() {
+    use SensitiveKind::*;
+    let api_key = key(&["sk", "_live_", "4eC39H"]);
+    let long_key = key(&["sk", "-ant-", ENTROPY_OK]);
+    let [_, jwt] = jwt_parts();
+    for (parts, expected) in [
+        (
+            vec!["4111 1111 1111 1111", " ", "5500 0000 0000 0004"],
+            vec![(Card, 0), (Card, 2)],
+        ),
+        (
+            vec!["4111111111111111", ", ", "5500000000000004", "."],
+            vec![(Card, 0), (Card, 2)],
+        ),
+        (
+            vec!["DE89370400440532013000", " / ", "NO3986011117949"],
+            vec![(Iban, 0), (Iban, 2)],
+        ),
+        (
+            vec![&api_key, " or ", &api_key, " for ", "4111111111111111"],
+            vec![(Card, 4), (ApiKey, 0), (ApiKey, 2)],
+        ),
+        (vec!["a ", &long_key], vec![(ApiKey, 1), (Secret, 1)]),
+        (
+            vec![ENTROPY_OK, ",", ENTROPY_OK],
+            vec![(Secret, 0), (Secret, 2)],
+        ),
+        (vec![&jwt, " ", &jwt], vec![(Jwt, 0), (Jwt, 2)]),
+        (
+            vec![
+                "ş\u{200b}",
+                "４１１１\u{3000}１１１１\u{3000}１１１１\u{3000}１１１１",
+                "ş",
+            ],
+            vec![(Card, 1)],
+        ),
+        (
+            vec![
+                "no\u{200b}",
+                "4111\u{200b}1111\u{200b}1111\u{200b}1111",
+                "\u{200b}",
+            ],
+            vec![(Card, 1)],
+        ),
+    ] {
+        let text = parts.concat();
+        let places: Vec<_> = expected
+            .into_iter()
+            .map(|(kind, part)| {
+                let start = parts[..part].concat().len();
+                (kind, start..start + parts[part].len())
+            })
+            .collect();
+        assert_eq!(findings(&text).collect::<Vec<_>>(), places, "{text:?}");
+    }
+}
+
+fn check(text: &str) -> LineCheck {
+    check_lines(&text.split('\n').collect::<Vec<_>>())
+}
+
+fn wrapped_key() -> [String; 2] {
+    let key = key(&["sk", "-ant-", "api03-", &HALF_SECRET.repeat(5)]);
+    let (line, tail) = key.split_at(80);
+    [line.to_owned(), tail.to_owned()]
+}
+
+#[test]
+fn a_secret_over_a_line_end_spans() {
+    let [key_line, key_tail] = wrapped_key();
+    let live_key = key(&["sk", "_live_", "4eC39H"]);
+    for (name, text) in [
+        ("stacked card", "4111\n1111\n1111\n1111".to_owned()),
+        (
+            "stacked card under a name",
+            "JANE DOE\n4111\n1111\n1111\n1111".to_owned(),
+        ),
+        (
+            "stacked card in full-width digits",
+            "４１１１\n１１１１\n１１１１\n１１１１".to_owned(),
+        ),
+        (
+            "card, code and date of 23 digits",
+            "4111\n1111\n1111\n1111\n123\n1229".to_owned(),
+        ),
+        (
+            "sequence of 24 digits",
+            "4111\n1111\n1111\n1111\n1234\n1229".to_owned(),
+        ),
+        (
+            "IBAN over 2 lines",
+            "TR33 0006 1005 1978\n6457 8413 26".to_owned(),
+        ),
+        (
+            "IBAN over 7 lines",
+            "TR33\n0006\n1005\n1978\n6457\n8413\n26".to_owned(),
+        ),
+        ("wrapped key", format!("{key_line}\n{key_tail}")),
+        (
+            "wrapped key with line feeds of Windows",
+            format!("{key_line}\r\n{key_tail}\r\n"),
+        ),
+        (
+            "card with digits below",
+            "Pay 4111 1111 1111 1111\n12 29 - 123".to_owned(),
+        ),
+        (
+            "private key without its first line",
+            format!("{ENTROPY_OK}\n{ENTROPY_OK}\nMIIB=="),
+        ),
+        ("private key", pem("PRIVATE KEY")),
+        (
+            "private key with a wrapped first line",
+            key(&["-----BEG", "IN RSA\nPRIVATE KEY-----, then MII and more"]),
+        ),
+        (
+            "secret of two halves",
+            format!("{HALF_SECRET}\n{HALF_SECRET}"),
+        ),
+        (
+            "one token before",
+            format!("Xy\n{ENTROPY_OK} is the rest of it"),
+        ),
+        (
+            "last token before holds a digit",
+            format!("the key is a1\n{ENTROPY_OK} is the rest of it"),
+        ),
+        (
+            "second of two secrets at the line end",
+            format!("4111 1111 1111 1111 and {live_key}\n4eC39H"),
+        ),
+    ] {
+        assert_eq!(check(&text), LineCheck::Spans, "{name}");
+    }
+}
+
+#[test]
+fn a_secret_inside_its_line_drops_the_line() {
+    let live_key = key(&["sk", "_live_", "ab"]);
+    for (name, text, dropped) in [
+        (
+            "card in a sentence",
+            "Hello there\nuse 4111 1111 1111 1111 to pay\nand thank you".to_owned(),
+            vec![1],
+        ),
+        (
+            "token in a log line",
+            format!("12:01 start\n12:02 token={ENTROPY_OK} accepted\n12:03 end"),
+            vec![1],
+        ),
+        (
+            "wrapped key with text after its tail",
+            format!(
+                "$ cd shop\n$ curl api.example.com -u {live_key}\n{HALF_SECRET}cd: -d amount=5\n$ ls -l"
+            ),
+            vec![1, 2],
+        ),
+        (
+            "blank line after a secret",
+            format!("the key: {live_key}\n \nThanks"),
+            vec![0],
+        ),
+        (
+            "secret at the end of the text",
+            format!("Hello there\nthe key: {live_key}"),
+            vec![1],
+        ),
+        (
+            "words before a secret",
+            format!("the key is below\n{ENTROPY_OK} is all of it"),
+            vec![1],
+        ),
+    ] {
+        assert_eq!(check(&text), LineCheck::Drop(dropped), "{name}");
+    }
+}
+
+#[test]
+fn tables_and_lists_are_clean() {
+    for (name, text) in [
+        (
+            "10 rows with a valid card number in 4 of them",
+            "2041\n3307\n9120\n4111\n1111\n1111\n1111\n7605\n8812\n5094",
+        ),
+        (
+            "sequence of 25 digits",
+            "4111\n1111\n1111\n1111\n1234\n12290",
+        ),
+        (
+            "sequence of 25 digits that ends inside a line",
+            "total 98765\n4111\n1111\n1111\n1111\n1234 sum",
+        ),
+        (
+            "names with a digit in the last piece only",
+            "QuarterlyReportDraft\nBudgetForecast2026Kvjz",
+        ),
+        (
+            "file names",
+            "IMG_2041.HEIC\nIMG_2042.HEIC\ninvoice-2026-12.pdf\nnotes-final-v2.docx\nShot 2026-12-14 at 10.15.20.png",
+        ),
+        (
+            "dates",
+            "2026-12-11\n2026-12-12\n2026-12-13\n2026-12-14\n2026-12-15",
+        ),
+        ("prices", "12.50\n1,299.00\n89.90 TL\n$ 4.99\n1.250,00"),
+        (
+            "phone numbers",
+            "+90 532 123 45 67\n+1 (415) 555-2671\n+86 138 1234 5678",
+        ),
+        (
+            "prose",
+            "It was late when the train left the station, and nobody\nsaw the 2 bags on the bench. At 7:45 the guard found\nthem, wrote 12/14 on a label and went home.\n\nThe next day was quiet.",
+        ),
+        ("nothing", ""),
+    ] {
+        assert_eq!(check(text), LineCheck::Clean, "{name}");
+    }
+}
+
+#[test]
+fn check_lines_takes_linear_time() {
+    const BYTES: usize = 16 * 1024;
+    let time = |text: &str| {
+        (0..5)
+            .map(|_| {
+                let start = Instant::now();
+                check(text);
+                start.elapsed()
+            })
+            .min()
+            .unwrap()
+    };
+    let nested_keys = key(&["sk", "-ant-"]);
+    let nested_tokens = key(&["eyJhbGci", "OiJSUzI1NiJ9", "."]);
+    for (name, part) in [
+        ("rows of digits", "2041\n"),
+        ("one line of digits", "2041 "),
+        ("one number", "7"),
+        ("words", "the quick brown fox\n"),
+        ("one word", "x"),
+        ("nested keys", &nested_keys),
+        ("nested tokens", &nested_tokens),
+        ("words of two alphabets", "ş４１\n"),
+    ] {
+        let text = part.repeat(2 * BYTES / part.len());
+        let half = text.floor_char_boundary(text.len() / 2);
+        let (one, two) = (time(&text[..half]), time(&text));
+        assert!(two <= one * 3, "{name}: {one:?}, twice the size {two:?}");
+    }
+}
+
+#[test]
+fn line_check_debug_has_counts_only() {
+    for (check, printed) in [
+        (LineCheck::Clean, "Clean"),
+        (LineCheck::Drop(vec![41, 73]), "Drop { lines: 2 }"),
+        (LineCheck::Spans, "Spans"),
+    ] {
+        assert_eq!(format!("{check:?}"), printed);
+    }
+}
+
+#[test]
 fn entropy_edges() {
     let secret = Some(SensitiveKind::Secret);
     for (text, kind) in [
@@ -254,9 +520,15 @@ proptest! {
             "\\PC{0,2500}",
             "[ \\-+0-9A-Za-z_./:=\"\u{a0}\u{202f}\u{2011}\u{200b}\u{ff11}\u{130}\u{307}\\x00\n]{0,5000}",
             "((TR|DE|sk-|eyJ|-----BEGIN |PRIVATE KEY-----|://|[0-9]{4}|[ .-]|ş|\")){0,600}",
+            "([0-9]{4}|[１-９]{4}|[a-zA-Z0-9]{16}|TR33|sk-ant-|[ \\-]|e\u{301}|👩\u{200d}💻|\u{200b}|\r?\n){0,200}",
         ],
     ) {
-        detect(&text);
+        let found: Vec<_> = findings(&text).collect();
+        prop_assert_eq!(detect(&text).map(|first| first.kind), found.first().map(|(kind, _)| *kind));
+        for (_, place) in found {
+            prop_assert!(text.get(place).is_some());
+        }
+        check(&text);
         fold(&text);
         if let Some(query) = match_query(&text) {
             prop_assert_eq!(query.matches('"').count() % 2, 0);

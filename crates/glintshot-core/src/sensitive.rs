@@ -1,9 +1,13 @@
 use std::fmt;
+use std::ops::Range;
 
 use crate::settings::named_enum;
 
+mod lines;
 mod numbers;
 mod tokens;
+
+pub use lines::{LineCheck, check_lines};
 
 const TAIL_CHARS: usize = 4;
 const SHORT_TAIL_CHARS: usize = 2;
@@ -34,6 +38,15 @@ pub struct Finding {
     pub tail: String,
 }
 
+impl Finding {
+    fn of((kind, value): (SensitiveKind, &str)) -> Self {
+        Self {
+            kind,
+            tail: tail(kind, value),
+        }
+    }
+}
+
 impl fmt::Debug for Finding {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Finding")
@@ -43,32 +56,44 @@ impl fmt::Debug for Finding {
     }
 }
 
-type Detector = fn(&str) -> Option<&str>;
-
-const NUMBER_DETECTORS: [(SensitiveKind, Detector); 2] = [
-    (SensitiveKind::Card, numbers::card),
-    (SensitiveKind::Iban, numbers::iban),
-];
-
-const TOKEN_DETECTORS: [(SensitiveKind, Detector); 4] = [
-    (SensitiveKind::ApiKey, tokens::api_key),
-    (SensitiveKind::Jwt, tokens::jwt),
-    (SensitiveKind::PrivateKey, tokens::private_key),
-    (SensitiveKind::Secret, tokens::secret),
-];
-
 pub fn detect(text: &str) -> Option<Finding> {
-    first_finding(&NUMBER_DETECTORS, &numbers::plain(text))
-        .or_else(|| first_finding(&TOKEN_DETECTORS, text))
+    number_values(&numbers::plain(text))
+        .next()
+        .map(Finding::of)
+        .or_else(|| token_values(text).next().map(Finding::of))
 }
 
-fn first_finding(detectors: &[(SensitiveKind, Detector)], text: &str) -> Option<Finding> {
-    detectors.iter().find_map(|&(kind, find)| {
-        find(text).map(|value| Finding {
-            kind,
-            tail: tail(kind, value),
-        })
-    })
+pub(crate) fn holds_private_key(text: &str) -> bool {
+    tokens::private_keys(text).next().is_some()
+}
+
+pub(crate) fn findings(text: &str) -> impl Iterator<Item = (SensitiveKind, Range<usize>)> {
+    let plain = numbers::plain(text);
+    let in_plain: Vec<_> = number_values(&plain)
+        .map(|(kind, value)| (kind, place_in(&plain, value)))
+        .collect();
+    let numbers = numbers::places_in_source(text, in_plain);
+    numbers
+        .into_iter()
+        .chain(token_values(text).map(|(kind, value)| (kind, place_in(text, value))))
+}
+
+fn number_values(plain: &str) -> impl Iterator<Item = (SensitiveKind, &str)> {
+    let cards = numbers::cards(plain).map(|value| (SensitiveKind::Card, value));
+    cards.chain(numbers::ibans(plain).map(|value| (SensitiveKind::Iban, value)))
+}
+
+fn token_values(text: &str) -> impl Iterator<Item = (SensitiveKind, &str)> {
+    let api_keys = tokens::api_keys(text).map(|value| (SensitiveKind::ApiKey, value));
+    api_keys
+        .chain(tokens::jwts(text).map(|value| (SensitiveKind::Jwt, value)))
+        .chain(tokens::private_keys(text).map(|value| (SensitiveKind::PrivateKey, value)))
+        .chain(tokens::secrets(text).map(|value| (SensitiveKind::Secret, value)))
+}
+
+fn place_in(text: &str, part: &str) -> Range<usize> {
+    let start = part.as_ptr().addr() - text.as_ptr().addr();
+    start..start + part.len()
 }
 
 fn starts_word(bytes: &[u8], at: usize) -> bool {

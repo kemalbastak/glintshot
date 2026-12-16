@@ -110,26 +110,53 @@ pub(super) fn plain(text: &str) -> Cow<'_, str> {
         return Cow::Borrowed(text);
     }
     let mut plain = String::with_capacity(text.len());
-    let mut after_invisible = false;
-    for c in text.chars() {
-        if is_invisible(c) {
-            after_invisible = true;
-            continue;
-        }
-        let c = plain_char(c);
-        let splits_word = after_invisible
-            && c.is_ascii_alphanumeric()
-            && plain.ends_with(|last: char| last.is_ascii_alphanumeric());
-        if splits_word {
-            plain.push(' ');
-        }
-        plain.push(c);
-        after_invisible = false;
-    }
+    each_plain_char(text, |_, c| plain.push(c));
     Cow::Owned(plain)
 }
 
-fn is_invisible(c: char) -> bool {
+pub(super) fn places_in_source<K>(
+    text: &str,
+    in_plain: Vec<(K, Range<usize>)>,
+) -> Vec<(K, Range<usize>)> {
+    if in_plain.is_empty() || text.is_ascii() {
+        return in_plain;
+    }
+    let mut sources: Vec<Range<usize>> = Vec::with_capacity(text.len());
+    each_plain_char(text, |source, c| {
+        sources.extend(std::iter::repeat_n(source, c.len_utf8()));
+    });
+    in_plain
+        .into_iter()
+        .map(|(kind, place)| {
+            let last = place.end - 1;
+            (kind, sources[place.start].start..sources[last].end)
+        })
+        .collect()
+}
+
+fn each_plain_char(text: &str, mut push: impl FnMut(Range<usize>, char)) {
+    let mut after_invisible = false;
+    let mut last = None;
+    for (at, source) in text.char_indices() {
+        if is_invisible(source) {
+            after_invisible = true;
+            continue;
+        }
+        let place = at..at + source.len_utf8();
+        let c = plain_char(source);
+        let splits_word = after_invisible
+            && c.is_ascii_alphanumeric()
+            && last.is_some_and(|last: char| last.is_ascii_alphanumeric());
+        if splits_word {
+            push(place.clone(), ' ');
+        }
+        push(place, c);
+        last = Some(c);
+        after_invisible = false;
+    }
+}
+
+pub(super) fn is_invisible(c: char) -> bool {
     matches!(
         c,
         '\u{ad}'
@@ -155,27 +182,33 @@ fn fullwidth_to_ascii(c: char) -> char {
     char::from_u32(u32::from(c) - FULLWIDTH_OFFSET).unwrap_or(c)
 }
 
-pub(super) fn card(text: &str) -> Option<&str> {
+pub(super) fn cards(text: &str) -> impl Iterator<Item = &str> {
     let bytes = text.as_bytes();
-    let mut at = 0;
-    while at < bytes.len() {
-        if let Some(end) = iban_end(bytes, at) {
-            at = end;
-        } else if bytes[at].is_ascii_digit() {
-            let groups = digit_groups(bytes, at);
-            if let Some(found) = card_in(bytes, &groups) {
-                return Some(&text[found]);
-            }
-            at = groups.last().map_or(at + 1, |group| group.end);
-        } else {
-            at += 1;
-        }
-    }
-    None
+    digit_runs(bytes)
+        .flat_map(|groups| cards_in(bytes, &groups))
+        .map(|found| &text[found])
 }
 
-pub(super) fn iban(text: &str) -> Option<&str> {
-    (0..text.len()).find_map(|at| iban_end(text.as_bytes(), at).map(|end| &text[at..end]))
+pub(super) fn ibans(text: &str) -> impl Iterator<Item = &str> {
+    (0..text.len()).filter_map(|at| iban_end(text.as_bytes(), at).map(|end| &text[at..end]))
+}
+
+fn digit_runs(bytes: &[u8]) -> impl Iterator<Item = Vec<Range<usize>>> {
+    let mut at = 0;
+    std::iter::from_fn(move || {
+        while at < bytes.len() {
+            if let Some(end) = iban_end(bytes, at) {
+                at = end;
+            } else if bytes[at].is_ascii_digit() {
+                let groups = digit_groups(bytes, at);
+                at = groups.last().map_or(at + 1, |group| group.end);
+                return Some(groups);
+            } else {
+                at += 1;
+            }
+        }
+        None
+    })
 }
 
 fn separator_len(bytes: &[u8]) -> usize {
@@ -202,25 +235,26 @@ fn digit_groups(bytes: &[u8], start: usize) -> Vec<Range<usize>> {
     }
 }
 
-fn card_in(bytes: &[u8], groups: &[Range<usize>]) -> Option<Range<usize>> {
-    let printed = (0..groups.len()).find_map(|first| {
-        let rest = &groups[first..];
-        let single = rest
-            .get(..1)
-            .filter(|one| CARD_DIGITS.contains(&one[0].len()));
-        let shaped = PRINTED_CARD_GROUPS.iter().filter_map(|shape| {
-            rest.get(..shape.len())
-                .filter(|window| window.iter().map(Range::len).eq(shape.iter().copied()))
-        });
-        single
-            .into_iter()
-            .chain(shaped)
-            .find_map(|window| card_number(bytes, window))
-    });
-    printed.or_else(|| {
-        (CARD_DIGITS.contains(&digit_count(groups)) && !follows_plus(bytes, groups))
-            .then(|| card_number(bytes, groups))?
-    })
+fn cards_in(bytes: &[u8], groups: &[Range<usize>]) -> Vec<Range<usize>> {
+    let mut found: Vec<_> = (0..groups.len())
+        .flat_map(|first| {
+            let rest = &groups[first..];
+            let single = rest
+                .get(..1)
+                .filter(|one| CARD_DIGITS.contains(&one[0].len()));
+            let shaped = PRINTED_CARD_GROUPS.iter().filter_map(|shape| {
+                rest.get(..shape.len())
+                    .filter(|window| window.iter().map(Range::len).eq(shape.iter().copied()))
+            });
+            single.into_iter().chain(shaped)
+        })
+        .filter_map(|window| card_number(bytes, window))
+        .collect();
+    if CARD_DIGITS.contains(&digit_count(groups)) && !follows_plus(bytes, groups) {
+        let whole = card_number(bytes, groups).filter(|whole| !found.contains(whole));
+        found.extend(whole);
+    }
+    found
 }
 
 fn card_number(bytes: &[u8], groups: &[Range<usize>]) -> Option<Range<usize>> {

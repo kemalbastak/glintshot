@@ -694,6 +694,37 @@ fn sentinel_never_logged_by_the_text_reader() {
     assert!(!calls.contains("SENTINEL"), "{calls}");
 }
 
+#[test]
+fn sentinel_never_logged_by_the_check_of_picture_text() {
+    use glintshot_core::history::keep_safe_lines;
+    use glintshot_core::sensitive::check_lines;
+
+    const SENTINEL: &str = "SENTINEL-7f3a";
+    const CARD: &str = "4111 1111 1111 1111";
+
+    for (text, check, kept) in [
+        (format!("a {SENTINEL}\nb"), "Clean", "Text"),
+        (
+            format!("a {SENTINEL}\npay {CARD} to {SENTINEL} now\nb"),
+            "Drop { lines: 1 }",
+            "Text",
+        ),
+        (format!("{SENTINEL}\n{CARD}\n{SENTINEL}"), "Spans", "Hidden"),
+    ] {
+        let lines: Vec<&str> = text.split('\n').collect();
+        let ((), trace) = common::capture_trace(|| {
+            let checked = check_lines(&lines);
+            let read = keep_safe_lines(&text);
+            tracing::info!(?checked, ?read);
+        });
+        assert!(trace.text.contains(check), "{check}: {}", trace.text);
+        assert!(trace.text.contains(kept), "{kept}: {}", trace.text);
+        for leak in [SENTINEL, "4111"] {
+            assert!(!trace.text.contains(leak), "{leak}: {}", trace.text);
+        }
+    }
+}
+
 #[cfg(feature = "mock")]
 #[test]
 fn sentinel_never_logged_by_drags() {
