@@ -258,8 +258,7 @@ final one is not decided yet (open question 6). The data folder name above follo
 
 ## License
 
-The license is undecided. There is no `LICENSE` file yet, and the crates are not published. See
-`docs/open-question-markers.md`.
+MIT, see [LICENSE](LICENSE). The crates are not published.
 
 ## More
 

@@ -600,7 +600,7 @@ Settings window: left sidebar tabs **General · Shortcuts · Editor · Clipboard
 - Update status + "Check for updates" · Auto-download updates (on)
 - Privacy note: "Glintshot doesn't require an account and collects no data. Your screenshots and clipboard stay on your computer."
 - Links: Source code · Report a bug · Help translate (GitHub)
-- License line: `[LICENSE] · Open-source components` (see Q1)
+- License line: `MIT · Open-source components`
 
 ---
 
@@ -826,7 +826,7 @@ Linux, scrolling capture, screen recording/GIF, cross-monitor selection, light t
 ## 17. Open Questions
 | # | Question | Default until decided |
 |---|---|---|
-| Q1 | License: MIT vs GPL-3.0 (vs Apache-2.0)? | Leave `[LICENSE]` placeholder; do not add a LICENSE file until decided. |
+| Q1 | License: MIT vs GPL-3.0 (vs Apache-2.0)? | Decided: MIT (`LICENSE`). |
 | Q2 | Windows defaults for secondary capture shortcuts? | Unassigned. |
 | Q3 | Encrypt history at rest (SQLCipher + keychain) in v1? | No (post-v1), keep storage layer swappable. |
 | Q4 | Paste queue UX: dedicated "paste next" hotkey vs. auto-advance on each ⌘V? | Decided in v0.5: a dedicated "Paste next from queue" action with an assignable shortcut (none by default), a tray row and a chip menu entry. |
