@@ -290,7 +290,7 @@ jobs:
           echo "sha256=$hash" >> "$GITHUB_OUTPUT"
       - name: Keep the unsigned files of a dry run
         if: ${{ inputs.dry_run }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: dry-run-macos
           path: release-files/*
@@ -390,7 +390,7 @@ jobs:
       - name: Hand the program to SignPath
         id: signpath-program
         if: ${{ needs.preflight.outputs.windows_signing == 'signpath' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: signpath-program
           path: target/release/glintshot-app.exe
@@ -417,7 +417,7 @@ jobs:
       - name: Hand the installer to SignPath
         id: signpath-installer
         if: ${{ needs.preflight.outputs.windows_signing == 'signpath' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: signpath-installer
           path: target/release/bundle/nsis/*-setup.exe
@@ -470,7 +470,7 @@ jobs:
           echo "sha256=$hash" >> "$GITHUB_OUTPUT"
       - name: Keep the unsigned files of a dry run
         if: ${{ inputs.dry_run }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: dry-run-windows
           path: release-files/*
