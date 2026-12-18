@@ -27,10 +27,10 @@ jobs:
       version: ${{ steps.check.outputs.version }}
       windows_signing: ${{ steps.check.outputs.windows_signing }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
         with:
           node-version-file: .node-version
           package-manager-cache: false
@@ -66,18 +66,18 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           persist-credentials: false
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v5
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
         with:
           node-version-file: .node-version
           cache: pnpm
       - run: rustup show active-toolchain || rustup toolchain install
       - run: rustup component add llvm-tools-preview
-      - uses: Swatinem/rust-cache@v2
-      - uses: taiki-e/install-action@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c
         with:
           tool: cargo-deny,cargo-audit,cargo-llvm-cov
       - run: pnpm install --frozen-lockfile
@@ -110,11 +110,11 @@ jobs:
     outputs:
       sha256: ${{ steps.pack.outputs.sha256 }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           persist-credentials: false
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v5
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
         with:
           node-version-file: .node-version
           package-manager-cache: false
@@ -130,7 +130,7 @@ jobs:
           tar -cf program-macos.tar -C target/aarch64-apple-darwin/release glintshot-app
           hash=$(shasum -a 256 program-macos.tar | cut -d ' ' -f 1)
           echo "sha256=$hash" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           path: program-macos.tar
           archive: false
@@ -143,11 +143,11 @@ jobs:
     outputs:
       sha256: ${{ steps.pack.outputs.sha256 }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           persist-credentials: false
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v5
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
         with:
           node-version-file: .node-version
           package-manager-cache: false
@@ -163,7 +163,7 @@ jobs:
           tar -cf program-windows.tar -C target/release glintshot-app.exe
           hash=$(sha256sum program-windows.tar | cut -d ' ' -f 1)
           echo "sha256=$hash" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           path: program-windows.tar
           archive: false
@@ -177,17 +177,17 @@ jobs:
     outputs:
       sha256: ${{ steps.pack.outputs.sha256 }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           persist-credentials: false
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v5
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
         with:
           node-version-file: .node-version
           package-manager-cache: false
       - run: rustup show active-toolchain || rustup toolchain install
       - run: pnpm install --frozen-lockfile --ignore-scripts
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: program-macos.tar
           path: ${{ runner.temp }}/program
@@ -290,7 +290,7 @@ jobs:
           echo "sha256=$hash" >> "$GITHUB_OUTPUT"
       - name: Keep the unsigned files of a dry run
         if: ${{ inputs.dry_run }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: dry-run-macos
           path: release-files/*
@@ -298,7 +298,7 @@ jobs:
           retention-days: 7
       - name: Hand the files over to publish
         if: ${{ !inputs.dry_run }}
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           path: release-macos.tar
           archive: false
@@ -312,17 +312,17 @@ jobs:
     outputs:
       sha256: ${{ steps.pack.outputs.sha256 }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           persist-credentials: false
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v5
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
         with:
           node-version-file: .node-version
           package-manager-cache: false
       - run: rustup show active-toolchain || rustup toolchain install
       - run: pnpm install --frozen-lockfile --ignore-scripts
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: program-windows.tar
           path: ${{ runner.temp }}/program
@@ -390,7 +390,7 @@ jobs:
       - name: Hand the program to SignPath
         id: signpath-program
         if: ${{ needs.preflight.outputs.windows_signing == 'signpath' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: signpath-program
           path: target/release/glintshot-app.exe
@@ -398,7 +398,7 @@ jobs:
           retention-days: 1
       - name: Sign the program with SignPath
         if: ${{ needs.preflight.outputs.windows_signing == 'signpath' }}
-        uses: SignPath/github-action-submit-signing-request@v2
+        uses: SignPath/github-action-submit-signing-request@c92b958760219087e01f8d67a1669ed57afe2627
         env:
           SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
         with:
@@ -417,7 +417,7 @@ jobs:
       - name: Hand the installer to SignPath
         id: signpath-installer
         if: ${{ needs.preflight.outputs.windows_signing == 'signpath' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: signpath-installer
           path: target/release/bundle/nsis/*-setup.exe
@@ -425,7 +425,7 @@ jobs:
           retention-days: 1
       - name: Sign the installer with SignPath
         if: ${{ needs.preflight.outputs.windows_signing == 'signpath' }}
-        uses: SignPath/github-action-submit-signing-request@v2
+        uses: SignPath/github-action-submit-signing-request@c92b958760219087e01f8d67a1669ed57afe2627
         env:
           SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
         with:
@@ -470,7 +470,7 @@ jobs:
           echo "sha256=$hash" >> "$GITHUB_OUTPUT"
       - name: Keep the unsigned files of a dry run
         if: ${{ inputs.dry_run }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: dry-run-windows
           path: release-files/*
@@ -478,7 +478,7 @@ jobs:
           retention-days: 7
       - name: Hand the files over to publish
         if: ${{ !inputs.dry_run }}
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           path: release-windows.tar
           archive: false
@@ -492,14 +492,14 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
         with:
           node-version-file: .node-version
           package-manager-cache: false
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: release-macos.tar
           path: ${{ runner.temp }}/release-macos
@@ -525,7 +525,7 @@ jobs:
             test ! -L "$file"
             cp -- "$file" "$GITHUB_WORKSPACE/release-files/"
           done
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: release-windows.tar
           path: ${{ runner.temp }}/release-windows

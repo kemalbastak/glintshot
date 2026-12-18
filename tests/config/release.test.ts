@@ -688,17 +688,18 @@ describe('release.yml', () => {
     expect(brokenRules(release)).toEqual([]);
   });
 
-  it('breaks no rule when the handover actions are pinned to a commit that was read', () => {
-    const pinned = structuredClone(release);
-    for (const { steps } of Object.values(pinned.jobs)) {
-      for (const step of steps) {
-        step.uses = step.uses
-          ?.replace(/(download-artifact)@v8$/, `$1@${trustedCommits.download}`)
-          .replace(/(upload-artifact)@v7$/, `$1@${trustedCommits.upload}`);
-      }
-    }
-    expect(pinned).not.toEqual(release);
-    expect(brokenRules(pinned)).toEqual([]);
+  it('pins every action to a commit and the handover actions to a commit that was read', () => {
+    const steps = Object.values(release.jobs).flatMap((job) => job.steps);
+    const actions = steps.flatMap(({ uses }) => (uses === undefined ? [] : [uses]));
+    expect(actions.filter((uses) => !/@[0-9a-f]{40}$/.test(uses))).toEqual([]);
+    const commitOf = (uses: string | undefined): string | undefined => uses?.split('@')[1];
+    const downloads = actions.filter((uses) => uses.includes('download-artifact'));
+    expect(new Set(downloads.map(commitOf))).toEqual(new Set([trustedCommits.download]));
+    const handover = steps.filter(({ with: inputs = {} }) => inputs.archive === false);
+    expect(new Set(handover.map(({ uses }) => commitOf(uses)))).toEqual(
+      new Set([trustedCommits.upload]),
+    );
+    expect(brokenRules(release)).toEqual([]);
   });
 
   it.each<[string, (workflow: Workflow) => void]>([

@@ -4,7 +4,7 @@ use serde::Deserialize;
 use crate::commands::CommandResult;
 use crate::error::{CommandError, ErrorCode};
 
-pub const REPOSITORY: Option<&str> = None;
+pub const REPOSITORY: Option<&str> = Some("https://github.com/kemalbastak/glintshot");
 
 const HOST: &str = "https://github.com/";
 
