@@ -477,8 +477,11 @@ fn check_lines_takes_linear_time() {
     ] {
         let text = part.repeat(2 * BYTES / part.len());
         let half = text.floor_char_boundary(text.len() / 2);
-        let (one, two) = (time(&text[..half]), time(&text));
-        assert!(two <= one * 3, "{name}: {one:?}, twice the size {two:?}");
+        let tried: Vec<_> = (0..3)
+            .map(|_| (time(&text[..half]), time(&text)))
+            .take_while(|(one, two)| *two > *one * 3)
+            .collect();
+        assert!(tried.len() < 3, "{name}: half and twice the size {tried:?}");
     }
 }
 

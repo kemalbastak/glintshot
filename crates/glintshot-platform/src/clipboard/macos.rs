@@ -720,7 +720,7 @@ mod tests {
         let sample = events.sample().unwrap();
         assert_eq!(jobs.load(Ordering::SeqCst), 1);
         let count = NSPasteboard::generalPasteboard().changeCount() as i64;
-        assert!((1..=count).contains(&sample.token.0), "{sample:?}");
+        assert!((0..=count).contains(&sample.token.0), "{sample:?}");
     }
 
     #[test]

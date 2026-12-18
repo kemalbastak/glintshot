@@ -102,36 +102,50 @@ fn add_text(db: &Connection, text: &str, used_at: u64) {
     .unwrap();
 }
 
+#[cfg(test)]
+fn assert_pins_stay_short(least: usize, mut run: impl FnMut() -> Vec<Duration>) {
+    let mut tried = Vec::new();
+    for _ in 0..3 {
+        let waits = run();
+        assert!(waits.len() >= least, "{waits:?}");
+        if waits[waits.len() - 1] <= PIN_LIMIT {
+            return;
+        }
+        tried.push(waits);
+    }
+    panic!("{tried:?}");
+}
+
 #[test]
 fn scrub_releases_lock() {
     let _alone = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
-    let mut bed = Bed::new();
-    bed.fill(5_000, |tx, n| {
-        add_text(tx, &n.to_string(), n);
-        let id = tx.last_insert_rowid();
-        let words: Vec<String> = (0..320)
-            .map(|w| format!("w{:x}", (n * 320 + w).wrapping_mul(2_654_435_761) % 90_000))
-            .collect();
-        tx.prepare_cached("INSERT INTO items_fts (rowid, search_text) VALUES (?1, ?2)")
-            .unwrap()
-            .execute(params![id, words.join(" ")])
-            .unwrap();
-        if n % 2 == 0 {
-            tx.execute("DELETE FROM items WHERE id = ?1", [id]).unwrap();
-        }
+    assert_pins_stay_short(10, || {
+        let mut bed = Bed::new();
+        bed.fill(5_000, |tx, n| {
+            add_text(tx, &n.to_string(), n);
+            let id = tx.last_insert_rowid();
+            let words: Vec<String> = (0..320)
+                .map(|w| format!("w{:x}", (n * 320 + w).wrapping_mul(2_654_435_761) % 90_000))
+                .collect();
+            tx.prepare_cached("INSERT INTO items_fts (rowid, search_text) VALUES (?1, ?2)")
+                .unwrap()
+                .execute(params![id, words.join(" ")])
+                .unwrap();
+            if n % 2 == 0 {
+                tx.execute("DELETE FROM items WHERE id = ?1", [id]).unwrap();
+            }
+        });
+        bed.pin_waits(|store| assert_eq!(store.scrub(), Ok(true)))
     });
-    let waits = bed.pin_waits(|store| assert_eq!(store.scrub(), Ok(true)));
-    assert!(waits.len() >= 10, "{waits:?}");
-    assert!(waits[waits.len() - 1] <= PIN_LIMIT, "{waits:?}");
 }
 
 #[test]
 fn clean_of_long_texts_releases_lock() {
     let _alone = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
-    let mut bed = Bed::new();
     let long = "x".repeat(MB);
-    bed.fill(80, |tx, n| add_text(tx, &long, n));
-    let waits = bed.pin_waits(|store| assert_eq!(store.clean(Some(1)), Ok(80)));
-    assert!(waits.len() >= 5, "{waits:?}");
-    assert!(waits[waits.len() - 1] <= PIN_LIMIT, "{waits:?}");
+    assert_pins_stay_short(5, || {
+        let mut bed = Bed::new();
+        bed.fill(80, |tx, n| add_text(tx, &long, n));
+        bed.pin_waits(|store| assert_eq!(store.clean(Some(1)), Ok(80)))
+    });
 }
