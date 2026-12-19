@@ -16,7 +16,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDI2Q0I4RkMxRTFBRjk0OEMKUldTTWxLL2h3WS9MSm9Cd0ZRQkRlMGR6SzA2d0NLcnNZL1hYYjRQWTVEbHJ5eUR2YnRCbGpCRGUK",
       "endpoints": [
         "https://github.com/kemalbastak/glintshot/releases/latest/download/latest.json"
       ],
