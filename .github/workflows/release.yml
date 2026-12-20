@@ -403,7 +403,7 @@ jobs:
           retention-days: 1
       - name: Sign the program with SignPath
         if: ${{ needs.preflight.outputs.windows_signing == 'signpath' }}
-        uses: SignPath/github-action-submit-signing-request@c92b958760219087e01f8d67a1669ed57afe2627
+        uses: SignPath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb
         env:
           SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
         with:
@@ -430,7 +430,7 @@ jobs:
           retention-days: 1
       - name: Sign the installer with SignPath
         if: ${{ needs.preflight.outputs.windows_signing == 'signpath' }}
-        uses: SignPath/github-action-submit-signing-request@c92b958760219087e01f8d67a1669ed57afe2627
+        uses: SignPath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb
         env:
           SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
         with:
