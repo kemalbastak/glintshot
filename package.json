@@ -38,7 +38,7 @@
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
-    "@tauri-apps/cli": "2.13.0",
+    "@tauri-apps/cli": "2.13.1",
     "@types/node": "26.6.12",
     "@vitejs/plugin-vue": "6.1.1",
     "@vitest/browser-playwright": "5.1.2",
