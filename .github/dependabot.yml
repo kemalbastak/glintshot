@@ -9,6 +9,9 @@ updates:
         patterns: ['tauri*']
       objc2:
         patterns: ['objc2*']
+    ignore:
+      - dependency-name: windows
+        update-types: ['version-update:semver-major', 'version-update:semver-minor']
   - package-ecosystem: npm
     directory: /
     schedule:
