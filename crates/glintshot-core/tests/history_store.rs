@@ -361,6 +361,9 @@ fn two_threads_with_one_image_make_one_row() {
         }
         Ok(())
     }));
+    // Opened first: a thread that finds the store closed waits for the session's write lock,
+    // which the other thread holds off with its read lock while it waits at the gate.
+    bed.store.counts().unwrap();
     let results: Vec<Recorded> = std::thread::scope(|scope| {
         let record = || bed.store.record(picture(1, 8, 8)).unwrap();
         let threads = [scope.spawn(record), scope.spawn(record)];

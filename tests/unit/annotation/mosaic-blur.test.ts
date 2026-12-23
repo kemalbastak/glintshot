@@ -11,6 +11,10 @@ import { boxOf, docOf, draft } from '../../setup/shapes';
 
 const origin = { x: 0, y: 0 };
 const wholeOf = ({ width, height }: FramePixels): Box => boxOf(0, 0, width, height);
+const bytesIn = (frame: FramePixels, box: Box): Buffer => {
+  const rows = copyRows(frame, box);
+  return Buffer.from(rows.buffer, rows.byteOffset, rows.byteLength);
+};
 
 function mosaicked(frame: FramePixels, box: Box, block: number, mode: MosaicMode): FramePixels {
   const doc = docOf({ ...draft.mosaic(box, mode), block });
@@ -40,9 +44,9 @@ describe('Blur', () => {
       for (let run = 0; run < 50; run += 1) {
         const frame = randomFrame(120, 100, random, random(2) === 0);
         const other = shuffledInCells(frame, box, block, random);
-        expect(copyRows(other, box)).not.toEqual(copyRows(frame, box));
-        const blurred = copyRows(mosaicked(frame, box, block, 'blur'), box);
-        expect(copyRows(mosaicked(other, box, block, 'blur'), box)).toEqual(blurred);
+        expect(bytesIn(other, box).equals(bytesIn(frame, box))).toBe(false);
+        const blurred = bytesIn(mosaicked(frame, box, block, 'blur'), box);
+        expect(bytesIn(mosaicked(other, box, block, 'blur'), box).equals(blurred)).toBe(true);
       }
     }
   });

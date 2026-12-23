@@ -13,6 +13,7 @@ const read = (file: string): string => readFileSync(resolve(repoRoot, file), 'ut
 interface Smoke {
   selectors: Record<'language' | 'tab' | 'cap' | 'capKeys', string>;
   settingsPath: string;
+  shelfPath: string;
   webviewFolder: (localAppData: string | undefined) => string;
   runSmoke: (options: {
     driverUrl: string;
@@ -82,13 +83,17 @@ describe('the selectors of the script', () => {
   const select = read('src/components/Select.vue');
   const keyCap = read('src/windows/settings/components/KeyCap.vue');
   const language = read('src/windows/settings/components/LanguageSelect.vue');
+  const general = read('src/windows/settings/components/GeneralTab.vue');
   const shortcuts = read('src/windows/settings/components/ShortcutsTab.vue');
   const windowManager = read('src-tauri/src/window_manager.rs');
 
   it('find the language select of the General tab', () => {
-    expect(smoke.selectors.language).toBe('select.select__control');
+    expect(smoke.selectors.language).toBe('select.select__control:has(option[value="tr"])');
     expect(select).toContain('<select v-model="value" class="select__control"');
+    expect(select).toContain(':value="option.value"');
     expect(language).toContain('<Select v-model="selected"');
+    expect(language).toContain("{ value: 'tr' as const");
+    expect(general.indexOf('<Select')).toBeLessThan(general.indexOf('<LanguageSelect'));
   });
 
   it('find the tabs of the navigation', () => {
@@ -112,6 +117,12 @@ describe('the selectors of the script', () => {
   it('look for the settings page that the window manager opens', () => {
     expect(windowManager).toContain(`url: "${smoke.settingsPath}"`);
   });
+
+  it('wait for the shelf page that the app loads at startup', () => {
+    expect(read('src-tauri/src/shelf_window.rs')).toContain(
+      `SHELF_URL: &str = "${smoke.shelfPath}"`,
+    );
+  });
 });
 
 interface Fake {
@@ -126,6 +137,9 @@ interface FakeOptions {
   languageChanges: boolean;
   sessionDelayMs?: number;
   sessionError?: string;
+  endHangs?: boolean;
+  readyAfterChecks?: number;
+  shelfAfterChecks?: number;
 }
 
 let open: Server | undefined;
@@ -151,7 +165,11 @@ async function fakeDriver(options: FakeOptions): Promise<Fake> {
     keys: 'Ctrl+Shift+D',
     tab: 'general',
     spawned: false,
+    spawnedEarly: false,
+    readyChecks: 0,
+    handleChecks: 0,
   };
+  const shelfLoaded = (): boolean => state.handleChecks > (options.shelfAfterChecks ?? 0);
   const server = createServer((request, response) => {
     void (async () => {
       const cors = {
@@ -183,26 +201,33 @@ async function fakeDriver(options: FakeOptions): Promise<Fake> {
         }
         return reply({ sessionId: 's1', capabilities: {} });
       }
-      if (route === 'DELETE /session') return reply(null);
+      if (route === 'DELETE /session') {
+        if (options.endHangs) return;
+        return reply(null);
+      }
       if (route === 'GET /window/handles') {
-        return reply(options.settingsAppears && state.spawned ? ['main', 'settings'] : ['main']);
+        state.handleChecks += 1;
+        const settings = options.settingsAppears && state.spawned && !state.spawnedEarly;
+        return reply(settings ? ['main', 'shelf', 'settings'] : ['main', 'shelf']);
       }
       if (route === 'POST /window') {
         state.current = String(payload.handle);
         return reply(null);
       }
       if (route === 'GET /url') {
-        return reply(
-          state.current === 'settings'
-            ? 'http://tauri.localhost/windows/settings/index.html'
-            : 'about:blank',
-        );
+        const pages: Record<string, string> = {
+          main: 'http://tauri.localhost/windows/quick-card/index.html',
+          shelf: shelfLoaded() ? 'http://tauri.localhost/windows/shelf/index.html' : 'about:blank',
+          settings: 'http://tauri.localhost/windows/settings/index.html',
+        };
+        return reply(pages[state.current] ?? 'about:blank');
       }
       if (route === 'POST /element' || route === 'POST /elements') {
         if (state.current !== 'settings') return missing();
         const using = String(payload.value);
         const found = [
-          ['select.select__control', 'language'],
+          ['select.select__control', 'format'],
+          ['select.select__control:has(option[value="tr"])', 'language'],
           ['.nav__item', 'tab-0', 'tab-1', 'tab-2'],
           ['button.cap', 'cap-0'],
           ['kbd.cap__keys', 'keys-0'],
@@ -213,8 +238,16 @@ async function fakeDriver(options: FakeOptions): Promise<Fake> {
       }
       if (route === 'POST /execute/sync') {
         const script = String(payload.script);
+        const ready = state.readyChecks >= (options.readyAfterChecks ?? 0);
+        if (script.includes('readyState')) {
+          state.readyChecks += 1;
+          return reply(ready);
+        }
         if (script.includes('dispatchEvent')) {
-          if (options.languageChanges) state.language = String((payload.args as string[])[1]);
+          const [target, value] = payload.args as [Record<string, string>, string];
+          const onLanguage = target['element-6066-11e4-a52e-4f735466cecf'] === 'language';
+          if (!ready || !onLanguage) state.language = '';
+          else if (options.languageChanges) state.language = value;
           return reply(null);
         }
         return reply(state.language);
@@ -242,6 +275,7 @@ async function fakeDriver(options: FakeOptions): Promise<Fake> {
   const { port } = server.address() as AddressInfo;
   const spawn = async (): Promise<void> => {
     state.spawned = true;
+    state.spawnedEarly = !shelfLoaded();
   };
   return {
     url: `http://127.0.0.1:${port}`,
@@ -271,7 +305,7 @@ describe('runSmoke against a fake WebDriver', () => {
     expect(fake.calls).toContain('POST /actions');
   });
 
-  it('tells the driver to look for the debugging port in the folder of the app', async () => {
+  it('tells the driver where the debugging port is and not to wait for pages of hidden windows', async () => {
     const fake = await fakeDriver({ settingsAppears: true, languageChanges: true });
     await smoke.runSmoke({
       driverUrl: fake.url,
@@ -283,6 +317,7 @@ describe('runSmoke against a fake WebDriver', () => {
     expect(fake.sessionRequest()).toEqual({
       capabilities: {
         alwaysMatch: {
+          pageLoadStrategy: 'none',
           'tauri:options': {
             application: 'glintshot-app.exe',
             webviewOptions: { userDataFolder: 'data' },
@@ -321,6 +356,27 @@ describe('runSmoke against a fake WebDriver', () => {
     const sessionError = 'DevToolsActivePort file does not exist';
     await expect(session({ ...works, sessionError })).rejects.toThrow(
       `POST /session: session not created: ${sessionError}`,
+    );
+  });
+
+  it('opens Settings only once the app has loaded its windows', async () => {
+    const result = await session({ ...works, shelfAfterChecks: 3 });
+    expect(result.recorded).toBe('Ctrl+Alt+F9');
+  });
+
+  it('changes the language only once the settings page is ready', async () => {
+    const result = await session({ ...works, readyAfterChecks: 3 });
+    expect(result.language).toBe('tr');
+  });
+
+  it('passes when the checks pass and the driver cannot close the app at the end', async () => {
+    const result = await session({ ...works, endHangs: true });
+    expect(result.recorded).toBe('Ctrl+Alt+F9');
+  });
+
+  it('keeps the error of a failed check when the session does not end either', async () => {
+    await expect(session({ ...works, languageChanges: false, endHangs: true })).rejects.toThrow(
+      'language',
     );
   });
 

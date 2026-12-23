@@ -3,12 +3,13 @@ import { resolve, win32 } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 export const selectors = {
-  language: 'select.select__control',
+  language: 'select.select__control:has(option[value="tr"])',
   tab: '.nav__item',
   cap: 'button.cap',
   capKeys: 'kbd.cap__keys',
 };
 export const settingsPath = 'windows/settings/index.html';
+export const shelfPath = 'windows/shelf/index.html';
 
 const ELEMENT_KEY = 'element-6066-11e4-a52e-4f735466cecf';
 const KEYS = { control: '', alt: '', f9: '' };
@@ -84,7 +85,10 @@ export async function runSmoke({
     '/session',
     {
       capabilities: {
-        alwaysMatch: { 'tauri:options': { application, webviewOptions: { userDataFolder } } },
+        alwaysMatch: {
+          pageLoadStrategy: 'none',
+          'tauri:options': { application, webviewOptions: { userDataFolder } },
+        },
       },
     },
     sessionTimeoutMs,
@@ -102,19 +106,27 @@ export async function runSmoke({
   const text = (element) => send('GET', `${base}/element/${element}/text`);
   const run = (script, args) => send('POST', `${base}/execute/sync`, { script, args });
 
-  try {
-    await openSettings();
-    await waitFor('the settings window', timeoutMs, async () => {
+  const switchToPage = (what, path) =>
+    waitFor(what, timeoutMs, async () => {
       const handles = await send('GET', `${base}/window/handles`);
       for (const handle of handles) {
         await send('POST', `${base}/window`, { handle });
         const url = await send('GET', `${base}/url`);
-        if (url.includes(settingsPath.replace('index.html', ''))) return true;
+        if (url.includes(path.replace('index.html', ''))) return true;
       }
       return false;
     });
 
-    const select = await waitFor('the language select', timeoutMs, () => find(selectors.language));
+  try {
+    await switchToPage('the shelf window', shelfPath);
+    await openSettings();
+    await switchToPage('the settings window', settingsPath);
+
+    const select = await waitFor('the settings page to be ready', timeoutMs, async () => {
+      const found = await find(selectors.language);
+      const ready = await run("return document.readyState === 'complete';", []);
+      return ready && found;
+    });
     const [general] = await waitFor('the tabs', timeoutMs, async () => {
       const tabs = await findAll(selectors.tab);
       return tabs.length > 0 && tabs;
@@ -160,7 +172,9 @@ export async function runSmoke({
     });
     return { language, recorded, sessionMs };
   } finally {
-    await send('DELETE', base);
+    await send('DELETE', base).catch((error) => {
+      process.stderr.write(`smoke: the session did not end: ${error.message}\n`);
+    });
   }
 }
 
