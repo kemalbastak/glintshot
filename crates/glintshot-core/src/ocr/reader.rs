@@ -360,19 +360,24 @@ impl TextReader {
     fn run_engine(&self, job: EngineJob, slot: SlotHold) -> Result<FoundText, ReadOutcome> {
         let capture = job.capture;
         let (sender, answers) = mpsc::channel();
+        let span = tracing::Span::current();
         let work = move || {
-            let answer = caught(|| job.run(&slot));
-            drop(job);
-            drop(slot);
+            let answer = span.in_scope(|| {
+                let answer = caught(|| job.run(&slot));
+                drop(job);
+                drop(slot);
+                answer
+            });
+            // Released before the answer goes out, so the span closes when the reader drops it.
+            drop(span);
             if sender.send(answer).is_err() {
                 tracing::debug!("ocr_answer_dropped");
             }
         };
-        let span = tracing::Span::current();
         let subscriber = dispatcher::get_default(Clone::clone);
         thread::Builder::new()
             .name(ENGINE_THREAD.to_owned())
-            .spawn(move || dispatcher::with_default(&subscriber, || span.in_scope(work)))
+            .spawn(move || dispatcher::with_default(&subscriber, work))
             .map_err(|error| {
                 tracing::error!(code = "ocr_thread_failed", error = %error);
                 ReadOutcome::Failed
