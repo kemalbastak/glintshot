@@ -173,17 +173,19 @@ mod tests {
 
     #[test]
     fn rich_text_and_files_are_written_and_custom_formats_are_not() {
+        let root = if cfg!(windows) { "C:/" } else { "/" };
+        let list = format!("{root}a\n{root}b");
         let data = write(vec![
-            (ClipboardFormat::Html, b"<b>a</b>"),
+            (ClipboardFormat::Html, b"<b>a</b>".as_slice()),
             (ClipboardFormat::Rtf, b"{\\rtf1 a}"),
-            (ClipboardFormat::FileUrls, b"/a\n/b"),
+            (ClipboardFormat::FileUrls, list.as_bytes()),
         ]);
         assert_eq!(
             writable_entries(&data),
             Ok(vec![
                 (EntryType::Html, &b"<b>a</b>"[..]),
                 (EntryType::Rtf, &b"{\\rtf1 a}"[..]),
-                (EntryType::Files, &b"/a\n/b"[..]),
+                (EntryType::Files, list.as_bytes()),
             ])
         );
         let custom = ClipboardFormat::Custom("app.private".to_owned());
