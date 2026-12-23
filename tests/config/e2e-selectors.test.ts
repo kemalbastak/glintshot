@@ -126,6 +126,7 @@ interface FakeOptions {
   languageChanges: boolean;
   sessionDelayMs?: number;
   sessionError?: string;
+  endHangs?: boolean;
 }
 
 let open: Server | undefined;
@@ -183,7 +184,10 @@ async function fakeDriver(options: FakeOptions): Promise<Fake> {
         }
         return reply({ sessionId: 's1', capabilities: {} });
       }
-      if (route === 'DELETE /session') return reply(null);
+      if (route === 'DELETE /session') {
+        if (options.endHangs) return;
+        return reply(null);
+      }
       if (route === 'GET /window/handles') {
         return reply(options.settingsAppears && state.spawned ? ['main', 'settings'] : ['main']);
       }
@@ -321,6 +325,17 @@ describe('runSmoke against a fake WebDriver', () => {
     const sessionError = 'DevToolsActivePort file does not exist';
     await expect(session({ ...works, sessionError })).rejects.toThrow(
       `POST /session: session not created: ${sessionError}`,
+    );
+  });
+
+  it('passes when the checks pass and the driver cannot close the app at the end', async () => {
+    const result = await session({ ...works, endHangs: true });
+    expect(result.recorded).toBe('Ctrl+Alt+F9');
+  });
+
+  it('keeps the error of a failed check when the session does not end either', async () => {
+    await expect(session({ ...works, languageChanges: false, endHangs: true })).rejects.toThrow(
+      'language',
     );
   });
 

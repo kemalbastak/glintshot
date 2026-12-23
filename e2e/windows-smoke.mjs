@@ -160,7 +160,9 @@ export async function runSmoke({
     });
     return { language, recorded, sessionMs };
   } finally {
-    await send('DELETE', base);
+    await send('DELETE', base).catch((error) => {
+      process.stderr.write(`smoke: the session did not end: ${error.message}\n`);
+    });
   }
 }
 
