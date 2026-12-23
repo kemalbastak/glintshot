@@ -84,7 +84,10 @@ export async function runSmoke({
     '/session',
     {
       capabilities: {
-        alwaysMatch: { 'tauri:options': { application, webviewOptions: { userDataFolder } } },
+        alwaysMatch: {
+          pageLoadStrategy: 'none',
+          'tauri:options': { application, webviewOptions: { userDataFolder } },
+        },
       },
     },
     sessionTimeoutMs,

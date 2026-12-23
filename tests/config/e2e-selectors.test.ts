@@ -275,7 +275,7 @@ describe('runSmoke against a fake WebDriver', () => {
     expect(fake.calls).toContain('POST /actions');
   });
 
-  it('tells the driver to look for the debugging port in the folder of the app', async () => {
+  it('tells the driver where the debugging port is and not to wait for pages of hidden windows', async () => {
     const fake = await fakeDriver({ settingsAppears: true, languageChanges: true });
     await smoke.runSmoke({
       driverUrl: fake.url,
@@ -287,6 +287,7 @@ describe('runSmoke against a fake WebDriver', () => {
     expect(fake.sessionRequest()).toEqual({
       capabilities: {
         alwaysMatch: {
+          pageLoadStrategy: 'none',
           'tauri:options': {
             application: 'glintshot-app.exe',
             webviewOptions: { userDataFolder: 'data' },
