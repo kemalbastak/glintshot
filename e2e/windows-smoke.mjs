@@ -9,6 +9,7 @@ export const selectors = {
   capKeys: 'kbd.cap__keys',
 };
 export const settingsPath = 'windows/settings/index.html';
+export const shelfPath = 'windows/shelf/index.html';
 
 const ELEMENT_KEY = 'element-6066-11e4-a52e-4f735466cecf';
 const KEYS = { control: '', alt: '', f9: '' };
@@ -105,17 +106,21 @@ export async function runSmoke({
   const text = (element) => send('GET', `${base}/element/${element}/text`);
   const run = (script, args) => send('POST', `${base}/execute/sync`, { script, args });
 
-  try {
-    await openSettings();
-    await waitFor('the settings window', timeoutMs, async () => {
+  const switchToPage = (what, path) =>
+    waitFor(what, timeoutMs, async () => {
       const handles = await send('GET', `${base}/window/handles`);
       for (const handle of handles) {
         await send('POST', `${base}/window`, { handle });
         const url = await send('GET', `${base}/url`);
-        if (url.includes(settingsPath.replace('index.html', ''))) return true;
+        if (url.includes(path.replace('index.html', ''))) return true;
       }
       return false;
     });
+
+  try {
+    await switchToPage('the shelf window', shelfPath);
+    await openSettings();
+    await switchToPage('the settings window', settingsPath);
 
     const select = await waitFor('the settings page to be ready', timeoutMs, async () => {
       const found = await find(selectors.language);
