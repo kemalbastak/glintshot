@@ -3,7 +3,7 @@ import { resolve, win32 } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 export const selectors = {
-  language: 'select.select__control',
+  language: 'select.select__control:has(option[value="tr"])',
   tab: '.nav__item',
   cap: 'button.cap',
   capKeys: 'kbd.cap__keys',
@@ -124,10 +124,7 @@ export async function runSmoke({
 
     const select = await waitFor('the settings page to be ready', timeoutMs, async () => {
       const found = await find(selectors.language);
-      const ready = await run(
-        "return document.readyState === 'complete' && [...arguments[0].options].some((option) => option.value === 'tr');",
-        [{ [ELEMENT_KEY]: found }],
-      );
+      const ready = await run("return document.readyState === 'complete';", []);
       return ready && found;
     });
     const [general] = await waitFor('the tabs', timeoutMs, async () => {
