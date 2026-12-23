@@ -139,6 +139,7 @@ async function overlayExport(): Promise<Uint8Array> {
 
 describe('the editor export', () => {
   it('has the bytes of the overlay export for the same drawing, at 100 % and at 400 %', async () => {
+    drawInSoftware();
     const expected = await overlayExport();
     serveShot(frame.data);
     const atFull = await openEditor();

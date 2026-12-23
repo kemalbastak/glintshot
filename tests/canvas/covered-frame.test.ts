@@ -5,6 +5,7 @@ import type { AnnotationDoc, Box, MosaicMode, Shape, ShapeDraft } from '../../sr
 import { composeBase } from '../../src/annotation/base-layer';
 import { isBaseShape } from '../../src/annotation/document';
 import { copyRows } from '../../src/annotation/mosaic';
+import { MosaicDraft, type ComposeBand } from '../../src/annotation/renderer/mosaic-draft';
 import { frameBitmap, frameCanvas, noiseFrame, samePixels, stageFactory } from '../setup/canvas';
 import { editorExport, wholeOf } from '../setup/export';
 import { randomIn } from '../setup/pixels';
@@ -32,12 +33,14 @@ const mosaicOf = (box: Box, block: number, mode?: MosaicMode): ShapeDraft => ({
   block,
 });
 
+const wholeDraft = (compose: ComposeBand): MosaicDraft => new MosaicDraft(compose, Infinity);
+
 function screen() {
   const layer = new Konva.Layer({ listening: false });
   layer.getCanvas().setPixelRatio(1);
   const stage = stageFactory(160, 120);
   stage.add(layer);
-  const renderer = new KonvaRenderer(layer, { scale: 1, assets: store });
+  const renderer = new KonvaRenderer(layer, { scale: 1, assets: store, draft: wholeDraft });
   renderer.setFrame(frameCanvas(frame), frame);
   const shown = ({ width, height }: Box): Uint8ClampedArray => {
     layer.draw();
