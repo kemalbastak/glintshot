@@ -127,6 +127,7 @@ interface FakeOptions {
   sessionDelayMs?: number;
   sessionError?: string;
   endHangs?: boolean;
+  readyAfterChecks?: number;
 }
 
 let open: Server | undefined;
@@ -152,6 +153,7 @@ async function fakeDriver(options: FakeOptions): Promise<Fake> {
     keys: 'Ctrl+Shift+D',
     tab: 'general',
     spawned: false,
+    readyChecks: 0,
   };
   const server = createServer((request, response) => {
     void (async () => {
@@ -217,8 +219,16 @@ async function fakeDriver(options: FakeOptions): Promise<Fake> {
       }
       if (route === 'POST /execute/sync') {
         const script = String(payload.script);
+        const ready = state.readyChecks >= (options.readyAfterChecks ?? 0);
+        if (script.includes('readyState')) {
+          state.readyChecks += 1;
+          return reply(ready);
+        }
         if (script.includes('dispatchEvent')) {
-          if (options.languageChanges) state.language = String((payload.args as string[])[1]);
+          if (!ready) state.language = '';
+          else if (options.languageChanges) {
+            state.language = String((payload.args as string[])[1]);
+          }
           return reply(null);
         }
         return reply(state.language);
@@ -327,6 +337,11 @@ describe('runSmoke against a fake WebDriver', () => {
     await expect(session({ ...works, sessionError })).rejects.toThrow(
       `POST /session: session not created: ${sessionError}`,
     );
+  });
+
+  it('changes the language only once the settings page is ready', async () => {
+    const result = await session({ ...works, readyAfterChecks: 3 });
+    expect(result.language).toBe('tr');
   });
 
   it('passes when the checks pass and the driver cannot close the app at the end', async () => {
