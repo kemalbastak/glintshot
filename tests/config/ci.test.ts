@@ -180,6 +180,19 @@ describe('the Windows smoke job', () => {
     }
   });
 
+  it('installs the driver for the installed WebView2, not the one on the image', () => {
+    const commands = runs(smoke);
+    const install = commands.findIndex((command) =>
+      command.includes('https://msedgedriver.microsoft.com/$version/edgedriver_win64.zip'),
+    );
+    expect(install).toBeGreaterThan(-1);
+    expect(commands[install]).toContain('$version = (Get-ItemProperty $runtime).pv');
+    expect(commands[install]).toContain('Add-Content -Path $env:GITHUB_PATH -Value $driver');
+    expect(commands.join('\n')).not.toContain('$env:EdgeWebDriver');
+    const shown = commands.findIndex((command) => command.includes('msedgedriver --version'));
+    expect(install).toBeLessThan(shown);
+  });
+
   it('opens the debugging port with a machine policy, which an elevated app still reads', () => {
     const commands = runs(smoke);
     const policy = commands.findIndex((command) =>
