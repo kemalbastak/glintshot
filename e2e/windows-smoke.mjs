@@ -117,7 +117,14 @@ export async function runSmoke({
       return false;
     });
 
-    const select = await waitFor('the language select', timeoutMs, () => find(selectors.language));
+    const select = await waitFor('the settings page to be ready', timeoutMs, async () => {
+      const found = await find(selectors.language);
+      const ready = await run(
+        "return document.readyState === 'complete' && [...arguments[0].options].some((option) => option.value === 'tr');",
+        [{ [ELEMENT_KEY]: found }],
+      );
+      return ready && found;
+    });
     const [general] = await waitFor('the tabs', timeoutMs, async () => {
       const tabs = await findAll(selectors.tab);
       return tabs.length > 0 && tabs;
