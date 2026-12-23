@@ -170,7 +170,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
   sign-macos:
-    needs: compile-macos
+    needs: [compile-macos, preflight]
     runs-on: macos-latest
     timeout-minutes: 120
     environment: ${{ inputs.dry_run && 'release-dry-run' || 'release' }}
@@ -215,15 +215,16 @@ jobs:
         if: ${{ inputs.dry_run }}
         run: node node_modules/@tauri-apps/cli/tauri.js bundle --bundles app,dmg --target aarch64-apple-darwin --config src-tauri/tauri.release.conf.json --config '{"bundle":{"createUpdaterArtifacts":false}}'
       - name: Write the key file of the notary service
-        if: ${{ !inputs.dry_run }}
+        if: ${{ needs.preflight.outputs.macos_signing == 'apple' }}
         env:
           APPLE_API_PRIVATE_KEY: ${{ secrets.APPLE_API_PRIVATE_KEY }}
         run: |
           umask 077
           printf '%s\n' "$APPLE_API_PRIVATE_KEY" > "$RUNNER_TEMP/notary-key.p8"
-      - name: Bundle, sign and notarize the app
+      - name: Bundle, sign and notarize the app, or sign it ad hoc without Apple signing
         if: ${{ !inputs.dry_run }}
         env:
+          MACOS_SIGNING: ${{ needs.preflight.outputs.macos_signing }}
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
@@ -237,9 +238,13 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           if [ -z "$APPLE_ID" ] || [ -z "$APPLE_PASSWORD" ]; then unset APPLE_ID APPLE_PASSWORD; fi
+          if [ "$MACOS_SIGNING" = none ]; then
+            unset APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD
+            unset APPLE_TEAM_ID APPLE_API_ISSUER APPLE_API_KEY APPLE_API_KEY_PATH
+          fi
           node node_modules/@tauri-apps/cli/tauri.js bundle --bundles app,dmg --target aarch64-apple-darwin --config src-tauri/tauri.release.conf.json
       - name: Notarize and staple the disk image
-        if: ${{ !inputs.dry_run }}
+        if: ${{ needs.preflight.outputs.macos_signing == 'apple' }}
         env:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
@@ -259,7 +264,7 @@ jobs:
         if: always()
         run: rm -f "$RUNNER_TEMP/notary-key.p8"
       - name: Check the signatures and the tickets
-        if: ${{ !inputs.dry_run }}
+        if: ${{ needs.preflight.outputs.macos_signing == 'apple' }}
         run: |
           bundle=target/aarch64-apple-darwin/release/bundle
           dmg=("$bundle"/dmg/*.dmg)

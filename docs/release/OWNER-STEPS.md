@@ -58,7 +58,7 @@ key means installed apps never update again.
 Expected: `pnpm check:secrets` still passes (the public key is allowed in the overlay only). Send back:
 nothing, never the private key.
 
-## OS-5 Apple signing certificate
+## OS-5 Apple signing certificate (optional)
 
 What: join the Apple Developer Program, create a "Developer ID Application" certificate, export it as
 `.p12` and encode it with `base64`. Secrets: `APPLE_CERTIFICATE` (the encoded file),
@@ -67,13 +67,18 @@ What: join the Apple Developer Program, create a "Developer ID Application" cert
 
 Needs: a paid membership and a Mac with Keychain Access. Send back: nothing.
 
-## OS-6 Notarization credentials
+Without OS-5 and OS-6 the release signs the app ad hoc and does not notarize it: macOS blocks it the first time
+(see the release notes), and an update asks for the Screen Recording and Accessibility permissions again. With
+all names of OS-5 and the names of one way of OS-6 the app is signed and notarized; Apple signing with only some
+of its names set stops the release.
+
+## OS-6 Notarization credentials (optional)
 
 What: create an App Store Connect API key for notarization. Secrets: `APPLE_API_ISSUER`, `APPLE_API_KEY`
 (the key id) and `APPLE_API_PRIVATE_KEY` (the text of the `.p8` file). Alternative: an app-specific password
 as `APPLE_PASSWORD` with `APPLE_ID` and `APPLE_TEAM_ID`.
 
-Expected: the preflight of the first release (OS-10) no longer names them. The dry run of OS-9 has no secrets, so
+Expected: the preflight of a release with some of the names of OS-5 and OS-6 names the missing ones. The dry run of OS-9 has no secrets, so
 it neither signs nor notarizes. Send back: nothing.
 
 ## OS-7 Test on a clean macOS account (optional)

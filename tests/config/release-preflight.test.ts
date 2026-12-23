@@ -8,14 +8,14 @@ const repository = 'https://github.com/owner/glintshot';
 const overlay = 'src-tauri/tauri.release.conf.json';
 const endpoint = `${repository}/releases/latest/download/latest.json`;
 
-const required = [
-  'TAURI_SIGNING_PRIVATE_KEY',
-  'TAURI_SIGNING_PRIVATE_KEY_PASSWORD',
+const updaterKey = ['TAURI_SIGNING_PRIVATE_KEY', 'TAURI_SIGNING_PRIVATE_KEY_PASSWORD'];
+const appleCertificate = [
   'APPLE_CERTIFICATE',
   'APPLE_CERTIFICATE_PASSWORD',
   'APPLE_SIGNING_IDENTITY',
   'APPLE_TEAM_ID',
 ];
+const required = [...updaterKey, ...appleCertificate];
 const apiKey = ['APPLE_API_ISSUER', 'APPLE_API_KEY', 'APPLE_API_PRIVATE_KEY'];
 const appleId = ['APPLE_ID', 'APPLE_PASSWORD'];
 const signPath = [
@@ -73,23 +73,42 @@ function preflight(
 
 describe('release-preflight for a release', () => {
   it.each([
-    ['an API key and no Windows provider', [...required, ...apiKey], 'none'],
-    ['an Apple ID and SignPath', [...required, ...appleId, ...signPath], 'signpath'],
-    ['Azure', [...required, ...apiKey, ...azure], 'azure'],
-    ['both Windows providers', [...required, ...apiKey, ...azure, ...signPath], 'signpath'],
-  ])('passes with %s and tells the later jobs what to do', (_, names, provider) => {
+    ['an API key and no Windows provider', [...required, ...apiKey], 'apple', 'none'],
+    ['an Apple ID and SignPath', [...required, ...appleId, ...signPath], 'apple', 'signpath'],
+    ['Azure', [...required, ...apiKey, ...azure], 'apple', 'azure'],
+    [
+      'both Windows providers',
+      [...required, ...apiKey, ...azure, ...signPath],
+      'apple',
+      'signpath',
+    ],
+    ['the updater key only', updaterKey, 'none', 'none'],
+    ['no Apple signing and Azure', [...updaterKey, ...azure], 'none', 'azure'],
+  ])('passes with %s and tells the later jobs what to do', (_, names, macos, windows) => {
     const { code, output, outputs } = preflight(names);
     expect({ code, output }).toEqual({
       code: 0,
       output: 'release-preflight: 0.3.0 can be released\n',
     });
-    expect(outputs).toBe(`version=0.3.0\nwindows_signing=${provider}\n`);
+    expect(outputs).toBe(`version=0.3.0\nmacos_signing=${macos}\nwindows_signing=${windows}\n`);
   });
 
   it('lists every missing name and gives the later jobs nothing', () => {
     const { code, output, outputs } = preflight([], { HAS_APPLE_CERTIFICATE: 'false' });
     expect(code).toBe(1);
-    for (const name of [...required, ...apiKey]) expect(output).toContain(`${name} is not set`);
+    for (const name of updaterKey) expect(output).toContain(`${name} is not set`);
+    expect(output).not.toContain('APPLE_');
+    expect(outputs).toBe('');
+  });
+
+  it.each([
+    ['a certificate without notary credentials', appleCertificate, apiKey],
+    ['notary credentials without a certificate', apiKey, appleCertificate],
+    ['a certificate without its team', [...required.slice(0, -1), ...appleId], ['APPLE_TEAM_ID']],
+  ])('refuses half configured Apple signing, %s', (_, names, missing) => {
+    const { code, output, outputs } = preflight([...updaterKey, ...names]);
+    expect(code).toBe(1);
+    for (const name of missing) expect(output).toContain(`${name} is not set`);
     expect(outputs).toBe('');
   });
 
@@ -165,7 +184,7 @@ describe('release-preflight in a dry run', () => {
     expect(output).toContain('TAURI_SIGNING_PRIVATE_KEY is not set');
     expect(output).toContain('pubkey');
     expect(output).not.toContain('tag');
-    expect(outputs).toBe('version=0.3.0\nwindows_signing=none\n');
+    expect(outputs).toBe('version=0.3.0\nmacos_signing=none\nwindows_signing=none\n');
   });
 });
 
