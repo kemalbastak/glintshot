@@ -13,6 +13,7 @@ const read = (file: string): string => readFileSync(resolve(repoRoot, file), 'ut
 interface Smoke {
   selectors: Record<'language' | 'tab' | 'cap' | 'capKeys', string>;
   settingsPath: string;
+  shelfPath: string;
   webviewFolder: (localAppData: string | undefined) => string;
   runSmoke: (options: {
     driverUrl: string;
@@ -112,6 +113,12 @@ describe('the selectors of the script', () => {
   it('look for the settings page that the window manager opens', () => {
     expect(windowManager).toContain(`url: "${smoke.settingsPath}"`);
   });
+
+  it('wait for the shelf page that the app loads at startup', () => {
+    expect(read('src-tauri/src/shelf_window.rs')).toContain(
+      `SHELF_URL: &str = "${smoke.shelfPath}"`,
+    );
+  });
 });
 
 interface Fake {
@@ -128,6 +135,7 @@ interface FakeOptions {
   sessionError?: string;
   endHangs?: boolean;
   readyAfterChecks?: number;
+  shelfAfterChecks?: number;
 }
 
 let open: Server | undefined;
@@ -153,8 +161,11 @@ async function fakeDriver(options: FakeOptions): Promise<Fake> {
     keys: 'Ctrl+Shift+D',
     tab: 'general',
     spawned: false,
+    spawnedEarly: false,
     readyChecks: 0,
+    handleChecks: 0,
   };
+  const shelfLoaded = (): boolean => state.handleChecks > (options.shelfAfterChecks ?? 0);
   const server = createServer((request, response) => {
     void (async () => {
       const cors = {
@@ -191,18 +202,21 @@ async function fakeDriver(options: FakeOptions): Promise<Fake> {
         return reply(null);
       }
       if (route === 'GET /window/handles') {
-        return reply(options.settingsAppears && state.spawned ? ['main', 'settings'] : ['main']);
+        state.handleChecks += 1;
+        const settings = options.settingsAppears && state.spawned && !state.spawnedEarly;
+        return reply(settings ? ['main', 'shelf', 'settings'] : ['main', 'shelf']);
       }
       if (route === 'POST /window') {
         state.current = String(payload.handle);
         return reply(null);
       }
       if (route === 'GET /url') {
-        return reply(
-          state.current === 'settings'
-            ? 'http://tauri.localhost/windows/settings/index.html'
-            : 'about:blank',
-        );
+        const pages: Record<string, string> = {
+          main: 'http://tauri.localhost/windows/quick-card/index.html',
+          shelf: shelfLoaded() ? 'http://tauri.localhost/windows/shelf/index.html' : 'about:blank',
+          settings: 'http://tauri.localhost/windows/settings/index.html',
+        };
+        return reply(pages[state.current] ?? 'about:blank');
       }
       if (route === 'POST /element' || route === 'POST /elements') {
         if (state.current !== 'settings') return missing();
@@ -256,6 +270,7 @@ async function fakeDriver(options: FakeOptions): Promise<Fake> {
   const { port } = server.address() as AddressInfo;
   const spawn = async (): Promise<void> => {
     state.spawned = true;
+    state.spawnedEarly = !shelfLoaded();
   };
   return {
     url: `http://127.0.0.1:${port}`,
@@ -337,6 +352,11 @@ describe('runSmoke against a fake WebDriver', () => {
     await expect(session({ ...works, sessionError })).rejects.toThrow(
       `POST /session: session not created: ${sessionError}`,
     );
+  });
+
+  it('opens Settings only once the app has loaded its windows', async () => {
+    const result = await session({ ...works, shelfAfterChecks: 3 });
+    expect(result.recorded).toBe('Ctrl+Alt+F9');
   });
 
   it('changes the language only once the settings page is ready', async () => {
