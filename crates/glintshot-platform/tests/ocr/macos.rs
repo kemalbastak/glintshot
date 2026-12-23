@@ -339,6 +339,11 @@ fn vision_reads_on_a_named_worker_and_gives_the_pixels_back() {
         })
         .unwrap();
     assert_eq!(worker.join().unwrap(), ["GLINTSECRET"]);
+    // Vision frees its image, and with it our reference, on its own queue shortly after the read.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Arc::strong_count(&pixels) > 1 && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(10));
+    }
     assert_eq!(Arc::strong_count(&pixels), 1);
 }
 
