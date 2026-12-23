@@ -374,7 +374,10 @@ fn the_exit_ends_the_recorder_and_empties_the_write_ahead_log() {
     on_exit(app.handle());
     assert!(!events.is_subscribed());
     assert_eq!(history.step(Wake::Signal), None);
-    assert_eq!(fs::metadata(&wal).unwrap().len(), 0);
+    // The exit waits only so long for the stop thread, which may still be emptying the log.
+    until("the write-ahead log is empty", || {
+        fs::metadata(&wal).unwrap().len() == 0
+    });
     let ((), log) = logged(|| on_exit(app.handle()));
     assert_eq!(log, "");
     drop(dir);
