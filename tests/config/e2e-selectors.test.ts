@@ -83,13 +83,17 @@ describe('the selectors of the script', () => {
   const select = read('src/components/Select.vue');
   const keyCap = read('src/windows/settings/components/KeyCap.vue');
   const language = read('src/windows/settings/components/LanguageSelect.vue');
+  const general = read('src/windows/settings/components/GeneralTab.vue');
   const shortcuts = read('src/windows/settings/components/ShortcutsTab.vue');
   const windowManager = read('src-tauri/src/window_manager.rs');
 
   it('find the language select of the General tab', () => {
-    expect(smoke.selectors.language).toBe('select.select__control');
+    expect(smoke.selectors.language).toBe('select.select__control:has(option[value="tr"])');
     expect(select).toContain('<select v-model="value" class="select__control"');
+    expect(select).toContain(':value="option.value"');
     expect(language).toContain('<Select v-model="selected"');
+    expect(language).toContain("{ value: 'tr' as const");
+    expect(general.indexOf('<Select')).toBeLessThan(general.indexOf('<LanguageSelect'));
   });
 
   it('find the tabs of the navigation', () => {
@@ -222,7 +226,8 @@ async function fakeDriver(options: FakeOptions): Promise<Fake> {
         if (state.current !== 'settings') return missing();
         const using = String(payload.value);
         const found = [
-          ['select.select__control', 'language'],
+          ['select.select__control', 'format'],
+          ['select.select__control:has(option[value="tr"])', 'language'],
           ['.nav__item', 'tab-0', 'tab-1', 'tab-2'],
           ['button.cap', 'cap-0'],
           ['kbd.cap__keys', 'keys-0'],
@@ -239,10 +244,10 @@ async function fakeDriver(options: FakeOptions): Promise<Fake> {
           return reply(ready);
         }
         if (script.includes('dispatchEvent')) {
-          if (!ready) state.language = '';
-          else if (options.languageChanges) {
-            state.language = String((payload.args as string[])[1]);
-          }
+          const [target, value] = payload.args as [Record<string, string>, string];
+          const onLanguage = target['element-6066-11e4-a52e-4f735466cecf'] === 'language';
+          if (!ready || !onLanguage) state.language = '';
+          else if (options.languageChanges) state.language = value;
           return reply(null);
         }
         return reply(state.language);
