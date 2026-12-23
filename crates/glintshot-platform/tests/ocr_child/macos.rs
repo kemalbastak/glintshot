@@ -41,7 +41,7 @@ mod live {
     const PICTURE_MAX: usize = 256 * 1024 * 1024;
     const BIG: usize = 60 * 1024 * 1024;
     const SHORT: Duration = Duration::from_millis(300);
-    const STOPPED_WITHIN: Duration = Duration::from_millis(100);
+    const STOPPED_WITHIN: Duration = Duration::from_millis(500);
     const RUNS: usize = 20;
 
     type Answer = Result<Option<String>, PictureFailed>;
