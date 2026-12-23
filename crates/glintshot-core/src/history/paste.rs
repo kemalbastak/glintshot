@@ -398,9 +398,14 @@ mod tests {
             rtf: Some(b"{a}".to_vec()),
             ..content(ClipboardKind::RichText)
         };
+        let root = if cfg!(windows) { "C:/" } else { "/" };
+        let list = format!("{root}a b\n{root}c");
         let files = ItemContent {
-            text: Some("/a b\n/c".to_owned()),
-            files: vec![PathBuf::from("/a b"), PathBuf::from("/c")],
+            text: Some(list.clone()),
+            files: vec![
+                PathBuf::from(format!("{root}a b")),
+                PathBuf::from(format!("{root}c")),
+            ],
             ..content(ClipboardKind::File)
         };
         let cases = [
@@ -417,13 +422,9 @@ mod tests {
             (
                 files.clone(),
                 PasteMode::Normal,
-                vec![entry(FileUrls, "/a b\n/c")],
+                vec![entry(FileUrls, &list)],
             ),
-            (
-                files,
-                PasteMode::PlainText,
-                vec![entry(PlainText, "/a b\n/c")],
-            ),
+            (files, PasteMode::PlainText, vec![entry(PlainText, &list)]),
         ];
         for (item, mode, entries) in cases {
             assert_eq!(written(item, mode), Ok((entries, HIDDEN)));
