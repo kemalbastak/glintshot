@@ -599,6 +599,7 @@ const { SECRET_NAMES, VARIABLE_NAMES } = (await import(
 )) as { SECRET_NAMES: string[]; VARIABLE_NAMES: string[] };
 const release = parseWorkflow(workflowSource('release.yml'));
 const dryRunOff = '${{ !inputs.dry_run }}';
+const appleChosen = "${{ needs.preflight.outputs.macos_signing == 'apple' }}";
 
 function stepsOf(job: string): Step[] {
   return release.jobs[job]?.steps ?? [];
@@ -672,7 +673,7 @@ describe('release.yml', () => {
       ['verify', 'preflight', 'macos-latest', undefined, undefined],
       ['compile-macos', 'verify', 'macos-latest', undefined, undefined],
       ['compile-windows', 'verify', 'windows-latest', undefined, undefined],
-      ['sign-macos', 'compile-macos', 'macos-latest', environment, undefined],
+      ['sign-macos', ['compile-macos', 'preflight'], 'macos-latest', environment, undefined],
       ['sign-windows', ['compile-windows', 'preflight'], 'windows-latest', environment, undefined],
       [
         'publish',
@@ -907,6 +908,24 @@ describe('release.yml', () => {
     expect(steps.map(hasKey).lastIndexOf(true)).toBeLessThan(removed);
   });
 
+  it('signs ad hoc without Apple signing and runs the notary and Gatekeeper steps only with it', () => {
+    const steps = stepsOf('sign-macos');
+    const bundle = steps[indexOfRun('sign-macos', 'if [ "$MACOS_SIGNING" = none ]; then')];
+    expect(bundle?.if).toBe(dryRunOff);
+    expect(bundle?.env?.MACOS_SIGNING).toBe('${{ needs.preflight.outputs.macos_signing }}');
+    const unset = (bundle?.run ?? '').split('if [ "$MACOS_SIGNING" = none ]; then')[1] ?? '';
+    const apple = Object.keys(bundle?.env ?? {}).filter((name) => name.startsWith('APPLE_'));
+    expect(apple.length).toBeGreaterThan(0);
+    for (const name of apple) expect(unset, name).toMatch(new RegExp(`unset [^\\n]*\\b${name}\\b`));
+    for (const text of [
+      '> "$RUNNER_TEMP/notary-key.p8"',
+      'xcrun notarytool submit',
+      'spctl -a -vv "$app"',
+    ]) {
+      expect(steps[indexOfRun('sign-macos', text)]?.if, text).toBe(appleChosen);
+    }
+  });
+
   it('notarizes the disk image itself, then checks the app, the archive and the image', () => {
     const order = [
       'then unset APPLE_ID APPLE_PASSWORD; fi',
@@ -919,7 +938,7 @@ describe('release.yml', () => {
       /notarytool submit [^\n]*--wait[^\n]*\nxcrun stapler staple /,
     );
     const checks = stepsOf('sign-macos')[order[2] as number];
-    expect(checks?.if).toBe(dryRunOff);
+    expect(checks?.if).toBe(appleChosen);
     for (const command of [
       '"$RUNNER_TEMP"/archive/*.app',
       'spctl -a -vv "$app"',

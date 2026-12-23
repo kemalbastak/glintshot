@@ -4,7 +4,7 @@ const secret = /\bsecrets\s*[.[)]/;
 const presenceOnly = /^\$\{\{ secrets\.[A-Z0-9_]+ != '' \}\}$/;
 const dryRunOff = '${{ !inputs.dry_run }}';
 const providerChosen =
-  /^\$\{\{ needs\.preflight\.outputs\.windows_signing == '(?:azure|signpath)' \}\}$/;
+  /^\$\{\{ needs\.preflight\.outputs\.(?:windows_signing == '(?:azure|signpath)'|macos_signing == 'apple') \}\}$/;
 const compileHash = /^\$\{\{ needs\.compile-\w+\.outputs\.sha256 \}\}$/;
 const signedHash = /^\$\{\{ needs\.sign-\w+\.outputs\.sha256 \}\}$/;
 

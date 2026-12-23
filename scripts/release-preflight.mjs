@@ -4,9 +4,8 @@ import { CheckFailure, readOptions, runAsScript } from './cli.mjs';
 import { VARIABLE_NAMES } from './release-names.mjs';
 import { isSemver } from './semver.mjs';
 
-const always = [
-  'TAURI_SIGNING_PRIVATE_KEY',
-  'TAURI_SIGNING_PRIVATE_KEY_PASSWORD',
+const always = ['TAURI_SIGNING_PRIVATE_KEY', 'TAURI_SIGNING_PRIVATE_KEY_PASSWORD'];
+const appleCertificate = [
   'APPLE_CERTIFICATE',
   'APPLE_CERTIFICATE_PASSWORD',
   'APPLE_SIGNING_IDENTITY',
@@ -14,6 +13,7 @@ const always = [
 ];
 const appleId = ['APPLE_ID', 'APPLE_PASSWORD'];
 const apiKey = ['APPLE_API_ISSUER', 'APPLE_API_KEY', 'APPLE_API_PRIVATE_KEY'];
+const appleNames = [...appleCertificate, ...appleId, ...apiKey];
 const windowsProviders = {
   signpath: ['SIGNPATH_API_TOKEN', ...VARIABLE_NAMES],
   azure: [
@@ -34,13 +34,19 @@ function windowsSigning() {
   return Object.keys(windowsProviders).find((name) => isComplete(windowsProviders[name])) ?? 'none';
 }
 
+function macosSigning() {
+  const notarized = [appleId, apiKey].some(isComplete);
+  return isComplete(appleCertificate) && notarized ? 'apple' : 'none';
+}
+
 function missingNames() {
   const notary = [appleId, apiKey].some(isComplete) ? [] : missing(apiKey);
+  const apple = appleNames.some(isSet) ? [...missing(appleCertificate), ...notary] : [];
   const halfConfigured =
     windowsSigning() === 'none'
       ? Object.values(windowsProviders).filter((all) => all.some(isSet))
       : [];
-  return [...missing(always), ...notary, ...halfConfigured.flatMap(missing)];
+  return [...missing(always), ...apple, ...halfConfigured.flatMap(missing)];
 }
 
 function reader(root) {
@@ -97,8 +103,11 @@ function main() {
   ].filter(Boolean);
   if (problems.length > 0 && !isDryRun) throw new CheckFailure(['no release yet:', ...problems]);
   if (process.env.GITHUB_OUTPUT) {
-    const provider = isDryRun ? 'none' : windowsSigning();
-    appendFileSync(process.env.GITHUB_OUTPUT, `version=${version}\nwindows_signing=${provider}\n`);
+    const [macos, windows] = isDryRun ? ['none', 'none'] : [macosSigning(), windowsSigning()];
+    appendFileSync(
+      process.env.GITHUB_OUTPUT,
+      `version=${version}\nmacos_signing=${macos}\nwindows_signing=${windows}\n`,
+    );
   }
   if (problems.length === 0) return `${version} can be released`;
   return ['dry run, a release would stop here:', ...problems].join('\n  ');
