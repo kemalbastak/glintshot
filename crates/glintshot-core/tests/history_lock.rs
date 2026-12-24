@@ -17,7 +17,8 @@ use common::test_fs::TestFs;
 
 const NOW: u64 = 1_800_000_000_000;
 const MB: usize = 1_048_576;
-const PIN_LIMIT: Duration = Duration::from_millis(50);
+// A share of the work, not a fixed time: a busy CI runner is ten times slower than a laptop.
+const LONGEST_PIN_SHARE: u32 = 4;
 
 static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
@@ -57,12 +58,12 @@ impl Bed {
         tx.commit().unwrap();
     }
 
-    fn pin_waits(&self, work: impl FnOnce(&HistoryStore)) -> Vec<Duration> {
+    fn pin_waits(&self, work: impl FnOnce(&HistoryStore)) -> (Vec<Duration>, Duration) {
         add_text(&self.db, "pinned meanwhile", NOW);
         let id = ItemId(self.db.last_insert_rowid());
         let start = Barrier::new(2);
         let finished = AtomicBool::new(false);
-        let mut waits = std::thread::scope(|scope| {
+        let (mut waits, took) = std::thread::scope(|scope| {
             let store = &self.store;
             let pins = scope.spawn(|| {
                 let mut waits = Vec::new();
@@ -76,12 +77,14 @@ impl Bed {
                 waits
             });
             start.wait();
+            let began = Instant::now();
             work(store);
+            let took = began.elapsed();
             finished.store(true, Ordering::Release);
-            pins.join().unwrap()
+            (pins.join().unwrap(), took)
         });
         waits.sort();
-        waits
+        (waits, took)
     }
 }
 
@@ -103,15 +106,15 @@ fn add_text(db: &Connection, text: &str, used_at: u64) {
 }
 
 #[cfg(test)]
-fn assert_pins_stay_short(least: usize, mut run: impl FnMut() -> Vec<Duration>) {
+fn assert_pins_stay_short(least: usize, mut run: impl FnMut() -> (Vec<Duration>, Duration)) {
     let mut tried = Vec::new();
     for _ in 0..3 {
-        let waits = run();
+        let (waits, took) = run();
         assert!(waits.len() >= least, "{waits:?}");
-        if waits[waits.len() - 1] <= PIN_LIMIT {
+        if waits[waits.len() - 1] <= took / LONGEST_PIN_SHARE {
             return;
         }
-        tried.push(waits);
+        tried.push((took, waits));
     }
     panic!("{tried:?}");
 }
