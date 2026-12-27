@@ -25,6 +25,7 @@ jobs:
     environment: ${{ inputs.dry_run && 'release-dry-run' || 'release' }}
     outputs:
       version: ${{ steps.check.outputs.version }}
+      macos_signing: ${{ steps.check.outputs.macos_signing }}
       windows_signing: ${{ steps.check.outputs.windows_signing }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -238,7 +239,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           if [ -z "$APPLE_ID" ] || [ -z "$APPLE_PASSWORD" ]; then unset APPLE_ID APPLE_PASSWORD; fi
-          if [ "$MACOS_SIGNING" = none ]; then
+          if [ "$MACOS_SIGNING" != apple ]; then
             unset APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD
             unset APPLE_TEAM_ID APPLE_API_ISSUER APPLE_API_KEY APPLE_API_KEY_PATH
           fi
