@@ -1,0 +1,4 @@
+[advisories]
+# RUSTSEC-2026-0724: zbus 5 comes only from tauri-plugin-single-instance 2.5.5 and only on Linux, which
+# Glintshot does not build; no zbus 5 release has the fix. zbus 6 is on the patched 6.9.0.
+ignore = ["RUSTSEC-2026-0724"]
