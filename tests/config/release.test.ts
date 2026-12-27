@@ -908,12 +908,21 @@ describe('release.yml', () => {
     expect(steps.map(hasKey).lastIndexOf(true)).toBeLessThan(removed);
   });
 
+  it('reads only the outputs that the preflight declares', () => {
+    const declared = Object.keys(release.jobs.preflight?.outputs ?? {});
+    const read = [
+      ...workflowSource('release.yml').matchAll(/needs\.preflight\.outputs\.(\w+)/g),
+    ].map((match) => match[1] as string);
+    expect(new Set(read)).toEqual(new Set(['version', 'macos_signing', 'windows_signing']));
+    for (const name of read) expect(declared, name).toContain(name);
+  });
+
   it('signs ad hoc without Apple signing and runs the notary and Gatekeeper steps only with it', () => {
     const steps = stepsOf('sign-macos');
-    const bundle = steps[indexOfRun('sign-macos', 'if [ "$MACOS_SIGNING" = none ]; then')];
+    const bundle = steps[indexOfRun('sign-macos', 'if [ "$MACOS_SIGNING" != apple ]; then')];
     expect(bundle?.if).toBe(dryRunOff);
     expect(bundle?.env?.MACOS_SIGNING).toBe('${{ needs.preflight.outputs.macos_signing }}');
-    const unset = (bundle?.run ?? '').split('if [ "$MACOS_SIGNING" = none ]; then')[1] ?? '';
+    const unset = (bundle?.run ?? '').split('if [ "$MACOS_SIGNING" != apple ]; then')[1] ?? '';
     const apple = Object.keys(bundle?.env ?? {}).filter((name) => name.startsWith('APPLE_'));
     expect(apple.length).toBeGreaterThan(0);
     for (const name of apple) expect(unset, name).toMatch(new RegExp(`unset [^\\n]*\\b${name}\\b`));
