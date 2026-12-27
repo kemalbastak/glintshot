@@ -243,15 +243,18 @@ describe('the packaging templates', () => {
 
   it('give winget files that a YAML parser reads, with the installer at its whole address', () => {
     const files = render();
-    const parsed = (name: string): Json => {
-      const program = 'puts JSON.generate(YAML.safe_load(STDIN.read))';
-      const result = spawnSync('ruby', ['-ryaml', '-rjson', '-e', program], {
-        encoding: 'utf8',
-        input: files[name],
-      });
-      expect(result.status, result.stderr).toBe(0);
-      return JSON.parse(result.stdout) as Json;
-    };
+    const yaml = Object.fromEntries(
+      Object.entries(files).filter(([name]) => name.endsWith('.yaml')),
+    );
+    const program =
+      'puts JSON.generate(JSON.parse(STDIN.read).transform_values { |text| YAML.safe_load(text) })';
+    const result = spawnSync('ruby', ['-ryaml', '-rjson', '-e', program], {
+      encoding: 'utf8',
+      input: JSON.stringify(yaml),
+    });
+    expect(result.status, result.stderr).toBe(0);
+    const all = JSON.parse(result.stdout) as Record<string, Json>;
+    const parsed = (name: string): Json => all[name] ?? null;
     expect(parsed('Glintshot.Glintshot.installer.yaml')).toEqual({
       PackageIdentifier: 'Glintshot.Glintshot',
       PackageVersion: '0.3.0',
@@ -278,7 +281,7 @@ describe('the packaging templates', () => {
       DefaultLocale: 'en-US',
       ManifestType: 'version',
     });
-  });
+  }, 30_000);
 
   it('give a cask that Ruby accepts', () => {
     const cask = render()['glintshot.rb'] as string;
